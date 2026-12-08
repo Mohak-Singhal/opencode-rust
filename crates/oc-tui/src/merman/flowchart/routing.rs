@@ -705,8 +705,8 @@ pub fn avoid_flowchart_frame_borders(routes:&mut [FlowchartEdgeRoute],bounds:&in
                 let offset=if let Some(h)=hside{
                     if h==Side::Top{frame.top+if inward{1}else{-1}}else{bottom+if inward{-1}else{1}}
                 }else if vside==Some(Side::Left){frame.left+if inward{1}else{-1}}else{right+if inward{-1}else{1}};
-                if hside.is_some(){pts.push(Point{x:from.x,y:offset},Point{x:to.x,y:offset},to);}
-                else{pts.push(Point{x:offset,y:from.y},Point{x:offset,y:to.y},to);}
+                if hside.is_some(){pts.extend([Point{x:from.x,y:offset},Point{x:to.x,y:offset},to]);}
+                else{pts.extend([Point{x:offset,y:from.y},Point{x:offset,y:to.y},to]);}
             }
             route.points=path_through(&pts);
         }

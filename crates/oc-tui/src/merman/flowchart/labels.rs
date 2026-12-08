@@ -50,7 +50,7 @@ fn best_label_segment(points:&[FlowchartPoint], w:i32, pref_axis:Option<Axis>, p
     for s in &segs {
         if roomy.is_none() && s.axis==Axis::X && inline_label_slot(s,w).1 { roomy=Some(*s); }
         if vert.is_none() && s.axis==Axis::Y { vert=Some(*s); }
-        if longest.is_none_or(|l| s.length>l.length) { longest=Some(*s); }
+        if longest.is_none_or(|l: Segment| s.length>l.length) { longest=Some(*s); }
     }
     roomy.or(vert).or(longest)
 }
