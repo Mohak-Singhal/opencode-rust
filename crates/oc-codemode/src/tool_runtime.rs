@@ -35,6 +35,10 @@ pub struct ToolDef {
     pub freeform: bool,
     /// `None` renders `Promise<void>` and the program receives `undefined`.
     pub output: Option<ToolSchema>,
+    /// Whether the call may be re-run after a suspend/resume (upstream
+    /// `Tool.idempotent`): only such calls can be in flight at suspend time.
+    #[serde(default)]
+    pub idempotent: bool,
 }
 
 impl ToolDef {
@@ -45,6 +49,7 @@ impl ToolDef {
             input: ToolSchema::Json(input),
             freeform: false,
             output: None,
+            idempotent: false,
         }
     }
     pub fn with_freeform(mut self, freeform: bool) -> ToolDef {
@@ -59,6 +64,11 @@ impl ToolDef {
             None
         }
     }
+    pub fn with_idempotent(mut self, idempotent: bool) -> ToolDef {
+        self.idempotent = idempotent;
+        self
+    }
+
     pub fn with_output(mut self, output: Json) -> ToolDef {
         self.output = Some(ToolSchema::Json(output));
         self

@@ -172,6 +172,7 @@ fn entries(snapshot: &Snapshot) -> Vec<ToolEntry> {
                         .output_schema
                         .unwrap_or_else(|| json!({ "type": ["string", "null"] })),
                 )),
+                idempotent: false,
             }));
         }
         for (name, child) in &node.children {

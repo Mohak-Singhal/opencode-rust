@@ -9,11 +9,13 @@ type ToolDef = {
   description: string
   freeform: boolean
   output: unknown | null
+  idempotent?: boolean
 }
 
 type ToolEntry = { Tool: ToolDef } | { Namespace: { path: string; description?: string | null } }
 
 type Request = {
+  req_id?: number
   op?: "execute" | "cell" | "suspend" | "resume" | "drop" | "save" | "restore" | "unload" | "bindings" | "forget"
   session_id?: string
   run_id?: string
@@ -39,6 +41,8 @@ type SessionEntry = {
 
 const sessions = new Map<string, SessionEntry>()
 
+let currentReqId: number | undefined
+
 const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 const toB64 = (b: Uint8Array) => btoa(String.fromCharCode(...b))
 
@@ -50,10 +54,13 @@ const makeStore = () => {
       if (!staged.has(hash)) staged.set(hash, bytes)
       return hash
     },
-    get: async (hash: string) => {
+    get: (hash: string) => {
       const hit = staged.get(hash)
       if (hit) return hit
-      const res: any = await rpc("store_get", { hash })
+      // Psychoscript invokes store.get synchronously inside the VM; the
+      // async rpc() would hand it a Promise and the fault-in would hang.
+      // Use the synchronous Atomics channel (same as extension getters).
+      const res: any = rpcSync("store_get", { hash })
       if (res?.ok !== true) throw new Error(res?.error ?? `Missing REPL blob ${hash}.`)
       const bytes = fromB64(res.data)
       staged.set(hash, bytes)
@@ -190,6 +197,10 @@ for (;;) {
     if (typeof message.code === "string") {
       parentPort.postMessage({ type: "request", request: message })
       continue
+    }
+    if (message.op === "suspend") {
+      // fallthrough to SAB/response handling below is WRONG for requests:
+      // suspend lines carry code:"" so they hit the branch above. Keep.
     }
     if (message.type === "extension_settled") {
       parentPort.postMessage({ type: "settlement", call_id: message.call_id, result: message.result })
@@ -599,13 +610,18 @@ const buildTools = (request: Request) => {
           catch: (error) => error,
         })
       }
-      return Tool.make({
+      // Idempotent tools may be re-admitted after resume (upstream
+      // Tool.idempotent): the WHOLE Tool.make({execute}) result must be the
+      // wrapper (proven against psychoscript 0.15: passing only its .execute
+      // loses the tag and suspend refuses mid-flight calls).
+      const made = Tool.make({
         description: def.description,
         input,
         ...(def.output === null ? {} : { output: Schema.Json }),
         freeform: def.freeform,
-        execute,
+        execute: def.idempotent === true ? Tool.idempotent(execute as any) : execute,
       })
+      return made
     }
     const tools = toolObject(node)
     return node.description === undefined ? tools : Namespace.make({ description: node.description, tools })
@@ -615,13 +631,18 @@ const buildTools = (request: Request) => {
 }
 
 const handleRequest = async (request: Request) => {
-  pending.clear()
-  pendingExtensions.clear()
+  const savedReqId = currentReqId
+  currentReqId = request.req_id
+  const concurrent = (request.op ?? "execute") === "cell" || (request.op ?? "execute") === "resume"
+  if (!concurrent) {
+    pending.clear()
+    pendingExtensions.clear()
+    nextRpcId = 1
+    nextCallId = 1
+    calls = 0
+    hostFunctionIds = new WeakMap<Function, HostFunctionMeta>()
+  }
   currentTimeoutMs = request.timeout_ms ?? 30_000
-  nextRpcId = 1
-  nextCallId = 1
-  calls = 0
-  hostFunctionIds = new WeakMap<Function, HostFunctionMeta>()
   try {
     const tools = buildTools(request)
     const customGlobals = Object.fromEntries(request.custom_globals)
@@ -691,9 +712,22 @@ const handleRequest = async (request: Request) => {
       const program = session.program(request.code, Object.fromEntries(request.bindings), { runId: request.run_id })
       const promise = Effect.runPromise(program.run())
       entry.programs.set(request.run_id ?? "", { program, promise })
-      const outcome: any = await promise
-      entry.programs.delete(request.run_id ?? "")
-      await writeResult({ type: "result", result: outcome })
+      // Do NOT await here: the main loop must stay free to accept a suspend op
+      // for this same session while the cell is mid-flight (leaf-1.2.4 demux).
+      promise.then(
+        async (outcome: any) => {
+          entry.programs.delete(request.run_id ?? "")
+          await writeResult({ type: "result", result: outcome }, request.req_id)
+        },
+        async (error: any) => {
+          entry.programs.delete(request.run_id ?? "")
+          const message = error instanceof Error ? error.message : String(error)
+          await writeResult(
+            { type: "result", result: { ok: false, error: { kind: "ExecutionFailure", message }, toolCalls: [] } },
+            request.req_id,
+          )
+        },
+      )
       return
     }
     if (op === "restore") {
@@ -713,7 +747,6 @@ const handleRequest = async (request: Request) => {
         await writeResult({ type: "result", result: { ok: false, error: "no live program for run" } })
         return
       }
-      // Co-suspend: session.suspend snapshots every active cell sharing this entry.
       const susp: any = await Effect.runPromise(entry.session.suspend())
       const session = entry.session
       const live = new Set<string>((session.bindings() as any[]).map((b: any) => b.storeKey).filter(Boolean))
@@ -765,11 +798,22 @@ const handleRequest = async (request: Request) => {
       const chosen = matched ?? resumed.program
       const promise = Effect.runPromise(chosen.run())
       entry.programs.set(request.run_id ?? "", { program: chosen, promise })
-      const outcome: any = await promise
-      entry.programs.delete(request.run_id ?? "")
-      const already = entry.programs.get(request.run_id ?? "")
-      if (already?.promise === promise) entry.programs.delete(request.run_id ?? "")
-      await writeResult({ type: "result", result: outcome })
+      promise.then(
+        async (outcome: any) => {
+          const already = entry.programs.get(request.run_id ?? "")
+          if (already?.promise === promise) entry.programs.delete(request.run_id ?? "")
+          await writeResult({ type: "result", result: outcome }, request.req_id)
+        },
+        async (error: any) => {
+          const already = entry.programs.get(request.run_id ?? "")
+          if (already?.promise === promise) entry.programs.delete(request.run_id ?? "")
+          const message = error instanceof Error ? error.message : String(error)
+          await writeResult(
+            { type: "result", result: { ok: false, error: { kind: "ExecutionFailure", message }, toolCalls: [] } },
+            request.req_id,
+          )
+        },
+      )
       return
     }
     if (op === "drop") {
@@ -803,17 +847,30 @@ const handleRequest = async (request: Request) => {
       },
     })
   } finally {
-    pending.clear()
-    pendingExtensions.clear()
-    currentTimeoutMs = 30_000
-    hostFunctionIds = new WeakMap<Function, HostFunctionMeta>()
+    currentReqId = savedReqId
+    // NOTE: pending maps are intentionally NOT cleared here when a cell is
+    // still in flight (its tool RPCs resolve later); the main loop clears
+    // them only between one-shot executes. See leaf-1.2.4 demux.
+    if ((request.op ?? "execute") === "execute") {
+      pending.clear()
+      pendingExtensions.clear()
+      currentTimeoutMs = 30_000
+      hostFunctionIds = new WeakMap<Function, HostFunctionMeta>()
+    }
   }
 }
 
 for (;;) {
   const request = await nextRequest()
   if (request === null) break
-  await handleRequest(request)
+  const op = request.op ?? "execute"
+  if (op === "cell" || op === "resume") {
+    // Fire-and-continue: completion is reported later with the same req_id,
+    // freeing the loop to demux suspend/drop ops for this session meanwhile.
+    void handleRequest(request)
+  } else {
+    await handleRequest(request)
+  }
   if (eofSeen && requestQueue.length === 0) break
 }
 process.exit(0)
@@ -822,9 +879,13 @@ function writeLine(value: unknown) {
   process.stdout.write(encodeLine(value))
 }
 
-function writeResult(value: unknown) {
+function writeResult(value: unknown, reqId?: number) {
+  const framed =
+    reqId !== undefined || currentReqId !== undefined
+      ? { ...(value as Record<string, unknown>), req_id: reqId ?? currentReqId }
+      : value
   return new Promise<void>((resolve, reject) => {
-    process.stdout.write(encodeLine(value), (error) => error ? reject(error) : resolve())
+    process.stdout.write(encodeLine(framed), (error) => error ? reject(error) : resolve())
   })
 }
 

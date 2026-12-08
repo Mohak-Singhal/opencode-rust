@@ -2557,15 +2557,12 @@ mod tests {
     /// the RPC seam is type-checked but not executed (documented limitation).
     /// Sequential Bun session ops proven live through the Rust handle:
     /// seed cell -> bindings -> unload/spill -> save -> fresh handle restore.
+    // Multi-thread runtime: the Bun backend spawns tool-RPC tasks on the
+    // current handle; a current-thread runtime entered-but-not-driven would
+    // never poll them (the 1.2.3 teardown hang's actual cause).
     #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-    #[ignore = "live Bun sequential ops reach blob flush/get through the RPC seam; full restore round-trip pending pinned-worker demux (leaf-1.2.3 report)"]
-    #[test]
-    fn repl_bun_session_sequential_ops() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("tokio runtime");
-        let _guard = rt.enter();
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn repl_bun_session_sequential_ops() {
         repl_bun_sequential_inner();
     }
 
@@ -2614,13 +2611,16 @@ mod tests {
         assert_eq!(unloaded.len(), 1);
         let snap = s1.save(cancel.clone()).expect("save");
         assert!(!snap.is_empty());
-        let s2 = BunReplSession::new(cm, "ses_bun_seq");
+        let s2 = BunReplSession::new(cm.clone(), "ses_bun_restore");
         let restored = s2.restore(&snap, cancel.clone()).expect("restore");
         assert!(restored.iter().any(|b| b.name == "big"));
         let check = s2
             .eval_cell("r2", "[big.length, (await tools.ping({})).out]", cancel.clone())
             .expect("check cell");
         assert_eq!(exec_value(&check), json!([5000, 5]));
+        // Teardown: forget releases both pinned workers (bounded terminate).
+        let _ = s1.forget(cancel.clone());
+        let _ = s2.forget(cancel.clone());
     }
 
     /// Mid-cell suspend over RPC: IMPLEMENTED at the protocol seam (worker ops +
@@ -2630,14 +2630,8 @@ mod tests {
     /// another worker process cannot see that worker's session. Tracked here
     /// as #[ignore] rather than faked; sequential ops above are live-proven.
     #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-    #[ignore = "needs pinned-worker session ownership/demux (see leaf-1.2.3 report); JS-level suspend proven against pinned psychoscript"]
-    #[test]
-    fn repl_bun_suspend_resume_midcell() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("tokio runtime");
-        let _guard = rt.enter();
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn repl_bun_suspend_resume_midcell() {
         repl_bun_suspend_resume_inner();
     }
 
@@ -2664,10 +2658,14 @@ mod tests {
                 "wait",
                 json!({"type": "object", "properties": {"add": {"type": "number"}}, "required": ["add"]}),
             )
-            .with_output(json!({"type": "object", "properties": {"value": {"type": "number"}}})),
+            .with_output(json!({"type": "object", "properties": {"value": {"type": "number"}}}))
+            .with_idempotent(true),
         )];
         let _ = &mut host_tools;
-        struct WaitHost;
+        let cell_started = Arc::new(AtomicBool::new(false));
+        struct WaitHost {
+            entered: Arc<AtomicBool>,
+        }
         impl Host for WaitHost {
             fn call(
                 &self,
@@ -2675,6 +2673,7 @@ mod tests {
                 input: Option<serde_json::Value>,
             ) -> futures::future::BoxFuture<'static, Result<Option<serde_json::Value>, ToolCallError>> {
                 let path = path.to_string();
+                let entered = self.entered.clone();
                 Box::pin(async move {
                     if path == "waitNum" {
                         let add = input
@@ -2682,7 +2681,8 @@ mod tests {
                             .and_then(|v| v.get("add"))
                             .and_then(|v| v.as_f64())
                             .unwrap_or(0.0);
-                        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                        entered.store(true, std::sync::atomic::Ordering::Relaxed);
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                         Ok(Some(json!({"value": add + 40.0})))
                     } else {
                         Err(ToolCallError::failure("unknown tool"))
@@ -2692,7 +2692,9 @@ mod tests {
         }
         let code_mode = CodeMode::new(
             host_tools,
-            Arc::new(WaitHost),
+            Arc::new(WaitHost {
+                entered: cell_started.clone(),
+            }),
             vec![],
             crate::codemode::ExecutionLimits::default(),
         )
@@ -2717,7 +2719,16 @@ mod tests {
                 thread_cancel,
             );
         });
-        std::thread::sleep(std::time::Duration::from_millis(30));
+        // Wait until the cell is actually mid-flight (host tool entered),
+        // bounded so a regression fails instead of hanging.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if cell_started.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(cell_started.load(std::sync::atomic::Ordering::Relaxed), "cell reached host tool before suspend");
         let susp = session
             .suspend("r-mid", cancel.clone())
             .expect("suspend returns snapshot");

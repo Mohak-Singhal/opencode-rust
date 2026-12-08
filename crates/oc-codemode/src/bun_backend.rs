@@ -20,6 +20,48 @@ use crate::interp::errors::{Diagnostic, DiagnosticKind};
 use crate::tool_runtime::{Prepared, ToolEntry};
 use crate::worker_rpc::{execute_extension_getter, execute_extension_rpc, execute_tool_rpc};
 
+static NEXT_REQ_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn pool_sessions() -> &'static SessionPool {
+    static POOL: OnceLock<SessionPool> = OnceLock::new();
+    POOL.get_or_init(|| Arc::new(Mutex::new(std::collections::HashMap::new())))
+}
+
+/// Pinned REPL-session workers (leaf-1.2.4): one Bun process per session_id,
+/// held resident so session ops demux to the worker that owns the psychoscript
+/// session. Released on forget / death / op failure. Keyed by session_id.
+pub(crate) type SessionPool = Arc<Mutex<std::collections::HashMap<String, PinnedWorker>>>;
+
+pub(crate) struct PinnedWorker {
+    inner: Option<PooledWorker>,
+    /// Suspend requests deposited for the in-flight cell's loop to consume
+    /// (leaf-1.2.4 demux): run_id -> reply channel. The cell op's loop, running
+    /// on the pinned worker, forwards the request line to the worker and
+    /// routes its result back here.
+    suspend_waiters: std::collections::HashMap<String, std::sync::mpsc::Sender<Result<Json, String>>>,
+}
+
+impl PinnedWorker {
+    fn take(&mut self) -> Option<PooledWorker> {
+        self.inner.take()
+    }
+    fn put(&mut self, worker: PooledWorker) {
+        self.inner = Some(worker);
+    }
+    fn is_alive(&self) -> bool {
+        match &self.inner {
+            // kill(pid, 0): exists (zombies included; reaped lazily on take).
+            Some(w) => unsafe { libc::kill(w.child.id() as libc::pid_t, 0) == 0 },
+            None => false,
+        }
+    }
+    fn terminate(&mut self) {
+        if let Some(w) = self.inner.take() {
+            w.terminate();
+        }
+    }
+}
+
 const DEFAULT_WORKER_CPU_LIMIT_SECONDS: u64 = 30;
 const POOLED_LIFETIME_CPU_LIMIT_SECONDS: u64 = 120;
 const MAX_POOLED_RUNS: u64 = 128;
@@ -36,6 +78,8 @@ struct ExtensionDefinition {
 
 #[derive(serde::Serialize)]
 struct Request<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    req_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     op: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -66,6 +110,8 @@ enum WorkerMessage {
     },
     Result {
         result: Json,
+        #[serde(default, rename = "req_id")]
+        req_id: Option<u64>,
     },
 }
 
@@ -136,11 +182,33 @@ impl PooledWorker {
 
     fn finish_and_exit(mut self) -> bool {
         drop(self.stdin.take());
-        let status = self.child.wait();
-        if let Some(handle) = self.reader_thread.take() {
-            let _ = handle.join();
+        // Bounded wait: if the worker does not exit promptly after stdin
+        // closes (e.g. parked on a sync RPC), kill it rather than hang.
+        let pid = self.child.id();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => {
+                    if let Some(handle) = self.reader_thread.take() {
+                        let _ = handle.join();
+                    }
+                    return status.success();
+                }
+                Ok(None) => {
+                    if std::time::Instant::now() >= deadline {
+                        let _ = self.child.kill();
+                        let _ = self.child.wait();
+                        if let Some(handle) = self.reader_thread.take() {
+                            let _ = handle.join();
+                        }
+                        return false;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                    let _ = pid;
+                }
+                Err(_) => return false,
+            }
         }
-        matches!(status, Ok(status) if status.success())
     }
 }
 
@@ -268,6 +336,37 @@ pub(crate) fn execute_op_inner(
     session_store: Arc<dyn crate::repl::SessionStore>,
     sop: SessionOp,
 ) -> ExecResult {
+    // Suspend demux (leaf-1.2.4): a suspend for a session whose cell is
+    // in flight on its pinned worker cannot take the worker (it's checked
+    // out). Deposit a waiter; the cell op's loop forwards + answers it.
+    if sop.op.as_deref() == Some("suspend") {
+        if let Some(skey) = &sop.session_id {
+            let checked_out = {
+                let sessions = pool_sessions().lock().unwrap();
+                sessions.get(skey).is_some_and(|pin| pin.inner.is_none())
+            };
+            if checked_out {
+                let run = sop.run_id.clone().unwrap_or_default();
+                let (tx, rx) = std::sync::mpsc::channel::<Result<Json, String>>();
+                {
+                    let mut sessions = pool_sessions().lock().unwrap();
+                    sessions
+                        .entry(skey.clone())
+                        .or_insert_with(|| PinnedWorker {
+                            inner: None,
+                            suspend_waiters: std::collections::HashMap::new(),
+                        })
+                        .suspend_waiters
+                        .insert(run, tx);
+                }
+                return match rx.recv_timeout(Duration::from_secs(30)) {
+                    Ok(Ok(value)) => decode_result(value),
+                    Ok(Err(e)) => failure(&e),
+                    Err(_) => failure("Bun suspend timed out waiting for the in-flight cell."),
+                };
+            }
+        }
+    }
     if cancelled.load(Ordering::SeqCst) {
         return failure("Execution was cancelled before Bun Code Mode started.");
     }
@@ -295,7 +394,10 @@ pub(crate) fn execute_op_inner(
     });
 
     let timeout = Duration::from_millis(limits.timeout_ms.unwrap_or(0));
-    let deadline = limits.timeout_ms.map(|_| Instant::now() + timeout);
+    let deadline = limits
+        .timeout_ms
+        .map(|_| Instant::now() + timeout)
+        .or_else(|| (sop.op.is_some() && sop.session_id.is_some()).then(|| Instant::now() + Duration::from_secs(30)));
     let functions = Arc::new(Mutex::new(
         crate::bun_host_values::FunctionRegistry::default(),
     ));
@@ -303,7 +405,14 @@ pub(crate) fn execute_op_inner(
         Ok(value) => value,
         Err(error) => return failure(&error),
     };
+    let pinned = sop.op.is_some() && sop.session_id.is_some();
+    let req_id = if pinned {
+        Some(NEXT_REQ_ID.fetch_add(1, Ordering::SeqCst))
+    } else {
+        None
+    };
     let request = Request {
+        req_id,
         op: sop.op.as_deref(),
         session_id: sop.session_id.as_deref(),
         run_id: sop.run_id.as_deref(),
@@ -322,14 +431,43 @@ pub(crate) fn execute_op_inner(
     let reuse_enabled = std::env::var_os("OPENCODE_RS_CODEMODE_BUN_REUSE").is_none_or(|value| value != "0");
     let per_run_cpu_limit_seconds = worker_cpu_limit_seconds(limits);
     let worker_key = (worker_path.clone(), bun.clone());
+    let session_key = sop.session_id.clone();
 
-    let mut worker = if reuse_enabled {
-        take_reusable_worker(pool, &worker_key, per_run_cpu_limit_seconds)
-    } else {
-        None
-    };
+    // Pinned acquire (leaf-1.2.4): session ops always demux to the ONE worker
+    // pinned for this session_id; one-shot ops keep the pooled fast path.
+    let mut pinned_taken: Option<PooledWorker> = None;
+    if pinned {
+        if let Some(skey) = &session_key {
+            let mut sessions = pool_sessions().lock().unwrap();
+            let alive = sessions.get(skey).map(|pin| pin.is_alive()).unwrap_or(false);
+            if alive {
+                if let Some(pin) = sessions.get_mut(skey) {
+                    pinned_taken = pin.take();
+                }
+            } else if sessions.contains_key(skey) {
+                if let Some(pin) = sessions.get_mut(skey) {
+                    pin.terminate();
+                }
+                sessions.remove(skey);
+            }
+        }
+    }
 
-    if worker.is_none() {
+    let mut worker = pinned_taken;
+    if worker.is_none() && pinned {
+        // Fresh spawn for a new pinned session (never the shared pool:
+        // another session's worker must not receive this session's ops).
+        let lifetime = per_run_cpu_limit_seconds.max(POOLED_LIFETIME_CPU_LIMIT_SECONDS);
+        worker = match spawn_worker(&worker_path, &bun, worker_key.clone(), lifetime) {
+            Ok(spawned) => Some(spawned),
+            Err(message) => return failure(&message),
+        };
+    }
+    if worker.is_none() && !pinned && reuse_enabled {
+        worker = take_reusable_worker(pool, &worker_key, per_run_cpu_limit_seconds);
+    }
+
+    if worker.is_none() && !pinned {
         let lifetime_cpu_limit_seconds = if reuse_enabled {
             per_run_cpu_limit_seconds.max(POOLED_LIFETIME_CPU_LIMIT_SECONDS)
         } else {
@@ -359,6 +497,11 @@ pub(crate) fn execute_op_inner(
     }
 
     let (completed_tx, completed_rx) = mpsc::channel::<CompletedMessage>();
+    let mut pending_results: std::collections::HashMap<u64, Vec<Json>> =
+        std::collections::HashMap::new();
+    let mut suspend_forwarded: std::collections::HashMap<u64, std::sync::mpsc::Sender<Result<Json, String>>> =
+        std::collections::HashMap::new();
+    let mut own_result: Option<Json> = None;
     let mut tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let handle = Handle::current();
     loop {
@@ -406,6 +549,44 @@ pub(crate) fn execute_op_inner(
                 return failure(&format!(
                     "Bun Code Mode worker exceeded the {per_run_cpu_limit_seconds}s CPU time limit."
                 ));
+            }
+        }
+        // Forward deposited suspend requests to this (pinned) worker.
+        if pinned {
+            if let Some(skey) = &session_key {
+                let waiters: Vec<(String, std::sync::mpsc::Sender<Result<Json, String>>)> = {
+                    let mut sessions = pool_sessions().lock().unwrap();
+                    match sessions.get_mut(skey) {
+                        Some(pin) => pin.suspend_waiters.drain().collect::<Vec<_>>(),
+                        None => Vec::new(),
+                    }
+                };
+                for (run_id, sender) in waiters {
+                    let sreq = NEXT_REQ_ID.fetch_add(1, Ordering::SeqCst);
+                    let line = serde_json::json!({
+                        "req_id": sreq,
+                        "op": "suspend",
+                        "session_id": skey,
+                        "run_id": run_id,
+                        "code": "",
+                        "timeout_ms": limits.timeout_ms,
+                        "bindings": [],
+                        "custom_globals": [],
+                        "extensions": [],
+                        "tools": [],
+                        "max_tool_calls": limits.max_tool_calls,
+                        "max_output_bytes": limits.max_output_bytes,
+                    });
+                    let sent = match worker.stdin.as_mut() {
+                        Some(stdin) => write_json_line(stdin, &line).is_ok() && stdin.flush().is_ok(),
+                        None => false,
+                    };
+                    if sent {
+                        suspend_forwarded.insert(sreq, sender);
+                    } else {
+                        let _ = sender.send(Err("Bun suspend forward failed.".into()));
+                    }
+                }
             }
         }
         while let Ok(message) = completed_rx.try_recv() {
@@ -611,11 +792,79 @@ pub(crate) fn execute_op_inner(
                             "Unknown Bun Code Mode worker RPC method '{method}'."
                         ));
                     }
-                    WorkerMessage::Result { result } => {
+                    WorkerMessage::Result { result, req_id: rid } => {
+                        if let Some(got) = rid {
+                            if let Some(sender) = suspend_forwarded.remove(&got) {
+                                let _ = sender.send(Ok(result));
+                                if suspend_forwarded.is_empty() {
+                                    if let Some(own) = own_result.take() {
+                                        for task in tasks.drain(..) {
+                                            task.abort();
+                                        }
+                                        worker.runs_completed =
+                                            worker.runs_completed.saturating_add(1);
+                                        if let Some(skey) = &session_key {
+                                            let mut sessions = pool_sessions().lock().unwrap();
+                                            sessions
+                                                .entry(skey.clone())
+                                                .or_insert_with(|| PinnedWorker {
+                                                    inner: None,
+                                                    suspend_waiters: std::collections::HashMap::new(),
+                                                })
+                                                .put(worker);
+                                        } else {
+                                            worker.finish_and_exit();
+                                        }
+                                        return decode_result(own);
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                        if let (Some(want), Some(got)) = (req_id, rid) {
+                            if want != got {
+                                // Out-of-order session completion (a sibling cell
+                                // finished first): buffer and keep waiting for ours.
+                                let slot = pending_results
+                                    .entry(got)
+                                    .or_insert_with(Vec::new);
+                                slot.push(result);
+                                continue;
+                            }
+                        }
+                        if pinned && !suspend_forwarded.is_empty() {
+                            // Own result arrived before a forwarded suspend's
+                            // result: stash ours and keep routing until every
+                            // forwarded suspend is answered (leaf-1.2.4 demux).
+                            own_result = Some(result);
+                            continue;
+                        }
                         for task in tasks.drain(..) {
                             task.abort();
                         }
                         worker.runs_completed = worker.runs_completed.saturating_add(1);
+                        if pinned {
+                            // Retain the pin: the worker owns the psychoscript
+                            // session across ops. `forget` releases it.
+                            if sop.op.as_deref() == Some("forget") {
+                                if let Some(skey) = &session_key {
+                                    pool_sessions().lock().unwrap().remove(skey);
+                                }
+                                worker.terminate();
+                            } else if let Some(skey) = &session_key {
+                                let mut sessions = pool_sessions().lock().unwrap();
+                                sessions
+                                    .entry(skey.clone())
+                                    .or_insert_with(|| PinnedWorker {
+                                        inner: None,
+                                        suspend_waiters: std::collections::HashMap::new(),
+                                    })
+                                    .put(worker);
+                            } else {
+                                worker.finish_and_exit();
+                            }
+                            return decode_result(result);
+                        }
                         let can_pool = reuse_enabled
                             && can_keep_worker(&mut worker, DEFAULT_WORKER_CPU_LIMIT_SECONDS);
                         if can_pool
