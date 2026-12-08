@@ -18,6 +18,7 @@ pub struct DiagramBounds {
     pub center_x: i32, pub center_y: i32,
 }
 pub type Bounds = DiagramBounds;
+pub type DiagramPoint = Point;
 
 pub trait BoundsLike { fn bounds_rect(&self) -> DiagramBounds; }
 impl BoundsLike for DiagramBounds { fn bounds_rect(&self) -> DiagramBounds { *self } }
@@ -136,7 +137,7 @@ pub fn snap_coordinate(source: i32, target: i32, tolerance: i32) -> i32 {
 pub fn path_through(points: &[Point]) -> Vec<Point> {
     let mut path: Vec<Point> = Vec::new();
     for next in points {
-        if path.last().is_none_or(|p: &Point| !same_point(p, next)) { path.push(*next); }
+        if path.last().is_none_or(|p: &Point| !same_point(*p, *next)) { path.push(*next); }
     }
     path
 }

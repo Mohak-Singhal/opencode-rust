@@ -42,7 +42,7 @@ mod tests {
     fn render(c:&str,o:&FlowchartDiagramRenderOptions)->String{ render_flowchart_diagram(c,o).unwrap() }
     fn normalize(expected:&str)->String{
         // Mirror upstream test/diagram.ts normalizeDiagram.
-        let mut lines:Vec<&str>=expected.replace("\r\n","\n").split('\n').collect();
+        let owned=expected.replace("\r\n","\n"); let mut lines:Vec<&str>=owned.split('\n').collect();
         while lines.first().is_some_and(|l|l.trim().is_empty()){lines.remove(0);}
         while lines.last().is_some_and(|l|l.trim().is_empty()){lines.pop();}
         let ind=lines.iter().filter(|l|!l.trim().is_empty())

@@ -9,7 +9,7 @@ use super::routing::{
 };
 use super::types::{
     FlowchartBounds, FlowchartDiagram, FlowchartDirection, FlowchartEdge, FlowchartEdgeRoute,
-    FlowchartNode, FlowchartNodeBounds, FlowchartNodeSize, FlowchartPoint, FlowchartSubgraph,
+    FlowchartEndpointBounds, FlowchartNode, FlowchartNodeBounds, FlowchartNodeSize, FlowchartPoint, FlowchartSubgraph,
     FlowchartSubgraphBounds, LabelSide,
 };
 use crate::merman::core::geometry::{
@@ -239,7 +239,7 @@ fn subgraph_bound_from_children(id:&str,label:&str,children:&[DiagramBounds])->F
     let mut right=children.iter().map(|c|c.left+c.width).max().unwrap_or(0)+SUBGRAPH_PADDING_X;
     let bottom=children.iter().map(|c|c.top+c.height).max().unwrap_or(0)+SUBGRAPH_PADDING_BOTTOM.max(lh);
     let minw=ll.iter().map(|l|visual_length(l)).max().unwrap_or(0)+5;
-    if right-left<minw{let extra=minw-(right-left); left-=extra/2; right+=extra.div_ceil(2);}
+    if right-left<minw{let extra=minw-(right-left); left-=extra/2; right+=(extra+1)/2;}
     let w=right-left; let h=(bottom-top).max(3);
     FlowchartSubgraphBounds{id:id.into(),label:label.into(),left,top,width:w,height:h,center_x:left+w/2,center_y:top+h/2,label_side:LabelSide::Top}
 }

@@ -211,10 +211,11 @@ mod tests {
         c.set_text_meta(0,0,"AB",Some("state"),Meta{state_id:Some("A".into())});
         c.set_text_meta(2,0,"CD",Some("state"),Meta{state_id:Some("B".into())});
         let mut runs=Vec::new();
+        let runs = std::cell::RefCell::new(runs);
         c.for_each_run_keyed(|cell| Some(format!("{:?}:{:?}",cell.style,cell.metadata.state_id)),
-            &mut |r| runs.push(format!("{}:{:?}:{}",r.text,r.style,r.cell.metadata.state_id.as_deref().unwrap_or(""))),
-            &mut || runs.push("newline".into()), RunKeyMode::Keyed, DiagramCanvasTextOptions::default());
-        assert_eq!(runs, vec!["AB:Some(\"state\"):A","CD:Some(\"state\"):B"]);
+            &mut |r| runs.borrow_mut().push(format!("{}:{:?}:{}",r.text,r.style,r.cell.metadata.state_id.as_deref().unwrap_or(""))),
+            &mut || runs.borrow_mut().push("newline".into()), RunKeyMode::Keyed, DiagramCanvasTextOptions::default());
+        assert_eq!(runs.into_inner(), vec!["AB:Some(\"state\"):A","CD:Some(\"state\"):B"]);
     }
     #[test] fn trailing_padding_runs() {
         let mut c = DiagramCanvas::<&str,E>::new(8,1).unwrap();

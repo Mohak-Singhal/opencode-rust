@@ -78,11 +78,11 @@ pub struct StyledTextRun {
 
 pub fn render_grid_styled_text(grid:&FlowchartGrid, colors:&ResolvedFlowchartStyleColors, backgrounds:&[(FlowchartCellStyle,DiagramRgba)])->Vec<Vec<StyledTextRun>>{
     let bg_for=|s:Option<FlowchartCellStyle>|->Option<DiagramRgba>{ let s=s?; backgrounds.iter().find(|(x,_)|*x==s).map(|(_,c)|*c) };
-    let mut lines:Vec<Vec<StyledTextRun>>=vec![Vec::new()];
+    let lines = std::cell::RefCell::new(vec![Vec::new()]);
     grid.for_each_run_keyed(|cell| Some(format!("{:?}:{:?}",cell.style,cell.metadata.attributes)),
-        &mut |run| lines.last_mut().unwrap().push(StyledTextRun{ fg:run.style.map(|s|colors.color_for(s)), bg:bg_for(run.style), text:run.text, style:run.style, attributes:run.cell.metadata.attributes }),
-        &mut || lines.push(Vec::new()), RunKeyMode::Keyed, DiagramCanvasTextOptions{trim_top:true,trim_bottom:true});
-    lines
+        &mut |run| lines.borrow_mut().last_mut().unwrap().push(StyledTextRun{ fg:run.style.map(|s|colors.color_for(s)), bg:bg_for(run.style), text:run.text, style:run.style, attributes:run.cell.metadata.attributes }),
+        &mut || lines.borrow_mut().push(Vec::new()), RunKeyMode::Keyed, DiagramCanvasTextOptions{trim_top:true,trim_bottom:true});
+    lines.into_inner()
 }
 
 #[cfg(test)]
