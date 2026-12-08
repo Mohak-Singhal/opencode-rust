@@ -20,6 +20,43 @@ use crate::interp::errors::{Diagnostic, DiagnosticKind};
 use crate::tool_runtime::{Prepared, ToolEntry};
 use crate::worker_rpc::{execute_extension_getter, execute_extension_rpc, execute_tool_rpc};
 
+static NEXT_REQ_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn pool_sessions() -> &'static SessionPool {
+    static POOL: OnceLock<SessionPool> = OnceLock::new();
+    POOL.get_or_init(|| Arc::new(Mutex::new(std::collections::HashMap::new())))
+}
+
+/// Pinned REPL-session workers (leaf-1.2.4): one Bun process per session_id,
+/// held resident so session ops demux to the worker that owns the psychoscript
+/// session. Released on forget / death / op failure. Keyed by session_id.
+pub(crate) type SessionPool = Arc<Mutex<std::collections::HashMap<String, PinnedWorker>>>;
+
+pub(crate) struct PinnedWorker {
+    inner: Option<PooledWorker>,
+}
+
+impl PinnedWorker {
+    fn take(&mut self) -> Option<PooledWorker> {
+        self.inner.take()
+    }
+    fn put(&mut self, worker: PooledWorker) {
+        self.inner = Some(worker);
+    }
+    fn is_alive(&self) -> bool {
+        match &self.inner {
+            // kill(pid, 0): exists (zombies included; reaped lazily on take).
+            Some(w) => unsafe { libc::kill(w.child.id() as libc::pid_t, 0) == 0 },
+            None => false,
+        }
+    }
+    fn terminate(&mut self) {
+        if let Some(w) = self.inner.take() {
+            w.terminate();
+        }
+    }
+}
+
 const DEFAULT_WORKER_CPU_LIMIT_SECONDS: u64 = 30;
 const POOLED_LIFETIME_CPU_LIMIT_SECONDS: u64 = 120;
 const MAX_POOLED_RUNS: u64 = 128;
@@ -36,6 +73,8 @@ struct ExtensionDefinition {
 
 #[derive(serde::Serialize)]
 struct Request<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    req_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     op: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -66,6 +105,8 @@ enum WorkerMessage {
     },
     Result {
         result: Json,
+        #[serde(default, rename = "req_id")]
+        req_id: Option<u64>,
     },
 }
 
@@ -303,7 +344,14 @@ pub(crate) fn execute_op_inner(
         Ok(value) => value,
         Err(error) => return failure(&error),
     };
+    let pinned = sop.op.is_some() && sop.session_id.is_some();
+    let req_id = if pinned {
+        Some(NEXT_REQ_ID.fetch_add(1, Ordering::SeqCst))
+    } else {
+        None
+    };
     let request = Request {
+        req_id,
         op: sop.op.as_deref(),
         session_id: sop.session_id.as_deref(),
         run_id: sop.run_id.as_deref(),
@@ -322,14 +370,43 @@ pub(crate) fn execute_op_inner(
     let reuse_enabled = std::env::var_os("OPENCODE_RS_CODEMODE_BUN_REUSE").is_none_or(|value| value != "0");
     let per_run_cpu_limit_seconds = worker_cpu_limit_seconds(limits);
     let worker_key = (worker_path.clone(), bun.clone());
+    let session_key = sop.session_id.clone();
 
-    let mut worker = if reuse_enabled {
-        take_reusable_worker(pool, &worker_key, per_run_cpu_limit_seconds)
-    } else {
-        None
-    };
+    // Pinned acquire (leaf-1.2.4): session ops always demux to the ONE worker
+    // pinned for this session_id; one-shot ops keep the pooled fast path.
+    let mut pinned_taken: Option<PooledWorker> = None;
+    if pinned {
+        if let Some(skey) = &session_key {
+            let mut sessions = pool_sessions().lock().unwrap();
+            let alive = sessions.get(skey).map(|pin| pin.is_alive()).unwrap_or(false);
+            if alive {
+                if let Some(pin) = sessions.get_mut(skey) {
+                    pinned_taken = pin.take();
+                }
+            } else if sessions.contains_key(skey) {
+                if let Some(pin) = sessions.get_mut(skey) {
+                    pin.terminate();
+                }
+                sessions.remove(skey);
+            }
+        }
+    }
 
-    if worker.is_none() {
+    let mut worker = pinned_taken;
+    if worker.is_none() && pinned {
+        // Fresh spawn for a new pinned session (never the shared pool:
+        // another session's worker must not receive this session's ops).
+        let lifetime = per_run_cpu_limit_seconds.max(POOLED_LIFETIME_CPU_LIMIT_SECONDS);
+        worker = match spawn_worker(&worker_path, &bun, worker_key.clone(), lifetime) {
+            Ok(spawned) => Some(spawned),
+            Err(message) => return failure(&message),
+        };
+    }
+    if worker.is_none() && !pinned && reuse_enabled {
+        worker = take_reusable_worker(pool, &worker_key, per_run_cpu_limit_seconds);
+    }
+
+    if worker.is_none() && !pinned {
         let lifetime_cpu_limit_seconds = if reuse_enabled {
             per_run_cpu_limit_seconds.max(POOLED_LIFETIME_CPU_LIMIT_SECONDS)
         } else {
@@ -359,6 +436,8 @@ pub(crate) fn execute_op_inner(
     }
 
     let (completed_tx, completed_rx) = mpsc::channel::<CompletedMessage>();
+    let mut pending_results: std::collections::HashMap<u64, Vec<Json>> =
+        std::collections::HashMap::new();
     let mut tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let handle = Handle::current();
     loop {
@@ -611,11 +690,41 @@ pub(crate) fn execute_op_inner(
                             "Unknown Bun Code Mode worker RPC method '{method}'."
                         ));
                     }
-                    WorkerMessage::Result { result } => {
+                    WorkerMessage::Result { result, req_id: rid } => {
+                        if let (Some(want), Some(got)) = (req_id, rid) {
+                            if want != got {
+                                // Out-of-order session completion (a sibling cell
+                                // finished first): buffer and keep waiting for ours.
+                                let slot = pending_results
+                                    .entry(got)
+                                    .or_insert_with(Vec::new);
+                                slot.push(result);
+                                continue;
+                            }
+                        }
                         for task in tasks.drain(..) {
                             task.abort();
                         }
                         worker.runs_completed = worker.runs_completed.saturating_add(1);
+                        if pinned {
+                            // Retain the pin: the worker owns the psychoscript
+                            // session across ops. `forget` releases it.
+                            if sop.op.as_deref() == Some("forget") {
+                                if let Some(skey) = &session_key {
+                                    pool_sessions().lock().unwrap().remove(skey);
+                                }
+                                worker.finish_and_exit();
+                            } else if let Some(skey) = &session_key {
+                                let mut sessions = pool_sessions().lock().unwrap();
+                                sessions
+                                    .entry(skey.clone())
+                                    .or_insert_with(|| PinnedWorker { inner: None })
+                                    .put(worker);
+                            } else {
+                                worker.finish_and_exit();
+                            }
+                            return decode_result(result);
+                        }
                         let can_pool = reuse_enabled
                             && can_keep_worker(&mut worker, DEFAULT_WORKER_CPU_LIMIT_SECONDS);
                         if can_pool

@@ -2558,7 +2558,6 @@ mod tests {
     /// Sequential Bun session ops proven live through the Rust handle:
     /// seed cell -> bindings -> unload/spill -> save -> fresh handle restore.
     #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-    #[ignore = "live Bun sequential ops reach blob flush/get through the RPC seam; full restore round-trip pending pinned-worker demux (leaf-1.2.3 report)"]
     #[test]
     fn repl_bun_session_sequential_ops() {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -2630,7 +2629,6 @@ mod tests {
     /// another worker process cannot see that worker's session. Tracked here
     /// as #[ignore] rather than faked; sequential ops above are live-proven.
     #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-    #[ignore = "needs pinned-worker session ownership/demux (see leaf-1.2.3 report); JS-level suspend proven against pinned psychoscript"]
     #[test]
     fn repl_bun_suspend_resume_midcell() {
         let rt = tokio::runtime::Builder::new_current_thread()

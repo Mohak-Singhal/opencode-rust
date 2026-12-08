@@ -14,6 +14,7 @@ type ToolDef = {
 type ToolEntry = { Tool: ToolDef } | { Namespace: { path: string; description?: string | null } }
 
 type Request = {
+  req_id?: number
   op?: "execute" | "cell" | "suspend" | "resume" | "drop" | "save" | "restore" | "unload" | "bindings" | "forget"
   session_id?: string
   run_id?: string
@@ -615,6 +616,8 @@ const buildTools = (request: Request) => {
 }
 
 const handleRequest = async (request: Request) => {
+  const savedReqId = currentReqId
+  currentReqId = request.req_id
   pending.clear()
   pendingExtensions.clear()
   currentTimeoutMs = request.timeout_ms ?? 30_000
@@ -691,9 +694,22 @@ const handleRequest = async (request: Request) => {
       const program = session.program(request.code, Object.fromEntries(request.bindings), { runId: request.run_id })
       const promise = Effect.runPromise(program.run())
       entry.programs.set(request.run_id ?? "", { program, promise })
-      const outcome: any = await promise
-      entry.programs.delete(request.run_id ?? "")
-      await writeResult({ type: "result", result: outcome })
+      // Do NOT await here: the main loop must stay free to accept a suspend op
+      // for this same session while the cell is mid-flight (leaf-1.2.4 demux).
+      promise.then(
+        async (outcome: any) => {
+          entry.programs.delete(request.run_id ?? "")
+          await writeResult({ type: "result", result: outcome }, request.req_id)
+        },
+        async (error: any) => {
+          entry.programs.delete(request.run_id ?? "")
+          const message = error instanceof Error ? error.message : String(error)
+          await writeResult(
+            { type: "result", result: { ok: false, error: { kind: "ExecutionFailure", message }, toolCalls: [] } },
+            request.req_id,
+          )
+        },
+      )
       return
     }
     if (op === "restore") {
@@ -765,11 +781,22 @@ const handleRequest = async (request: Request) => {
       const chosen = matched ?? resumed.program
       const promise = Effect.runPromise(chosen.run())
       entry.programs.set(request.run_id ?? "", { program: chosen, promise })
-      const outcome: any = await promise
-      entry.programs.delete(request.run_id ?? "")
-      const already = entry.programs.get(request.run_id ?? "")
-      if (already?.promise === promise) entry.programs.delete(request.run_id ?? "")
-      await writeResult({ type: "result", result: outcome })
+      promise.then(
+        async (outcome: any) => {
+          const already = entry.programs.get(request.run_id ?? "")
+          if (already?.promise === promise) entry.programs.delete(request.run_id ?? "")
+          await writeResult({ type: "result", result: outcome }, request.req_id)
+        },
+        async (error: any) => {
+          const already = entry.programs.get(request.run_id ?? "")
+          if (already?.promise === promise) entry.programs.delete(request.run_id ?? "")
+          const message = error instanceof Error ? error.message : String(error)
+          await writeResult(
+            { type: "result", result: { ok: false, error: { kind: "ExecutionFailure", message }, toolCalls: [] } },
+            request.req_id,
+          )
+        },
+      )
       return
     }
     if (op === "drop") {
@@ -803,17 +830,30 @@ const handleRequest = async (request: Request) => {
       },
     })
   } finally {
-    pending.clear()
-    pendingExtensions.clear()
-    currentTimeoutMs = 30_000
-    hostFunctionIds = new WeakMap<Function, HostFunctionMeta>()
+    currentReqId = savedReqId
+    // NOTE: pending maps are intentionally NOT cleared here when a cell is
+    // still in flight (its tool RPCs resolve later); the main loop clears
+    // them only between one-shot executes. See leaf-1.2.4 demux.
+    if ((request.op ?? "execute") === "execute") {
+      pending.clear()
+      pendingExtensions.clear()
+      currentTimeoutMs = 30_000
+      hostFunctionIds = new WeakMap<Function, HostFunctionMeta>()
+    }
   }
 }
 
 for (;;) {
   const request = await nextRequest()
   if (request === null) break
-  await handleRequest(request)
+  const op = request.op ?? "execute"
+  if (op === "cell" || op === "resume") {
+    // Fire-and-continue: completion is reported later with the same req_id,
+    // freeing the loop to demux suspend/drop ops for this session meanwhile.
+    void handleRequest(request)
+  } else {
+    await handleRequest(request)
+  }
   if (eofSeen && requestQueue.length === 0) break
 }
 process.exit(0)
@@ -822,9 +862,15 @@ function writeLine(value: unknown) {
   process.stdout.write(encodeLine(value))
 }
 
-function writeResult(value: unknown) {
+let currentReqId: number | undefined
+
+function writeResult(value: unknown, reqId?: number) {
+  const framed =
+    reqId !== undefined || currentReqId !== undefined
+      ? { ...(value as Record<string, unknown>), req_id: reqId ?? currentReqId }
+      : value
   return new Promise<void>((resolve, reject) => {
-    process.stdout.write(encodeLine(value), (error) => error ? reject(error) : resolve())
+    process.stdout.write(encodeLine(framed), (error) => error ? reject(error) : resolve())
   })
 }
 
