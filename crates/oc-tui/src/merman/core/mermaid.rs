@@ -61,7 +61,7 @@ pub fn decode_html_strict(value:&str)->String{
     while i<bytes.len() {
         if bytes[i]==b'&' {
             if let Some(semi)=value[i..].find(';') {
-                if let Some(d)=decode_entity_body(&value[i+1..i+semi]) { out.push_str(&d); i+=semi+2; continue; }
+                if let Some(d)=decode_entity_body(&value[i+1..i+semi]) { out.push_str(&d); i+=semi+1; continue; }
             }
         }
         let l=value[i..].chars().next().map(|c|c.len_utf8()).unwrap_or(1);

@@ -10,8 +10,8 @@ fn split_br(value: &str) -> Vec<&str> {
     let bytes = value.as_bytes();
     let mut parts = Vec::new(); let mut start = 0usize; let mut i = 0usize;
     while i + 1 < bytes.len() {
-        if bytes[i] == b'<' && (bytes[i+1] == b'b' || bytes[i+1] == b'B') {
-            let mut j = i + 2;
+        if bytes[i] == b'<' && (bytes[i+1] == b'b' || bytes[i+1] == b'B') && (bytes[i+2] == b'r' || bytes[i+2] == b'R') {
+            let mut j = i + 3;
             while j < bytes.len() && matches!(bytes[j], b' '|b'\t'|b'\n'|b'\r'|0x0b|0x0c) { j += 1; }
             if j < bytes.len() && bytes[j] == b'/' { j += 1; }
             if j < bytes.len() && bytes[j] == b'>' {
