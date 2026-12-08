@@ -289,6 +289,40 @@ pub fn info_string_filetype(lang: &str) -> Option<String> {
     Some(ft.into())
 }
 
+/// Mermaid flowchart fence → terminal-grid buffer, `None` if unsupported.
+fn mermaid_buffer(text: &str, width: usize, st: &MdStyle) -> Option<Buffer> {
+    if !crate::merman::is_mermaid_flowchart(text) { return None; }
+    use crate::merman::core::color::DiagramRgba;
+    let to_d = |c: Color| DiagramRgba::from_ints(c.r as i32, c.g as i32, c.b as i32, c.a as i32);
+    let text_c = to_d(st.fg);
+    let muted = if st.mono { text_c } else { to_d(st.syntax.get("comment").and_then(|s| s.fg).unwrap_or_else(|| border_color(st))) };
+    let colors = crate::merman::FlowchartStyleColors {
+        node: Some(text_c), node_border: Some(muted), database: Some(text_c), database_border: Some(muted),
+        edge: Some(muted), label: Some(text_c), group: Some(muted), group_label: Some(muted),
+    };
+    let options = crate::merman::FlowchartDiagramRenderOptions { compact: true, layout_max_width: Some(120.min(width.max(1)) as i32), ..Default::default() };
+    let lines = crate::merman::try_render_flowchart_styled(text, &options, &colors, &[])?;
+    if lines.iter().all(|l| l.iter().all(|r| r.text.trim().is_empty())) { return None; }
+    let mut buf = Buffer::new(width as u16, lines.len().max(1) as u16);
+    for (y, line) in lines.iter().enumerate() {
+        let chunks: Vec<StyledChunk> = line.iter().map(|run| StyledChunk {
+            text: run.text.clone(),
+            fg: run.fg.map(|c| Color::rgba(c.r, c.g, c.b, c.a)).unwrap_or(st.fg),
+            bg: Color::TRANSPARENT,
+            attrs: run.attributes.unwrap_or(0),
+        }).collect();
+        buf.draw_chunks(0, y as i32, &chunks, width);
+    }
+    Some(buf)
+}
+
+fn render_code(text: &str, lang: Option<&str>, width: usize, st: &MdStyle, conceal: bool) -> Buffer {
+    if lang.is_some_and(|l| l.eq_ignore_ascii_case("mermaid")) && let Some(buf) = mermaid_buffer(text, width, st) {
+        return buf;
+    }
+    code_block(text, lang.and_then(info_string_filetype).as_deref(), width, st, conceal)
+}
+
 /// A code block (`CodeRenderable` without conceal).
 pub fn code_block(
     text: &str,
@@ -297,6 +331,9 @@ pub fn code_block(
     st: &MdStyle,
     conceal: bool,
 ) -> Buffer {
+    if filetype.is_some_and(|f| f.eq_ignore_ascii_case("mermaid")) && let Some(buf) = mermaid_buffer(text, width, st) {
+        return buf;
+    }
     let hl = filetype
         .map(|f| code_highlights(text, f))
         .unwrap_or_default();
@@ -666,13 +703,7 @@ fn list_item_content(item: &ListItem, width: usize, st: &MdStyle) -> Buffer {
                 markdown_code(strip_trailing_newlines(&t.raw), width, st, None)
             }
             Kind::List { .. } => list(t, width, st),
-            Kind::Code { lang, text } => code_block(
-                text,
-                lang.as_deref().and_then(info_string_filetype).as_deref(),
-                width,
-                st,
-                false,
-            ),
+            Kind::Code { lang, text } => render_code(text, lang.as_deref(), width, st, false),
             Kind::Blockquote { .. } => blockquote(t, width, st),
             Kind::Hr => hr(width, st),
             Kind::Table { header, rows, .. } => table(header, rows, width, st),
@@ -700,13 +731,7 @@ fn list_item_content(item: &ListItem, width: usize, st: &MdStyle) -> Buffer {
 
 fn render_block(token: &Token, width: usize, st: &MdStyle) -> Option<Buffer> {
     Some(match &token.kind {
-        Kind::Code { lang, text } => code_block(
-            text,
-            lang.as_deref().and_then(info_string_filetype).as_deref(),
-            width,
-            st,
-            false,
-        ),
+        Kind::Code { lang, text } => render_code(text, lang.as_deref(), width, st, false),
         Kind::Table { header, rows, .. } => {
             if header.is_empty() || rows.is_empty() {
                 markdown_code(&token.raw, width, st, None)
@@ -774,4 +799,30 @@ pub fn render_state(state: &ParseState, width: usize, st: &MdStyle) -> Rendered 
         .count();
     let _ = attr::BOLD;
     Rendered { blocks, stable }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mini::theme::MiniSyntax;
+    fn buffer_text(content: &str, width: usize) -> String {
+        let syntax = MiniSyntax::default();
+        let st = MdStyle { syntax: &syntax, fg: Color::WHITE, mono: false };
+        let (_, rendered) = render(content, None, false, width, &st);
+        let buf = rendered.compose(width as u16);
+        (0..buf.height).map(|y| buf.row_text(y)).collect::<Vec<_>>().join("\n")
+    }
+    #[test]
+    fn mermaid_flowchart_fence_renders_diagram() {
+        let text = buffer_text("```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```", 60);
+        assert!(text.contains("Start"), "{text}");
+        assert!(text.contains("Done"), "{text}");
+        assert!(text.contains('╭'), "{text}");
+        assert!(!text.contains("flowchart LR"), "{text}");
+    }
+    #[test]
+    fn unsupported_mermaid_fence_falls_back_to_raw() {
+        let text = buffer_text("```mermaid\nsequenceDiagram\n  A->>B\n```", 60);
+        assert!(text.contains("sequenceDiagram"), "{text}");
+    }
 }
