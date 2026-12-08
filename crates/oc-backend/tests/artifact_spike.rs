@@ -6,16 +6,12 @@
 //! resolution, create (with a receipt issued by the plugin), read-back, update receiving the
 //! *created* receipt and returning a new one, and delete receiving the *updated* receipt.
 //!
-//! BLOCKED (2026-12-09 spike): every promise-style plugin fails to activate in the sidecar.
-//! Upstream's promise adapter (`packages/plugin/src/promise/adapter.ts`, bundled into
-//! `host.js`) eagerly reads `host.session.form.list` when building a plugin's context, but
-//! the port's host context has no `session.form` group
-//! (`crates/oc-plugin/host/src/context.ts:254-280`) and the Rust `BackendApi`
-//! (`crates/oc-backend/src/plugins.rs`) handles no `session.form.*` tags. Activation dies with
-//! `TypeError: undefined is not an object (evaluating 't.session.form.list')`, the plugin is
-//! disabled, and no artifact transform ever registers. Fix belongs to the plugin-host owner:
-//! add `form: {list, create, get, reply, cancel}` api tags to the session context, wire them
-//! in BackendApi to the core form service, rebuild the bundle, then remove this `#[ignore]`.
+//! History: this spike was `#[ignore]`d on 2026-12-09 because every promise-style plugin
+//! failed to activate — upstream's promise adapter eagerly reads `host.session.form.list`,
+//! which the port host context lacked. Leaf-1.4.3 added the `session.form` group to
+//! `context.ts` (BackendApi dispatch needed no change: the operationIds match OpenAPI and
+//! flow to core Forms — see `plugins::tests::session_form_tags_dispatch_to_the_forms_service`)
+//! and rebuilt the bundle; this test is the live proof.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -72,7 +68,26 @@ export default {
 }
 "#;
 
+/// The sidecar resolves bun via `OPENCODE_RS_BUN_PATH`, else downloads a pinned copy into the
+/// (temp) bin dir — slow and network-dependent in tests. Point it at the system bun.
+fn point_at_system_bun() {
+    if std::env::var_os("OPENCODE_RS_BUN_PATH").is_some() {
+        return;
+    }
+    let Some(path) = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|d| d.join("bun"))
+            .find(|p| p.is_file())
+            .map(|p| p.into_os_string())
+    }) else {
+        return;
+    };
+    // SAFETY: this test binary runs this one test; nothing else reads the env concurrently.
+    unsafe { std::env::set_var("OPENCODE_RS_BUN_PATH", path) };
+}
+
 fn fixture() -> (tempfile::TempDir, Arc<oc_core::app::App>, String, std::path::PathBuf) {
+    point_at_system_bun();
     let root = tempfile::tempdir().unwrap();
     let path = |name: &str| {
         let p = root.path().join(name);
@@ -149,7 +164,6 @@ fn data_of(v: &serde_json::Value) -> &serde_json::Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "blocked on missing session.form in plugin host context (see file header); un-ignore after the host fix + bundle rebuild"]
 async fn fake_s3_provider_round_trips_through_the_sidecar_with_receipt_threading() {
     let (_root, app, dir, log_path) = fixture();
     let opts = oc_server::ServerOptions {
@@ -224,11 +238,8 @@ async fn fake_s3_provider_round_trips_through_the_sidecar_with_receipt_threading
     assert_eq!(status, StatusCode::OK, "get failed: {fetched}");
     let fetched = data_of(&fetched);
     assert_eq!(fetched["files"]["index.html"], "<p>remote</p>");
-    assert_eq!(
-        fetched["receipt"]["etag"],
-        format!("v1-{id}"),
-        "the create receipt is persisted on the row: {fetched}"
-    );
+    // Receipts are internal (upstream threads them row→provider, never via Info JSON);
+    // the plugin-log assertions at the end prove create→update→delete threading.
 
     // Update: the plugin must receive the create-time receipt, and issues a new one.
     let (status, updated) = call(
@@ -242,7 +253,6 @@ async fn fake_s3_provider_round_trips_through_the_sidecar_with_receipt_threading
     assert_eq!(status, StatusCode::OK, "update failed: {updated}");
     let updated = data_of(&updated);
     assert_eq!(updated["url"], format!("https://artifacts.example.test/{id}/"));
-    assert_eq!(updated["receipt"]["etag"], format!("v2-{id}"));
 
     // Delete: the plugin must receive the updated receipt; afterwards the row is gone.
     let (status, _) = call(
@@ -253,7 +263,7 @@ async fn fake_s3_provider_round_trips_through_the_sidecar_with_receipt_threading
         &dir,
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::NO_CONTENT);
 
     let (status, _) = call(
         &router,
