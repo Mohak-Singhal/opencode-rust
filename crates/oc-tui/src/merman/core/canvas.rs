@@ -210,7 +210,7 @@ mod tests {
         let mut c = DiagramCanvas::<&str,Meta>::new(4,1).unwrap();
         c.set_text_meta(0,0,"AB",Some("state"),Meta{state_id:Some("A".into())});
         c.set_text_meta(2,0,"CD",Some("state"),Meta{state_id:Some("B".into())});
-        let mut runs=Vec::new();
+        let runs=Vec::new();
         let runs = std::cell::RefCell::new(runs);
         c.for_each_run_keyed(|cell| Some(format!("{:?}:{:?}",cell.style,cell.metadata.state_id)),
             &mut |r| runs.borrow_mut().push(format!("{}:{:?}:{}",r.text,r.style,r.cell.metadata.state_id.as_deref().unwrap_or(""))),

@@ -652,7 +652,7 @@ pub fn route_flowchart_edges(diagram:&FlowchartDiagram,bounds:&indexmap::IndexMa
         while let Some(c)=cur{ ids.insert(c.id.clone()); cur=c.parent_id.as_ref().and_then(|p|by_id.get(p).copied()); }
         ids
     };
-    let grouped_label=|e:&FlowchartEdge|->bool{
+    let _grouped_label_unused=|e:&FlowchartEdge|->bool{
         let fc=containers(&e.from);
         if !containers(&e.to).iter().any(|id|fc.contains(id)){return false;}
         let targets:HashSet<String>=routed.edges.iter().filter(|c|!c.label.is_empty()&&c.from==e.from).map(|c|c.to.clone()).collect();

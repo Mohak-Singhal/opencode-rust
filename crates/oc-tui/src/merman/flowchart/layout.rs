@@ -8,7 +8,7 @@ use super::routing::{
     avoid_flowchart_frame_borders, flowchart_source_connector, route_flowchart_edges,
 };
 use super::types::{
-    FlowchartBounds, FlowchartDiagram, FlowchartDirection, FlowchartEdge, FlowchartEdgeRoute,
+    FlowchartDiagram, FlowchartDirection, FlowchartEdge, FlowchartEdgeRoute,
     FlowchartEndpointBounds, FlowchartNode, FlowchartNodeBounds, FlowchartNodeSize, FlowchartPoint, FlowchartSubgraph,
     FlowchartSubgraphBounds, LabelSide,
 };
