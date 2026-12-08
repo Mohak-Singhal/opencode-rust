@@ -201,7 +201,61 @@ pub(crate) fn execute(
 }
 
 #[allow(clippy::too_many_arguments)]
+
+/// Runs one session op and returns the worker's raw ExecResult. Unlike
+/// `execute`, session-op results are NOT pooled back when they carry a
+/// suspended snapshot (the worker session must stay resident for resume);
+/// the caller keeps the worker warm via the session handle's pool slot.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn execute_op_raw(
+    code: &str,
+    prepared: Arc<Prepared>,
+    host: Arc<dyn Host>,
+    extensions: Arc<Vec<Arc<dyn crate::host::Extension>>>,
+    bindings: Arc<Vec<(String, Json)>>,
+    limits: ResolvedLimits,
+    custom_globals: Vec<(String, Json)>,
+    cancelled: Arc<AtomicBool>,
+    pool: &Arc<Mutex<Option<PooledWorker>>>,
+    session_store: Arc<dyn crate::repl::SessionStore>,
+    sop: SessionOp,
+) -> ExecResult {
+    execute_op_inner(
+        code,
+        prepared,
+        host,
+        extensions,
+        bindings,
+        limits,
+        custom_globals,
+        cancelled,
+        pool,
+        session_store,
+        sop,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_op(
+    code: &str,
+    prepared: Arc<Prepared>,
+    host: Arc<dyn Host>,
+    extensions: Arc<Vec<Arc<dyn crate::host::Extension>>>,
+    bindings: Arc<Vec<(String, Json)>>,
+    limits: ResolvedLimits,
+    custom_globals: Vec<(String, Json)>,
+    cancelled: Arc<AtomicBool>,
+    pool: &Arc<Mutex<Option<PooledWorker>>>,
+    session_store: Arc<dyn crate::repl::SessionStore>,
+    sop: SessionOp,
+) -> ExecResult {
+    execute_op_inner(
+        code, prepared, host, extensions, bindings, limits, custom_globals,
+        cancelled, pool, session_store, sop,
+    )
+}
+
+pub(crate) fn execute_op_inner(
     code: &str,
     prepared: Arc<Prepared>,
     host: Arc<dyn Host>,
@@ -779,8 +833,18 @@ fn decode_result(value: Json) -> ExecResult {
         .and_then(|value| serde_json::from_value(value).ok())
         .unwrap_or_default();
     if value.get("ok") == Some(&Json::Bool(true)) {
+        // Session-op payloads (leaf-1.2.3) carry bindings/snapshot at top level:
+        // preserve the whole object as the value so handles can read them.
+        let session_payload = value.get("bindings").is_some()
+            || value.get("snapshot").is_some()
+            || value.get("unloaded").is_some()
+            || value.get("runs").is_some();
         ExecResult::Success {
-            value: value.get("value").cloned().unwrap_or(Json::Null),
+            value: if session_payload {
+                value.clone()
+            } else {
+                value.get("value").cloned().unwrap_or(Json::Null)
+            },
             warnings: value
                 .get("warnings")
                 .cloned()

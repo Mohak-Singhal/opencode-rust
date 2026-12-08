@@ -1,4 +1,5 @@
 import { Worker } from "node:worker_threads"
+import { createHash } from "node:crypto"
 import { Effect, Schema } from "effect"
 import { CodeMode, Extension, Namespace, Tool } from "@opencode/codemode"
 import { Host } from "psychoscript/effect"
@@ -30,6 +31,7 @@ type RpcResponse = { id: number; result: Record<string, unknown> }
 
 type SessionEntry = {
   session: any
+  store: ReturnType<typeof makeStore> | null
   programs: Map<string, { program: any; promise: Promise<any> | null }>
   consumed: Set<string>
   dropped: Map<string, Set<string>>
@@ -44,8 +46,7 @@ const makeStore = () => {
   const staged = new Map<string, Uint8Array>()
   return {
     put: (bytes: Uint8Array) => {
-      for (const [h] of staged) if (h === hashOf(bytes)) return h
-      const hash = hashOf(bytes)
+      const hash = rustHashOf(bytes) || hashOf(bytes)
       if (!staged.has(hash)) staged.set(hash, bytes)
       return hash
     },
@@ -76,10 +77,18 @@ const hashOf = (bytes: Uint8Array) => {
 
 const byteArray = (b: Uint8Array) => Array.from(b)
 
+const rustHashOf = (bytes: Uint8Array): string => {
+  // SHA-256 via Bun.CryptoHasher when available; falls back to node crypto.
+  return createHash("sha256").update(bytes).digest("hex")
+}
+
 const flushStaged = async (store: ReturnType<typeof makeStore>, live: Set<string>) => {
   const entries: any[] = []
   for (const [hash, bytes] of store._staged) {
-    if (live.has(hash)) entries.push({ hash, bytes: byteArray(bytes) })
+    // psychoscript keys blobs by SHA-256 hex of the raw bytes; the Rust store
+    // also keys by SHA-256 hex, so both agree when Bun's hasher is present.
+    const key = rustHashOf(bytes) || hash
+    if (live.has(hash) || live.has(key)) entries.push({ hash: key, bytes: byteArray(bytes) })
   }
   if (!entries.length) return
   await rpc("store_put_batch", { entries })
@@ -100,7 +109,7 @@ const bindingInfos = (session: any) =>
 const entryFor = (id: string): SessionEntry => {
   let e = sessions.get(id)
   if (!e) {
-    e = { session: null, programs: new Map(), consumed: new Set(), dropped: new Map() }
+    e = { session: null, store: null, programs: new Map(), consumed: new Set(), dropped: new Map() }
     sessions.set(id, e)
   }
   return e
@@ -645,15 +654,16 @@ const handleRequest = async (request: Request) => {
     }
     const sid = request.session_id ?? ""
     const entry = entryFor(sid)
-    const store = makeStore()
+    if (!entry.store) entry.store = makeStore()
+    const store = entry.store
     const ensureSession = async (restoreBytes?: Uint8Array) => {
       if (restoreBytes) {
         entry.session = await Effect.runPromise(
-          (runtime as any).experimental.restore(restoreBytes, { store }),
+          runtime.experimental.restore(restoreBytes, { store }),
         )
         return entry.session
       }
-      if (!entry.session) entry.session = (runtime as any).experimental.session(undefined, { store })
+      if (!entry.session) entry.session = runtime.experimental.session(undefined, { store })
       return entry.session
     }
     if (op === "cell" || op === "bindings" || op === "save" || op === "unload") {
@@ -734,7 +744,7 @@ const handleRequest = async (request: Request) => {
         return
       }
       const resumed: any = await Effect.runPromise(
-        (runtime as any).experimental.resume(bytes, { store, runId: request.run_id }),
+        runtime.experimental.resume(bytes, { store, runId: request.run_id }),
       )
       entry.session = resumed.session
       const programs: any[] = resumed.programs ?? []

@@ -5,18 +5,20 @@
     "": {
       "name": "opencode-rs-codemode-bun-worker",
       "dependencies": {
-        "@opencode/codemode": "2.4.2",
+        "@opencode/codemode": "2.4.6",
         "effect": "4.1.0",
       },
     },
   },
   "packages": {
-    "@opencode/codemode": ["@opencode/codemode@2.4.2", "", { "dependencies": { "acorn": "8.15.0", "effect": "4.1.0", "psychoscript": "0.3.0" } }, "sha512-tgq77fLXjEOxhkan8nWL8chX5OzhA8vuWgsa+LSGr+ZfIIuqm0CM3013eXIDKRGNrwH/plV9sW3uxf49LBoABw=="],
+    "@opencode/codemode": ["@opencode/codemode@2.4.6", "", { "dependencies": { "acorn": "8.15.0", "effect": "4.1.0", "psychoscript": "0.15.0" } }, "sha512-ML3F0yA/NH6XhSnK3awjZisJyn3TBjV2etyDw+IupnHuBMOfwGyg5u3SyBqKFHQWoI/Vqf2Q4u5FHLwb0nCK8w=="],
 
     "acorn": ["acorn@8.15.0", "", { "bin": { "acorn": "bin/acorn" } }, "sha512-NZyJarBfL7nWwIq+FDL6Zp/yHEhePMNnnJ0y3qfieCrmNvYct8uvtiV41UvlSe6apAfk0fY1FbWx+NwfmpvtTg=="],
 
     "effect": ["effect@4.1.0", "", {}, "sha512-lGx2MJJyrXA8RZb2UpQ/0Nkb5Utaimby7oD92+18noBxLPE85IFOvptdzau8dvcxAOwfwHo9iqapbKeFzqQM/Q=="],
 
-    "psychoscript": ["psychoscript@0.3.0", "", { "dependencies": { "acorn": "8.15.0" }, "peerDependencies": { "effect": "^4.1.0" }, "optionalPeers": ["effect"] }, "sha512-S4VohBlR6aXJtitKUZaYJ0OYs7AHjdKqBGYEL+6YoMU0oBFiVTFw8vTPrFujKBRuhjtj5kNu69CCJ/MBk4eM2g=="],
+    "psychoscript": ["psychoscript@0.15.0", "", { "dependencies": { "acorn": "8.16.0" }, "peerDependencies": { "effect": "^4.1.0" }, "optionalPeers": ["effect"] }, "sha512-OgJ860QthpB8zK8VqXEWkV2RGmsZWiVLj6aXx2uJT2DkosjYAgvIWF6vDjr6h+b85oKDFADZV1YJjNjIv6cj8w=="],
+
+    "psychoscript/acorn": ["acorn@8.16.0", "", { "bin": { "acorn": "bin/acorn" } }, "sha512-UVJyE9MttOsBQIDKw1skb9nAwQuR5wuGD3+82K6JgJlm/Y+KI92oNsMNGZCYdDsVtRHSak0pcV5Dno5+4jh9sw=="],
   }
 }

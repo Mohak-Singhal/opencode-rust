@@ -992,6 +992,75 @@ fn fork_in_tx(
     Ok(())
 }
 
+
+// ---------------------------------------------------------------------------
+// Suspend bookkeeping (leaf-1.2.3): pure state mirroring upstream repl.ts
+// suspendEntryOnce/flushSuspendedOnce/resume/dropResumed registries. The
+// snapshot payloads themselves are produced by the Bun psychoscript worker
+// (see oc-codemode::repl::BunReplSession); this layer owns dedupe hashes,
+// pre-discarded runs, and the staged-blob flush transaction shape.
+// ---------------------------------------------------------------------------
+
+#[derive(Default)]
+pub struct SuspendGate {
+    consumed_hashes: std::collections::HashSet<String>,
+    pending_dropped: HashMap<String, std::collections::HashSet<String>>,
+}
+
+impl SuspendGate {
+    /// Records a snapshot hash as consumed; returns false if it already was
+    /// (upstream `consumedHashes` dedupe: a second resume must fail).
+    pub fn consume(&mut self, hash: &str) -> bool {
+        self.consumed_hashes.insert(hash.to_string())
+    }
+
+    pub fn is_consumed(&self, hash: &str) -> bool {
+        self.consumed_hashes.contains(hash)
+    }
+
+    /// Pre-discards a run from a not-yet-consumed suspended snapshot
+    /// (upstream `pendingDroppedRuns`, e.g. drop before resume after restart).
+    pub fn pre_drop(&mut self, hash: &str, run_id: &str) {
+        if self.consumed_hashes.contains(hash) {
+            return;
+        }
+        self.pending_dropped
+            .entry(hash.to_string())
+            .or_default()
+            .insert(run_id.to_string());
+    }
+
+    /// Drains pre-dropped runs for a hash being resumed now.
+    pub fn take_dropped(&mut self, hash: &str) -> std::collections::HashSet<String> {
+        self.pending_dropped.remove(hash).unwrap_or_default()
+    }
+}
+
+/// SQL for the suspend-time staged-blob flush (upstream `flushPendingBlobs`):
+/// inserts live staged blobs + refs in one transaction WITHOUT touching the
+/// root snapshot row. Returns the hashes flushed.
+pub fn flush_suspended_blobs_in_tx(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+    staged: &[(String, usize, Vec<u8>)],
+) -> Result<Vec<String>, String> {
+    let mut flushed = Vec::new();
+    for (hash, bytes, data) in staged {
+        conn.execute(
+            "INSERT INTO codemode_repl_blob (hash, bytes, data) VALUES (?1, ?2, ?3) ON CONFLICT(hash) DO NOTHING",
+            rusqlite::params![hash, *bytes as i64, data],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO codemode_repl_blob_ref (session_id, hash) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+            rusqlite::params![session_id, hash],
+        )
+        .map_err(|e| e.to_string())?;
+        flushed.push(hash.clone());
+    }
+    Ok(flushed)
+}
+
 /// True if history has a completed `execute` call or compaction since the last
 /// empty-REPL notice (upstream `needsEmptyNotice`).
 pub fn needs_empty_notice(messages: &[Message]) -> bool {
@@ -1167,6 +1236,57 @@ mod tests {
             })
         })
         .unwrap()
+    }
+
+    #[test]
+    fn codemode_repl_suspend_gate_consumed_and_predropped() {
+        let mut gate = SuspendGate::default();
+        assert!(gate.consume("hash-a"));
+        assert!(!gate.consume("hash-a"), "second resume of same snapshot must fail");
+        assert!(gate.is_consumed("hash-a"));
+        gate.pre_drop("hash-b", "run_b");
+        gate.pre_drop("hash-b", "run_c");
+        // Already-consumed hash ignores late pre-drops.
+        gate.pre_drop("hash-a", "run_x");
+        assert_eq!(gate.take_dropped("hash-a").len(), 0);
+        let dropped = gate.take_dropped("hash-b");
+        assert!(dropped.contains("run_b") && dropped.contains("run_c"));
+        assert_eq!(gate.take_dropped("hash-b").len(), 0, "drained once");
+    }
+
+    #[test]
+    fn codemode_repl_flush_suspended_blobs_without_root_row() {
+        let t = test_db();
+        let staged = vec![
+            ("h1".to_string(), 3usize, vec![1u8, 2, 3]),
+            ("h2".to_string(), 2usize, vec![4u8, 5]),
+        ];
+        let flushed = t
+            .db
+            .immediate(|c| {
+                flush_suspended_blobs_in_tx(c, "ses_repl_1", &staged)
+                    .map_err(|e| anyhow::anyhow!(e))
+            })
+            .expect("flush");
+        assert_eq!(flushed, vec!["h1".to_string(), "h2".to_string()]);
+        let (blobs, refs, roots): (i64, i64, i64) = t
+            .db
+            .with(|c| {
+                Ok((
+                    c.query_row("SELECT COUNT(*) FROM codemode_repl_blob", [], |r| r.get(0))?,
+                    c.query_row(
+                        "SELECT COUNT(*) FROM codemode_repl_blob_ref WHERE session_id = 'ses_repl_1'",
+                        [],
+                        |r| r.get(0),
+                    )?,
+                    c.query_row("SELECT COUNT(*) FROM codemode_repl_session", [], |r| {
+                        r.get(0)
+                    })?,
+                ))
+            })
+            .unwrap();
+        assert_eq!((blobs, refs), (2, 2));
+        assert_eq!(roots, 0, "suspend flush must not write a root snapshot row");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

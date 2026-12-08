@@ -306,6 +306,82 @@ impl CodeMode {
     }
 
     /// The execution backend this runtime runs on (REPL persistence is Rust-only).
+    pub(crate) fn prepared_clone(&self) -> Arc<Prepared> {
+        self.prepared.clone()
+    }
+
+    pub(crate) fn host_clone(&self) -> Arc<dyn Host> {
+        self.host.clone()
+    }
+
+    pub(crate) fn extensions_clone(&self) -> Arc<Vec<Arc<dyn Extension>>> {
+        self.run_extensions.clone()
+    }
+
+    pub(crate) fn bindings_clone(&self) -> Arc<Vec<(String, Json)>> {
+        self.bindings.clone()
+    }
+
+    pub(crate) fn limits_clone(&self) -> ResolvedLimits {
+        self.limits
+    }
+
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    pub(crate) fn bun_pool_clone(
+        &self,
+    ) -> Arc<std::sync::Mutex<Option<crate::bun_backend::PooledWorker>>> {
+        self.bun_worker_pool.clone()
+    }
+
+    pub(crate) fn session_store_clone(&self) -> Arc<dyn crate::repl::SessionStore> {
+        self.session_store.clone()
+    }
+
+    /// Interprets a Bun worker outcome JSON as an ExecResult (shared by the
+    /// Bun session handle; mirrors `bun_backend::decode_result` field mapping).
+    pub(crate) fn from_json_value_for_repl(value: &Json) -> ExecResult {
+        let logs = value.get("logs").and_then(Json::as_array).map(|items| {
+            items.iter().filter_map(Json::as_str).map(str::to_owned).collect()
+        });
+        let truncated = value
+            .get("truncated")
+            .and_then(Json::as_bool)
+            .unwrap_or(false);
+        let tool_calls: Vec<ToolCall> = value
+            .get("toolCalls")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        if value.get("ok") == Some(&Json::Bool(true)) {
+            ExecResult::Success {
+                value: value.get("value").cloned().unwrap_or(Json::Null),
+                warnings: value
+                    .get("warnings")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok()),
+                logs,
+                truncated,
+                tool_calls,
+            }
+        } else {
+            let error = value
+                .get("error")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_else(|| {
+                    Diagnostic::new(
+                        DiagnosticKind::ExecutionFailure,
+                        "Bun Code Mode returned an invalid failure.",
+                    )
+                });
+            ExecResult::Failure {
+                error,
+                logs,
+                truncated,
+                tool_calls,
+            }
+        }
+    }
+
     pub fn backend(&self) -> ExecutionBackend {
         self.backend
     }
