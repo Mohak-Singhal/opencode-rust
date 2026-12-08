@@ -6,6 +6,7 @@ pub mod backend;
 pub mod blobs;
 pub mod catalog;
 mod client_mcp;
+pub mod context_usage;
 pub mod engine;
 pub mod file_watch;
 pub mod fs;
