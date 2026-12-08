@@ -430,3 +430,170 @@ pub fn install(engine: &Arc<Engine>, opts: &oc_server::ServerOptions) {
         Err(error) => tracing::error!(%error, "plugin API router unavailable"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oc_plugin::PluginApi as _;
+
+    /// The `session.form.*` tags a promise plugin's context calls (`ctx.session.form.*`) reach the
+    /// core Forms service through the same HTTP handlers a client uses: create → list → get →
+    /// reply (state answered) and create → cancel with a message (state cancelled). This is the
+    /// Rust half of the sidecar wiring; the JS half is the `form` group in the host context.
+    #[tokio::test]
+    async fn session_form_tags_dispatch_to_the_forms_service() {
+        let root = tempfile::tempdir().unwrap();
+        let path = |name: &str| {
+            let p = root.path().join(name);
+            std::fs::create_dir_all(&p).unwrap();
+            p
+        };
+        let work = path("work");
+        let global = oc_util::Global {
+            home: path("home"),
+            data: path("data"),
+            cache: path("cache"),
+            config: path("config"),
+            state: path("state"),
+            tmp: path("tmp"),
+            bin: path("bin"),
+            log: path("log"),
+            repos: path("repos"),
+        };
+        let app = oc_core::app::App::new(global, oc_storage::Database::memory().unwrap(), "test");
+        let engine = Engine::new(app.clone());
+        let inner = oc_server::ServerOptions {
+            password: None,
+            ready: true,
+            ..Default::default()
+        };
+        let (router, _handle) =
+            oc_server::router(engine.clone() as Arc<dyn oc_server::Backend>, &inner).unwrap();
+        let api = BackendApi::new(&engine, router);
+
+        let session = app
+            .sessions
+            .create(oc_core::session::CreateInput {
+                location: Some(oc_schema::types::LocationRef {
+                    directory: work.display().to_string(),
+                    workspace_id: None,
+                }),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let sid = session.id.clone();
+        let location = LocationRef::new(work.display().to_string());
+        let call = |method: &str, input: Value| ApiRequest {
+            location: location.clone(),
+            plugin: Some("test-form-plugin".into()),
+            method: method.to_string(),
+            input,
+        };
+        let fields = || {
+            json!([{ "key": "ok", "type": "string", "title": "Proceed?" }])
+        };
+
+        // create
+        let created = api
+            .call(call(
+                "session.form.create",
+                json!({ "sessionID": sid, "title": "Confirm", "fields": fields() }),
+            ))
+            .await
+            .unwrap();
+        let form_id = created["id"].as_str().unwrap().to_string();
+        assert!(form_id.starts_with("frm_"), "{created}");
+        assert_eq!(created["sessionID"], sid);
+        assert_eq!(created["title"], "Confirm");
+
+        // list (pending forms of the session)
+        let listed = api
+            .call(call("session.form.list", json!({ "sessionID": sid })))
+            .await
+            .unwrap();
+        let listed = listed
+            .as_array()
+            .or_else(|| listed["data"].as_array())
+            .expect("list returns an array");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["id"], form_id);
+
+        // get → pending
+        let got = api
+            .call(call(
+                "session.form.get",
+                json!({ "sessionID": sid, "formID": form_id }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(got["state"]["status"], "pending", "{got}");
+
+        // reply → answered with the answer recorded
+        let reply = api
+            .call(call(
+                "session.form.reply",
+                json!({ "sessionID": sid, "formID": form_id, "answer": { "ok": "yes" } }),
+            ))
+            .await
+            .unwrap();
+        assert!(reply.is_null(), "{reply}");
+        let got = api
+            .call(call(
+                "session.form.get",
+                json!({ "sessionID": sid, "formID": form_id }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(got["state"]["status"], "answered", "{got}");
+        assert_eq!(got["state"]["answer"]["ok"], "yes");
+
+        // a settled form leaves the pending list
+        let listed = api
+            .call(call("session.form.list", json!({ "sessionID": sid })))
+            .await
+            .unwrap();
+        let listed = listed
+            .as_array()
+            .or_else(|| listed["data"].as_array())
+            .expect("list returns an array");
+        assert!(listed.is_empty(), "{listed:?}");
+
+        // create + cancel with a message (query param on the DELETE route)
+        let created2 = api
+            .call(call(
+                "session.form.create",
+                json!({ "sessionID": sid, "title": "Second", "fields": fields() }),
+            ))
+            .await
+            .unwrap();
+        let form2 = created2["id"].as_str().unwrap().to_string();
+        let cancelled = api
+            .call(call(
+                "session.form.cancel",
+                json!({ "sessionID": sid, "formID": form2, "message": "not now" }),
+            ))
+            .await
+            .unwrap();
+        assert!(cancelled.is_null(), "{cancelled}");
+        let got = api
+            .call(call(
+                "session.form.get",
+                json!({ "sessionID": sid, "formID": form2 }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(got["state"]["status"], "cancelled", "{got}");
+        assert_eq!(got["state"]["message"], "not now");
+
+        // unknown form → the handler's tagged error, not "unsupported method"
+        let err = api
+            .call(call(
+                "session.form.get",
+                json!({ "sessionID": sid, "formID": "frm_missing000000000000001" }),
+            ))
+            .await
+            .unwrap_err();
+        assert_eq!(err.name.as_deref(), Some("FormNotFoundError"), "{err:?}");
+    }
+}

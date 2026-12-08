@@ -269,6 +269,16 @@ export function makeContext(runtime: LocationRuntime, slot: Slot): Plugin.Contex
       interrupt: api("session.interrupt"),
       wait: api("session.wait"),
       context: api("session.context"),
+      // Interactive forms (`session.form.*`): upstream's promise adapter reads
+      // `host.session.form.*` eagerly when building a promise plugin's context, so
+      // this group must exist for any promise plugin to load at all.
+      form: {
+        list: api("session.form.list"),
+        create: api("session.form.create"),
+        get: api("session.form.get"),
+        reply: api("session.form.reply"),
+        cancel: api("session.form.cancel"),
+      },
       // Keyed session instructions (2.2): the session must exist and the key must be a valid entry key.
       instructions: {
         entry: {
