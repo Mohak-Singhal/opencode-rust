@@ -14,7 +14,10 @@
 //   2  harness/configuration error (missing upstream ref, bad corpus,
 //      unconfigured transport seam, unknown flags)
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compareResponses } from "./compare.mjs";
@@ -23,7 +26,13 @@ import { KNOWN_RULES, canonicalStringify, normalize, parsePathMask } from "./nor
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CORPUS_DIR = join(HERE, "corpus");
 const FIXTURES_DIR = join(HERE, "fixtures");
+const REPO_ROOT = join(HERE, "..", "..");
 const DEFAULT_UPSTREAM_REF = "/tmp/oc-ref-246";
+const DEFAULT_PORT_BINARY = join(
+  process.env.CARGO_TARGET_DIR ?? join(REPO_ROOT, "target"),
+  "debug",
+  "opencode-rs",
+);
 
 const USAGE = `Usage: differential harness (pinned upstream OpenCode v2.4.6 vs this Rust port)
 
@@ -35,18 +44,22 @@ const USAGE = `Usage: differential harness (pinned upstream OpenCode v2.4.6 vs t
   node scripts/differential/run.mjs --help
       Print this differential usage text.
 
-  node scripts/differential/run.mjs [--upstream-ref=PATH] [--upstream-url=URL] [--port-url=URL]
-      Full differential run. Resolves the upstream ref (UPSTREAM_REF env, else
-      --upstream-ref, else /tmp/oc-ref-246), loads corpus cases from
-      scripts/differential/corpus/*.json, replays each case against both
-      servers, normalizes dynamic fields, and compares status + body.
-      Requires UPSTREAM_BASE_URL and PORT_BASE_URL (or --upstream-url /
-      --port-url) pointing at running servers; without them the transport
-      seam exits 2 with instructions. Exit 1 on any mismatch (first differing
-      JSON path printed); prints "differential passed" only when all pass.
+  node scripts/differential/run.mjs [--upstream-ref=PATH] [--port-binary=PATH]
+      Full differential run. Provisions pinned upstream v2.4.6 (UPSTREAM_REF env,
+      else --upstream-ref, else /tmp/oc-ref-246; spawned via bun from its CLI
+      entrypoint) and this port (opencode-rs binary: --port-binary, else PORT_BINARY env,
+      else $CARGO_TARGET_DIR/debug/opencode-rs, else target/debug/opencode-rs) as foreground
+      servers on free loopback ports with per-side temp HOME/XDG dirs, captures
+      each server's generated password, polls /api/info until ready, replays
+      corpus cases with per-side Basic auth, then tears both servers down
+      (process groups) and removes the temp homes. Exit 1 on any mismatch
+      (first differing JSON path printed); prints "differential passed" only
+      when all pass.
 
-  Environment: UPSTREAM_REF, UPSTREAM_BASE_URL, PORT_BASE_URL
-               (aliases: DIFFERENTIAL_UPSTREAM_URL, DIFFERENTIAL_PORT_URL)
+  Environment: UPSTREAM_REF, PORT_BINARY
+               (UPSTREAM_BASE_URL / PORT_BASE_URL and --upstream-url / --port-url
+               are accepted as aliases for pre-running servers; when both are
+               set the harness reuses them instead of provisioning.)
 `;
 
 // ---------- corpus loading / validation ----------
@@ -100,18 +113,211 @@ export function loadCorpus(dir = CORPUS_DIR) {
   return { cases, problems };
 }
 
-// ---------- transport seam (the ONLY live-server seam) ----------
-// Everything above/below this seam (ref resolution, corpus loading,
-// normalization, comparison, reporting, exit codes) is real and exercised by
-// --selftest and by full mode up to this point. Later leaves plug real server
-// spawning / provisioning in here: currently the caller must supply running
-// servers via UPSTREAM_BASE_URL / PORT_BASE_URL. When neither is configured,
-// main() exits 2 with instructions before calling fetchCase.
+// ---------- live provisioning (upstream v2.4.6 + port) ----------
+// Both servers run in foreground `serve` mode on free loopback ports with
+// per-side temp HOME/XDG dirs. No password env is set, so each server
+// generates its own password and prints `server password <...>` +
+// `server listening on <url>` to stdout (upstream server-process.ts:228;
+// port serve.rs). Teardown kills each process group and removes the temp
+// homes, on success and on failure alike.
 
-async function fetchCase(baseUrl, testCase) {
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function basicAuth(password) {
+  return `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
+}
+
+/** Scrub inherited password/home so each side generates its own password
+ * inside its temp home; OPENCODE_TEST_HOME pins the reported home on both
+ * sides (upstream global.ts:17, port global.rs). */
+function serverEnv(sideDir) {
+  const env = { ...process.env };
+  delete env.OPENCODE_PASSWORD;
+  delete env.OPENCODE_SERVER_PASSWORD;
+  delete env.OPENCODE_PTY_HANDOFF;
+  env.HOME = sideDir;
+  env.OPENCODE_TEST_HOME = sideDir;
+  env.XDG_DATA_HOME = join(sideDir, ".local", "share");
+  env.XDG_CACHE_HOME = join(sideDir, ".cache");
+  env.XDG_CONFIG_HOME = join(sideDir, ".config");
+  env.XDG_STATE_HOME = join(sideDir, ".local", "state");
+  delete env.OPENCODE_CONFIG_DIR;
+  delete env.OPENCODE_DB;
+  return env;
+}
+
+const PASSWORD_RE = /server password (.+)$/m;
+const LISTENING_RE = /server listening on (\S+)$/m;
+
+function spawnServer(label, command, args, env, cwd) {
+  const child = spawn(command, args, {
+    env,
+    cwd,
+    detached: true, // own process group: teardown kills the whole group
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const state = {
+    label,
+    child,
+    buffer: "",
+    password: null,
+    baseUrl: null,
+    error: null,
+  };
+  const onData = (chunk) => {
+    state.buffer += chunk.toString();
+    if (state.buffer.length > 1_000_000) state.buffer = state.buffer.slice(-200_000);
+    const pw = state.buffer.match(PASSWORD_RE);
+    if (pw) state.password = pw[1].trim();
+    const url = state.buffer.match(LISTENING_RE);
+    if (url) state.baseUrl = url[1].trim();
+  };
+  child.stdout.on("data", onData);
+  child.stderr.on("data", onData);
+  child.on("error", (err) => {
+    state.error = err;
+  });
+  return state;
+}
+
+async function waitReady(state, timeoutMs = 120_000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastErr = null;
+  while (Date.now() < deadline) {
+    if (state.error) throw new Error(`${state.label} failed to spawn: ${state.error.message}`);
+    if (state.child.exitCode !== null) {
+      throw new Error(
+        `${state.label} exited early (code ${state.child.exitCode}). Output tail:\n${state.buffer.slice(-2000)}`,
+      );
+    }
+    if (state.password && state.baseUrl) {
+      try {
+        const res = await fetch(new URL("/api/info", state.baseUrl), {
+          headers: { authorization: basicAuth(state.password) },
+        });
+        if (res.ok) return;
+        lastErr = new Error(`GET /api/info -> ${res.status}`);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    await sleep(250);
+  }
+  throw new Error(
+    `${state.label} not ready within ${timeoutMs}ms (${lastErr?.message ?? "no password/listening line yet"}). Output tail:\n${state.buffer.slice(-2000)}`,
+  );
+}
+
+async function teardown(state) {
+  const { child } = state ?? {};
+  if (!child || child.exitCode !== null) return;
+  try {
+    process.kill(-child.pid, "SIGTERM");
+  } catch {
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      /* already gone */
+    }
+  }
+  const exited = await Promise.race([
+    new Promise((resolve) => child.once("exit", resolve)),
+    sleep(5_000).then(() => null),
+  ]);
+  if (exited === null) {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }
+    await Promise.race([new Promise((resolve) => child.once("exit", resolve)), sleep(5_000)]);
+  }
+}
+
+async function provisionServers(upstreamRef, portBinary) {
+  const cwd = mkdtempSync(join(tmpdir(), "opencode-differential-cwd-"));
+  const upstreamHome = mkdtempSync(join(tmpdir(), "opencode-differential-upstream-"));
+  const portHome = mkdtempSync(join(tmpdir(), "opencode-differential-port-"));
+  const cleanupDirs = [cwd, upstreamHome, portHome];
+  let upstream = null;
+  let port = null;
+  try {
+    const [upstreamPort, portPort] = await Promise.all([freePort(), freePort()]);
+    const cliEntry = join(upstreamRef, "packages", "cli", "src", "index.ts");
+    upstream = spawnServer(
+      "upstream",
+      "bun",
+      ["run", "--cwd", upstreamRef, cliEntry, "serve", "--hostname", "127.0.0.1", "--port", String(upstreamPort)],
+      serverEnv(upstreamHome),
+      cwd,
+    );
+    port = spawnServer(
+      "port",
+      portBinary,
+      ["serve", "--hostname", "127.0.0.1", "--port", String(portPort)],
+      serverEnv(portHome),
+      cwd,
+    );
+    await Promise.all([waitReady(upstream), waitReady(port)]);
+    console.log(`differential: upstream ready at ${upstream.baseUrl} (temp home ${upstreamHome})`);
+    console.log(`differential: port ready at ${port.baseUrl} (temp home ${portHome})`);
+    return {
+      upstreamBase: upstream.baseUrl,
+      portBase: port.baseUrl,
+      upstreamPassword: upstream.password,
+      portPassword: port.password,
+      async teardownAll() {
+        await teardown(upstream);
+        await teardown(port);
+        for (const dir of cleanupDirs) {
+          try {
+            rmSync(dir, { recursive: true, force: true });
+          } catch {
+            /* best effort */
+          }
+        }
+      },
+    };
+  } catch (err) {
+    await teardown(upstream);
+    await teardown(port);
+    for (const dir of cleanupDirs) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        /* best effort */
+      }
+    }
+    throw err;
+  }
+}
+
+// ---------- transport seam (the ONLY live-server seam) ----------
+
+async function fetchCase(baseUrl, testCase, password) {
   const { method, path, body, headers } = testCase.request;
   const url = new URL(path, baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
   const init = { method: method.toUpperCase(), headers: { ...(headers ?? {}) } };
+  if (password && init.headers.authorization === undefined && init.headers.Authorization === undefined) {
+    init.headers.authorization = basicAuth(password);
+  }
   if (body !== undefined && !["GET", "HEAD"].includes(init.method)) {
     init.headers["content-type"] ??= "application/json";
     init.body = typeof body === "string" ? body : JSON.stringify(body);
@@ -228,7 +434,7 @@ function parseFlags(args) {
     const eq = arg.startsWith("--") ? arg.indexOf("=") : -1;
     const name = eq > 0 ? arg.slice(0, eq) : arg;
     const inlineValue = eq > 0 ? arg.slice(eq + 1) : undefined;
-    if (["--upstream-ref", "--upstream-url", "--port-url"].includes(name)) {
+    if (["--upstream-ref", "--upstream-url", "--port-url", "--port-binary"].includes(name)) {
       const value = inlineValue ?? args[++i];
       if (value === undefined) return { error: `${name} requires a value` };
       flags[name.slice(2)] = value;
@@ -288,31 +494,52 @@ async function main() {
   }
   console.log(`differential: loaded ${cases.length} corpus case(s) from ${CORPUS_DIR}`);
 
-  // --- transport seam: servers must be configured by the caller ---
-  const upstreamBase = flags["upstream-url"] || process.env.UPSTREAM_BASE_URL || process.env.DIFFERENTIAL_UPSTREAM_URL;
-  const portBase = flags["port-url"] || process.env.PORT_BASE_URL || process.env.DIFFERENTIAL_PORT_URL;
-  if (!upstreamBase || !portBase) {
-    console.error(
-      `differential: live transport seam not configured. ` +
-        `Start pinned upstream v2.4.6 (from ${upstreamRef}) and this Rust port, then set ` +
-        `UPSTREAM_BASE_URL and PORT_BASE_URL (e.g. http://127.0.0.1:4096 and http://127.0.0.1:4097) ` +
-        `or pass --upstream-url/--port-url, and re-run.`,
-    );
-    process.exit(2);
+  // --- live provisioning: spawn both servers (or reuse configured ones) ---
+  const presetUpstream = flags["upstream-url"] || process.env.UPSTREAM_BASE_URL || process.env.DIFFERENTIAL_UPSTREAM_URL;
+  const presetPort = flags["port-url"] || process.env.PORT_BASE_URL || process.env.DIFFERENTIAL_PORT_URL;
+  const presetPasswords = {
+    upstream: process.env.UPSTREAM_PASSWORD,
+    port: process.env.PORT_PASSWORD,
+  };
+  let upstreamBase = presetUpstream;
+  let portBase = presetPort;
+  let upstreamPassword = presetPasswords.upstream;
+  let portPassword = presetPasswords.port;
+  let provisioned = null;
+  if (!presetUpstream || !presetPort) {
+    const portBinary = flags["port-binary"] || process.env.PORT_BINARY || DEFAULT_PORT_BINARY;
+    if (!existsSync(portBinary)) {
+      console.error(
+        `differential: port binary not found at ${portBinary}. Build it first: ` +
+          `CARGO_BUILD_JOBS=1 cargo build -p opencode-rs --bin opencode-rs (then point PORT_BINARY/--port-binary at it).`,
+      );
+      process.exit(2);
+    }
+    try {
+      provisioned = await provisionServers(upstreamRef, portBinary);
+    } catch (err) {
+      console.error(`differential: server provisioning failed: ${err.message}`);
+      process.exit(2);
+    }
+    upstreamBase = provisioned.upstreamBase;
+    portBase = provisioned.portBase;
+    upstreamPassword = provisioned.upstreamPassword;
+    portPassword = provisioned.portPassword;
   }
 
   let failures = 0;
-  for (const testCase of cases) {
-    let upstream;
-    let port;
-    try {
-      upstream = await fetchCase(upstreamBase, testCase);
-      port = await fetchCase(portBase, testCase);
-    } catch (err) {
-      failures++;
-      console.log(`FAIL ${testCase.name}: transport error: ${err.message}`);
-      continue;
-    }
+  try {
+    for (const testCase of cases) {
+      let upstream;
+      let port;
+      try {
+        upstream = await fetchCase(upstreamBase, testCase, upstreamPassword);
+        port = await fetchCase(portBase, testCase, portPassword);
+      } catch (err) {
+        failures++;
+        console.log(`FAIL ${testCase.name}: transport error: ${err.message}`);
+        continue;
+      }
     if (testCase.expectStatus !== undefined && (upstream.status !== testCase.expectStatus || port.status !== testCase.expectStatus)) {
       failures++;
       console.log(
@@ -320,16 +547,19 @@ async function main() {
       );
       continue;
     }
-    const result = compareResponses(upstream, port, { normalize: testCase.normalize ?? [] });
-    if (result.pass) {
-      console.log(`PASS ${testCase.name}`);
-    } else {
-      failures++;
-      const d = result.firstDiff;
-      console.log(
-        `FAIL ${testCase.name}: first diff at ${d.path} (${d.reason}) upstream=${JSON.stringify(d.upstream)} port=${JSON.stringify(d.port)}`,
-      );
+      const result = compareResponses(upstream, port, { normalize: testCase.normalize ?? [] });
+      if (result.pass) {
+        console.log(`PASS ${testCase.name}`);
+      } else {
+        failures++;
+        const d = result.firstDiff;
+        console.log(
+          `FAIL ${testCase.name}: first diff at ${d.path} (${d.reason}) upstream=${JSON.stringify(d.upstream)} port=${JSON.stringify(d.port)}`,
+        );
+      }
     }
+  } finally {
+    if (provisioned) await provisioned.teardownAll();
   }
 
   if (failures > 0) {

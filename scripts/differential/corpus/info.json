@@ -2,5 +2,5 @@
   "name": "server-info",
   "request": { "method": "GET", "path": "/api/info" },
   "expectStatus": 200,
-  "normalize": ["ids", "timestamps"]
+  "normalize": ["$.version", "$.pid", "$.urls"]
 }
