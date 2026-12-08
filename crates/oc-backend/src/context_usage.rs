@@ -116,7 +116,7 @@ impl Engine {
 
     /// `GET /api/experimental/session/{sessionID}/context/usage`
     /// (`experimental.session.contextUsage`).
-    pub async fn experimental_session_context_usage(
+    pub async fn experimental_session_context_usage_inherent(
         &self,
         ctx: &RequestContext,
         req: ExperimentalSessionContextUsageRequest,
@@ -159,7 +159,7 @@ impl Engine {
 
     /// `GET /api/experimental/session/{sessionID}/context/raw`
     /// (`experimental.session.contextRaw`).
-    pub async fn experimental_session_context_raw(
+    pub async fn experimental_session_context_raw_inherent(
         &self,
         ctx: &RequestContext,
         req: ExperimentalSessionContextRawRequest,

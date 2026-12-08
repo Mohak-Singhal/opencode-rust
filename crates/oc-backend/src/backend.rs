@@ -1147,6 +1147,24 @@ impl Backend for Engine {
         }
     }
 
+    // ---- session context usage (`experimental.session.context*`, leaf-1.1.2 inherent impls) ----
+
+    async fn experimental_session_context_usage(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalSessionContextUsageRequest,
+    ) -> Result<SessionContextUsageInfo, ApiError> {
+        self.experimental_session_context_usage_inherent(ctx, req).await
+    }
+
+    async fn experimental_session_context_raw(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalSessionContextRawRequest,
+    ) -> Result<SessionContextUsageRawInfo, ApiError> {
+        self.experimental_session_context_raw_inherent(ctx, req).await
+    }
+
     // ---- automations (`automation.*`, the top-level `automations` setting) ----
 
     async fn experimental_automation_create(
