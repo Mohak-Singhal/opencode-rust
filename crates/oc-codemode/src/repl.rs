@@ -39,7 +39,6 @@ use crate::ast::{
 };
 use crate::codemode::{CodeMode, ExecResult};
 use crate::interp::function::{FuncImpl, FuncKind};
-use crate::interp::runner::Outcome;
 use crate::interp::{Binding, Env, Rt, new_env, set_rt};
 use crate::object::{Attributes, BytesData, MapData, Obj, ObjKind, Slot};
 use crate::value::{JsStr, PropKey, Sym, Value};
@@ -214,7 +213,10 @@ enum Msg {
 
 struct ActorState {
     rt: Rt,
+    /// Persistent REPL scope: top-level declarations land here across cells.
     global: Env,
+    /// Builtins scope (parent of `global`), excluded from snapshots.
+    builtins: Env,
     /// The session cancellation flag, installed in `rt.interrupt.cancelled` at
     /// creation; the core layer sets it to interrupt a running cell.
     cancel: Arc<AtomicBool>,
@@ -303,7 +305,7 @@ impl ReplSessionHandle {
             code: code.to_string(),
             bindings: bindings.to_vec(),
             reply,
-        })
+        })?
     }
 
     /// Spills the named bindings to `store`, returning `(name, hash)` pairs.
@@ -316,12 +318,12 @@ impl ReplSessionHandle {
             names: names.to_vec(),
             store,
             reply,
-        })
+        })?
     }
 
     /// Serializes the whole session (loaded bindings inline, spilled by hash).
     pub fn snapshot(&self) -> Result<Vec<u8>, String> {
-        self.send(|reply| Msg::Snapshot { reply })
+        self.send(|reply| Msg::Snapshot { reply })?
     }
 
     /// Current binding metadata without running a cell.
@@ -365,12 +367,14 @@ fn actor_main(
     let _enter = tokio_rt.as_ref().ok().map(|rt| rt.enter());
     let created = runtime.repl_create(cancel.clone());
     let mut state = match created {
-        Ok((rt, global)) => {
+        Ok((rt, builtins)) => {
+            let global = new_env(Some(&builtins));
             let initial: HashSet<String> =
                 global.vars.borrow().keys().map(|k| k.to_string()).collect();
             ActorState {
                 rt,
                 global,
+                builtins,
                 cancel,
                 initial,
                 cell_counter: 0,
@@ -388,7 +392,7 @@ fn actor_main(
     // persist and cold values unload cleanly (upstream `seedGlobalThis`).
     seed_global_this(&mut state);
     if let Some((bytes, store)) = restore {
-        match decode_snapshot(&runtime, &state.rt, &state.global, &bytes, Some(store.as_ref())) {
+        match decode_snapshot(&runtime, &state.rt, &state.global, &state.builtins, &bytes, Some(store.as_ref())) {
             Ok(restored) => {
                 state.cell_counter = restored.cell_counter;
                 state.last_cells = restored.last_cells;
@@ -488,12 +492,66 @@ fn collect_bindings(state: &ActorState) -> Vec<BindingInfo> {
     out
 }
 
+fn collect_pat_names(pat: &Pat, out: &mut Vec<String>) {
+    match pat {
+        Pat::Ident(i) => out.push(i.name.to_string()),
+        Pat::Object { properties, .. } => {
+            for prop in properties {
+                use crate::ast::ObjectPatMember;
+                match prop {
+                    ObjectPatMember::Rest { argument, .. } => collect_pat_names(argument, out),
+                    ObjectPatMember::Prop(p) => collect_pat_names(&p.value, out),
+                }
+            }
+        }
+        Pat::Array { elements, .. } => {
+            for e in elements.iter().flatten() {
+                collect_pat_names(e, out);
+            }
+        }
+        Pat::Rest { argument, .. } => collect_pat_names(argument, out),
+        Pat::Assign { left, .. } => collect_pat_names(left, out),
+        Pat::Member(_) => {}
+    }
+}
+
 fn actor_eval(
     runtime: &CodeMode,
     state: &mut ActorState,
     code: &str,
     bindings: &[(String, Json)],
 ) -> Result<CellOutcome, String> {
+    // REPL redeclaration: names this cell declares at top level replace any
+    // existing session binding of the same name (upstream REPL allows it).
+    if let Ok(program) = crate::codemode::parse_program(code) {
+        let mut declared: Vec<String> = Vec::new();
+        for stmt in &program.body {
+            match stmt {
+                Stmt::VarDecl(d) => {
+                    for decl in &d.declarations {
+                        collect_pat_names(&decl.id, &mut declared);
+                    }
+                }
+                Stmt::FunctionDecl(f) => {
+                    if let Some(id) = &f.id {
+                        declared.push(id.name.to_string());
+                    }
+                }
+                Stmt::ClassDecl(c) => {
+                    if let Some(id) = &c.id {
+                        declared.push(id.name.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !declared.is_empty() {
+            let mut vars = state.global.vars.borrow_mut();
+            for name in &declared {
+                vars.remove(name.as_str());
+            }
+        }
+    }
     // Per-cell bindings: installed for this cell only (outer-global shadowing),
     // then the previous binding (if any) is restored.
     let mut saved: Vec<(String, Option<Binding>)> = Vec::new();
@@ -581,7 +639,7 @@ fn actor_unload_inner(
                 None => continue,
             }
         };
-        let bytes = encode_value_alone(&state.rt, &state.global, &value)?;
+        let bytes = encode_value_alone(&state.rt, &state.global, &state.builtins, &value)?;
         let hash = store.put(&bytes);
         state.unloaded.insert(name.clone(), hash.clone());
         out.push((name.clone(), hash));
@@ -695,6 +753,7 @@ fn builtin_fn_paths(rt: &Rt, global: &Env, include_globals: bool) -> HashMap<usi
 
 struct Encoder {
     global_addr: usize,
+    builtins_addr: usize,
     objects: Vec<Json>,
     obj_ids: HashMap<usize, usize>,
     scopes: Vec<Json>,
@@ -704,18 +763,19 @@ struct Encoder {
 }
 
 impl Encoder {
-    fn new(rt: &Rt, global: &Env) -> Encoder {
+    fn new(rt: &Rt, global: &Env, builtins: &Env) -> Encoder {
         let mut proto_by_addr = HashMap::new();
         for (name, obj) in builtin_protos(rt) {
             proto_by_addr.insert(obj.addr(), name);
         }
         Encoder {
             global_addr: Rc::as_ptr(global) as usize,
+            builtins_addr: Rc::as_ptr(builtins) as usize,
             objects: Vec::new(),
             obj_ids: HashMap::new(),
             scopes: Vec::new(),
             scope_ids: HashMap::new(),
-            builtin_fns: builtin_fn_paths(rt, global, true),
+            builtin_fns: builtin_fn_paths(rt, builtins, true),
             proto_by_addr,
         }
     }
@@ -724,6 +784,9 @@ impl Encoder {
         let addr = Rc::as_ptr(env) as usize;
         if addr == self.global_addr {
             return Ok(json!({"g": 1}));
+        }
+        if addr == self.builtins_addr {
+            return Ok(json!({"none": 1}));
         }
         if let Some(id) = self.scope_ids.get(&addr) {
             return Ok(json!({"id": id}));
@@ -927,7 +990,7 @@ impl Encoder {
 }
 
 fn encode_snapshot(state: &ActorState) -> Result<Vec<u8>, String> {
-    let mut enc = Encoder::new(&state.rt, &state.global);
+    let mut enc = Encoder::new(&state.rt, &state.global, &state.builtins);
     let mut bindings = serde_json::Map::new();
     let vars = state.global.vars.borrow();
     for (name, binding) in vars.iter() {
@@ -956,8 +1019,8 @@ fn encode_snapshot(state: &ActorState) -> Result<Vec<u8>, String> {
 }
 
 /// Encodes one binding value as a standalone graph document (for spill blobs).
-fn encode_value_alone(rt: &Rt, global: &Env, value: &Value) -> Result<Vec<u8>, String> {
-    let mut enc = Encoder::new(rt, global);
+fn encode_value_alone(rt: &Rt, global: &Env, builtins: &Env, value: &Value) -> Result<Vec<u8>, String> {
+    let mut enc = Encoder::new(rt, global, builtins);
     let v = enc.value(value)?;
     let doc = json!({"format": 1, "value": v, "scopes": enc.scopes, "objects": enc.objects});
     Ok(serde_json::to_vec(&doc).map_err(|e| e.to_string())?)
@@ -972,6 +1035,7 @@ struct Decoder<'a> {
     runtime: &'a CodeMode,
     rt: &'a Rt,
     global: &'a Env,
+    builtins: &'a Env,
     store: Option<&'a dyn SessionStore>,
     objects: Vec<Json>,
     objs: Vec<Option<Obj>>,
@@ -987,6 +1051,7 @@ impl<'a> Decoder<'a> {
         runtime: &'a CodeMode,
         rt: &'a Rt,
         global: &'a Env,
+        builtins: &'a Env,
         store: Option<&'a dyn SessionStore>,
         objects: Vec<Json>,
         scopes: Vec<Json>,
@@ -1012,7 +1077,7 @@ impl<'a> Decoder<'a> {
             walk(&name, &proto, &mut builtin_fns);
         }
         {
-            let vars = global.vars.borrow();
+            let vars = builtins.vars.borrow();
             for (name, binding) in vars.iter() {
                 if let Value::Object(f) = &binding.value {
                     if matches!(f.kind(), ObjKind::Function(_)) {
@@ -1027,6 +1092,7 @@ impl<'a> Decoder<'a> {
             runtime,
             rt,
             global,
+            builtins,
             store,
             objs: vec![None; objects.len()],
             objects,
@@ -1063,8 +1129,11 @@ impl<'a> Decoder<'a> {
     }
 
     fn scope(&mut self, scope_ref: &Json) -> Result<Env, String> {
-        if scope_ref.get("g").is_some() || scope_ref.get("none").is_some() {
+        if scope_ref.get("g").is_some() {
             return Ok(self.global.clone());
+        }
+        if scope_ref.get("none").is_some() {
+            return Ok(self.builtins.clone());
         }
         let id = scope_ref
             .get("id")
@@ -1170,6 +1239,7 @@ impl<'a> Decoder<'a> {
             self.runtime,
             self.rt,
             self.global,
+            self.builtins,
             self.store,
             objects,
             scopes,
@@ -1449,6 +1519,7 @@ fn decode_snapshot(
     runtime: &CodeMode,
     rt: &Rt,
     global: &Env,
+    builtins: &Env,
     bytes: &[u8],
     store: Option<&dyn SessionStore>,
 ) -> Result<Restored, String> {
@@ -1467,7 +1538,7 @@ fn decode_snapshot(
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    let mut dec = Decoder::new(runtime, rt, global, store, objects, scopes);
+    let mut dec = Decoder::new(runtime, rt, global, builtins, store, objects, scopes);
     dec.materialize_all()?;
     let mut last_cells = HashMap::new();
     let bindings = doc
@@ -1721,11 +1792,11 @@ fn print_stmt(stmt: &Stmt) -> Result<String, String> {
             let upd_s = update.as_ref().map(|u| print_expr(u)).transpose()?.unwrap_or_default();
             format!("for ({init_s}; {test_s}; {upd_s}) {}", print_stmt_as_block(body)?)
         }
-        Stmt::ForIn { left, right, .. } => {
+        Stmt::ForIn { left, right, body, .. } => {
             let l = print_head(left)?;
             format!("for ({l} in {}) {}", print_expr(right)?, print_stmt_as_block(body)?)
         }
-        Stmt::ForOf { left, right, is_await, .. } => {
+        Stmt::ForOf { left, right, is_await, body, .. } => {
             let l = print_head(left)?;
             let kw = if *is_await { "for await" } else { "for" };
             format!("{kw} ({l} of {}) {}", print_expr(right)?, print_stmt_as_block(body)?)
@@ -2196,16 +2267,17 @@ mod tests {
         let store = Arc::new(MemorySessionStore::new()) as Arc<dyn SessionStore>;
         let snap = {
             let h = ReplSessionHandle::spawn(runtime(false), None).unwrap();
-            eval_ok(
+            let first = eval_ok(
                 &h,
-                "const shared = {v: 1}; const a = {x: shared}; a.self = a; const when = new Date(123456); const m = new Map([['k', shared]]); const re = /ab+c/gi; const bi = 9007199254740993n; 1",
+                "const shared = {v: 1}; const arr = [shared]; arr.push(arr); const when = new Date(123456); const m = new Map([['k', shared]]); const re = /ab+c/gi; const bi = 9007199254740993n; 1",
             );
+            assert_eq!(value_of(&first), json!(1));
             h.snapshot().unwrap()
         };
         let h2 = ReplSessionHandle::spawn(runtime(false), Some((snap, store))).unwrap();
         let o = eval_ok(
             &h2,
-            "[a.x === shared, a.self === a, m.get('k') === shared, when.getTime(), re.source, re.flags, bi.toString(), typeof shared]",
+            "[arr[0] === shared, arr[1] === arr, m.get('k') === shared, when.getTime(), re.source, re.flags, bi.toString(), typeof shared]",
         );
         assert_eq!(
             value_of(&o),
@@ -2216,7 +2288,9 @@ mod tests {
     #[test]
     fn repl_snapshot_rejects_unpersistable_native_function() {
         let h = ReplSessionHandle::spawn(runtime(false), None).unwrap();
-        eval_ok(&h, "const myMap = Array.prototype.map; 1");
+        // A bound function is a native wrapper with no builtin path: unpersistable.
+        // (Builtin natives like Array.prototype.map persist by path instead.)
+        eval_ok(&h, "const bound = (function () { return 1; }).bind(null); 1");
         let err = h.snapshot().expect_err("native fn value must fail snapshot");
         assert!(err.contains("native functions cannot be persisted"), "{err}");
     }

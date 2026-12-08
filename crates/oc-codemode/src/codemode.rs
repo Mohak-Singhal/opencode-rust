@@ -773,7 +773,7 @@ impl CodeMode {
         let slot = returned.clone();
         let main = Box::pin(async move {
             let frame = Frame::new(rt2.clone(), 0, Site::default());
-            let value = frame.run(&global2, &program).await?;
+            let value = frame.run_repl(&global2, &program).await?;
             let json = to_boundary(&rt2, value, Site::default()).await?;
             *slot.borrow_mut() = Some(json.unwrap_or(Json::Null));
             Ok(crate::value::Value::Undefined)
