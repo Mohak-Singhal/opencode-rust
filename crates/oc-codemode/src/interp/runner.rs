@@ -394,7 +394,7 @@ impl Runner {
                     rt.interrupt.fired.set(true);
                     return Err(Thrown::Interrupt);
                 }
-                if self.wait_host(rt.interrupt.deadline) {
+                if self.wait_host(rt.interrupt.deadline.get()) {
                     break;
                 }
             }
@@ -484,7 +484,7 @@ impl Runner {
         // diagnostics (e.g. a 10,000-element array). Check the actual deadline
         // before that work: a timed-out program must stop promptly instead of
         // spending seconds formatting warnings it will never return.
-        if rt.interrupt.deadline.is_some_and(|d| Instant::now() >= d)
+        if rt.interrupt.deadline.get().is_some_and(|d| Instant::now() >= d)
             || rt.interrupt.cancelled.load(Ordering::Relaxed)
         {
             rt.interrupt.fired.set(true);
@@ -572,6 +572,26 @@ impl Runner {
         drop(hosts);
     }
 
+    /// Between REPL cells on a persistent session: drop leftover tasks/jobs/host work
+    /// (host work a finished cell left running is interrupted, as in one-shot execution)
+    /// but keep promise objects a program may still hold, and clear `stopping` so the
+    /// next cell's host work can settle again. Unlike `teardown`, promise state and the
+    /// intrinsic `then` are preserved.
+    pub fn reset_between_cells(&self) {
+        self.interrupt();
+        let tasks = std::mem::take(&mut *self.tasks.borrow_mut());
+        drop(tasks);
+        let queue = std::mem::take(&mut *self.queue.borrow_mut());
+        drop(queue);
+        let inbox = std::mem::take(&mut *self.inbox.borrow_mut());
+        drop(inbox);
+        self.parked.borrow_mut().clear();
+        self.task_results.borrow_mut().clear();
+        self.running.borrow_mut().clear();
+        self.pending.set(0);
+        self.stopping.set(false);
+    }
+
     /// Drops every task and job so the run's objects can be released.
     pub fn teardown(&self) {
         self.interrupt();
@@ -651,7 +671,7 @@ impl Runner {
                 if stop_requested(rt) {
                     return Outcome::Stopped;
                 }
-                self.wait_host(rt.interrupt.deadline);
+                self.wait_host(rt.interrupt.deadline.get());
                 continue;
             }
             let node = self.stuck_await();
@@ -671,7 +691,7 @@ impl Runner {
 
 fn stop_requested(rt: &Rt) -> bool {
     rt.interrupt.cancelled.load(Ordering::Relaxed)
-        || rt.interrupt.deadline.is_some_and(|d| Instant::now() >= d)
+        || rt.interrupt.deadline.get().is_some_and(|d| Instant::now() >= d)
 }
 
 // NewPromiseResolveThenableJob. Adopting a native promise through the intrinsic `then` takes the same jobs as calling

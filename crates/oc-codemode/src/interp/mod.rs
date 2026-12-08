@@ -271,7 +271,7 @@ impl Scope {
 
 /// Interrupt state shared with the host thread: a deadline and a cancellation flag.
 pub struct Interrupt {
-    pub deadline: Option<Instant>,
+    pub deadline: Cell<Option<Instant>>,
     pub cancelled: Arc<AtomicBool>,
     pub counter: Cell<u32>,
     pub fired: Cell<bool>,
@@ -285,7 +285,7 @@ impl Interrupt {
         let n = self.counter.get().wrapping_add(1);
         self.counter.set(n);
         if n % 256 == 0 {
-            let expired = self.deadline.map(|d| Instant::now() >= d).unwrap_or(false);
+            let expired = self.deadline.get().map(|d| Instant::now() >= d).unwrap_or(false);
             if expired || self.cancelled.load(Ordering::Relaxed) {
                 self.fired.set(true);
                 return Err(Thrown::Interrupt);

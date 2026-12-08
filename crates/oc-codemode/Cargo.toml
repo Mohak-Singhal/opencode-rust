@@ -39,6 +39,7 @@ ryu-js = "1"
 num-bigint = "0.4"
 num-traits = "0.2"
 reqwest.workspace = true
+sha2.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

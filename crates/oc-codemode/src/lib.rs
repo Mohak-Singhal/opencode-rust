@@ -31,6 +31,7 @@ pub mod object;
 pub mod openapi;
 pub mod parser;
 pub mod path;
+pub mod repl;
 pub mod scan;
 pub mod stdlib;
 pub mod tool_runtime;

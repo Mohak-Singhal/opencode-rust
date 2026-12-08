@@ -1549,6 +1549,7 @@ impl Engine {
             shell: oc_config::fold::shell(entries).map(str::to_string),
             instructions_claude: oc_config::discovery::instructions_claude(),
             codemode_agents: oc_config::flag::enabled(entries, "codemode_agents"),
+            codemode_repl: oc_config::flag::enabled(entries, "codemode_repl"),
             image_model: match oc_config::fold::image_generate(entries) {
                 Some(oc_config::schema::ImageGenerate::Settings { model: Some(m) }) => {
                     Some(oc_tools::tools::image_generate::ConfiguredModel {

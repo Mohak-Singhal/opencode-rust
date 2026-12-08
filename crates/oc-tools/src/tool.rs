@@ -157,6 +157,8 @@ pub struct ToolConfig {
     pub instructions_claude: bool,
     /// `experimental.codemode_agents`: expose Code Mode `agent()` and `llm()` globals.
     pub codemode_agents: bool,
+    /// `experimental.codemode_repl`: persistent Code Mode REPL across execute calls (requires full_codemode).
+    pub codemode_repl: bool,
 }
 
 impl Default for ToolConfig {
@@ -172,6 +174,7 @@ impl Default for ToolConfig {
             video_model: None,
             instructions_claude: true,
             codemode_agents: false,
+            codemode_repl: false,
         }
     }
 }
