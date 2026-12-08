@@ -248,7 +248,20 @@ impl ReplSessionHandle {
         runtime: CodeMode,
         restore: Option<(Vec<u8>, Arc<dyn SessionStore>)>,
     ) -> Result<ReplSessionHandle, String> {
-        let cancel = Arc::new(AtomicBool::new(false));
+        Self::spawn_with_cancel(
+            runtime,
+            restore,
+            Arc::new(AtomicBool::new(false)),
+        )
+    }
+
+    /// Like [`spawn`](Self::spawn) but with a caller-owned cancellation flag:
+    /// setting it interrupts the running cell. The flag is reset before each cell.
+    pub fn spawn_with_cancel(
+        runtime: CodeMode,
+        restore: Option<(Vec<u8>, Arc<dyn SessionStore>)>,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<ReplSessionHandle, String> {
         let cancel_for_actor = cancel.clone();
         let (tx, rx) = mpsc::channel::<Msg>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();

@@ -23,6 +23,9 @@ use serde_json::{Value, json};
 
 use crate::instructions::{Read, Source};
 
+#[path = "codemode_repl.rs"]
+pub mod codemode_repl;
+
 pub const KEY: &str = "core/codemode";
 
 /// The `execute` tool definition, when CodeMode is not wholly disabled.
