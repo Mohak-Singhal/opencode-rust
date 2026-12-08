@@ -216,8 +216,26 @@ impl Permissions {
         let rules = merge(&[&configured_rules, &saved]);
         Some(match policy.evaluate_all(&input.action, &input.resources) {
             Effect::Deny => Evaluated::Deny(policy.relevant(&input.action)),
-            Effect::Ask => Evaluated::Ask(rules),
-            Effect::Allow => Evaluated::Allow(rules),
+            Effect::Ask => Evaluated::Ask(rules.clone()),
+            Effect::Allow => {
+                // `explicitActions` (`permission/policy.ts`): `artifact_publish` is granted only
+                // by an allow that names it; a blanket allow asks instead. Denies and asks by any
+                // pattern still apply above.
+                if input.action == "artifact_publish"
+                    && !input.resources.is_empty()
+                    && !input.resources.iter().all(|resource| {
+                        rules.iter().any(|rule| {
+                            rule.effect == Effect::Allow
+                                && rule.action == "artifact_publish"
+                                && crate::wildcard::matches(resource, &rule.resource)
+                        })
+                    })
+                {
+                    Evaluated::Ask(rules)
+                } else {
+                    Evaluated::Allow(rules)
+                }
+            }
         })
     }
 
@@ -937,5 +955,33 @@ mod tests {
             )
             .await
         );
+    }
+
+    // permission.test.ts "grants artifact_publish only through an allow that names it" (2.4.6)
+    #[tokio::test]
+    async fn artifact_publish_requires_a_named_allow() {
+        let ctx = Arc::new(Ctx::default());
+        let perms = Permissions::new(ctx.clone());
+        let mut publish = input("per_pub", "ses_allow", "console:org_1:private", false);
+        publish.action = "artifact_publish".into();
+        // ses_allow's blanket `*/* allow` does not grant it: it asks.
+        assert!(!perms.allows(publish.clone()).await);
+        let mut read = input("per_read", "ses_allow", "src/index.ts", false);
+        read.action = "read".into();
+        assert!(perms.allows(read).await);
+        // A saved allow naming the action grants it for matching destinations.
+        ctx.saved.lock().push(PermissionRule {
+            action: "artifact_publish".into(),
+            resource: "console:*".into(),
+            effect: Effect::Allow,
+        });
+        assert!(perms.allows(publish.clone()).await);
+        let mut other = publish;
+        other.resources = vec!["s3:bucket:public".into()];
+        assert!(!perms.allows(other).await);
+        // A blanket deny still wins over the named allow.
+        let mut denied = input("per_denied", "ses_deny", "console:org_1:private", false);
+        denied.action = "artifact_publish".into();
+        assert!(!perms.allows(denied).await);
     }
 }
