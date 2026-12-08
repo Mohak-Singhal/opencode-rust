@@ -10,6 +10,7 @@ pub mod clipboard;
 pub mod config;
 pub mod graphics;
 pub mod keymap;
+pub mod merman;
 pub mod mini;
 mod restore;
 pub mod state;

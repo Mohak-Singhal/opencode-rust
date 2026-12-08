@@ -257,7 +257,10 @@ pub fn render(text: &str, width: usize, o: &MdOpts) -> Vec<SLine> {
                         }
                         CodeBlockKind::Indented => String::new(),
                     };
-                    if !o.conceal {
+                    // Mermaid fences render as diagrams when they parse as
+                    // flowcharts (CodeBlock end); defer the opening fence
+                    // so a fallback can restore the raw fence rendering.
+                    if !o.conceal && !lang.eq_ignore_ascii_case("mermaid") {
                         let p = c.prefix.clone();
                         c.out.push(
                             SLine::new(vec![Seg::new(format!("```{lang}"), c.st(md.code))])
@@ -350,24 +353,32 @@ pub fn render(text: &str, width: usize, o: &MdOpts) -> Vec<SLine> {
                 TagEnd::CodeBlock => {
                     if let Some((lang, code)) = c.code.take() {
                         let code = code.strip_suffix('\n').unwrap_or(&code).to_string();
-                        let lines = if o.mono {
-                            code.split('\n')
-                                .map(|l| vec![Seg::new(l.to_string(), base)])
-                                .collect()
-                        } else {
-                            highlight(&code, &lang, o.syntax)
-                        };
                         let p = c.prefix.clone();
                         let pw: usize = p.iter().map(|s| s.width()).sum();
-                        for l in lines {
-                            for wl in wrap(&l, width.saturating_sub(pw).max(1), Wrap::Char) {
-                                c.out.push(SLine::new(wl).prefixed(&p));
+                        let available = width.saturating_sub(pw).max(1);
+                        // Merman: mermaid flowchart fences render as diagrams.
+                        let diagram_lines = if lang.eq_ignore_ascii_case("mermaid") {
+                            mermaid_diagram_lines(&code, available, o, base)
+                        } else { None };
+                        if let Some(diagram_lines) = diagram_lines {
+                            for segs in diagram_lines {
+                                c.out.push(SLine::new(segs).prefixed(&p));
                             }
-                        }
-                        if !o.conceal {
-                            c.out.push(
-                                SLine::new(vec![Seg::new("```", c.st(md.code))]).prefixed(&p),
-                            );
+                        } else {
+                            if !o.conceal && lang.eq_ignore_ascii_case("mermaid") {
+                                c.out.push(SLine::new(vec![Seg::new(format!("```{lang}"), c.st(md.code))]).prefixed(&p));
+                            }
+                            let lines = if o.mono {
+                                code.split('\n').map(|l| vec![Seg::new(l.to_string(), base)]).collect()
+                            } else { highlight(&code, &lang, o.syntax) };
+                            for l in lines {
+                                for wl in wrap(&l, available, Wrap::Char) {
+                                    c.out.push(SLine::new(wl).prefixed(&p));
+                                }
+                            }
+                            if !o.conceal {
+                                c.out.push(SLine::new(vec![Seg::new("```", c.st(md.code))]).prefixed(&p));
+                            }
                         }
                     }
                     c.blank();
@@ -535,6 +546,44 @@ impl Ctx<'_> {
     fn blank_if_needed(&mut self) {
         self.flush();
     }
+}
+
+/// Merman palette following upstream `markdown.ts` flowchart mapping
+/// (boxText/primary, boxBorder/muted, line/secondary, text, group/accent,
+/// label background blended 8% from background toward text). Mono collapses all fg.
+fn mermaid_palette(o: &MdOpts) -> (crate::merman::FlowchartStyleColors, Vec<(crate::merman::FlowchartCellStyle, crate::merman::core::color::DiagramRgba)>) {
+    use crate::merman::core::color::{DiagramRgba, blend_color_some};
+    use crate::merman::{FlowchartCellStyle, FlowchartStyleColors};
+    let to_d = |c: crate::theme::Rgba| DiagramRgba::from_ints(c.r as i32, c.g as i32, c.b as i32, c.a as i32);
+    if o.mono {
+        let fg = to_d(o.fg);
+        return (FlowchartStyleColors { node: Some(fg), node_border: Some(fg), database: Some(fg), database_border: Some(fg), edge: Some(fg), label: Some(fg), group: Some(fg), group_label: Some(fg) }, Vec::new());
+    }
+    let t = o.theme;
+    let text = to_d(t.text.base);
+    let muted = to_d(t.text.muted);
+    let accent = match t.mode { Some(crate::theme::Mode::Light) => to_d(t.accent(700)), _ => to_d(t.accent(300)) };
+    let label_bg = if t.background.base.a == 255 { blend_color_some(to_d(t.background.base), text, 0.08) } else { to_d(t.background.base) };
+    (FlowchartStyleColors { node: Some(text), node_border: Some(muted), database: Some(text), database_border: Some(muted), edge: Some(muted), label: Some(text), group: Some(accent), group_label: Some(accent) },
+     vec![(FlowchartCellStyle::Label, label_bg)])
+}
+
+fn mermaid_diagram_lines(code: &str, available: usize, o: &MdOpts, base: Style) -> Option<Vec<Vec<Seg>>> {
+    if !crate::merman::is_mermaid_flowchart(code) { return None; }
+    let (colors, backgrounds) = mermaid_palette(o);
+    let options = crate::merman::FlowchartDiagramRenderOptions { compact: true, layout_max_width: Some(120.min(available.max(1)) as i32), ..Default::default() };
+    let lines = crate::merman::try_render_flowchart_styled(code, &options, &colors, &backgrounds)?;
+    if lines.iter().all(|l| l.iter().all(|r| r.text.trim().is_empty())) { return None; }
+    Some(lines.into_iter().map(|line| line.into_iter().map(|run| {
+        let mut style = base;
+        if let Some(fg) = run.fg { style = style.fg(ratatui::style::Color::Rgb(fg.r, fg.g, fg.b)); }
+        if let Some(bg) = run.bg && bg.a > 0 { style = style.bg(ratatui::style::Color::Rgb(bg.r, bg.g, bg.b)); }
+        if let Some(a) = run.attributes {
+            if a & crate::merman::flowchart::style::text_attributes::BOLD != 0 { style = style.add_modifier(Modifier::BOLD); }
+            if a & crate::merman::flowchart::style::text_attributes::ITALIC != 0 { style = style.add_modifier(Modifier::ITALIC); }
+        }
+        Seg::new(run.text, style)
+    }).collect()).collect())
 }
 
 fn render_table(t: &Table, width: usize, border: Style) -> Vec<SLine> {
@@ -756,5 +805,24 @@ mod tests {
         assert_eq!(t[0], "┌───┬───┐");
         assert_eq!(t[1], "│ a │ b │");
         assert_eq!(t.len(), 5);
+    }
+
+    #[test]
+    fn mermaid_flowchart_fence_renders_diagram() {
+        let t = lines("```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```", true);
+        let joined = t.join("\n");
+        assert!(joined.contains("Start"), "{joined}");
+        assert!(joined.contains("Done"), "{joined}");
+        assert!(joined.contains('╭'), "{joined}");
+        assert!(!joined.contains("```"), "{joined}");
+        assert!(!joined.contains("flowchart LR"), "{joined}");
+    }
+
+    #[test]
+    fn unsupported_mermaid_fence_falls_back_to_raw() {
+        let t = lines("```mermaid\nsequenceDiagram\n  A->>B\n```", true);
+        assert!(t.iter().any(|l| l.contains("sequenceDiagram")), "{t:?}");
+        let t = lines("```mermaid\nflowchart LR\n  A((Orbit)) --> B\n```", true);
+        assert!(t.iter().any(|l| l.contains("flowchart LR")), "{t:?}");
     }
 }
