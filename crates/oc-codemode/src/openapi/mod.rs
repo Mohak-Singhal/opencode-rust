@@ -322,6 +322,7 @@ fn from_spec_impl(options: Options) -> Result<OpenApi, OpenApiError> {
                 input: ToolSchema::Json(schema),
                 freeform: false,
                 output: output.map(ToolSchema::Json),
+                idempotent: false,
             }));
             let plan = Plan {
                 url: format!("{}{path}", base_url.trim_end_matches('/')),

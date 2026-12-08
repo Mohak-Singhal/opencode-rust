@@ -9,6 +9,7 @@ type ToolDef = {
   description: string
   freeform: boolean
   output: unknown | null
+  idempotent?: boolean
 }
 
 type ToolEntry = { Tool: ToolDef } | { Namespace: { path: string; description?: string | null } }
@@ -40,6 +41,8 @@ type SessionEntry = {
 
 const sessions = new Map<string, SessionEntry>()
 
+let currentReqId: number | undefined
+
 const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 const toB64 = (b: Uint8Array) => btoa(String.fromCharCode(...b))
 
@@ -51,10 +54,13 @@ const makeStore = () => {
       if (!staged.has(hash)) staged.set(hash, bytes)
       return hash
     },
-    get: async (hash: string) => {
+    get: (hash: string) => {
       const hit = staged.get(hash)
       if (hit) return hit
-      const res: any = await rpc("store_get", { hash })
+      // Psychoscript invokes store.get synchronously inside the VM; the
+      // async rpc() would hand it a Promise and the fault-in would hang.
+      // Use the synchronous Atomics channel (same as extension getters).
+      const res: any = rpcSync("store_get", { hash })
       if (res?.ok !== true) throw new Error(res?.error ?? `Missing REPL blob ${hash}.`)
       const bytes = fromB64(res.data)
       staged.set(hash, bytes)
@@ -191,6 +197,10 @@ for (;;) {
     if (typeof message.code === "string") {
       parentPort.postMessage({ type: "request", request: message })
       continue
+    }
+    if (message.op === "suspend") {
+      // fallthrough to SAB/response handling below is WRONG for requests:
+      // suspend lines carry code:"" so they hit the branch above. Keep.
     }
     if (message.type === "extension_settled") {
       parentPort.postMessage({ type: "settlement", call_id: message.call_id, result: message.result })
@@ -600,13 +610,18 @@ const buildTools = (request: Request) => {
           catch: (error) => error,
         })
       }
-      return Tool.make({
+      // Idempotent tools may be re-admitted after resume (upstream
+      // Tool.idempotent): the WHOLE Tool.make({execute}) result must be the
+      // wrapper (proven against psychoscript 0.15: passing only its .execute
+      // loses the tag and suspend refuses mid-flight calls).
+      const made = Tool.make({
         description: def.description,
         input,
         ...(def.output === null ? {} : { output: Schema.Json }),
         freeform: def.freeform,
-        execute,
+        execute: def.idempotent === true ? Tool.idempotent(execute as any) : execute,
       })
+      return made
     }
     const tools = toolObject(node)
     return node.description === undefined ? tools : Namespace.make({ description: node.description, tools })
@@ -618,13 +633,16 @@ const buildTools = (request: Request) => {
 const handleRequest = async (request: Request) => {
   const savedReqId = currentReqId
   currentReqId = request.req_id
-  pending.clear()
-  pendingExtensions.clear()
+  const concurrent = (request.op ?? "execute") === "cell" || (request.op ?? "execute") === "resume"
+  if (!concurrent) {
+    pending.clear()
+    pendingExtensions.clear()
+    nextRpcId = 1
+    nextCallId = 1
+    calls = 0
+    hostFunctionIds = new WeakMap<Function, HostFunctionMeta>()
+  }
   currentTimeoutMs = request.timeout_ms ?? 30_000
-  nextRpcId = 1
-  nextCallId = 1
-  calls = 0
-  hostFunctionIds = new WeakMap<Function, HostFunctionMeta>()
   try {
     const tools = buildTools(request)
     const customGlobals = Object.fromEntries(request.custom_globals)
@@ -729,7 +747,6 @@ const handleRequest = async (request: Request) => {
         await writeResult({ type: "result", result: { ok: false, error: "no live program for run" } })
         return
       }
-      // Co-suspend: session.suspend snapshots every active cell sharing this entry.
       const susp: any = await Effect.runPromise(entry.session.suspend())
       const session = entry.session
       const live = new Set<string>((session.bindings() as any[]).map((b: any) => b.storeKey).filter(Boolean))
@@ -861,8 +878,6 @@ process.exit(0)
 function writeLine(value: unknown) {
   process.stdout.write(encodeLine(value))
 }
-
-let currentReqId: number | undefined
 
 function writeResult(value: unknown, reqId?: number) {
   const framed =
