@@ -823,10 +823,11 @@ impl Models {
         key: Option<&str>,
     ) -> anyhow::Result<Catalog> {
         let recommended = oc_config::flag::enabled(entries, "recommended_api");
-        let speeds = oc_config::flag::enabled(entries, "model_speeds");
+        // v2.4.6 removed `Model.Speed`: speed-tier models are ordinary catalog
+        // entries again, so the stale `model_speeds` consumer is gone.
         let snapshots = self
             .models_dev
-            .get_with_options(recommended, speeds)
+            .get_with_options(recommended, false)
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         // Integration documents are left out: their providers authenticate with the integration's connection, so they

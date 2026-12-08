@@ -33,7 +33,7 @@ for (const file of readdirSync(new URL("crates/oc-backend/src/", root)).filter((
 
 // Operations the server deliberately answers with the generated error default. The audit documents
 // each one with the upstream source that was not ported and the reason.
-const documentedGaps = new Set(["experimental_session_context_usage", "experimental_session_context_raw"])
+const documentedGaps = new Set([])
 
 const missing = methods.filter((method) => !overrides.has(method))
 const unaccounted = missing.filter((method) => !documentedGaps.has(method))
