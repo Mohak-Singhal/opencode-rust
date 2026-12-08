@@ -120,9 +120,11 @@ fn permission_failure(error: oc_tools::host::PermissionError) -> ToolError {
         P::Declined => ToolError::declined(),
         P::LocationClosed => ToolError::location_closed(),
         P::Corrected { feedback } => {
-            ToolError::with_cause("", ErrorCause::PermissionRejected(feedback))
+            ToolError::with_cause(feedback.clone(), ErrorCause::PermissionRejected(feedback))
         }
-        P::Blocked { message } => ToolError::with_cause("", ErrorCause::PermissionRejected(message)),
+        P::Blocked { message } => {
+            ToolError::with_cause(message.clone(), ErrorCause::PermissionRejected(message))
+        }
         P::Other { message } => ToolError::with_cause(message.clone(), ErrorCause::Error(message)),
     }
 }
@@ -612,11 +614,11 @@ mod tests {
         let ctx = ctx_for(dir.path(), host() as Arc<dyn oc_tools::ToolHost>);
         let error = source(&json!({ "directory": "site" }), &ctx).await.unwrap_err();
         #[cfg(unix)]
-        assert!(error.message.contains("symlinks"), "{}", error.message);
+        assert!(error.message.contains("symlinks"), "got: {}", error.message);
         // Denied per-file read refuses the whole publish.
         let recording = Arc::new(Recording {
             requests: StdMutex::new(Vec::new()),
-            deny_read: Some("site/credentials.json".into()),
+            deny_read: Some("keys/credentials.json".into()),
             extend: true,
         });
         std::fs::create_dir_all(dir.path().join("keys")).unwrap();

@@ -2613,7 +2613,7 @@ mod tests {
         assert_eq!(keys, ["index.html", "a.txt", "b.txt", "c.txt"]);
         let omitted_map: HashMap<&str, usize> =
             omitted.iter().map(|(p, n)| (p.as_str(), *n)).collect();
-        assert_eq!(omitted_map.get("big.txt"), Some(&65 * 1024));
+        assert_eq!(omitted_map.get("big.txt"), Some(&(65 * 1024)));
         assert_eq!(omitted_map.get("d.txt"), Some(&(64 * 1024)));
         assert_eq!(omitted_map.get("logo.png"), Some(&2));
     }
