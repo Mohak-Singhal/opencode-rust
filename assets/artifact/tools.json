@@ -13,18 +13,32 @@
      "additionalProperties": {
       "type": "string"
      },
-     "description": "UTF-8 file map keyed by relative path (for example index.html and assets/app.js)."
+     "description": "UTF-8 file map keyed by relative path (for example index.html and assets/app.js). Pass this or directory, not both."
+    },
+    "directory": {
+     "type": "string",
+     "description": "Folder to publish, such as a build's output. Dotfiles and node_modules are skipped. Pass this or files, not both."
     },
     "entry": {
-     "type": "string"
+     "type": "string",
+     "description": "Entry file path relative to the artifact root, or to the assets folder with artifact.json. Defaults to index.html, index.md, or the sole file."
     },
     "provider": {
-     "type": "string"
+     "type": "string",
+     "description": "Artifact provider ID to override the default provider for this request."
+    },
+    "visibility": {
+     "type": "string",
+     "enum": [
+      "local",
+      "private",
+      "public"
+     ],
+     "description": "Who can open it: one of the provider's audiences. Defaults to the provider's default audience."
     }
    },
    "required": [
-    "title",
-    "files"
+    "title"
    ],
    "additionalProperties": false
   },
@@ -50,6 +64,14 @@
     },
     "url": {
      "type": "string"
+    },
+    "visibility": {
+     "type": "string",
+     "enum": [
+      "local",
+      "private",
+      "public"
+     ]
     },
     "time": {
      "type": "object",
@@ -121,6 +143,14 @@
       "url": {
        "type": "string"
       },
+      "visibility": {
+       "type": "string",
+       "enum": [
+        "local",
+        "private",
+        "public"
+       ]
+      },
       "time": {
        "type": "object",
        "properties": {
@@ -153,11 +183,26 @@
      "additionalProperties": {
       "type": "string"
      }
+    },
+    "omitted": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "number"
+     }
+    },
+    "source": {
+     "type": "string",
+     "enum": [
+      "live",
+      "snapshot"
+     ]
     }
    },
    "required": [
     "info",
-    "files"
+    "files",
+    "omitted",
+    "source"
    ],
    "additionalProperties": false
   }
@@ -180,15 +225,18 @@
      "additionalProperties": {
       "type": "string"
      },
-     "description": "Replacement UTF-8 file map keyed by relative path."
+     "description": "Replacement UTF-8 file map keyed by relative path. Pass this or directory, not both."
+    },
+    "directory": {
+     "type": "string",
+     "description": "Folder to publish, such as a build's output. Dotfiles and node_modules are skipped. Pass this or files, not both."
     },
     "entry": {
      "type": "string"
     }
    },
    "required": [
-    "id",
-    "files"
+    "id"
    ],
    "additionalProperties": false
   },
@@ -214,6 +262,14 @@
     },
     "url": {
      "type": "string"
+    },
+    "visibility": {
+     "type": "string",
+     "enum": [
+      "local",
+      "private",
+      "public"
+     ]
     },
     "time": {
      "type": "object",
