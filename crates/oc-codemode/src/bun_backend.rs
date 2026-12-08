@@ -1,0 +1,787 @@
+use serde::Serialize;
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::{
+    Arc, Mutex, OnceLock,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::Value as Json;
+use tokio::runtime::Handle;
+
+use crate::codemode::{ExecResult, ResolvedLimits, ToolCall};
+use crate::host::{Extension, Host};
+use crate::interp::errors::{Diagnostic, DiagnosticKind};
+use crate::tool_runtime::{Prepared, ToolEntry};
+use crate::worker_rpc::{execute_extension_getter, execute_extension_rpc, execute_tool_rpc};
+
+const DEFAULT_WORKER_CPU_LIMIT_SECONDS: u64 = 30;
+const POOLED_LIFETIME_CPU_LIMIT_SECONDS: u64 = 120;
+const MAX_POOLED_RUNS: u64 = 128;
+const MAX_POOLED_IDLE_FOOTPRINT_BYTES: u64 = 128 * 1024 * 1024;
+/// Enforced per-worker physical memory footprint ceiling (`ri_phys_footprint` via `proc_pid_rusage`).
+pub(crate) const DEFAULT_WORKER_MEMORY_LIMIT_BYTES: u64 = 512 * 1024 * 1024;
+
+#[derive(Serialize)]
+struct ExtensionDefinition {
+    name: String,
+    globals: Vec<(String, Json)>,
+    modules: Vec<(String, String)>,
+}
+
+#[derive(serde::Serialize)]
+struct Request<'a> {
+    code: &'a str,
+    timeout_ms: Option<u64>,
+    bindings: &'a [(String, Json)],
+    custom_globals: &'a [(String, Json)],
+    extensions: &'a [ExtensionDefinition],
+    tools: Vec<ToolEntry>,
+    max_tool_calls: Option<usize>,
+    max_output_bytes: Option<usize>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum WorkerMessage {
+    Rpc {
+        id: u64,
+        method: String,
+        payload: Json,
+    },
+    Result {
+        result: Json,
+    },
+}
+
+#[derive(serde::Serialize)]
+struct WorkerResponse {
+    #[serde(rename = "type")]
+    message_type: &'static str,
+    id: u64,
+    result: Json,
+}
+
+#[derive(serde::Serialize)]
+struct ExtensionSettled {
+    #[serde(rename = "type")]
+    message_type: &'static str,
+    call_id: u64,
+    result: Json,
+}
+
+enum CompletedMessage {
+    Rpc { id: u64, result: Json },
+    ExtensionSettled { call_id: u64, result: Json },
+}
+
+struct WorkerChild(std::process::Child);
+
+impl std::ops::Deref for WorkerChild {
+    type Target = std::process::Child;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for WorkerChild {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for WorkerChild {
+    fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(Some(_))) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+pub(crate) struct PooledWorker {
+    worker_key: (PathBuf, OsString),
+    child: WorkerChild,
+    stdin: Option<ChildStdin>,
+    rx: mpsc::Receiver<Result<String, std::io::Error>>,
+    reader_thread: Option<thread::JoinHandle<()>>,
+    runs_completed: u64,
+    lifetime_cpu_limit_seconds: u64,
+}
+
+impl PooledWorker {
+    fn terminate(mut self) {
+        drop(self.stdin.take());
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(handle) = self.reader_thread.take() {
+            let _ = handle.join();
+        }
+    }
+
+    fn finish_and_exit(mut self) -> bool {
+        drop(self.stdin.take());
+        let status = self.child.wait();
+        if let Some(handle) = self.reader_thread.take() {
+            let _ = handle.join();
+        }
+        matches!(status, Ok(status) if status.success())
+    }
+}
+
+impl Drop for PooledWorker {
+    fn drop(&mut self) {
+        drop(self.stdin.take());
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+        if let Some(handle) = self.reader_thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+pub(crate) fn execute(
+    code: &str,
+    prepared: Arc<Prepared>,
+    host: Arc<dyn Host>,
+    extensions: Arc<Vec<Arc<dyn crate::host::Extension>>>,
+    bindings: Arc<Vec<(String, Json)>>,
+    limits: ResolvedLimits,
+    custom_globals: Vec<(String, Json)>,
+    cancelled: Arc<AtomicBool>,
+    pool: &Arc<Mutex<Option<PooledWorker>>>,
+) -> ExecResult {
+    if cancelled.load(Ordering::SeqCst) {
+        return failure("Execution was cancelled before Bun Code Mode started.");
+    }
+
+    let worker_path = std::env::var_os("OPENCODE_RS_CODEMODE_BUN_WORKER")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|executable| executable.parent().map(Path::to_path_buf))
+                .map(|parent| parent.join("opencode-rs-codemode-bun-worker"))
+                .filter(|path| path.is_file())
+        })
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bun-worker/worker.ts"));
+    if !worker_path.is_file() {
+        return failure("Bun Code Mode worker file was not found; set OPENCODE_RS_CODEMODE_BUN_WORKER.");
+    }
+    let bun = std::env::var_os("OPENCODE_RS_CODEMODE_BUN").unwrap_or_else(|| {
+        let homebrew = Path::new("/opt/homebrew/bin/bun");
+        if homebrew.is_file() {
+            homebrew.as_os_str().to_owned()
+        } else {
+            "bun".into()
+        }
+    });
+
+    let timeout = Duration::from_millis(limits.timeout_ms.unwrap_or(0));
+    let deadline = limits.timeout_ms.map(|_| Instant::now() + timeout);
+    let functions = Arc::new(Mutex::new(
+        crate::bun_host_values::FunctionRegistry::default(),
+    ));
+    let extension_definitions = match encode_extensions(&extensions, &functions) {
+        Ok(value) => value,
+        Err(error) => return failure(&error),
+    };
+    let request = Request {
+        code,
+        timeout_ms: limits.timeout_ms,
+        bindings: &bindings,
+        custom_globals: &custom_globals,
+        extensions: &extension_definitions,
+        tools: prepared.entries(),
+        max_tool_calls: limits.max_tool_calls,
+        max_output_bytes: limits.max_output_bytes,
+    };
+
+    let reuse_enabled = std::env::var_os("OPENCODE_RS_CODEMODE_BUN_REUSE").is_none_or(|value| value != "0");
+    let per_run_cpu_limit_seconds = worker_cpu_limit_seconds(limits);
+    let worker_key = (worker_path.clone(), bun.clone());
+
+    let mut worker = if reuse_enabled {
+        take_reusable_worker(pool, &worker_key, per_run_cpu_limit_seconds)
+    } else {
+        None
+    };
+
+    if worker.is_none() {
+        let lifetime_cpu_limit_seconds = if reuse_enabled {
+            per_run_cpu_limit_seconds.max(POOLED_LIFETIME_CPU_LIMIT_SECONDS)
+        } else {
+            per_run_cpu_limit_seconds
+        };
+        worker = match spawn_worker(&worker_path, &bun, worker_key, lifetime_cpu_limit_seconds) {
+            Ok(spawned) => Some(spawned),
+            Err(message) => return failure(&message),
+        };
+    }
+
+    let mut worker = worker.expect("worker spawned");
+    let pid = worker.child.id();
+    let start_cpu_ns = worker_rusage(pid).map(|(_, cpu_ns)| cpu_ns).unwrap_or(0);
+    let per_run_cpu_limit_ns = per_run_cpu_limit_seconds.saturating_mul(1_000_000_000);
+
+    let send_ok = {
+        let Some(stdin) = worker.stdin.as_mut() else {
+            worker.terminate();
+            return failure("Bun Code Mode worker stdin was unavailable.");
+        };
+        write_json_line(stdin, &request).is_ok() && stdin.flush().is_ok()
+    };
+    if !send_ok {
+        worker.terminate();
+        return failure("Unable to send the program to the Bun Code Mode worker.");
+    }
+
+    let (completed_tx, completed_rx) = mpsc::channel::<CompletedMessage>();
+    let mut tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+    let handle = Handle::current();
+    loop {
+        if cancelled.load(Ordering::SeqCst) {
+            worker.terminate();
+            for task in tasks.drain(..) {
+                task.abort();
+            }
+            return failure("Execution was cancelled.");
+        }
+        if deadline.is_some_and(|at| Instant::now() >= at) {
+            worker.terminate();
+            for task in tasks.drain(..) {
+                task.abort();
+            }
+            return ExecResult::Failure {
+                error: Diagnostic::new(
+                    DiagnosticKind::TimeoutExceeded,
+                    format!(
+                        "Execution timed out after {}ms.",
+                        limits.timeout_ms.unwrap_or(0)
+                    ),
+                ),
+                logs: None,
+                truncated: false,
+                tool_calls: Vec::new(),
+            };
+        }
+        if let Some((phys_footprint, cpu_ns)) = worker_rusage(pid) {
+            if phys_footprint > DEFAULT_WORKER_MEMORY_LIMIT_BYTES {
+                worker.terminate();
+                for task in tasks.drain(..) {
+                    task.abort();
+                }
+                return failure(&format!(
+                    "Bun Code Mode worker exceeded the {} MiB memory limit.",
+                    DEFAULT_WORKER_MEMORY_LIMIT_BYTES / (1024 * 1024)
+                ));
+            }
+            if cpu_ns.saturating_sub(start_cpu_ns) > per_run_cpu_limit_ns {
+                worker.terminate();
+                for task in tasks.drain(..) {
+                    task.abort();
+                }
+                return failure(&format!(
+                    "Bun Code Mode worker exceeded the {per_run_cpu_limit_seconds}s CPU time limit."
+                ));
+            }
+        }
+        while let Ok(message) = completed_rx.try_recv() {
+            let write_ok = {
+                let Some(stdin) = worker.stdin.as_mut() else {
+                    worker.terminate();
+                    for task in tasks.drain(..) {
+                        task.abort();
+                    }
+                    return failure("Bun Code Mode worker stdin was unavailable.");
+                };
+                let result = match message {
+                    CompletedMessage::Rpc { id, result } => write_json_line(
+                        stdin,
+                        &WorkerResponse {
+                            message_type: "response",
+                            id,
+                            result,
+                        },
+                    ),
+                    CompletedMessage::ExtensionSettled { call_id, result } => write_json_line(
+                        stdin,
+                        &ExtensionSettled {
+                            message_type: "extension_settled",
+                            call_id,
+                            result,
+                        },
+                    ),
+                };
+                result.is_ok() && stdin.flush().is_ok()
+            };
+            if !write_ok {
+                worker.terminate();
+                for task in tasks.drain(..) {
+                    task.abort();
+                }
+                return failure("Unable to reply to a Bun Code Mode host call.");
+            }
+        }
+        tasks.retain(|task| !task.is_finished());
+        match worker.rx.recv_timeout(Duration::from_millis(10)) {
+            Ok(Ok(line)) => {
+                let message = match serde_json::from_str::<WorkerMessage>(&line) {
+                    Ok(message) => message,
+                    Err(error) => {
+                        worker.terminate();
+                        for task in tasks.drain(..) {
+                            task.abort();
+                        }
+                        return failure(&format!(
+                            "Bun Code Mode worker sent an invalid message: {error}"
+                        ));
+                    }
+                };
+                match message {
+                    WorkerMessage::Rpc {
+                        id,
+                        method,
+                        payload,
+                    } if method == "tool_execute" => {
+                        let task_prepared = prepared.clone();
+                        let task_host = host.clone();
+                        let task_cancelled = cancelled.clone();
+                        let task_tx = completed_tx.clone();
+                        tasks.push(handle.spawn(async move {
+                            let result = execute_tool_rpc(
+                                payload,
+                                task_prepared,
+                                task_host,
+                                task_cancelled,
+                                deadline,
+                            )
+                            .await;
+                            let _ = task_tx.send(CompletedMessage::Rpc { id, result });
+                        }));
+                    }
+                    WorkerMessage::Rpc {
+                        id,
+                        method,
+                        payload,
+                    } if method == "extension_execute" => {
+                        let function_id = payload
+                            .get("function_id")
+                            .and_then(Json::as_u64)
+                            .unwrap_or(0);
+                        let function = functions
+                            .lock()
+                            .ok()
+                            .and_then(|registry| registry.functions.get(&function_id).cloned());
+                        let Some(function) = function else {
+                            worker.terminate();
+                            for task in tasks.drain(..) {
+                                task.abort();
+                            }
+                            return failure(
+                                "Bun Code Mode worker called an unknown extension global.",
+                            );
+                        };
+                        let task_host = host.clone();
+                        let task_cancelled = cancelled.clone();
+                        let task_functions = functions.clone();
+                        let task_tx = completed_tx.clone();
+                        tasks.push(handle.spawn(async move {
+                            let call_id =
+                                payload.get("call_id").and_then(Json::as_u64).unwrap_or(0);
+                            let result = execute_extension_rpc(
+                                payload,
+                                function,
+                                task_host,
+                                task_cancelled,
+                                deadline,
+                                task_functions,
+                            )
+                            .await;
+                            let pending = result.pending;
+                            let _ = task_tx.send(CompletedMessage::Rpc {
+                                id,
+                                result: result.immediate,
+                            });
+                            if let Some(pending) = pending {
+                                let result = pending.await;
+                                let _ = task_tx
+                                    .send(CompletedMessage::ExtensionSettled { call_id, result });
+                            }
+                        }));
+                    }
+                    WorkerMessage::Rpc {
+                        id,
+                        method,
+                        payload,
+                    } if method == "extension_getter" => {
+                        let result = execute_extension_getter(payload, &functions);
+                        let write_ok = {
+                            let Some(stdin) = worker.stdin.as_mut() else {
+                                worker.terminate();
+                                for task in tasks.drain(..) {
+                                    task.abort();
+                                }
+                                return failure("Bun Code Mode worker stdin was unavailable.");
+                            };
+                            write_json_line(
+                                stdin,
+                                &WorkerResponse {
+                                    message_type: "response",
+                                    id,
+                                    result,
+                                },
+                            )
+                            .is_ok()
+                                && stdin.flush().is_ok()
+                        };
+                        if !write_ok {
+                            worker.terminate();
+                            for task in tasks.drain(..) {
+                                task.abort();
+                            }
+                            return failure("Unable to reply to a Bun Code Mode extension getter.");
+                        }
+                    }
+                    WorkerMessage::Rpc { method, .. } => {
+                        worker.terminate();
+                        for task in tasks.drain(..) {
+                            task.abort();
+                        }
+                        return failure(&format!(
+                            "Unknown Bun Code Mode worker RPC method '{method}'."
+                        ));
+                    }
+                    WorkerMessage::Result { result } => {
+                        for task in tasks.drain(..) {
+                            task.abort();
+                        }
+                        worker.runs_completed = worker.runs_completed.saturating_add(1);
+                        let can_pool = reuse_enabled
+                            && can_keep_worker(&mut worker, DEFAULT_WORKER_CPU_LIMIT_SECONDS);
+                        if can_pool
+                            && let Ok(mut slot) = pool.lock()
+                            && slot.is_none()
+                        {
+                            *slot = Some(worker);
+                            return decode_result(result);
+                        }
+                        if !worker.finish_and_exit() {
+                            return failure("Bun Code Mode worker exited unsuccessfully.");
+                        }
+                        return decode_result(result);
+                    }
+                }
+            }
+            Ok(Err(error)) => {
+                worker.terminate();
+                for task in tasks.drain(..) {
+                    task.abort();
+                }
+                return failure(&format!(
+                    "Unable to read the Bun Code Mode worker result: {error}"
+                ));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                worker.terminate();
+                for task in tasks.drain(..) {
+                    task.abort();
+                }
+                return failure("Bun Code Mode worker stopped without a result.");
+            }
+        }
+    }
+}
+
+fn spawn_worker(
+    worker: &Path,
+    bun: &OsString,
+    worker_key: (PathBuf, OsString),
+    lifetime_cpu_limit_seconds: u64,
+) -> Result<PooledWorker, String> {
+    let worker_dir = worker.parent().unwrap_or_else(|| Path::new("."));
+    let sandbox = "/usr/bin/sandbox-exec";
+    if !Path::new(sandbox).is_file() {
+        return Err("macOS sandbox-exec is required for the Bun Code Mode worker.".into());
+    }
+    let compiled_worker = worker.extension().is_none();
+    let executable = if compiled_worker {
+        worker.as_os_str()
+    } else {
+        bun.as_os_str()
+    };
+    let policy = sandbox_policy(Path::new(executable));
+    let mut command = Command::new(sandbox);
+    command.args(["-p", &policy]).arg("--").arg(executable);
+    if !compiled_worker {
+        command.arg(worker);
+    }
+    command
+        .current_dir(worker_dir)
+        .env_clear()
+        .env("TZ", "UTC")
+        .env("PATH", "/opt/homebrew/bin:/usr/bin:/bin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    configure_worker_cpu_limit(&mut command, lifetime_cpu_limit_seconds);
+    let mut child = WorkerChild(
+        command
+            .spawn()
+            .map_err(|error| format!("Unable to start the Bun Code Mode worker: {error}"))?,
+    );
+    let Some(stdin) = child.stdin.take() else {
+        return Err("Bun Code Mode worker stdin was unavailable.".into());
+    };
+    let Some(stdout) = child.stdout.take() else {
+        return Err("Bun Code Mode worker stdout was unavailable.".into());
+    };
+    let (tx, rx) = mpsc::sync_channel(8);
+    let reader_thread = thread::Builder::new()
+        .name("codemode-bun-worker-reader".into())
+        .spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut line = String::new();
+                match reader.by_ref().take(8 * 1024 * 1024).read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        if tx.send(Ok(line)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        let _ = tx.send(Err(error));
+                        break;
+                    }
+                }
+            }
+        })
+        .map_err(|_| "Unable to start the Bun Code Mode worker reader.".to_string())?;
+    Ok(PooledWorker {
+        worker_key,
+        child,
+        stdin: Some(stdin),
+        rx,
+        reader_thread: Some(reader_thread),
+        runs_completed: 0,
+        lifetime_cpu_limit_seconds,
+    })
+}
+
+fn take_reusable_worker(
+    pool: &Arc<Mutex<Option<PooledWorker>>>,
+    worker_key: &(PathBuf, OsString),
+    needed_cpu_seconds: u64,
+) -> Option<PooledWorker> {
+    let mut candidate = pool.lock().ok().and_then(|mut slot| slot.take())?;
+    if &candidate.worker_key != worker_key {
+        return None;
+    }
+    if !can_keep_worker(&mut candidate, needed_cpu_seconds) {
+        return None;
+    }
+    if !matches!(candidate.rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+        return None;
+    }
+    Some(candidate)
+}
+
+fn can_keep_worker(worker: &mut PooledWorker, needed_cpu_seconds: u64) -> bool {
+    if worker.runs_completed >= MAX_POOLED_RUNS {
+        return false;
+    }
+    if !matches!(worker.child.try_wait(), Ok(None)) {
+        return false;
+    }
+    let Some((phys_footprint, cpu_ns)) = worker_rusage(worker.child.id()) else {
+        return false;
+    };
+    if phys_footprint > MAX_POOLED_IDLE_FOOTPRINT_BYTES {
+        return false;
+    }
+    let lifetime_ns = worker
+        .lifetime_cpu_limit_seconds
+        .saturating_mul(1_000_000_000);
+    let needed_ns = needed_cpu_seconds.saturating_mul(1_000_000_000);
+    lifetime_ns.saturating_sub(cpu_ns) > needed_ns
+}
+
+/// Builds the macOS Seatbelt profile for the worker. PsychoScript confines user code to the
+/// interpreter API (no Node fs/process/net globals); OS policy denies writes, network, forks,
+/// and execve outside the canonical worker binary. Reads remain allowed so dyld and Bun can load.
+fn sandbox_policy(executable: &Path) -> String {
+    let resolved = std::fs::canonicalize(executable).ok();
+    if let Some(path) = resolved
+        && let Some(text) = path.to_str()
+        && !text.contains('"')
+        && !text.contains('\\')
+    {
+        format!(
+            "(version 1) (allow default) (deny file-write*) (deny network*) (deny process-fork) (deny process-exec*) (allow process-exec (literal \"{text}\"))"
+        )
+    } else {
+        "(version 1) (allow default) (deny file-write*) (deny network*) (deny process-fork)".into()
+    }
+}
+
+#[allow(deprecated)]
+fn mach_ticks_to_ns(ticks: u64) -> u64 {
+    static TIMEBASE: OnceLock<(u64, u64)> = OnceLock::new();
+    let &(numer, denom) = TIMEBASE.get_or_init(|| {
+        let mut info = libc::mach_timebase_info { numer: 1, denom: 1 };
+        unsafe {
+            libc::mach_timebase_info(&mut info);
+        }
+        (u64::from(info.numer.max(1)), u64::from(info.denom.max(1)))
+    });
+    ((u128::from(ticks) * u128::from(numer)) / u128::from(denom)) as u64
+}
+
+fn worker_rusage(pid: u32) -> Option<(u64, u64)> {
+    let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
+    let rc = unsafe {
+        libc::proc_pid_rusage(
+            pid as libc::c_int,
+            libc::RUSAGE_INFO_V2,
+            info.as_mut_ptr().cast(),
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let info = unsafe { info.assume_init() };
+    let cpu_ticks = info.ri_user_time.saturating_add(info.ri_system_time);
+    Some((info.ri_phys_footprint, mach_ticks_to_ns(cpu_ticks)))
+}
+
+fn decode_result(value: Json) -> ExecResult {
+    let logs = value.get("logs").and_then(Json::as_array).map(|items| {
+        items
+            .iter()
+            .filter_map(Json::as_str)
+            .map(str::to_owned)
+            .collect()
+    });
+    let truncated = value
+        .get("truncated")
+        .and_then(Json::as_bool)
+        .unwrap_or(false);
+    let tool_calls: Vec<ToolCall> = value
+        .get("toolCalls")
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    if value.get("ok") == Some(&Json::Bool(true)) {
+        ExecResult::Success {
+            value: value.get("value").cloned().unwrap_or(Json::Null),
+            warnings: value
+                .get("warnings")
+                .cloned()
+                .and_then(|value| serde_json::from_value(value).ok()),
+            logs,
+            truncated,
+            tool_calls,
+        }
+    } else {
+        let error = value
+            .get("error")
+            .cloned()
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_else(|| {
+                Diagnostic::new(
+                    DiagnosticKind::ExecutionFailure,
+                    "Bun Code Mode returned an invalid failure.",
+                )
+            });
+        ExecResult::Failure {
+            error,
+            logs,
+            truncated,
+            tool_calls,
+        }
+    }
+}
+
+fn encode_extensions(
+    extensions: &[Arc<dyn Extension>],
+    functions: &Arc<std::sync::Mutex<crate::bun_host_values::FunctionRegistry>>,
+) -> Result<Vec<ExtensionDefinition>, String> {
+    let mut definitions = Vec::with_capacity(extensions.len());
+    for extension in extensions {
+        let mut registry = functions
+            .lock()
+            .map_err(|_| "Bun Code Mode extension registry was poisoned.".to_string())?;
+        let globals = extension
+            .values()
+            .into_iter()
+            .map(|(name, value)| {
+                let crate::bun_host_values::FunctionRegistry {
+                    functions: registered,
+                    getters,
+                    next_id,
+                } = &mut *registry;
+                let value = crate::bun_host_values::encode(&value, registered, getters, next_id);
+                (name, value)
+            })
+            .collect();
+        definitions.push(ExtensionDefinition {
+            name: extension.name().to_string(),
+            globals,
+            modules: extension.modules(),
+        });
+    }
+    Ok(definitions)
+}
+
+fn write_json_line(writer: &mut impl Write, value: &impl Serialize) -> std::io::Result<()> {
+    let encoded = serde_json::to_string(value).map_err(std::io::Error::other)?;
+    let encoded = encoded
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029");
+    writer.write_all(encoded.as_bytes())?;
+    writer.write_all(b"\n")
+}
+
+fn failure(message: &str) -> ExecResult {
+    ExecResult::Failure {
+        error: Diagnostic::new(DiagnosticKind::ExecutionFailure, message),
+        logs: None,
+        truncated: false,
+        tool_calls: Vec::new(),
+    }
+}
+
+fn worker_cpu_limit_seconds(limits: ResolvedLimits) -> u64 {
+    limits
+        .timeout_ms
+        .map(|ms| ms.div_ceil(1_000).saturating_add(2))
+        .unwrap_or(DEFAULT_WORKER_CPU_LIMIT_SECONDS)
+}
+
+fn configure_worker_cpu_limit(command: &mut Command, seconds: u64) {
+    use std::os::unix::process::CommandExt;
+    let soft = seconds.min(libc::rlim_t::MAX as u64) as libc::rlim_t;
+    let hard = soft.saturating_add(1);
+    unsafe {
+        command.pre_exec(move || {
+            let limit = libc::rlimit {
+                rlim_cur: soft,
+                rlim_max: hard,
+            };
+            if libc::setrlimit(libc::RLIMIT_CPU, &limit) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
+    }
+}

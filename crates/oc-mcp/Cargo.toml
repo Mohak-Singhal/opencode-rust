@@ -1,0 +1,41 @@
+[package]
+name = "oc-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+oc-util = { path = "../oc-util" }
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+base64.workspace = true
+sha2.workspace = true
+rand.workspace = true
+url.workspace = true
+axum.workspace = true
+indexmap.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+serde_yaml = "0.9"
+percent-encoding = "2.3"
+once_cell.workspace = true
+hex.workspace = true
+bytes.workspace = true
+sha1 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+tracing-subscriber.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

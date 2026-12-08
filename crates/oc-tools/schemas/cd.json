@@ -1,0 +1,1 @@
+{"inputSchema":{"type":"object","properties":{"path":{"type":"string","minLength":1,"description":"Directory to move into. Accepts a local path, ~/..., local:<path>, or <machine>:<path> to move to a directory on another machine."}},"required":["path"],"additionalProperties":false},"outputSchema":{"type":"string"}}

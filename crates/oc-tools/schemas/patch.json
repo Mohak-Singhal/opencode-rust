@@ -1,0 +1,1 @@
+{"inputSchema":{"type":"object","properties":{"patchText":{"type":"string","description":"The full patch text describing add, update, and delete operations"}},"required":["patchText"],"additionalProperties":false},"outputSchema":{"type":"object","additionalProperties":false}}

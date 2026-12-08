@@ -1,0 +1,13 @@
+[package]
+name = "oc-schema"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rand.workspace = true
+indexmap.workspace = true
+parking_lot.workspace = true
+unicode-normalization = "0.1"

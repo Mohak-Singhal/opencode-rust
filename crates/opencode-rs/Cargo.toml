@@ -1,0 +1,73 @@
+[package]
+name = "opencode-rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "opencode-rs — the opencode-compatible command line interface (port of packages/cli)"
+
+[features]
+bun-prototype = ["oc-core/bun-prototype"]
+upstream-fixtures = []
+
+[dependencies]
+oc-util = { path = "../oc-util" }
+# The global allocator: faster than the system one here and keeps less memory (with the default set in
+# .cargo/config.toml).
+mimalloc = { version = "0.1", default-features = false }
+oc-schema = { path = "../oc-schema" }
+oc-storage = { path = "../oc-storage" }
+oc-ai = { path = "../oc-ai" }
+oc-core = { path = "../oc-core" }
+oc-server = { path = "../oc-server" }
+oc-backend = { path = "../oc-backend" }
+oc-tools = { path = "../oc-tools" }
+oc-config = { path = "../oc-config" }
+oc-mcp = { path = "../oc-mcp" }
+oc-plugin = { path = "../oc-plugin" }
+oc-tui = { path = "../oc-tui" }
+oc-tunnel = { path = "../oc-tunnel" }
+oc-persistent-pty = { path = "../oc-persistent-pty" }
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+chrono.workspace = true
+base64.workspace = true
+rand.workspace = true
+regex.workspace = true
+url.workspace = true
+indexmap.workspace = true
+parking_lot.workspace = true
+unicode-width.workspace = true
+unicode-normalization = "0.1"
+unicode-segmentation.workspace = true
+mime_guess.workspace = true
+hex.workspace = true
+bytes.workspace = true
+sha2.workspace = true
+sha1 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+libc = "0.2"
+percent-encoding = "2"
+flate2 = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[build-dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+brotli = "8"
+axum.workspace = true
+oc-tunnel = { path = "../oc-tunnel", features = ["fake"] }
+
+[[bin]]
+name = "opencode-rs"
+path = "src/main.rs"

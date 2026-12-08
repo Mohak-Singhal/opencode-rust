@@ -1,0 +1,9 @@
+{
+  "name": "opencode-rs-codemode-bun-worker",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@opencode/codemode": "2.4.2",
+    "effect": "4.1.0"
+  }
+}

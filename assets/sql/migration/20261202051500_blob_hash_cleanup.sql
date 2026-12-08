@@ -1,0 +1,2 @@
+-- `20261202041631_blob_hash` has linked every blob to its hash; the files it left behind are removed here once
+-- that has committed. `blob_store` unlinks a vanished file and answers a missing one, so this can rerun.

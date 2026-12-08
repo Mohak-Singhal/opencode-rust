@@ -1,0 +1,1 @@
+{"inputSchema":{"type":"object","properties":{"id":{"type":"string","description":"The ID of an available skill or a skill explicitly referenced by the user"}},"required":["id"],"additionalProperties":false},"outputSchema":{"type":"object","properties":{"directory":{"type":"string"},"content":{"type":"string"}},"required":["directory","content"],"additionalProperties":false}}

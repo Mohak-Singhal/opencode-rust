@@ -1,0 +1,45 @@
+[package]
+name = "oc-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+upstream-fixtures = []
+
+[dependencies]
+oc-util = { path = "../oc-util" }
+oc-codemode = { path = "../oc-codemode" }
+tokio.workspace = true
+futures.workspace = true
+ratatui.workspace = true
+crossterm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+pulldown-cmark.workspace = true
+unicode-width.workspace = true
+unicode-segmentation.workspace = true
+unicode-normalization = "0.1"
+chrono.workspace = true
+parking_lot.workspace = true
+indexmap.workspace = true
+regex.workspace = true
+fancy-regex = "0.16"
+base64.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+dirs.workspace = true
+rand.workspace = true
+once_cell.workspace = true
+vt100 = "0.15"
+# `wss:` terminal sockets for servers reached over https (this used to come from oc-ai through feature unification).
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
+syntect = { version = "5", default-features = false, features = ["default-syntaxes", "regex-onig", "parsing"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
