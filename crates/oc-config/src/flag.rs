@@ -49,6 +49,10 @@ pub const REGISTRY: &[(&str, &str)] = &[
         "Enable the full Code Mode work in progress.",
     ),
     (
+        "codemode_repl",
+        "Keep Code Mode top-level declarations alive across execute calls within a session, persisted to SQLite with lazy unloading of cold bindings. Requires full_codemode; opt in explicitly.",
+    ),
+    (
         "codemode_agents",
         "Let Code Mode scripts start subagents with agent() and make single model calls with llm(), each optionally returning a value checked against a schema, so one script can fan work out, verify it and combine the results.",
     ),
@@ -87,7 +91,7 @@ pub const REGISTRY: &[(&str, &str)] = &[
 ];
 
 /// `ConfigFlag.optInOnly`: flags that `all` and `all_flags` skip, off by default on every channel.
-pub const OPT_IN_ONLY: &[&str] = &["todo", "opencode_api"];
+pub const OPT_IN_ONLY: &[&str] = &["todo", "codemode_repl", "opencode_api"];
 
 /// `ConfigFlag.localOnly`: flags that stay off outside local and dev builds, whatever `OPENCODE_FLAGS` or config say.
 pub const LOCAL_ONLY: &[&str] = &["opencode_api"];
@@ -305,6 +309,7 @@ mod tests {
                 "recommended_api",
                 "model_speeds",
                 "full_codemode",
+                "codemode_repl",
                 "codemode_agents",
                 "machines",
                 "home_memory",

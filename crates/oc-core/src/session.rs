@@ -2,6 +2,7 @@
 //! Execution (`wake`/`interrupt`) is delegated to the coordinator held by the runtime.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Map, Value, json};
@@ -50,6 +51,9 @@ pub struct Sessions {
     pub bus: Bus,
     pub locks: Locks,
     pub version: String,
+    /// Persistent Code Mode REPL service (leaf-1.2.2): warm sessions are
+    /// forgotten on revert stage/clear; persisted cleanup rides the projector.
+    pub repl: Option<Arc<crate::codemode::codemode_repl::ReplService>>,
 }
 
 /// `path.resolve(base, rel)` (lexical).
@@ -78,7 +82,17 @@ impl Sessions {
             bus,
             locks: Locks::default(),
             version: version.into(),
+            repl: None,
         }
+    }
+
+    /// Attaches the shared REPL service (called by the engine at startup).
+    pub fn with_repl(
+        mut self,
+        repl: Arc<crate::codemode::codemode_repl::ReplService>,
+    ) -> Sessions {
+        self.repl = Some(repl);
+        self
     }
 
     pub fn get(&self, id: &str) -> Result<SessionInfo, SessionError> {
@@ -200,6 +214,9 @@ impl Sessions {
 
     /// Commit a staged revert before new input (`SessionRevert.commit`).
     pub fn commit_revert(&self, session: &SessionInfo) -> anyhow::Result<()> {
+        if let Some(repl) = &self.repl {
+            repl.forget(&session.id);
+        }
         if let Some(revert) = &session.revert {
             self.bus.commit_one(SessionEvent::RevertCommitted {
                 session_id: session.id.clone(),
@@ -558,6 +575,9 @@ impl Sessions {
     /// Delete a session and its children (callers interrupt execution first).
     pub fn remove(&self, session_id: &str) -> Result<(), SessionError> {
         self.get(session_id)?;
+        if let Some(repl) = &self.repl {
+            repl.forget(session_id);
+        }
         let children: Vec<String> = self.bus.db().with(|c| {
             let mut s = c.prepare("SELECT id FROM session_v2 WHERE parent_id = ?")?;
             let r = s.query_map([session_id], |r| r.get(0))?.collect();
@@ -581,6 +601,9 @@ impl Sessions {
 
     pub fn revert_clear(&self, session_id: &str) -> Result<(), SessionError> {
         self.get(session_id)?;
+        if let Some(repl) = &self.repl {
+            repl.forget(session_id);
+        }
         self.bus.commit_one(SessionEvent::RevertCleared {
             session_id: session_id.into(),
         })?;

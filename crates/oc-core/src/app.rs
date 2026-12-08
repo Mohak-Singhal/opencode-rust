@@ -229,6 +229,9 @@ impl App {
             workspace_drivers.clone(),
             Default::default(),
         );
+        // Single shared REPL service: Sessions forgets warm entries on revert,
+        // the Engine runs cells through the same instance (leaf-1.2.2).
+        let repl = crate::codemode::codemode_repl::ReplService::new(db.clone());
         let updates = bus.clone();
         let sessions = db.clone();
         jobs.on_updated(Arc::new(move |listed, located| {
@@ -249,7 +252,7 @@ impl App {
         Arc::new(App {
             plugins,
             global,
-            sessions: Sessions::new(bus.clone(), version.clone()),
+            sessions: Sessions::new(bus.clone(), version.clone()).with_repl(repl),
             jobs,
             forms: crate::form::Forms::new(bus.clone()),
             ptys: crate::pty::Ptys::new(bus.clone()),

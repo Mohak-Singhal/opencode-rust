@@ -776,6 +776,17 @@ impl Frame {
         self.program.set(true);
         // Keep top-level declarations separate so they can shadow builtins.
         let env = new_env(Some(global));
+        self.run_body(&env, program).await
+    }
+
+    /// REPL cell: like `run`, but declarations land directly in `env` (the persistent
+    /// session scope) instead of a fresh child scope, so they survive across cells.
+    pub async fn run_repl(&self, env: &Env, program: &Program) -> JsResult<Value> {
+        self.program.set(true);
+        self.run_body(env, program).await
+    }
+
+    async fn run_body(&self, env: &Env, program: &Program) -> JsResult<Value> {
         // Imports load before any code runs, as in a module.
         for statement in &program.body {
             if let Stmt::Import(node) = statement {

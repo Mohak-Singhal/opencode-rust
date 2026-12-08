@@ -26,8 +26,21 @@ pub const DESCRIPTION: &str = concat!(
 /// Upstream `description(full_codemode)`; `has_bun` gates the `Bun.*` runtime contract until `Bun` globals are
 /// registered in the runtime.
 pub fn description_with_runtime(full: bool, has_bun: bool) -> String {
-    if !full {
+    description_mode(full, has_bun, false)
+}
+
+/// `description(full, repl)` (upstream `codemode/tool.ts:220-228`): with the REPL,
+/// top-level declarations persist across calls instead of each call being fresh.
+pub fn description_mode(full: bool, has_bun: bool, repl: bool) -> String {
+    if !full && !repl {
         return DESCRIPTION.to_string();
+    }
+    if repl {
+        let fresh = "Each call is a fresh program; nothing carries over from earlier calls.";
+        let lasting = "This is a persistent JavaScript REPL: top-level variables, functions, and classes persist across calls (and can be redeclared), so keep data you'll reuse in variables instead of re-reading files or re-running commands.";
+        if !full {
+            return DESCRIPTION.replacen(fresh, lasting, 1);
+        }
     }
     let first = "Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.";
     let expanded = "Run JavaScript in a confined Code Mode runtime to work with files and data, script tool calls and HTTP requests, and compose their results.";
@@ -36,6 +49,15 @@ pub fn description_with_runtime(full: bool, has_bun: bool) -> String {
     let base = DESCRIPTION.replace(first, expanded);
     let base = if has_bun {
         base.replace(fetch, bun)
+    } else {
+        base
+    };
+    let base = if repl {
+        base.replacen(
+            "Each call is a fresh program; nothing carries over from earlier calls.",
+            "This is a persistent JavaScript REPL: top-level variables, functions, and classes persist across calls (and can be redeclared), so keep data you'll reuse in variables instead of re-reading files or re-running commands.",
+            1,
+        )
     } else {
         base
     };

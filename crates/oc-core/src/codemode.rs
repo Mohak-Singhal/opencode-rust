@@ -3,10 +3,11 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use tokio_util::sync::CancellationToken;
 
 use futures::future::BoxFuture;
 use oc_codemode::catalog::{self, Summary};
-use oc_codemode::codemode::{CodeMode, CompatibilityProfile, ExecutionLimits};
+use oc_codemode::codemode::{CodeMode, CompatibilityProfile, ExecResult, ExecutionBackend, ExecutionLimits};
 use oc_codemode::execute_tool::{self, ExecuteFile, ProgressRows};
 use oc_codemode::host::{
     CallResult, Extension, ExtensionInvocation, Host, HostValue, Json, ToolCallError,
@@ -23,22 +24,25 @@ use serde_json::{Value, json};
 
 use crate::instructions::{Read, Source};
 
+#[path = "codemode_repl.rs"]
+pub mod codemode_repl;
+
 pub const KEY: &str = "core/codemode";
 
 /// The `execute` tool definition, when CodeMode is not wholly disabled.
 pub fn execute_definition(snapshot: &Snapshot) -> Option<ToolDefinition> {
-    execute_definition_for(snapshot, false)
+    execute_definition_for(snapshot, false, false)
 }
 
 /// Model-facing `execute` with the full-mode schema and description only when enabled.
-pub fn execute_definition_for(snapshot: &Snapshot, full: bool) -> Option<ToolDefinition> {
+pub fn execute_definition_for(snapshot: &Snapshot, full: bool, repl: bool) -> Option<ToolDefinition> {
     if !snapshot.execute_enabled {
         return None;
     }
     Some(
         ToolDefinition::new(
             execute_tool::NAME,
-            execute_tool::description_with_runtime(full, full),
+            execute_tool::description_mode(full, full, full && repl),
             if full {
                 execute_tool::full_input_schema()
             } else {
@@ -754,12 +758,103 @@ pub async fn execute_with(
 
 /// [`execute_with`] where, with `full_codemode`, programs also get the experimental `path` global resolving against
 /// `path` (the session's directory).
+
+/// Environment for persistent-REPL execution (leaf-1.2.2).
+#[derive(Clone)]
+pub struct ExecuteEnv {
+    pub repl: Arc<codemode_repl::ReplService>,
+    pub subagent: bool,
+}
+
+/// Runs one execute program: through the persistent REPL when armed, else
+/// one-shot. Cancellation/stop handling matches the previous inline select:
+/// host progress is interrupted first, then the call ends interrupted/declined.
+async fn execute_dispatch(
+    runtime: &CodeMode,
+    code: &str,
+    ctx: &ToolContext,
+    env: Option<&ExecuteEnv>,
+    cancel: CancellationToken,
+    stop: Stopper,
+    host: &Arc<ExecuteHost>,
+) -> Result<ExecResult, ToolError> {
+    let repl_env = env.filter(|_| {
+        ctx.config.codemode_repl
+            && matches!(runtime.backend(), ExecutionBackend::Rust)
+    });
+    if let Some(env) = repl_env {
+        let flag = env.repl.cancel_token_of(&ctx.session_id);
+        let mode_key = codemode_repl::mode_key(ctx.config.codemode_agents);
+        let cell = env.repl.run_cell(
+            &ctx.session_id,
+            Some(&ctx.message_id),
+            &ctx.call_id,
+            &mode_key,
+            env.subagent,
+            Some(
+                format!("{}\0{}", ctx.directory.to_string_lossy(), ctx.workspace_id.as_deref().unwrap_or(""))
+            ),
+            Arc::new(runtime.clone()),
+            code,
+            &[],
+            Some(cancel.clone()),
+        );
+        tokio::select! {
+            result = cell => {
+                if let Some(defect) = stop.defect.lock().unwrap().take() {
+                    host.interrupt();
+                    return Err(defect);
+                }
+                return Ok(result);
+            }
+            _ = cancel.cancelled() => {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                host.interrupt();
+                return Err(ToolError::interrupted());
+            }
+            _ = stop.token.cancelled() => {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                host.interrupt();
+                let defect = stop.defect.lock().unwrap().take();
+                return Err(defect.unwrap_or_else(ToolError::declined));
+            }
+        }
+    }
+    tokio::select! {
+        result = runtime.execute(code) => Ok(result),
+        _ = cancel.cancelled() => {
+            host.interrupt();
+            Err(ToolError::interrupted())
+        }
+        _ = stop.token.cancelled() => {
+            host.interrupt();
+            let defect = stop.defect.lock().unwrap().take();
+            Err(defect.unwrap_or_else(ToolError::declined))
+        }
+    }
+}
+
 pub async fn execute_in(
     snapshot: &Snapshot,
     input: Value,
     ctx: ToolContext,
     hooks: Arc<dyn ExecuteHooks>,
     path: Option<String>,
+) -> Result<ToolResult, ToolError> {
+    execute_env(snapshot, input, ctx, hooks, path, None).await
+}
+
+/// [`execute_in`] with the environment a persistent REPL needs: the shared
+/// [`codemode_repl::ReplService`] and whether this session runs as a subagent.
+/// `None` keeps one-shot behavior (no flag, no service, or a non-Rust backend).
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_env(
+    snapshot: &Snapshot,
+    input: Value,
+    ctx: ToolContext,
+    hooks: Arc<dyn ExecuteHooks>,
+    path: Option<String>,
+    env: Option<ExecuteEnv>,
 ) -> Result<ToolResult, ToolError> {
     let Some(code) = input.get("code").and_then(|c| c.as_str()).map(String::from) else {
         return Err(ToolError::new(
@@ -831,17 +926,9 @@ pub async fn execute_in(
         }
     }
     let _unnest = Unnest(host.clone());
-    let result = tokio::select! {
-        result = runtime.execute(&code) => result,
-        _ = cancel.cancelled() => {
-            host.interrupt();
-            return Err(ToolError::interrupted());
-        }
-        _ = stop.token.cancelled() => {
-            host.interrupt();
-            let defect = stop.defect.lock().unwrap().take();
-            return Err(defect.unwrap_or_else(ToolError::declined));
-        }
+    let result = match execute_dispatch(&runtime, &code, &ctx, env.as_ref(), cancel.clone(), stop.clone(), &host).await {
+        Ok(result) => result,
+        Err(e) => return Err(e),
     };
     if let Some(defect) = stop.defect.lock().unwrap().take() {
         host.interrupt();
@@ -1057,7 +1144,25 @@ pub async fn check(
 
 /// The `execute` tool over a request snapshot, so it runs through the same hooks and normalization as direct tools.
 /// The flag is `full_codemode`, which gives programs the `path` global for the call's directory.
-pub struct ExecuteTool(pub Snapshot, pub Arc<dyn ExecuteHooks>, pub bool);
+pub struct ExecuteTool {
+    pub snapshot: Snapshot,
+    pub hooks: Arc<dyn ExecuteHooks>,
+    pub full: bool,
+    pub repl: bool,
+    pub env: Option<ExecuteEnv>,
+}
+
+impl ExecuteTool {
+    pub fn new(snapshot: Snapshot, hooks: Arc<dyn ExecuteHooks>, full: bool) -> ExecuteTool {
+        ExecuteTool {
+            snapshot,
+            hooks,
+            full,
+            repl: false,
+            env: None,
+        }
+    }
+}
 
 #[async_trait::async_trait]
 impl Tool for ExecuteTool {
@@ -1065,7 +1170,7 @@ impl Tool for ExecuteTool {
         execute_tool::NAME
     }
     fn definition(&self, _ctx: &DefinitionContext) -> ToolDefinition {
-        execute_definition_for(&self.0, self.2).unwrap_or_else(|| {
+        execute_definition_for(&self.snapshot, self.full, self.repl).unwrap_or_else(|| {
             ToolDefinition::new(
                 execute_tool::NAME,
                 execute_tool::DESCRIPTION,
@@ -1074,7 +1179,8 @@ impl Tool for ExecuteTool {
         })
     }
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolResult, ToolError> {
-        let path = self.2.then(|| ctx.directory.to_string_lossy().into_owned());
-        execute_in(&self.0, input, ctx, self.1.clone(), path).await
+        let path = self.full.then(|| ctx.directory.to_string_lossy().into_owned());
+        let env = self.env.clone().filter(|_| self.repl);
+        execute_env(&self.snapshot, input, ctx, self.hooks.clone(), path, env).await
     }
 }
