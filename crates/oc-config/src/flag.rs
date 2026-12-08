@@ -309,6 +309,7 @@ mod tests {
                 "recommended_api",
                 "model_speeds",
                 "full_codemode",
+                "codemode_repl",
                 "codemode_agents",
                 "machines",
                 "home_memory",
