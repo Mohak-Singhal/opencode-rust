@@ -301,6 +301,11 @@ impl CodeMode {
         })
     }
 
+    /// The execution backend this runtime runs on (REPL persistence is Rust-only).
+    pub fn backend(&self) -> ExecutionBackend {
+        self.backend
+    }
+
     pub fn with_execution_backend(mut self, backend: ExecutionBackend) -> CodeMode {
         self.backend = backend;
         self

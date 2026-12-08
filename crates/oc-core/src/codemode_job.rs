@@ -23,10 +23,12 @@ pub const TITLE: &str = "Code Mode script";
 pub const FOREGROUND: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Upstream `CodeModeJob.Options`: per-call maximum foreground wait and immediate background.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Options {
     pub timeout_ms: Option<u64>,
     pub background: bool,
+    /// Persistent REPL service to mark this job background in (leaf-1.2.2).
+    pub repl: Option<Arc<crate::codemode::codemode_repl::ReplService>>,
 }
 
 /// A new script's job ID (`cm_<ascending>`).
@@ -247,6 +249,9 @@ pub async fn run(
     };
     if let Some(JobBlockResult::Finished(_)) = &blocked {
         cancel_job.armed = false;
+        if let Some(repl) = &options.repl {
+            repl.unmark_background(&id);
+        }
         // A job cancelled before its script settled has no result: the call ends interrupted.
         let settled = result_rx
             .wait_for(Option::is_some)
@@ -257,6 +262,11 @@ pub async fn run(
     }
     let job = app.jobs.background(&id);
     cancel_job.armed = false;
+    if let Some(repl) = &options.repl {
+        if ctx.config.codemode_repl {
+            repl.mark_background(&session_id, &id);
+        }
+    }
     let Some(notification_id) = job.and_then(|job| job.notification_id) else {
         return Err(ToolError::interrupted());
     };

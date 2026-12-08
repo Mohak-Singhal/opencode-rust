@@ -65,6 +65,8 @@ pub struct Engine {
     pub extra_tools: Mutex<Vec<Arc<dyn oc_tools::Tool>>>,
     /// Routes that rejected a thinking block sent back with an empty signature, shared by every Session on them.
     pub signatures: Arc<crate::thinking_signature::ThinkingSignature>,
+    /// Persistent Code Mode REPL sessions (`codemode_repl` flag; leaf-1.2.2).
+    pub repl: Arc<crate::codemode::codemode_repl::ReplService>,
     me: std::sync::Weak<Engine>,
 }
 
@@ -129,6 +131,13 @@ pub(crate) fn agent_model(catalog: &oc_ai::catalog::Catalog, agent: &Agent) -> O
 
 /// `Flag.enabled("full_codemode")` at a location: off in a release build unless named or turned on by `all` or
 /// `all_flags` (no longer opt-in only since 2.4.1).
+
+/// REPL armed at a location: `full_codemode && codemode_repl` (upstream context.ts:196).
+pub fn flag_enabled_full_and_repl(entries: &[oc_config::schema::Entry]) -> bool {
+    oc_config::flag::enabled(entries, "full_codemode")
+        && oc_config::flag::enabled(entries, "codemode_repl")
+}
+
 pub fn full_codemode(entries: &[oc_config::schema::Entry]) -> bool {
     oc_config::flag::enabled(entries, "full_codemode")
 }
@@ -155,6 +164,7 @@ impl Engine {
         models.set_lock_root(app.global.locks());
         app.plugins.add_websearch(services.websearch.clone());
         let automations = crate::automation::Automations::new(&app);
+        let repl_db = app.db.clone();
         Arc::new_cyclic(|me| Engine {
             app,
             models,
@@ -177,6 +187,7 @@ impl Engine {
             },
             extra_tools: Mutex::new(Vec::new()),
             signatures: Arc::new(crate::thinking_signature::ThinkingSignature::new()),
+            repl: crate::codemode::codemode_repl::ReplService::new(repl_db),
             me: me.clone(),
         })
     }
@@ -1300,7 +1311,33 @@ impl Engine {
             .map_err(|e| {
                 crate::errors::StepFailed(SessionError::new("provider.no-route", e.to_string()))
             })?;
-        let messages = history_for_runner(&self.app.bus, &sel.session.id, &resolved.model_ref())?;
+        let mut messages = history_for_runner(&self.app.bus, &sel.session.id, &resolved.model_ref())?;
+        // Empty-REPL notice (upstream runner/llm.ts:260-270): when history says a
+        // REPL should exist but the persisted snapshot is gone/mismatched, tell
+        // the model once (synthetic repl-reset) and reload the context.
+        let repl_armed = flag_enabled_full_and_repl(&sel.location.entries);
+        if repl_armed
+            && crate::codemode::codemode_repl::needs_empty_notice(&messages)
+            && self.repl.is_empty(
+                &sel.session.id,
+                &crate::codemode::codemode_repl::mode_key(
+                    oc_config::flag::enabled(&sel.location.entries, "codemode_agents"),
+                ),
+            )
+        {
+            let mut meta = oc_schema::types::Metadata::new();
+            meta.insert(
+                "notice".into(),
+                serde_json::Value::String(crate::codemode::codemode_repl::NOTICE_KIND.into()),
+            );
+            self.app.bus.commit_one(SessionEvent::Synthetic {
+                session_id: sel.session.id.clone(),
+                text: crate::codemode::codemode_repl::EMPTY_NOTICE.into(),
+                description: Some("Code Mode REPL reset".into()),
+                metadata: Some(meta),
+            })?;
+            messages = history_for_runner(&self.app.bus, &sel.session.id, &resolved.model_ref())?;
+        }
         let rendered =
             crate::instruction_state::initial_keyed(&self.app.bus, &sel.session.id, &sel.sources)?;
         let initial = crate::instructions::join(&rendered);
@@ -1388,6 +1425,7 @@ impl Engine {
                 crate::codemode::execute_definition_for(
                     snapshot,
                     full_codemode(&loaded.sel.location.entries),
+                    flag_enabled_full_and_repl(&loaded.sel.location.entries),
                 ),
             )
             .into_iter()
@@ -1403,6 +1441,7 @@ impl Engine {
             crate::codemode::execute_definition_for(
                 &loaded.sel.snapshot,
                 full_codemode(&loaded.sel.location.entries),
+                flag_enabled_full_and_repl(&loaded.sel.location.entries),
             ),
         );
         let names: Vec<String> = defs.iter().map(|d| d.name.clone()).collect();
@@ -1585,6 +1624,7 @@ impl Engine {
                     crate::codemode::execute_definition_for(
                         &loaded.sel.snapshot,
                         full_codemode(&loaded.sel.location.entries),
+                        flag_enabled_full_and_repl(&loaded.sel.location.entries),
                     ),
                 )
                 .into_iter()
@@ -2630,11 +2670,16 @@ impl ToolRunner for LocalTools {
                             .await
                         }
                     } else if real == oc_codemode::execute_tool::NAME && execute_enabled {
-                        let tool = crate::codemode::ExecuteTool(
-                            self.snapshot.clone(),
-                            hooks.clone(),
-                            self.full_codemode,
-                        );
+                        let tool = crate::codemode::ExecuteTool {
+                            snapshot: self.snapshot.clone(),
+                            hooks: hooks.clone(),
+                            full: self.full_codemode,
+                            repl: self.full_codemode && self.config.codemode_repl,
+                            env: Some(crate::codemode::ExecuteEnv {
+                                repl: self.engine.repl.clone(),
+                                subagent: self.session.parent_id.is_some(),
+                            }),
+                        };
                         if self.full_codemode {
                             // `CodeModeJob.Current`: only a session drain hands a slow script to the background.
                             let options = crate::codemode_job::Options {
@@ -2646,6 +2691,7 @@ impl ToolRunner for LocalTools {
                                     .get("background")
                                     .and_then(serde_json::Value::as_bool)
                                     .unwrap_or(false),
+                                repl: Some(self.engine.repl.clone()),
                             };
                             let id = crate::codemode_job::id();
                             let mut ctx = ctx;
@@ -2832,7 +2878,7 @@ impl CoreHooks {
     /// for a top-level call or a Code Mode tool for a program's, or the `execute` tool's; none for an unknown name.
     fn info(&self, name: &str) -> Option<serde_json::Value> {
         if name == oc_codemode::execute_tool::NAME {
-            let tool = crate::codemode::ExecuteTool(
+            let tool = crate::codemode::ExecuteTool::new(
                 self.snapshot.clone(),
                 Arc::new(oc_tools::registry::NoHooks),
                 false,
