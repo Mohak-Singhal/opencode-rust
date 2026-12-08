@@ -1,6 +1,6 @@
 {
   "name": "agent-list",
-  "request": { "method": "GET", "path": "/api/agent" },
+  "request": { "method": "GET", "path": "/api/agent", "location": true },
   "expectStatus": 200,
-  "normalize": ["$.**.location.directory"]
+  "normalize": ["ids", "timestamps", "durations"]
 }

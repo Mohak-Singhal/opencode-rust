@@ -7,7 +7,7 @@
 //   node scripts/differential/run.mjs              full mode (needs live servers)
 //
 // Full mode resolves the upstream ref (UPSTREAM_REF env, --upstream-ref, or
-// /tmp/oc-ref-246), loads scripts/differential/corpus/*.json, and replays each
+// $HOME/oc-ref-246 (fallback /tmp/oc-ref-246)), loads scripts/differential/corpus/*.json, and replays each
 // case against both servers via the transport seam below. Exit codes:
 //   0  all cases pass ("differential passed") / --help / --selftest pass
 //   1  any case mismatches (first differing path is printed)
@@ -27,7 +27,10 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const CORPUS_DIR = join(HERE, "corpus");
 const FIXTURES_DIR = join(HERE, "fixtures");
 const REPO_ROOT = join(HERE, "..", "..");
-const DEFAULT_UPSTREAM_REF = "/tmp/oc-ref-246";
+const DEFAULT_UPSTREAM_REF =
+  process.env.HOME && existsSync(join(process.env.HOME, "oc-ref-246"))
+    ? join(process.env.HOME, "oc-ref-246")
+    : "/tmp/oc-ref-246";
 const DEFAULT_PORT_BINARY = join(
   process.env.CARGO_TARGET_DIR ?? join(REPO_ROOT, "target"),
   "debug",
@@ -46,7 +49,7 @@ const USAGE = `Usage: differential harness (pinned upstream OpenCode v2.4.6 vs t
 
   node scripts/differential/run.mjs [--upstream-ref=PATH] [--port-binary=PATH]
       Full differential run. Provisions pinned upstream v2.4.6 (UPSTREAM_REF env,
-      else --upstream-ref, else /tmp/oc-ref-246; spawned via bun from its CLI
+      else --upstream-ref, else $HOME/oc-ref-246 (fallback /tmp/oc-ref-246); spawned via bun from its CLI
       entrypoint) and this port (opencode-rs binary: --port-binary, else PORT_BINARY env,
       else $CARGO_TARGET_DIR/debug/opencode-rs, else target/debug/opencode-rs) as foreground
       servers on free loopback ports with per-side temp HOME/XDG dirs, captures
@@ -132,6 +135,29 @@ function freePort() {
   });
 }
 
+async function waitForLocationReady(baseUrl, password, locationDir, timeoutMs = 120_000) {
+  const sep = baseUrl.includes("?") ? "&" : "?";
+  const url = `${baseUrl}${sep}location[directory]=${encodeURIComponent(locationDir)}`;
+  const deadline = Date.now() + timeoutMs;
+  let lastErr = null;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(new URL("/api/agent", url), {
+        headers: {
+          authorization: basicAuth(password),
+          "x-opencode-directory": encodeURIComponent(locationDir),
+        },
+      });
+      if (res.ok) return;
+      lastErr = new Error(`GET /api/agent -> ${res.status}`);
+    } catch (err) {
+      lastErr = err;
+    }
+    await sleep(250);
+  }
+  throw new Error(`location not ready within ${timeoutMs}ms (${lastErr?.message ?? "unknown"})`);
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -143,22 +169,35 @@ function basicAuth(password) {
 /** Scrub inherited password/home so each side generates its own password
  * inside its temp home; OPENCODE_TEST_HOME pins the reported home on both
  * sides (upstream global.ts:17, port global.rs). */
-function serverEnv(sideDir) {
-  const env = { ...process.env };
-  delete env.OPENCODE_PASSWORD;
-  delete env.OPENCODE_SERVER_PASSWORD;
-  delete env.OPENCODE_PTY_HANDOFF;
+const SECRET_ENV_RE =
+  /^(OPENCODE_|XDG_|ANTHROPIC_API_KEY|OPENAI_API_KEY|GOOGLE_API_KEY|GEMINI_API_KEY|AWS_|AZURE_|GITHUB_TOKEN|GH_TOKEN|GITLAB_TOKEN|NPM_TOKEN|HF_TOKEN|CLOUDFLARE_|SLACK_TOKEN|DISCORD_|TELEGRAM_|HUGGINGFACE_|MISTRAL_|DEEPSEEK_|GROQ_|OPENROUTER_|XAI_API_KEY|BRAVE_|EXA_|TAVILY_|PERPLEXITY_|COHERE_|AI_|NVIDIA_|TOGETHER_|FIREWORKS_|REPLICATE_|STABILITY_|ELEVENLABS_|PINECONE_|SUPABASE_|VERCEL_|NETLIFY_|RAILWAY_|FLY_)/;
+
+/** Per-side environment: a copy of the caller's env for PATH/toolchain
+ * basics, minus every secret/config input, with HOME/XDG/TEST_HOME pinned
+ * to the side's temp home. `pwd.homedir()` consumers (e.g. macOS os.homedir
+ * via libuv) read the passwd entry, not $HOME, so OPENCODE_TEST_HOME —
+ * honored by both Global implementations — is what actually pins the home;
+ * HOME is set as well for $HOME readers. cwd is shared by both sides. */
+function serverEnv(callerEnv, sideDir) {
+  const env = {};
+  for (const [k, v] of Object.entries(callerEnv)) {
+    if (SECRET_ENV_RE.test(k) || k === "OPENCODE_PASSWORD" || k === "OPENCODE_SERVER_PASSWORD") {
+      continue;
+    }
+    env[k] = v;
+  }
   env.HOME = sideDir;
   env.OPENCODE_TEST_HOME = sideDir;
   env.XDG_DATA_HOME = join(sideDir, ".local", "share");
   env.XDG_CACHE_HOME = join(sideDir, ".cache");
   env.XDG_CONFIG_HOME = join(sideDir, ".config");
   env.XDG_STATE_HOME = join(sideDir, ".local", "state");
-  delete env.OPENCODE_CONFIG_DIR;
-  delete env.OPENCODE_DB;
+  env.NO_PROXY = "127.0.0.1,localhost,::1";
+  env.no_proxy = env.NO_PROXY;
+  delete env.PWD;
+  delete env.OLDPWD;
   return env;
 }
-
 const PASSWORD_RE = /server password (.+)$/m;
 const LISTENING_RE = /server listening on (\S+)$/m;
 
@@ -264,21 +303,26 @@ async function provisionServers(upstreamRef, portBinary) {
     upstream = spawnServer(
       "upstream",
       "bun",
-      ["run", "--cwd", upstreamRef, cliEntry, "serve", "--hostname", "127.0.0.1", "--port", String(upstreamPort)],
-      serverEnv(upstreamHome),
+      [cliEntry, "serve", "--hostname", "127.0.0.1", "--port", String(upstreamPort)],
+      serverEnv(process.env, upstreamHome),
       cwd,
     );
     port = spawnServer(
       "port",
       portBinary,
       ["serve", "--hostname", "127.0.0.1", "--port", String(portPort)],
-      serverEnv(portHome),
+      serverEnv(process.env, portHome),
       cwd,
     );
     await Promise.all([waitReady(upstream), waitReady(port)]);
+    await waitForLocationReady(upstream.baseUrl, upstream.password, cwd);
+    await waitForLocationReady(port.baseUrl, port.password, cwd);
     console.log(`differential: upstream ready at ${upstream.baseUrl} (temp home ${upstreamHome})`);
     console.log(`differential: port ready at ${port.baseUrl} (temp home ${portHome})`);
     return {
+      cwd,
+      upstreamHome,
+      portHome,
       upstreamBase: upstream.baseUrl,
       portBase: port.baseUrl,
       upstreamPassword: upstream.password,
@@ -311,10 +355,14 @@ async function provisionServers(upstreamRef, portBinary) {
 
 // ---------- transport seam (the ONLY live-server seam) ----------
 
-async function fetchCase(baseUrl, testCase, password) {
+async function fetchCase(baseUrl, testCase, password, locationDir) {
   const { method, path, body, headers } = testCase.request;
   const url = new URL(path, baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
   const init = { method: method.toUpperCase(), headers: { ...(headers ?? {}) } };
+  if (testCase.request.location !== undefined && locationDir) {
+    const locDir = testCase.request.location === true ? locationDir : testCase.request.location;
+    init.headers["x-opencode-directory"] = encodeURIComponent(locDir);
+  }
   if (password && init.headers.authorization === undefined && init.headers.Authorization === undefined) {
     init.headers.authorization = basicAuth(password);
   }
@@ -330,7 +378,22 @@ async function fetchCase(baseUrl, testCase, password) {
   } catch {
     /* non-JSON body: compare as text */
   }
+  if (parsed && typeof parsed === "object") {
+    parsed = substituteHome(parsed, testCase._sideHome);
+  }
   return { status: res.status, body: parsed };
+}
+
+function substituteHome(value, home) {
+  if (!home) return value;
+  if (typeof value === "string") return value.split(home).join("<HOME>");
+  if (Array.isArray(value)) return value.map((v) => substituteHome(v, home));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = substituteHome(v, home);
+    return out;
+  }
+  return value;
 }
 
 // ---------- selftest (fully offline) ----------
@@ -533,8 +596,8 @@ async function main() {
       let upstream;
       let port;
       try {
-        upstream = await fetchCase(upstreamBase, testCase, upstreamPassword);
-        port = await fetchCase(portBase, testCase, portPassword);
+        upstream = await fetchCase(upstreamBase, { ...testCase, _sideHome: provisioned?.upstreamHome }, upstreamPassword, provisioned?.cwd);
+        port = await fetchCase(portBase, { ...testCase, _sideHome: provisioned?.portHome }, portPassword, provisioned?.cwd);
       } catch (err) {
         failures++;
         console.log(`FAIL ${testCase.name}: transport error: ${err.message}`);
