@@ -22,6 +22,7 @@ pub mod config_watch;
 pub mod console_artifacts;
 pub mod console_config;
 pub mod console_watches;
+pub mod context_usage_classify;
 pub mod coordinator;
 pub mod copilot;
 pub mod discovery;
