@@ -36,6 +36,12 @@ struct ExtensionDefinition {
 
 #[derive(serde::Serialize)]
 struct Request<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    op: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run_id: Option<&'a str>,
     code: &'a str,
     timeout_ms: Option<u64>,
     bindings: &'a [(String, Json)],
@@ -44,6 +50,10 @@ struct Request<'a> {
     tools: Vec<ToolEntry>,
     max_tool_calls: Option<usize>,
     max_output_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snapshot_b64: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    names: Option<Vec<String>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -147,6 +157,16 @@ impl Drop for PooledWorker {
     }
 }
 
+/// One Bun-worker operation (leaf-1.2.3 session protocol).
+#[derive(Clone)]
+pub(crate) struct SessionOp {
+    pub op: Option<String>,
+    pub session_id: Option<String>,
+    pub run_id: Option<String>,
+    pub snapshot: Option<Vec<u8>>,
+    pub names: Option<Vec<String>>,
+}
+
 pub(crate) fn execute(
     code: &str,
     prepared: Arc<Prepared>,
@@ -157,6 +177,42 @@ pub(crate) fn execute(
     custom_globals: Vec<(String, Json)>,
     cancelled: Arc<AtomicBool>,
     pool: &Arc<Mutex<Option<PooledWorker>>>,
+    session_store: Arc<dyn crate::repl::SessionStore>,
+) -> ExecResult {
+    execute_op(
+        code,
+        prepared,
+        host,
+        extensions,
+        bindings,
+        limits,
+        custom_globals,
+        cancelled,
+        pool,
+        session_store,
+        SessionOp {
+            op: None,
+            session_id: None,
+            run_id: None,
+            snapshot: None,
+            names: None,
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn execute_op(
+    code: &str,
+    prepared: Arc<Prepared>,
+    host: Arc<dyn Host>,
+    extensions: Arc<Vec<Arc<dyn crate::host::Extension>>>,
+    bindings: Arc<Vec<(String, Json)>>,
+    limits: ResolvedLimits,
+    custom_globals: Vec<(String, Json)>,
+    cancelled: Arc<AtomicBool>,
+    pool: &Arc<Mutex<Option<PooledWorker>>>,
+    session_store: Arc<dyn crate::repl::SessionStore>,
+    sop: SessionOp,
 ) -> ExecResult {
     if cancelled.load(Ordering::SeqCst) {
         return failure("Execution was cancelled before Bun Code Mode started.");
@@ -194,6 +250,9 @@ pub(crate) fn execute(
         Err(error) => return failure(&error),
     };
     let request = Request {
+        op: sop.op.as_deref(),
+        session_id: sop.session_id.as_deref(),
+        run_id: sop.run_id.as_deref(),
         code,
         timeout_ms: limits.timeout_ms,
         bindings: &bindings,
@@ -202,6 +261,8 @@ pub(crate) fn execute(
         tools: prepared.entries(),
         max_tool_calls: limits.max_tool_calls,
         max_output_bytes: limits.max_output_bytes,
+        snapshot_b64: sop.snapshot.as_ref().map(|b| b64_encode(b)),
+        names: sop.names.clone(),
     };
 
     let reuse_enabled = std::env::var_os("OPENCODE_RS_CODEMODE_BUN_REUSE").is_none_or(|value| value != "0");
@@ -448,6 +509,43 @@ pub(crate) fn execute(
                                 task.abort();
                             }
                             return failure("Unable to reply to a Bun Code Mode extension getter.");
+                        }
+                    }
+                    WorkerMessage::Rpc {
+                        id,
+                        method,
+                        payload,
+                    } if method == "store_get" || method == "store_put_batch" => {
+                        let result = crate::worker_rpc::execute_store_rpc(
+                            &method,
+                            &payload,
+                            session_store.as_ref(),
+                        );
+                        let write_ok = {
+                            let Some(stdin) = worker.stdin.as_mut() else {
+                                worker.terminate();
+                                for task in tasks.drain(..) {
+                                    task.abort();
+                                }
+                                return failure("Bun Code Mode worker stdin was unavailable.");
+                            };
+                            write_json_line(
+                                stdin,
+                                &WorkerResponse {
+                                    message_type: "response",
+                                    id,
+                                    result,
+                                },
+                            )
+                            .is_ok()
+                                && stdin.flush().is_ok()
+                        };
+                        if !write_ok {
+                            worker.terminate();
+                            for task in tasks.drain(..) {
+                                task.abort();
+                            }
+                            return failure("Unable to reply to a Bun Code Mode store RPC.");
                         }
                     }
                     WorkerMessage::Rpc { method, .. } => {
@@ -740,6 +838,11 @@ fn encode_extensions(
         });
     }
     Ok(definitions)
+}
+
+fn b64_encode(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
 fn write_json_line(writer: &mut impl Write, value: &impl Serialize) -> std::io::Result<()> {

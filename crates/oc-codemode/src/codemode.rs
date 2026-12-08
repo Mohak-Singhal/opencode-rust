@@ -197,6 +197,9 @@ pub struct CodeMode {
     bindings: Arc<Vec<(String, Json)>>,
     compatibility: CompatibilityProfile,
     backend: ExecutionBackend,
+    /// Blob store for Bun-session binding spill (leaf-1.2.3); memory-backed
+    /// unless [`CodeMode::with_session_store`] installs a tracked/SQLite one.
+    session_store: Arc<dyn crate::repl::SessionStore>,
     #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
     bun_worker_pool: Arc<std::sync::Mutex<Option<crate::bun_backend::PooledWorker>>>,
 }
@@ -296,6 +299,7 @@ impl CodeMode {
             bindings: Arc::new(Vec::new()),
             compatibility: CompatibilityProfile::default(),
             backend: ExecutionBackend::Rust,
+            session_store: Arc::new(crate::repl::MemorySessionStore::new()),
             #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
             bun_worker_pool: Arc::new(std::sync::Mutex::new(None)),
         })
@@ -306,6 +310,13 @@ impl CodeMode {
         self.backend
     }
 
+    /// Installs the blob store used by Bun REPL sessions (spill/restore).
+    pub fn with_session_store(mut self, store: Arc<dyn crate::repl::SessionStore>) -> CodeMode {
+        self.session_store = store;
+        self
+    }
+
+    
     pub fn with_execution_backend(mut self, backend: ExecutionBackend) -> CodeMode {
         self.backend = backend;
         self
@@ -513,6 +524,7 @@ impl CodeMode {
                     },
                     cancelled,
                     &self.bun_worker_pool,
+                    self.session_store.clone(),
                 ),
             }));
         let result = result.unwrap_or_else(|_| ExecResult::Failure {

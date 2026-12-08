@@ -13,6 +13,9 @@ type ToolDef = {
 type ToolEntry = { Tool: ToolDef } | { Namespace: { path: string; description?: string | null } }
 
 type Request = {
+  op?: "execute" | "cell" | "suspend" | "resume" | "drop" | "save" | "restore" | "unload" | "bindings" | "forget"
+  session_id?: string
+  run_id?: string
   code: string
   timeout_ms: number | null
   bindings: [string, unknown][]
@@ -24,6 +27,120 @@ type Request = {
 }
 
 type RpcResponse = { id: number; result: Record<string, unknown> }
+
+type SessionEntry = {
+  session: any
+  programs: Map<string, { program: any; promise: Promise<any> | null }>
+  consumed: Set<string>
+  dropped: Map<string, Set<string>>
+}
+
+const sessions = new Map<string, SessionEntry>()
+
+const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
+const toB64 = (b: Uint8Array) => btoa(String.fromCharCode(...b))
+
+const makeStore = () => {
+  const staged = new Map<string, Uint8Array>()
+  return {
+    put: (bytes: Uint8Array) => {
+      for (const [h] of staged) if (h === hashOf(bytes)) return h
+      const hash = hashOf(bytes)
+      if (!staged.has(hash)) staged.set(hash, bytes)
+      return hash
+    },
+    get: async (hash: string) => {
+      const hit = staged.get(hash)
+      if (hit) return hit
+      const res: any = await rpc("store_get", { hash })
+      if (res?.ok !== true) throw new Error(res?.error ?? `Missing REPL blob ${hash}.`)
+      const bytes = fromB64(res.data)
+      staged.set(hash, bytes)
+      return bytes
+    },
+    _staged: staged,
+  }
+}
+
+const hashOf = (bytes: Uint8Array) => {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57
+  for (let i = 0; i < bytes.length; i++) {
+    const ch = bytes[i]
+    h1 = Math.imul(h1 ^ ch, 2654435761)
+    h2 = Math.imul(h2 ^ ch, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return (h2 >>> 0).toString(16).padStart(8, "0") + (h1 >>> 0).toString(16).padStart(8, "0") + ":" + bytes.length
+}
+
+const byteArray = (b: Uint8Array) => Array.from(b)
+
+const flushStaged = async (store: ReturnType<typeof makeStore>, live: Set<string>) => {
+  const entries: any[] = []
+  for (const [hash, bytes] of store._staged) {
+    if (live.has(hash)) entries.push({ hash, bytes: byteArray(bytes) })
+  }
+  if (!entries.length) return
+  await rpc("store_put_batch", { entries })
+  for (const e of entries) store._staged.delete(e.hash)
+}
+
+const bindingInfos = (session: any) =>
+  (session.bindings() as any[]).map((b: any) => ({
+    name: b.name,
+    kind: b.kind,
+    sizeHint: b.sizeHint,
+    cellId: b.cellId,
+    lastCell: b.lastCell,
+    loaded: b.loaded,
+    storeKey: b.storeKey ?? null,
+  }))
+
+const entryFor = (id: string): SessionEntry => {
+  let e = sessions.get(id)
+  if (!e) {
+    e = { session: null, programs: new Map(), consumed: new Set(), dropped: new Map() }
+    sessions.set(id, e)
+  }
+  return e
+}
+
+const suspendedSnapshot = (state: any): boolean => {
+  try {
+    return (state as any)?.header?.session?.suspended === true
+  } catch {
+    return false
+  }
+}
+
+const snapshotContainsRun = (snapshot: any, runID: string): boolean => {
+  try {
+    const pendingRef = snapshot.roots?.[5]
+    if (!Array.isArray(pendingRef) || pendingRef[0] !== "r" || typeof pendingRef[1] !== "number") return false
+    const records = snapshot.records as any[]
+    const pending = records[pendingRef[1]]
+    if (pending?.t !== "Map" || !Array.isArray(pending.e)) return false
+    let cellsRef: unknown
+    for (let i = 0; i < pending.e.length; i += 2) {
+      if (pending.e[i] === "cells") cellsRef = pending.e[i + 1]
+    }
+    if (!Array.isArray(cellsRef) || (cellsRef as any)[0] !== "r") return false
+    const cells = records[(cellsRef as any)[1]]
+    if (cells?.t !== "Array" || !Array.isArray(cells.v)) return false
+    for (const itemRef of cells.v) {
+      if (!Array.isArray(itemRef) || itemRef[0] !== "r") continue
+      const item = records[itemRef[1]]
+      if (item?.t !== "Object" || !Array.isArray(item.e)) continue
+      for (let i = 0; i < item.e.length; i += 2) {
+        if (item.e[i] === "runId" && item.e[i + 1] === runID) return true
+      }
+    }
+    return false
+  } catch {
+    return false
+  }
+}
 
 const pending = new Map<number, { resolve: (value: RpcResponse) => void; reject: (error: Error) => void }>()
 const pendingExtensions = new Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void }>()
@@ -520,8 +637,151 @@ const handleRequest = async (request: Request) => {
         ...(request.max_output_bytes === null ? {} : { maxOutputBytes: request.max_output_bytes }),
       },
     })
-    const outcome = await Effect.runPromise(runtime.execute(request.code, Object.fromEntries(request.bindings)))
-    await writeResult({ type: "result", result: outcome })
+    const op = request.op ?? "execute"
+    if (op === "execute") {
+      const outcome = await Effect.runPromise(runtime.execute(request.code, Object.fromEntries(request.bindings)))
+      await writeResult({ type: "result", result: outcome })
+      return
+    }
+    const sid = request.session_id ?? ""
+    const entry = entryFor(sid)
+    const store = makeStore()
+    const ensureSession = async (restoreBytes?: Uint8Array) => {
+      if (restoreBytes) {
+        entry.session = await Effect.runPromise(
+          (runtime as any).experimental.restore(restoreBytes, { store }),
+        )
+        return entry.session
+      }
+      if (!entry.session) entry.session = (runtime as any).experimental.session(undefined, { store })
+      return entry.session
+    }
+    if (op === "cell" || op === "bindings" || op === "save" || op === "unload") {
+      const session = await ensureSession()
+      if (op === "bindings") {
+        await writeResult({ type: "result", result: { ok: true, bindings: bindingInfos(session) } })
+        return
+      }
+      if (op === "save") {
+        const snap = await Effect.runPromise(session.save())
+        const live = new Set<string>((session.bindings() as any[]).map((b: any) => b.storeKey).filter(Boolean))
+        await flushStaged(store, live)
+        await writeResult({ type: "result", result: { ok: true, snapshot: byteArray(CodeMode.toBytes(snap)), bindings: bindingInfos(session), keys: [...live] } })
+        return
+      }
+      if (op === "unload") {
+        const names = (request as any).names as string[] | undefined
+        const before = new Set<string>((session.bindings() as any[]).map((b: any) => b.storeKey).filter(Boolean))
+        const res: any = await Effect.runPromise(session.unload(names))
+        const live = new Set<string>((session.bindings() as any[]).map((b: any) => b.storeKey).filter(Boolean))
+        await flushStaged(store, live)
+        await writeResult({ type: "result", result: { ok: true, unloaded: res.unloaded, keys: res.keys, bindings: bindingInfos(session) } })
+        return
+      }
+      const program = session.program(request.code, Object.fromEntries(request.bindings), { runId: request.run_id })
+      const promise = Effect.runPromise(program.run())
+      entry.programs.set(request.run_id ?? "", { program, promise })
+      const outcome: any = await promise
+      entry.programs.delete(request.run_id ?? "")
+      await writeResult({ type: "result", result: outcome })
+      return
+    }
+    if (op === "restore") {
+      const bytes = fromB64((request as any).snapshot_b64)
+      const session = await ensureSession(bytes)
+      await writeResult({ type: "result", result: { ok: true, bindings: bindingInfos(session) } })
+      return
+    }
+    if (op === "forget") {
+      sessions.delete(sid)
+      await writeResult({ type: "result", result: { ok: true } })
+      return
+    }
+    if (op === "suspend") {
+      const cell = entry.programs.get(request.run_id ?? "")
+      if (!cell) {
+        await writeResult({ type: "result", result: { ok: false, error: "no live program for run" } })
+        return
+      }
+      // Co-suspend: session.suspend snapshots every active cell sharing this entry.
+      const susp: any = await Effect.runPromise(entry.session.suspend())
+      const session = entry.session
+      const live = new Set<string>((session.bindings() as any[]).map((b: any) => b.storeKey).filter(Boolean))
+      await flushStaged(store, live)
+      const state = susp.state
+      const bytes = CodeMode.toBytes(state)
+      const isGroup = entry.programs.size > 1 && suspendedSnapshot(state)
+      const targets = isGroup
+        ? [...entry.programs.keys()].filter((id) => snapshotContainsRun(state, id))
+        : [request.run_id ?? ""]
+      await writeResult({
+        type: "result",
+        result: {
+          ok: true,
+          suspended: susp.ok === "suspended",
+          snapshot: byteArray(bytes),
+          runs: targets,
+          bindings: bindingInfos(session),
+        },
+      })
+      return
+    }
+    if (op === "resume") {
+      const bytes = fromB64((request as any).snapshot_b64)
+      const stateHash = hashOf(bytes)
+      if (entry.consumed.has(stateHash)) {
+        await writeResult({ type: "result", result: { ok: false, error: `Suspended session snapshot for run ${request.run_id} was already consumed.` } })
+        return
+      }
+      const resumed: any = await Effect.runPromise(
+        (runtime as any).experimental.resume(bytes, { store, runId: request.run_id }),
+      )
+      entry.session = resumed.session
+      const programs: any[] = resumed.programs ?? []
+      const remaining = new Map<string, any>()
+      for (const p of programs) remaining.set(p.runId, p.program)
+      let matched = remaining.get(request.run_id ?? "")
+      if (matched) remaining.delete(request.run_id ?? "")
+      else if (programs.length === 1) remaining.clear()
+      const dropped = entry.dropped.get(stateHash)
+      if (dropped) {
+        entry.dropped.delete(stateHash)
+        for (const id of dropped) remaining.delete(id)
+      }
+      for (const [id, program] of remaining) {
+        entry.programs.set(id, { program, promise: null })
+      }
+      entry.consumed.add(stateHash)
+      const chosen = matched ?? resumed.program
+      const promise = Effect.runPromise(chosen.run())
+      entry.programs.set(request.run_id ?? "", { program: chosen, promise })
+      const outcome: any = await promise
+      entry.programs.delete(request.run_id ?? "")
+      const already = entry.programs.get(request.run_id ?? "")
+      if (already?.promise === promise) entry.programs.delete(request.run_id ?? "")
+      await writeResult({ type: "result", result: outcome })
+      return
+    }
+    if (op === "drop") {
+      const cell = entry.programs.get(request.run_id ?? "")
+      if (cell) {
+        entry.programs.delete(request.run_id ?? "")
+        try {
+          await Effect.runPromise(Effect.forkDetach(cell.program.run().pipe(Effect.ignoreCause), { startImmediately: true }).pipe(Effect.flatMap((f: any) => Effect.interrupt(f))))
+        } catch {}
+      } else if ((request as any).snapshot_b64) {
+        const bytes = fromB64((request as any).snapshot_b64)
+        const hash = hashOf(bytes)
+        if (!entry.consumed.has(hash)) {
+          const set = entry.dropped.get(hash) ?? new Set<string>()
+          set.add(request.run_id ?? "")
+          entry.dropped.set(hash, set)
+        }
+      }
+      await writeResult({ type: "result", result: { ok: true } })
+      return
+    }
+    await writeResult({ type: "result", result: { ok: false, error: `unknown op ${op}` } })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     await writeResult({

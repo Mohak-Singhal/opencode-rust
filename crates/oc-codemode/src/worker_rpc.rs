@@ -269,6 +269,62 @@ pub(crate) async fn execute_extension_rpc(
     }
 }
 
+
+/// Serves `store_get` / `store_put_batch` RPCs from the worker's session store
+/// (leaf-1.2.3): the worker stages blob writes locally and flushes live ones
+/// here; reads fault through to the tracked SQLite-backed store.
+pub(crate) fn execute_store_rpc(
+    method: &str,
+    payload: &Json,
+    store: &dyn crate::repl::SessionStore,
+) -> Json {
+    match method {
+        "store_get" => {
+            let hash = payload
+                .get("hash")
+                .and_then(Json::as_str)
+                .unwrap_or_default();
+            match store.get(hash) {
+                Ok(bytes) => json!({"ok":true,"data":b64(&bytes)}),
+                Err(error) => json!({"ok":false,"error":error}),
+            }
+        }
+        "store_put_batch" => {
+            let mut failed = String::new();
+            if let Some(entries) = payload.get("entries").and_then(Json::as_array) {
+                for entry in entries {
+                    let hash = entry.get("hash").and_then(Json::as_str).unwrap_or_default();
+                    let bytes: Vec<u8> = entry
+                        .get("bytes")
+                        .and_then(Json::as_array)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let stored = store.put(&bytes);
+                    if stored != hash {
+                        failed = format!("store hash mismatch for {hash}");
+                    }
+                }
+            }
+            if failed.is_empty() {
+                json!({"ok":true})
+            } else {
+                json!({"ok":false,"error":failed})
+            }
+        }
+        _ => json!({"ok":false,"error":format!("unknown store method '{method}'")}),
+    }
+}
+
+fn b64(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
 pub(crate) struct ExtensionRpcResult {
     pub(crate) immediate: Json,
     pub(crate) pending: Option<BoxFuture<'static, Json>>,
