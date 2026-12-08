@@ -778,7 +778,7 @@ async fn execute_dispatch(
     stop: Stopper,
     host: &Arc<ExecuteHost>,
 ) -> Result<ExecResult, ToolError> {
-    let repl_env = env.filter(|e| {
+    let repl_env = env.filter(|_| {
         ctx.config.codemode_repl
             && matches!(runtime.backend(), ExecutionBackend::Rust)
     });

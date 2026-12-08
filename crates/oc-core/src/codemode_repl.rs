@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 use oc_codemode::codemode::{CodeMode, ExecResult};
 use oc_codemode::repl::{
-    BindingInfo, CellOutcome, ReplSessionHandle, SessionStore, is_untouched_global_this,
+    CellOutcome, ReplSessionHandle, SessionStore, is_untouched_global_this,
 };
 use oc_schema::message::{AssistantContent, CompactionStatus, Message, ToolState};
 use oc_storage::Database;

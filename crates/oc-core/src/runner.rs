@@ -165,6 +165,11 @@ impl Engine {
         app.plugins.add_websearch(services.websearch.clone());
         let automations = crate::automation::Automations::new(&app);
         let repl_db = app.db.clone();
+        let repl_service = app
+            .sessions
+            .repl
+            .clone()
+            .unwrap_or_else(|| crate::codemode::codemode_repl::ReplService::new(repl_db.clone()));
         Arc::new_cyclic(|me| Engine {
             app,
             models,
@@ -187,7 +192,7 @@ impl Engine {
             },
             extra_tools: Mutex::new(Vec::new()),
             signatures: Arc::new(crate::thinking_signature::ThinkingSignature::new()),
-            repl: crate::codemode::codemode_repl::ReplService::new(repl_db),
+            repl: repl_service,
             me: me.clone(),
         })
     }

@@ -34,7 +34,7 @@ use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 
 use crate::ast::{
-    BinaryOp, Expr, Function, FunctionBody, FunctionKind, Lit, LitValue, LogicalOp,
+    Expr, Function, FunctionBody, FunctionKind, Lit, LitValue, LogicalOp,
     ObjectMember, Pat, PropKey as AstPropKey, Stmt, Template, UnaryOp, UpdateOp,
 };
 use crate::codemode::{CodeMode, ExecResult};
