@@ -115,10 +115,13 @@ const agent: Spec<AgentState, unknown> = {
 // ---------------------------------------------------------------------------------------------
 //
 // Providers keyed by id, starting from the native local provider Rust sends (`native: true`, no
-// functions). Plugins add (an existing id is replaced in place, `local` included), remove (never
-// `local`) and pick the default. A plugin provider crosses with wrapped functions: files travel as
-// base64 and a typed failure comes back as `{ error: message | null }` (the message only when the
-// cause is an Error with one, as `Artifact.ProviderError` reads it), a success as `{ ok: value }`.
+// functions). Plugins add (an existing id is replaced in place, but never `local`: core's editor
+// refuses to replace this server's own provider), remove (never `local`) and pick the default. A
+// plugin provider crosses with wrapped functions mirroring the effect `ArtifactProviderDefinition`
+// (`destination`, optional `read`, `{url?, receipt?}` results; promise plugins arrive already
+// adapted to it by upstream's `fromPromise`): file bytes travel as base64 and a typed failure comes
+// back as `{ error: message | null }` (the message only when the cause is an Error with one, as
+// `Artifact.ProviderError` reads it), a success as `{ ok: value }`.
 
 type ArtifactState = { providers: Map<string, any>; selection?: string }
 
@@ -145,23 +148,44 @@ const artifactSettle = (effect: unknown) =>
     ),
   )
 
-const artifactInput = (input: any) => ({ ...input, files: artifactBytes(input?.files) })
+// `ArtifactPublishInput` from Rust: `assets` files cross as `{bytes, contentType}` with bytes
+// base64, `serverFiles` as a path→base64 map. A legacy `files` map decodes the same way.
+const artifactInput = (input: any) => {
+  const assets = Object.fromEntries(
+    Object.entries((input?.assets ?? {}) as Record<string, any>).map(([path, file]) => [
+      path,
+      { ...file, bytes: new Uint8Array(Buffer.from(String(file?.bytes ?? ""), "base64")) },
+    ]),
+  )
+  const out: any = { ...input, assets, serverFiles: artifactBytes(input?.serverFiles) }
+  delete out.files
+  if (input?.files !== undefined) out.files = artifactBytes(input.files)
+  return out
+}
 
 const wrappedArtifactProviders = new WeakMap<object, any>()
 
 function artifactProvider(definition: any) {
   const cached = wrappedArtifactProviders.get(definition)
   if (cached) return cached
-  const wrapped = {
+  const wrapped: any = {
     id: artifactProviderID(definition.id),
     name: definition.name,
     capabilities: [...(definition.capabilities ?? [])],
+    audiences: [...(definition.audiences ?? [])],
+    defaultAudience: definition.defaultAudience,
     prompt: definition.prompt,
+    destination:
+      typeof definition.destination === "function"
+        ? (target: any) => artifactSettle(definition.destination(target))
+        : undefined,
     create: (input: any) => artifactSettle(definition.create(artifactInput(input))),
-    read: (id: string) => artifactSettle(definition.read(id)),
     update: (id: string, input: any) => artifactSettle(definition.update(id, artifactInput(input))),
-    delete: (id: string) => artifactSettle(definition.delete(id)),
+    delete: (id: string, receipt?: unknown) => artifactSettle(definition.delete(id, receipt)),
   }
+  // `read` is optional upstream: without it, core reads the snapshot saved at the last publish.
+  if (typeof definition.read === "function")
+    wrapped.read = (id: string, receipt?: unknown) => artifactSettle(definition.read(id, receipt))
   wrappedArtifactProviders.set(definition, wrapped)
   return wrapped
 }
@@ -176,6 +200,9 @@ const artifact: Spec<ArtifactState, unknown> = {
   editor: (state) => ({
     add: (definition: any) => {
       const provider = artifactProvider(definition)
+      // This server's own provider is never replaced, so a plugin can't publish past it without
+      // asking (core's editor, `artifact.ts`).
+      if (provider.id === "local") return
       state.providers.set(provider.id, provider)
     },
     remove: (id: unknown) => {
