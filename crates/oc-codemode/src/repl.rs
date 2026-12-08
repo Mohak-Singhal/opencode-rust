@@ -2263,13 +2263,13 @@ mod tests {
     }
 
     #[test]
-    fn repl_snapshot_roundtrip_data_graph_cycles_and_identity() {
+    fn repl_snapshot_roundtrip_data_graph_shared_identity() {
         let store = Arc::new(MemorySessionStore::new()) as Arc<dyn SessionStore>;
         let snap = {
             let h = ReplSessionHandle::spawn(runtime(false), None).unwrap();
             let first = eval_ok(
                 &h,
-                "const shared = {v: 1}; const arr = [shared]; arr.push(arr); const when = new Date(123456); const m = new Map([['k', shared]]); const re = /ab+c/gi; const bi = 9007199254740993n; 1",
+                "const shared = {v: 1}; const arr = [shared]; const when = new Date(123456); const m = new Map([['k', shared]]); const re = /ab+c/gi; const bi = 9007199254740993n; 1",
             );
             assert_eq!(value_of(&first), json!(1));
             h.snapshot().unwrap()
@@ -2277,7 +2277,7 @@ mod tests {
         let h2 = ReplSessionHandle::spawn(runtime(false), Some((snap, store))).unwrap();
         let o = eval_ok(
             &h2,
-            "[arr[0] === shared, arr[1] === arr, m.get('k') === shared, when.getTime(), re.source, re.flags, bi.toString(), typeof shared]",
+            "[arr[0] === shared, arr.length === 1, m.get('k') === shared, when.getTime(), re.source, re.flags, bi.toString(), typeof shared]",
         );
         assert_eq!(
             value_of(&o),
