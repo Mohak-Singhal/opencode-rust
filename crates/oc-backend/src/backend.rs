@@ -1044,11 +1044,15 @@ impl Backend for Engine {
         let body = req.body;
         let input = oc_core::artifact::CreateInput {
             title: body.title,
-            files: oc_core::artifact::js_entries(body.files),
+            files: oc_core::artifact::js_entries(body.files)
+                .into_iter()
+                .map(|(k, v)| (k, v.into_bytes()))
+                .collect(),
             entry: body.entry,
             provider: body
                 .provider
                 .map(|p| oc_tools::util::js::trim(&p).to_string()),
+            visibility: body.visibility.map(|v| v.as_str().to_string()),
             session_id: body.session_id,
         };
         let info = oc_core::artifact::Service::new(&self.app, &loc.location)
@@ -1084,9 +1088,13 @@ impl Backend for Engine {
         let body = req.body;
         let input = oc_core::artifact::UpdateInput {
             title: body.title,
-            files: oc_core::artifact::js_entries(body.files),
+            files: oc_core::artifact::js_entries(body.files)
+                .into_iter()
+                .map(|(k, v)| (k, v.into_bytes()))
+                .collect(),
             entry: body.entry,
             session_id: body.session_id,
+            complete: false,
         };
         let info = oc_core::artifact::Service::new(&self.app, &loc.location)
             .update(&req.artifact_id, input)
