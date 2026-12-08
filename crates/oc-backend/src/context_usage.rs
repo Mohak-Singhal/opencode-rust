@@ -124,7 +124,7 @@ impl Engine {
         let top_items = parse_top_items(&req.top_items)?;
         let prepared = self.context_usage_prepare(ctx, &req.session_id).await?;
         let catalog = prepared.catalog.clone();
-        let lookup = |m: &oc_schema::types::ModelRef| {
+        let lookup = move |m: &oc_schema::types::ModelRef| {
             catalog
                 .model(&m.provider_id, &m.id)
                 .map(|info| oc_core::context_usage::ModelLite {
@@ -166,7 +166,7 @@ impl Engine {
     ) -> Result<SessionContextUsageRawInfo, ApiError> {
         let prepared = self.context_usage_prepare(ctx, &req.session_id).await?;
         let catalog = prepared.catalog.clone();
-        let lookup = |m: &oc_schema::types::ModelRef| {
+        let lookup = move |m: &oc_schema::types::ModelRef| {
             catalog
                 .model(&m.provider_id, &m.id)
                 .map(|info| oc_core::context_usage::ModelLite {
