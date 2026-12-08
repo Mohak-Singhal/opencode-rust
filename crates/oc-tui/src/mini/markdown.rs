@@ -289,38 +289,128 @@ pub fn info_string_filetype(lang: &str) -> Option<String> {
     Some(ft.into())
 }
 
-/// Mermaid flowchart fence → terminal-grid buffer, `None` if unsupported.
+/// Mermaid fence → terminal-grid buffer, `None` if unsupported.
 fn mermaid_buffer(text: &str, width: usize, st: &MdStyle) -> Option<Buffer> {
-    if !crate::merman::is_mermaid_flowchart(text) { return None; }
     use crate::merman::core::color::DiagramRgba;
     let to_d = |c: Color| DiagramRgba::from_ints(c.r as i32, c.g as i32, c.b as i32, c.a as i32);
     let text_c = to_d(st.fg);
-    let muted = if st.mono { text_c } else { to_d(st.syntax.get("comment").and_then(|s| s.fg).unwrap_or_else(|| border_color(st))) };
-    let colors = crate::merman::FlowchartStyleColors {
-        node: Some(text_c), node_border: Some(muted), database: Some(text_c), database_border: Some(muted),
-        edge: Some(muted), label: Some(text_c), group: Some(muted), group_label: Some(muted),
+    let muted = if st.mono {
+        text_c
+    } else {
+        to_d(
+            st.syntax
+                .get("comment")
+                .and_then(|s| s.fg)
+                .unwrap_or_else(|| border_color(st)),
+        )
     };
-    let options = crate::merman::FlowchartDiagramRenderOptions { compact: true, layout_max_width: Some(120.min(width.max(1)) as i32), ..Default::default() };
-    let lines = crate::merman::try_render_flowchart_styled(text, &options, &colors, &[])?;
-    if lines.iter().all(|l| l.iter().all(|r| r.text.trim().is_empty())) { return None; }
+    let palette = crate::merman::DiagramPalette {
+        text: text_c,
+        primary: text_c,
+        secondary: text_c,
+        muted,
+        warning: text_c,
+        request: text_c,
+        response: text_c,
+        note: text_c,
+        note_background: text_c,
+        background: text_c,
+        accent_soft: text_c,
+        label_background: text_c,
+        mono: st.mono,
+    };
+    let lines = crate::merman::try_render_mermaid_styled(text, width, &palette)?;
+    if lines
+        .iter()
+        .all(|l| l.iter().all(|r| r.text.trim().is_empty()))
+    {
+        return None;
+    }
     let mut buf = Buffer::new(width as u16, lines.len().max(1) as u16);
     for (y, line) in lines.iter().enumerate() {
-        let chunks: Vec<StyledChunk> = line.iter().map(|run| StyledChunk {
-            text: run.text.clone(),
-            fg: run.fg.map(|c| Color::rgba(c.r, c.g, c.b, c.a)).unwrap_or(st.fg),
-            bg: Color::TRANSPARENT,
-            attrs: run.attributes.unwrap_or(0),
-        }).collect();
+        let chunks: Vec<StyledChunk> = line
+            .iter()
+            .map(|run| StyledChunk {
+                text: run.text.clone(),
+                fg: run
+                    .fg
+                    .map(|c| Color::rgba(c.r, c.g, c.b, c.a))
+                    .unwrap_or(st.fg),
+                bg: run
+                    .bg
+                    .filter(|c| c.a > 0)
+                    .map(|c| Color::rgba(c.r, c.g, c.b, c.a))
+                    .unwrap_or(Color::TRANSPARENT),
+                attrs: run.attributes.unwrap_or(0),
+            })
+            .collect();
         buf.draw_chunks(0, y as i32, &chunks, width);
     }
     Some(buf)
 }
 
-fn render_code(text: &str, lang: Option<&str>, width: usize, st: &MdStyle, conceal: bool) -> Buffer {
-    if lang.is_some_and(|l| l.eq_ignore_ascii_case("mermaid")) && let Some(buf) = mermaid_buffer(text, width, st) {
+/// Latex/math fence → terminal-grid buffer, `None` if unparseable.
+fn latex_buffer(text: &str, width: usize, st: &MdStyle) -> Option<Buffer> {
+    let layout = crate::merman::math::render_latex_display_strict(text)?;
+    if layout.width == 0 || layout.height == 0 {
+        return None;
+    }
+    let mut buf = Buffer::new(width as u16, layout.height.max(1) as u16);
+    for (y, row) in layout.cells.iter().enumerate() {
+        let chunks: Vec<StyledChunk> = row
+            .iter()
+            .map(|cell| {
+                let (ch, style) = match cell {
+                    Some(c) => (c.ch.clone(), c.style.clone()),
+                    None => (" ".to_string(), None),
+                };
+                let mut attrs: u8 = 0;
+                if style.as_ref().is_some_and(|s| s.bold) {
+                    attrs |= attr::BOLD;
+                }
+                if style.as_ref().is_some_and(|s| s.italic) {
+                    attrs |= attr::ITALIC;
+                }
+                if style.as_ref().is_some_and(|s| s.dim) {
+                    attrs |= attr::DIM;
+                }
+                StyledChunk {
+                    text: ch,
+                    fg: st.fg,
+                    bg: Color::TRANSPARENT,
+                    attrs,
+                }
+            })
+            .collect();
+        buf.draw_chunks(0, y as i32, &chunks, width);
+    }
+    Some(buf)
+}
+
+fn render_code(
+    text: &str,
+    lang: Option<&str>,
+    width: usize,
+    st: &MdStyle,
+    conceal: bool,
+) -> Buffer {
+    if lang.is_some_and(|l| l.eq_ignore_ascii_case("mermaid"))
+        && let Some(buf) = mermaid_buffer(text, width, st)
+    {
         return buf;
     }
-    code_block(text, lang.and_then(info_string_filetype).as_deref(), width, st, conceal)
+    if lang.is_some_and(|l| l.eq_ignore_ascii_case("latex") || l.eq_ignore_ascii_case("math"))
+        && let Some(buf) = latex_buffer(text, width, st)
+    {
+        return buf;
+    }
+    code_block(
+        text,
+        lang.and_then(info_string_filetype).as_deref(),
+        width,
+        st,
+        conceal,
+    )
 }
 
 /// A code block (`CodeRenderable` without conceal).
@@ -331,7 +421,14 @@ pub fn code_block(
     st: &MdStyle,
     conceal: bool,
 ) -> Buffer {
-    if filetype.is_some_and(|f| f.eq_ignore_ascii_case("mermaid")) && let Some(buf) = mermaid_buffer(text, width, st) {
+    if filetype.is_some_and(|f| f.eq_ignore_ascii_case("mermaid"))
+        && let Some(buf) = mermaid_buffer(text, width, st)
+    {
+        return buf;
+    }
+    if filetype.is_some_and(|f| f.eq_ignore_ascii_case("latex") || f.eq_ignore_ascii_case("math"))
+        && let Some(buf) = latex_buffer(text, width, st)
+    {
         return buf;
     }
     let hl = filetype
@@ -807,10 +904,17 @@ mod tests {
     use crate::mini::theme::MiniSyntax;
     fn buffer_text(content: &str, width: usize) -> String {
         let syntax = MiniSyntax::default();
-        let st = MdStyle { syntax: &syntax, fg: Color::WHITE, mono: false };
+        let st = MdStyle {
+            syntax: &syntax,
+            fg: Color::WHITE,
+            mono: false,
+        };
         let (_, rendered) = render(content, None, false, width, &st);
         let buf = rendered.compose(width as u16);
-        (0..buf.height).map(|y| buf.row_text(y)).collect::<Vec<_>>().join("\n")
+        (0..buf.height)
+            .map(|y| buf.row_text(y))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
     #[test]
     fn mermaid_flowchart_fence_renders_diagram() {
@@ -822,7 +926,22 @@ mod tests {
     }
     #[test]
     fn unsupported_mermaid_fence_falls_back_to_raw() {
-        let text = buffer_text("```mermaid\nsequenceDiagram\n  A->>B\n```", 60);
-        assert!(text.contains("sequenceDiagram"), "{text}");
+        let text = buffer_text("```mermaid\npie title Pets\n  \"Cats\" : 4\n```", 60);
+        assert!(text.contains("pie title Pets"), "{text}");
+    }
+
+    #[test]
+    fn mermaid_other_grammars_render_diagrams() {
+        let text = buffer_text(
+            "```mermaid\nsequenceDiagram\n  participant A\n  participant B\n  A->>B: hello\n```",
+            60,
+        );
+        assert!(text.contains("hello") && text.contains('│'), "{text}");
+        assert!(!text.contains("sequenceDiagram"), "{text}");
+        let text = buffer_text("```mermaid\ntimeline\n  2024 : Ship\n```", 60);
+        assert!(text.contains("Ship"), "{text}");
+        let text = buffer_text("```math\n\\frac{x+1}{y-1}\n```", 60);
+        assert!(text.contains("───────"), "{text}");
+        assert!(!text.contains("\\frac"), "{text}");
     }
 }
