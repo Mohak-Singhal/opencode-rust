@@ -977,4 +977,161 @@ mod tests {
         let sel_dis = engine_dis.select(&s_dis.id).await.unwrap();
         assert!(sel_dis.snapshot.codemode_tool("generate_video").is_none());
     }
+
+    async fn video_model(
+        engine: &Arc<Engine>,
+        work: &std::path::Path,
+    ) -> oc_ai::video::VideoModel {
+        let dir = work.display().to_string();
+        let model = ModelRef {
+            provider_id: "openrouter".into(),
+            id: "test/video".into(),
+            variant: None,
+        };
+        let MediaModel::Video(vm) = engine
+            .media_model(&dir, MediaType::Video, &model)
+            .await
+            .unwrap()
+        else {
+            panic!("expected video model");
+        };
+        vm
+    }
+
+    fn blob_count(engine: &Arc<Engine>) -> usize {
+        engine
+            .app
+            .blobs
+            .list(crate::blob_store::ListQuery::default())
+            .unwrap()
+            .data
+            .len()
+    }
+
+    /// A failure part-way through a multi-video save rolls back the blobs already saved:
+    /// the job is all or nothing, so no partial asset survives in the store.
+    #[tokio::test]
+    async fn failed_multi_video_save_rolls_back_saved_blobs() {
+        let (_tmp, engine, work) = test_engine(json!({
+            "providers": {
+                "openrouter": {
+                    "name": "OpenRouter",
+                    "package": "@opencode/ai/providers/openrouter",
+                    "settings": { "apiKey": "or-secret", "baseURL": "http://127.0.0.1:9/v1" },
+                    "models": {
+                        "test/video": {
+                            "name": "Test Video",
+                            "type": "video",
+                            "package": "@opencode/ai/providers/openrouter/videos"
+                        }
+                    }
+                }
+            }
+        }))
+        .await;
+        let vm = video_model(&engine, &work).await;
+
+        // One good asset, then an empty one: the second save fails after the first committed.
+        let mp4 = b"\x00\x00\x00\x14ftypmp42\x00\x00\x00\x00\x01\x02\x03\x04".to_vec();
+        let assets = vec![
+            MediaAsset::bytes(mp4.clone(), Some("video/mp4")),
+            MediaAsset::bytes(Vec::new(), Some("video/mp4")),
+        ];
+        let err = engine.save_video_assets(&vm, assets).await.unwrap_err();
+        assert!(
+            err.to_string().contains("empty video"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(
+            blob_count(&engine),
+            0,
+            "the first blob must be rolled back when the second save fails"
+        );
+
+        // An undecodable base64 asset fails the same way, after an earlier good asset.
+        let assets = vec![
+            MediaAsset::bytes(mp4, Some("video/mp4")),
+            MediaAsset::base64("!!!not-base64!!!".to_string(), "video/mp4".to_string()),
+        ];
+        assert!(engine.save_video_assets(&vm, assets).await.is_err());
+        assert_eq!(blob_count(&engine), 0);
+
+        // The all-good path still commits exactly the saved blobs.
+        let saved = engine
+            .save_video_assets(
+                &vm,
+                vec![MediaAsset::bytes(
+                    b"\x00\x00\x00\x14ftypmp42\x00\x00\x00\x00\x01\x02\x03\x04".to_vec(),
+                    Some("video/mp4"),
+                )],
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(blob_count(&engine), 1);
+    }
+
+    /// `video.get` resolves the job's blob IDs to blob metadata, dropping IDs whose bytes are gone;
+    /// a completed job with no surviving blobs reads as no job at all.
+    #[tokio::test]
+    async fn video_get_drops_missing_blobs_and_hides_empty_jobs() {
+        let (_tmp, engine, work) = test_engine(json!({
+            "providers": {
+                "openrouter": {
+                    "name": "OpenRouter",
+                    "package": "@opencode/ai/providers/openrouter",
+                    "settings": { "apiKey": "or-secret", "baseURL": "http://127.0.0.1:9/v1" },
+                    "models": {
+                        "test/video": {
+                            "name": "Test Video",
+                            "type": "video",
+                            "package": "@opencode/ai/providers/openrouter/videos"
+                        }
+                    }
+                }
+            }
+        }))
+        .await;
+        let vm = video_model(&engine, &work).await;
+        let mp4 = b"\x00\x00\x00\x14ftypmp42\x00\x00\x00\x00\x01\x02\x03\x04".to_vec();
+        let saved = engine
+            .save_video_assets(&vm, vec![MediaAsset::bytes(mp4, Some("video/mp4"))])
+            .await
+            .unwrap();
+        let real_id = saved[0].clone();
+        let missing_id = "blob_00000000000000000000000000";
+        assert!(crate::blob::is_id(missing_id));
+
+        let now = chrono::Utc::now().timestamp_millis();
+        let id = "video_00000000000000000000000077";
+        engine
+            .app
+            .db
+            .kv_set(
+                &key(id),
+                &json!({
+                    "id": id,
+                    "status": "completed",
+                    "blobs": [missing_id, real_id.clone(), 42],
+                    "finished": now,
+                    "remote": "r77",
+                    "model": { "providerID": "openrouter", "id": "test/video" },
+                    "directory": work.display().to_string(),
+                    "created": now,
+                }),
+            )
+            .unwrap();
+
+        let got = engine.generate_video_get(id).unwrap().expect("job resolves");
+        let blobs = got["blobs"].as_array().unwrap();
+        assert_eq!(blobs.len(), 1, "missing and non-string entries are dropped: {got}");
+        assert_eq!(blobs[0]["id"], real_id);
+        assert_eq!(blobs[0]["mime"], "video/mp4");
+        // Internal fields never leak through `get`.
+        assert!(got.get("remote").is_none() && got.get("model").is_none());
+
+        // Once the surviving blob is removed, the completed job reads as gone.
+        engine.app.blobs.remove(&real_id).unwrap();
+        assert!(engine.generate_video_get(id).unwrap().is_none());
+    }
 }

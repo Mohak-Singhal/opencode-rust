@@ -575,4 +575,193 @@ mod tests {
         assert!(matches_if_range(Some(&lm), &e, Some(&lm)));
         assert!(!matches_if_range(Some("\"other\""), &e, Some(&lm)));
     }
+
+    fn header<'a>(res: &'a axum::response::Response, name: &str) -> Option<&'a str> {
+        res.headers().get(name).and_then(|v| v.to_str().ok())
+    }
+
+    async fn body_text(res: axum::response::Response) -> String {
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    fn blob_fixture() -> (tempfile::TempDir, crate::backend::BlobFile, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stored-bytes");
+        std::fs::write(&path, b"0123456789").unwrap();
+        let id = "blob_0123456789abcdefABCDEF".to_string();
+        (
+            dir,
+            crate::backend::BlobFile {
+                path,
+                mime: "video/mp4".to_string(),
+                bytes: 10,
+            },
+            id,
+        )
+    }
+
+    fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, HeaderValue::from_str(v).unwrap());
+        }
+        h
+    }
+
+    /// `makeBlobGet` over HTTP-shaped responses: the ID is the strong ETag, caching is immutable,
+    /// `If-None-Match` answers 304, one range answers 206, an unsatisfiable range 416.
+    #[tokio::test]
+    async fn blob_content_serves_etag_range_304_and_416() {
+        let (_dir, blob, id) = blob_fixture();
+        let etag = format!("\"{id}\"");
+
+        let res = serve_blob_content(&HeaderMap::new(), &id, blob.clone()).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(header(&res, "etag"), Some(etag.as_str()));
+        assert_eq!(
+            header(&res, "cache-control"),
+            Some("private, max-age=31536000, immutable")
+        );
+        assert_eq!(header(&res, "accept-ranges"), Some("bytes"));
+        assert_eq!(header(&res, "content-length"), Some("10"));
+        assert_eq!(body_text(res).await, "0123456789");
+
+        // Strong and weak `If-None-Match` both answer 304 with no body.
+        for inm in [etag.clone(), format!("W/{etag}"), "*".to_string()] {
+            let res = serve_blob_content(
+                &headers(&[("if-none-match", &inm)]),
+                &id,
+                blob.clone(),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::NOT_MODIFIED, "{inm}");
+            assert_eq!(header(&res, "etag"), Some(etag.as_str()));
+            assert_eq!(body_text(res).await, "");
+        }
+        let res = serve_blob_content(
+            &headers(&[("if-none-match", "\"other\"")]),
+            &id,
+            blob.clone(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // Single ranges: explicit, open-ended, suffix.
+        for (range, want_range, want_body) in [
+            ("bytes=2-5", "bytes 2-5/10", "2345"),
+            ("bytes=8-", "bytes 8-9/10", "89"),
+            ("bytes=-3", "bytes 7-9/10", "789"),
+        ] {
+            let res =
+                serve_blob_content(&headers(&[("range", range)]), &id, blob.clone()).await;
+            assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT, "{range}");
+            assert_eq!(header(&res, "content-range"), Some(want_range));
+            assert_eq!(body_text(res).await, want_body, "{range}");
+        }
+
+        // Unsatisfiable range: 416 with `bytes */N`.
+        let res = serve_blob_content(
+            &headers(&[("range", "bytes=20-30")]),
+            &id,
+            blob.clone(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(header(&res, "content-range"), Some("bytes */10"));
+
+        // `If-Range` gates the range on the strong ETag.
+        let res = serve_blob_content(
+            &headers(&[("range", "bytes=2-5"), ("if-range", "\"other\"")]),
+            &id,
+            blob.clone(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_text(res).await, "0123456789");
+
+        let res = serve_blob_content(
+            &headers(&[("range", "bytes=2-5"), ("if-range", &etag)]),
+            &id,
+            blob,
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(body_text(res).await, "2345");
+    }
+
+    /// The same validator/range behaviour for a machine file served with `download` headers.
+    #[tokio::test]
+    async fn machine_file_serves_range_and_304() {
+        let file = crate::backend::MachineFile {
+            name: "clip.mp4".to_string(),
+            mime: "video/mp4".to_string(),
+            bytes: bytes::Bytes::from_static(b"0123456789"),
+            mtime_ms: Some(1_760_000_000_000),
+        };
+        let weak = etag(10, Some(1_760_000_000_000));
+
+        let res = serve_machine_file(
+            &Method::GET,
+            &headers(&[("range", "bytes=0-3")]),
+            file.clone(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(header(&res, "content-range"), Some("bytes 0-3/10"));
+        assert_eq!(header(&res, "etag"), Some(weak.as_str()));
+        assert_eq!(body_text(res).await, "0123");
+
+        let res = serve_machine_file(
+            &Method::GET,
+            &headers(&[("if-none-match", &weak)]),
+            file.clone(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
+
+        let res = serve_machine_file(
+            &Method::GET,
+            &headers(&[("range", "bytes=99-100")]),
+            file,
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(header(&res, "content-range"), Some("bytes */10"));
+    }
+
+    /// `serve` (fs.read / workspace files): weak ETag from size+mtime, `If-Modified-Since` 304, range.
+    #[tokio::test]
+    async fn fs_file_serves_validators_and_range() {
+        let file = FsFile {
+            size: 10,
+            mtime_ms: Some(1_760_000_000_000),
+            mime: "text/plain".to_string(),
+            source: FsSource::Bytes(bytes::Bytes::from_static(b"0123456789")),
+        };
+        let lm = http_date(1_760_000_000_000);
+
+        let res = serve(
+            &Method::GET,
+            &headers(&[("if-modified-since", &lm)]),
+            file.clone(),
+            "/tmp/note.txt",
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(header(&res, "content-length"), None);
+
+        let res = serve(
+            &Method::GET,
+            &headers(&[("range", "bytes=4-6")]),
+            file,
+            "/tmp/note.txt",
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(header(&res, "content-range"), Some("bytes 4-6/10"));
+        assert_eq!(body_text(res).await, "456");
+    }
 }

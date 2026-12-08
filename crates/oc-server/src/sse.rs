@@ -482,6 +482,59 @@ mod tests {
         assert_eq!(frames[2], ": heartbeat\n\n");
     }
 
+    /// The stream's random ID is what `server.connected` carries and what the `open` callback
+    /// receives — the same ID `experimental.space.subscribe` then addresses. Events pushed
+    /// through that sink reach this connection even when `types` excludes their type.
+    #[tokio::test]
+    async fn open_receives_the_connected_stream_id_and_its_sink_reaches_the_stream() {
+        type Sink = Arc<dyn Fn(Value) + Send + Sync>;
+        let captured: Arc<std::sync::Mutex<Option<(String, Sink)>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let captured_inner = captured.clone();
+        let open: StreamOpen = Arc::new(move |id, send| {
+            *captured_inner.lock().unwrap() = Some((id.to_string(), send));
+        });
+        let (_tx, rx) = broadcast::channel::<Value>(4);
+        // `types` admits nothing: extension events must still arrive unfiltered.
+        let res = event_response_with_open(
+            EventSubscription::Broadcast(rx),
+            Some(vec!["session.idle".to_string()]),
+            open,
+        );
+        let (stream_id, sink) = captured.lock().unwrap().clone().unwrap();
+
+        let mut stream = res.into_body().into_data_stream();
+        let mut first = String::new();
+        while !first.contains("server.connected") {
+            let chunk = tokio::time::timeout(Duration::from_secs(2), stream.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            first.push_str(&String::from_utf8_lossy(&chunk));
+        }
+        let data_line = first.lines().find(|l| l.starts_with("data: ")).unwrap();
+        let connected: Value =
+            serde_json::from_str(data_line.trim_start_matches("data: ")).unwrap();
+        assert_eq!(connected["type"], "server.connected");
+        assert_eq!(
+            connected["data"]["stream"], stream_id,
+            "server.connected must carry the very ID handed to `open`"
+        );
+
+        sink(serde_json::json!({"id": "evt_space", "type": "space.changed", "data": {}}));
+        let mut buf = String::new();
+        while !buf.contains("space.changed") {
+            let chunk = tokio::time::timeout(Duration::from_secs(2), stream.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+        }
+        assert!(buf.contains("evt_space"), "{buf}");
+    }
+
     #[tokio::test]
     async fn stream_ends_when_source_closes() {
         let res = event_response_with(
