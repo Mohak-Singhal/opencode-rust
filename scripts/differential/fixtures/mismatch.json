@@ -1,0 +1,23 @@
+{
+  "name": "selftest-mismatch-negative-control",
+  "expectPass": false,
+  "normalize": ["ids", "timestamps", "durations", "stream-ids"],
+  "upstream": {
+    "status": 200,
+    "body": {
+      "agents": [
+        { "id": "build", "name": "Build" },
+        { "id": "plan", "name": "Plan" }
+      ]
+    }
+  },
+  "port": {
+    "status": 200,
+    "body": {
+      "agents": [
+        { "id": "build", "name": "Build" },
+        { "id": "plan", "name": "Planner" }
+      ]
+    }
+  }
+}

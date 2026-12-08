@@ -1,0 +1,37 @@
+{
+  "name": "selftest-match",
+  "expectPass": true,
+  "normalize": ["ids", "timestamps", "durations", "stream-ids"],
+  "upstream": {
+    "status": 200,
+    "body": {
+      "session": {
+        "id": "ses_01JAX3KQ7Z9T2M4N6P8QRSTVWY",
+        "createdAt": "2026-12-08T10:00:00.000Z",
+        "streamId": "stream_9f8e7d6c",
+        "durationMs": 123,
+        "traceId": "550e8400-e29b-41d4-a716-446655440000"
+      },
+      "agents": [
+        { "id": "build", "name": "Build", "tools": ["read", "write"] },
+        { "id": "plan", "name": "Plan", "tools": ["read"] }
+      ]
+    }
+  },
+  "port": {
+    "status": 200,
+    "body": {
+      "agents": [
+        { "tools": ["read", "write"], "name": "Build", "id": "build" },
+        { "tools": ["read"], "name": "Plan", "id": "plan" }
+      ],
+      "session": {
+        "traceId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        "durationMs": 987,
+        "streamId": "stream_1a2b3c4d",
+        "createdAt": "2026-12-08T11:23:45.678Z",
+        "id": "ses_01JBXYZABCDEFGHIJKLMNPQ"
+      }
+    }
+  }
+}

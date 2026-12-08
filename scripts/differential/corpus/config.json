@@ -1,0 +1,6 @@
+{
+  "name": "config-get",
+  "request": { "method": "GET", "path": "/api/config" },
+  "expectStatus": 200,
+  "normalize": ["ids", "timestamps"]
+}
