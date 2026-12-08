@@ -61,11 +61,26 @@ pub fn draw_gitgraph_diagram_grid(
     let mut row = 0;
     for (index, commit) in diagram.commits.iter().enumerate() {
         if forks[index] {
-            draw_transition_row(&mut grid, &spans, &lane_of, &by_id, commit, index, row);
+            draw_transition_row(
+                &mut grid,
+                &spans,
+                &lane_of,
+                &by_id,
+                commit,
+                index as i32,
+                row,
+            );
             row += 1;
         }
         draw_commit_row(
-            &mut grid, diagram, &spans, &lane_of, &by_id, commit, index, row,
+            &mut grid,
+            diagram,
+            &spans,
+            &lane_of,
+            &by_id,
+            commit,
+            index as i32,
+            row,
         );
         grid.set_text_meta(
             graph_width + LABEL_GAP,

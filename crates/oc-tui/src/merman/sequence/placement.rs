@@ -391,7 +391,7 @@ fn resolve_group_bounds(
             let mut rx = cr + GROUP_HORIZONTAL_PADDING;
             let extra = (vl(&label_text) + 4 - (rx - lx + 1)).max(0);
             lx -= extra / 2;
-            rx += extra.div_ceil(2);
+            rx += (extra + 1) / 2;
             SequenceGroupPlacement {
                 label_text,
                 left_x: lx,

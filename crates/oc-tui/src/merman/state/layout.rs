@@ -1389,7 +1389,20 @@ fn place_notes(
                     continue;
                 }
                 let owner = format!("note:{index}");
-                let claim = rect_claim(&format!("{owner}:body"), &owner, SpatialRole::Body, bound);
+                let claim = rect_claim(
+                    &format!("{owner}:body"),
+                    &owner,
+                    SpatialRole::Body,
+                    &StateDiagramBoxBounds {
+                        id: bound.id.clone(),
+                        left: bound.left,
+                        top: bound.top,
+                        width: bound.width,
+                        height: bound.height,
+                        center_x: bound.center_x,
+                        center_y: bound.center_y,
+                    },
+                );
                 let pol = crate::merman::core::spatial::SpatialCollisionPolicy {
                     clearance: crate::merman::core::spatial::SpatialClearancePolicy::uniform(1),
                     ..Default::default()
@@ -1418,7 +1431,20 @@ fn place_notes(
         };
         let owner = format!("note:{index}");
         let claims = [
-            rect_claim(&format!("{owner}:body"), &owner, SpatialRole::Body, &bound),
+            rect_claim(
+                &format!("{owner}:body"),
+                &owner,
+                SpatialRole::Body,
+                &StateDiagramBoxBounds {
+                    id: bound.id.clone(),
+                    left: bound.left,
+                    top: bound.top,
+                    width: bound.width,
+                    height: bound.height,
+                    center_x: bound.center_x,
+                    center_y: bound.center_y,
+                },
+            ),
             path_claim(
                 &format!("{owner}:connector"),
                 &owner,

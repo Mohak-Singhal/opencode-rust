@@ -260,7 +260,11 @@ pub fn render(text: &str, width: usize, o: &MdOpts) -> Vec<SLine> {
                     // Mermaid fences render as diagrams when they parse as
                     // flowcharts (CodeBlock end); defer the opening fence
                     // so a fallback can restore the raw fence rendering.
-                    if !o.conceal && !lang.eq_ignore_ascii_case("mermaid") {
+                    if !o.conceal
+                        && !lang.eq_ignore_ascii_case("mermaid")
+                        && !lang.eq_ignore_ascii_case("latex")
+                        && !lang.eq_ignore_ascii_case("math")
+                    {
                         let p = c.prefix.clone();
                         c.out.push(
                             SLine::new(vec![Seg::new(format!("```{lang}"), c.st(md.code))])
@@ -356,28 +360,47 @@ pub fn render(text: &str, width: usize, o: &MdOpts) -> Vec<SLine> {
                         let p = c.prefix.clone();
                         let pw: usize = p.iter().map(|s| s.width()).sum();
                         let available = width.saturating_sub(pw).max(1);
-                        // Merman: mermaid flowchart fences render as diagrams.
+                        // Merman: mermaid fences render as diagrams; latex/math fences as math.
                         let diagram_lines = if lang.eq_ignore_ascii_case("mermaid") {
                             mermaid_diagram_lines(&code, available, o, base)
-                        } else { None };
+                        } else if lang.eq_ignore_ascii_case("latex")
+                            || lang.eq_ignore_ascii_case("math")
+                        {
+                            latex_diagram_lines(&code, o, base)
+                        } else {
+                            None
+                        };
                         if let Some(diagram_lines) = diagram_lines {
                             for segs in diagram_lines {
                                 c.out.push(SLine::new(segs).prefixed(&p));
                             }
                         } else {
-                            if !o.conceal && lang.eq_ignore_ascii_case("mermaid") {
-                                c.out.push(SLine::new(vec![Seg::new(format!("```{lang}"), c.st(md.code))]).prefixed(&p));
+                            if !o.conceal
+                                && (lang.eq_ignore_ascii_case("mermaid")
+                                    || lang.eq_ignore_ascii_case("latex")
+                                    || lang.eq_ignore_ascii_case("math"))
+                            {
+                                c.out.push(
+                                    SLine::new(vec![Seg::new(format!("```{lang}"), c.st(md.code))])
+                                        .prefixed(&p),
+                                );
                             }
                             let lines = if o.mono {
-                                code.split('\n').map(|l| vec![Seg::new(l.to_string(), base)]).collect()
-                            } else { highlight(&code, &lang, o.syntax) };
+                                code.split('\n')
+                                    .map(|l| vec![Seg::new(l.to_string(), base)])
+                                    .collect()
+                            } else {
+                                highlight(&code, &lang, o.syntax)
+                            };
                             for l in lines {
                                 for wl in wrap(&l, available, Wrap::Char) {
                                     c.out.push(SLine::new(wl).prefixed(&p));
                                 }
                             }
                             if !o.conceal {
-                                c.out.push(SLine::new(vec![Seg::new("```", c.st(md.code))]).prefixed(&p));
+                                c.out.push(
+                                    SLine::new(vec![Seg::new("```", c.st(md.code))]).prefixed(&p),
+                                );
                             }
                         }
                     }
@@ -465,6 +488,25 @@ pub fn render(text: &str, width: usize, o: &MdOpts) -> Vec<SLine> {
             Event::Text(t) => {
                 if let Some((_, code)) = c.code.as_mut() {
                     code.push_str(&t);
+                } else if o.conceal && !o.mono && c.link.is_none() && t.contains('$') {
+                    // Inline math (`$…$`): upstream `useInlineMath` replaces the span with the
+                    // latex plugin's one-row rendering when concealing; unparseable math stays as typed.
+                    let s = c.style();
+                    for (seg, tex) in split_math_segments(&t) {
+                        match tex.and_then(|tex| crate::merman::math::inline_latex_text(&tex)) {
+                            Some(rendered) => c.push_text(&rendered, s),
+                            None => {
+                                if seg.contains('$') {
+                                    for (a, b) in bare_urls(&seg) {
+                                        let _ = (a, b);
+                                    }
+                                    c.push_text(&seg, s);
+                                } else {
+                                    c.push_text(&seg, s);
+                                }
+                            }
+                        }
+                    }
                 } else {
                     let s = c.style();
                     if c.link.is_some() {
@@ -548,42 +590,229 @@ impl Ctx<'_> {
     }
 }
 
-/// Merman palette following upstream `markdown.ts` flowchart mapping
-/// (boxText/primary, boxBorder/muted, line/secondary, text, group/accent,
-/// label background blended 8% from background toward text). Mono collapses all fg.
-fn mermaid_palette(o: &MdOpts) -> (crate::merman::FlowchartStyleColors, Vec<(crate::merman::FlowchartCellStyle, crate::merman::core::color::DiagramRgba)>) {
+/// Diagram palette following upstream `palette.ts` (`resolveOpenCodeDiagramPalette`):
+/// secondary/muted are text→subdued blends, accent from categorical[3].
+fn diagram_palette(o: &MdOpts) -> crate::merman::DiagramPalette {
     use crate::merman::core::color::{DiagramRgba, blend_color_some};
-    use crate::merman::{FlowchartCellStyle, FlowchartStyleColors};
-    let to_d = |c: crate::theme::Rgba| DiagramRgba::from_ints(c.r as i32, c.g as i32, c.b as i32, c.a as i32);
+    let to_d = |c: crate::theme::Rgba| {
+        DiagramRgba::from_ints(c.r as i32, c.g as i32, c.b as i32, c.a as i32)
+    };
     if o.mono {
         let fg = to_d(o.fg);
-        return (FlowchartStyleColors { node: Some(fg), node_border: Some(fg), database: Some(fg), database_border: Some(fg), edge: Some(fg), label: Some(fg), group: Some(fg), group_label: Some(fg) }, Vec::new());
+        return crate::merman::DiagramPalette {
+            text: fg,
+            primary: fg,
+            secondary: fg,
+            muted: fg,
+            warning: fg,
+            request: fg,
+            response: fg,
+            note: fg,
+            note_background: fg,
+            background: fg,
+            accent_soft: fg,
+            label_background: fg,
+            mono: true,
+        };
     }
     let t = o.theme;
     let text = to_d(t.text.base);
-    let muted = to_d(t.text.muted);
-    let accent = match t.mode { Some(crate::theme::Mode::Light) => to_d(t.accent(700)), _ => to_d(t.accent(300)) };
-    let label_bg = if t.background.base.a == 255 { blend_color_some(to_d(t.background.base), text, 0.08) } else { to_d(t.background.base) };
-    (FlowchartStyleColors { node: Some(text), node_border: Some(muted), database: Some(text), database_border: Some(muted), edge: Some(muted), label: Some(text), group: Some(accent), group_label: Some(accent) },
-     vec![(FlowchartCellStyle::Label, label_bg)])
+    let subdued = to_d(t.text.muted);
+    let secondary = blend_color_some(text, subdued, 0.5);
+    let muted = blend_color_some(text, subdued, 0.7);
+    let bg = to_d(t.background.base);
+    let dark = t.mode != Some(crate::theme::Mode::Light);
+    let accent_soft = to_d(t.categorical(3, if dark { 300 } else { 700 }));
+    crate::merman::DiagramPalette {
+        text,
+        primary: text,
+        secondary,
+        muted,
+        warning: to_d(t.text.feedback.info.base),
+        request: to_d(t.text.feedback.success.base),
+        response: to_d(t.text.feedback.warning.base),
+        note: text,
+        note_background: blend_color_some(bg, subdued, 0.25),
+        background: bg,
+        accent_soft,
+        label_background: DiagramRgba { a: 20, ..text },
+        mono: false,
+    }
 }
 
-fn mermaid_diagram_lines(code: &str, available: usize, o: &MdOpts, base: Style) -> Option<Vec<Vec<Seg>>> {
-    if !crate::merman::is_mermaid_flowchart(code) { return None; }
-    let (colors, backgrounds) = mermaid_palette(o);
-    let options = crate::merman::FlowchartDiagramRenderOptions { compact: true, layout_max_width: Some(120.min(available.max(1)) as i32), ..Default::default() };
-    let lines = crate::merman::try_render_flowchart_styled(code, &options, &colors, &backgrounds)?;
-    if lines.iter().all(|l| l.iter().all(|r| r.text.trim().is_empty())) { return None; }
-    Some(lines.into_iter().map(|line| line.into_iter().map(|run| {
-        let mut style = base;
-        if let Some(fg) = run.fg { style = style.fg(ratatui::style::Color::Rgb(fg.r, fg.g, fg.b)); }
-        if let Some(bg) = run.bg && bg.a > 0 { style = style.bg(ratatui::style::Color::Rgb(bg.r, bg.g, bg.b)); }
-        if let Some(a) = run.attributes {
-            if a & crate::merman::flowchart::style::text_attributes::BOLD != 0 { style = style.add_modifier(Modifier::BOLD); }
-            if a & crate::merman::flowchart::style::text_attributes::ITALIC != 0 { style = style.add_modifier(Modifier::ITALIC); }
+fn mermaid_diagram_lines(
+    code: &str,
+    available: usize,
+    o: &MdOpts,
+    base: Style,
+) -> Option<Vec<Vec<Seg>>> {
+    let palette = diagram_palette(o);
+    let lines = crate::merman::try_render_mermaid_styled(code, available, &palette)?;
+    if lines
+        .iter()
+        .all(|l| l.iter().all(|r| r.text.trim().is_empty()))
+    {
+        return None;
+    }
+    Some(
+        lines
+            .into_iter()
+            .map(|line| {
+                line.into_iter()
+                    .map(|run| {
+                        let mut style = base;
+                        if let Some(fg) = run.fg {
+                            style = style.fg(ratatui::style::Color::Rgb(fg.r, fg.g, fg.b));
+                        }
+                        if let Some(bg) = run.bg
+                            && bg.a > 0
+                        {
+                            style = style.bg(ratatui::style::Color::Rgb(bg.r, bg.g, bg.b));
+                        }
+                        if let Some(a) = run.attributes {
+                            if a & crate::merman::flowchart::style::text_attributes::BOLD != 0 {
+                                style = style.add_modifier(Modifier::BOLD);
+                            }
+                            if a & crate::merman::flowchart::style::text_attributes::ITALIC != 0 {
+                                style = style.add_modifier(Modifier::ITALIC);
+                            }
+                        }
+                        Seg::new(run.text, style)
+                    })
+                    .collect()
+            })
+            .collect(),
+    )
+}
+
+/// Latex/mathematics fence → styled lines (upstream `latex/markdown.ts` chunk styling).
+fn latex_diagram_lines(code: &str, o: &MdOpts, base: Style) -> Option<Vec<Vec<Seg>>> {
+    let layout = crate::merman::math::render_latex_display_strict(code)?;
+    let text_fg = if o.mono { o.fg } else { o.theme.markdown.text };
+    let subdued_fg = if o.mono { o.fg } else { o.theme.text.muted };
+    let mut out: Vec<Vec<Seg>> = Vec::new();
+    for row in &layout.cells {
+        let mut segs: Vec<Seg> = Vec::new();
+        let mut col = 0usize;
+        while col < row.len() {
+            let cell = row[col].as_ref();
+            let ch = cell
+                .map(|c| c.ch.clone())
+                .unwrap_or_else(|| " ".to_string());
+            let wide = crate::merman::math::types::cell_width(&ch) > 1;
+            let structure = is_math_structure_glyph(&ch);
+            let mut style = base.fg(if structure && !o.mono {
+                subdued_fg.tui()
+            } else {
+                text_fg.tui()
+            });
+            let bold = cell.is_some_and(|c| c.style.as_ref().is_some_and(|s| s.bold))
+                || is_math_relation_glyph(&ch);
+            if bold {
+                style = style.add_modifier(Modifier::BOLD);
+            }
+            if cell.is_some_and(|c| c.style.as_ref().is_some_and(|s| s.italic)) {
+                style = style.add_modifier(Modifier::ITALIC);
+            }
+            if cell.is_some_and(|c| c.style.as_ref().is_some_and(|s| s.dim)) {
+                style = style.add_modifier(Modifier::DIM);
+            }
+            segs.push(Seg::new(ch, style));
+            col += 1;
+            if wide {
+                col += 1;
+            }
         }
-        Seg::new(run.text, style)
-    }).collect()).collect())
+        out.push(segs);
+    }
+    if out
+        .iter()
+        .all(|l| l.iter().all(|s| s.text.trim().is_empty()))
+    {
+        return None;
+    }
+    Some(out)
+}
+
+fn is_math_structure_glyph(ch: &str) -> bool {
+    matches!(ch, "(" | ")" | "[" | "]" | "{" | "}" | "|" | "√")
+        || ch.chars().next().is_some_and(|c| {
+            ('\u{239b}'..='\u{23ad}').contains(&c) || ('\u{2500}'..='\u{257f}').contains(&c)
+        })
+}
+fn is_math_relation_glyph(ch: &str) -> bool {
+    matches!(ch, "=" | "<" | ">" | "≠" | "≡" | "≤" | "≥" | "≈")
+}
+
+/// Split prose into (plain, Option<tex>) segments at `$…$` / `\(…\)` spans.
+/// A `$` candidate needs a non-space after the opener and before the closer
+/// (so "not $5 or $10." stays text), and non-empty content without newlines.
+pub fn split_math_segments(text: &str) -> Vec<(String, Option<String>)> {
+    let bytes: Vec<char> = text.chars().collect();
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    let mut plain = String::new();
+    let mut i = 0usize;
+    let flush = |plain: &mut String, out: &mut Vec<(String, Option<String>)>| {
+        if !plain.is_empty() {
+            out.push((std::mem::take(plain), None));
+        }
+    };
+    while i < bytes.len() {
+        if bytes[i] == '$'
+            && i + 1 < bytes.len()
+            && !bytes[i + 1].is_whitespace()
+            && bytes[i + 1] != '$'
+        {
+            // find closing $
+            let mut j = i + 1;
+            let mut end: Option<usize> = None;
+            while j < bytes.len() {
+                if bytes[j] == '\n' {
+                    break;
+                }
+                if bytes[j] == '$' && !bytes[j - 1].is_whitespace() {
+                    end = Some(j);
+                    break;
+                }
+                j += 1;
+            }
+            if let Some(e) = end.filter(|e| *e > i + 1) {
+                let tex: String = bytes[i + 1..e].iter().collect();
+                flush(&mut plain, &mut out);
+                out.push((bytes[i..=e].iter().collect(), Some(tex)));
+                i = e + 1;
+                continue;
+            }
+        }
+        if bytes[i] == '\\' && i + 1 < bytes.len() && bytes[i + 1] == '(' {
+            let mut j = i + 2;
+            let mut end: Option<usize> = None;
+            while j + 1 < bytes.len() {
+                if bytes[j] == '\\' && bytes[j + 1] == ')' {
+                    end = Some(j);
+                    break;
+                }
+                if bytes[j] == '\n' {
+                    break;
+                }
+                j += 1;
+            }
+            if let Some(e) = end.filter(|e| *e > i + 2) {
+                let tex: String = bytes[i + 2..e].iter().collect();
+                flush(&mut plain, &mut out);
+                out.push((bytes[i..e + 2].iter().collect(), Some(tex)));
+                i = e + 2;
+                continue;
+            }
+        }
+        plain.push(bytes[i]);
+        i += 1;
+    }
+    flush(&mut plain, &mut out);
+    if out.is_empty() {
+        out.push((String::new(), None));
+    }
+    out
 }
 
 fn render_table(t: &Table, width: usize, border: Style) -> Vec<SLine> {
@@ -809,7 +1038,10 @@ mod tests {
 
     #[test]
     fn mermaid_flowchart_fence_renders_diagram() {
-        let t = lines("```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```", true);
+        let t = lines(
+            "```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```",
+            true,
+        );
         let joined = t.join("\n");
         assert!(joined.contains("Start"), "{joined}");
         assert!(joined.contains("Done"), "{joined}");
@@ -820,9 +1052,63 @@ mod tests {
 
     #[test]
     fn unsupported_mermaid_fence_falls_back_to_raw() {
-        let t = lines("```mermaid\nsequenceDiagram\n  A->>B\n```", true);
-        assert!(t.iter().any(|l| l.contains("sequenceDiagram")), "{t:?}");
         let t = lines("```mermaid\nflowchart LR\n  A((Orbit)) --> B\n```", true);
         assert!(t.iter().any(|l| l.contains("flowchart LR")), "{t:?}");
+        let t = lines("```mermaid\npie title Pets\n  \"Cats\" : 4\n```", true);
+        assert!(t.iter().any(|l| l.contains("pie title Pets")), "{t:?}");
+    }
+
+    #[test]
+    fn mermaid_other_grammars_render_diagrams() {
+        let t = lines(
+            "```mermaid\nsequenceDiagram\n  participant A\n  participant B\n  A->>B: hello\n```",
+            true,
+        );
+        let joined = t.join("\n");
+        assert!(joined.contains("hello") && joined.contains('│'), "{joined}");
+        assert!(!joined.contains("sequenceDiagram"), "{joined}");
+        let t = lines(
+            "```mermaid\ngantt\n  dateFormat YYYY-MM-DD\n  Plan :2026-08-01, 2d\n```",
+            true,
+        );
+        assert!(t.join("\n").contains("Plan"), "{t:?}");
+        let t = lines(
+            "```mermaid\ngitGraph\n  commit id: base\n  branch feature\n  commit id: work\n```",
+            true,
+        );
+        assert!(t.join("\n").contains("work"), "{t:?}");
+        let t = lines("```mermaid\nstateDiagram-v2\n  A --> B: go\n```", true);
+        assert!(t.join("\n").contains('╭'), "{t:?}");
+        let t = lines("```mermaid\ntimeline\n  2024 : Ship\n```", true);
+        assert!(t.join("\n").contains("Ship"), "{t:?}");
+    }
+
+    #[test]
+    fn math_fence_renders_formula_and_bad_math_falls_back() {
+        let t = lines("```math\n\\frac{x+1}{y-1}\n```", true);
+        let joined = t.join("\n");
+        assert!(joined.contains("───────"), "{joined}");
+        assert!(!joined.contains("\\frac"), "{joined}");
+        let t = lines("```latex\n\\badunknown{x}\n```", true);
+        assert!(t.iter().any(|l| l.contains("badunknown")), "{t:?}");
+    }
+
+    #[test]
+    fn inline_math_concealed_renders_one_row() {
+        let t = lines("Energy is $E=mc^2$ end", true);
+        assert_eq!(t, vec!["Energy is E = mc² end"], "{t:?}");
+        // Dollars that are not math (space after opener) stay as typed.
+        let t = lines("cost $5 or $10 today", true);
+        assert_eq!(t, vec!["cost $5 or $10 today"], "{t:?}");
+        // Source-level \(…\) segmentation (pulldown consumes the backslash in prose).
+        let segs = split_math_segments(r"a \(\frac{x}{y}\) b $E=mc^2$ c");
+        assert!(
+            segs.iter()
+                .any(|(_, tex)| tex.as_deref() == Some(r"\frac{x}{y}")),
+            "{segs:?}"
+        );
+        // Unconcealed keeps source.
+        let t2 = lines("Energy is $E=mc^2$", false);
+        assert!(t2[0].contains("E=mc^2"), "{t2:?}");
     }
 }

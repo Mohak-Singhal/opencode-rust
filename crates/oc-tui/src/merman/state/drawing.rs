@@ -112,7 +112,13 @@ fn draw_container_frame(
     label: &str,
     style: StateCellStyle,
 ) {
-    draw_container_frame_with(grid, bounds, label, style, BORDER_ROUNDED);
+    draw_container_frame_with(
+        grid,
+        bounds,
+        label,
+        style,
+        crate::merman::core::drawing::BORDER_ROUNDED,
+    );
 }
 fn draw_container_frame_with(
     grid: &mut StateGrid,

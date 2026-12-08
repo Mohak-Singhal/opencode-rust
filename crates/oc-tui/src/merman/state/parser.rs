@@ -282,7 +282,7 @@ pub fn parse_mermaid_state_diagram(content: &str) -> Result<StateDiagram, Mermai
         }
         return Err(err(source.line_number, line));
     }
-    if let Some((_, ln, src, _, _)) = &pending_note {
+    if let Some((_, _, _, ln, src)) = &pending_note {
         return Err(err_r(*ln, src, "Unclosed note; expected \"end note\""));
     }
     if let Some(lat) = parent_stack.last() {

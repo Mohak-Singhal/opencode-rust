@@ -165,7 +165,7 @@ pub fn is_state_horizontal_feedback(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum FeedbackSide {
     Bottom,
     Top,
@@ -353,8 +353,11 @@ fn has_vertical_corridor(from: &BoxBounds, to: &BoxBounds) -> bool {
     }
 }
 
-fn rect_claim(id: &str, b: &BoxBounds) -> crate::merman::core::spatial::SpatialClaim {
-    spatial_rect_claim(id, id, SpatialRole::Body, &b.rect()).unwrap_or(
+fn rect_claim(
+    id: &str,
+    b: &crate::merman::core::geometry::DiagramBounds,
+) -> crate::merman::core::spatial::SpatialClaim {
+    spatial_rect_claim(id, id, SpatialRole::Body, b).unwrap_or(
         crate::merman::core::spatial::SpatialClaim {
             id: id.into(),
             owner: id.into(),
@@ -387,7 +390,7 @@ fn state_space(
             continue;
         }
         if let Some(b) = bounds.get(&s.id) {
-            claims.push(rect_claim(&format!("state:{}", s.id), b));
+            claims.push(rect_claim(&format!("state:{}", s.id), &b.rect()));
         }
     }
     SpatialIndex::empty()
@@ -1558,7 +1561,7 @@ fn create_render_plan(route: RoutePlan) -> RenderPlan {
 
 // ---------- Body-safe repair + label placement ----------
 
-fn point_inside(p: DiagramPoint, b: &BoxBounds) -> bool {
+fn point_inside(p: DiagramPoint, b: &crate::merman::core::geometry::DiagramBounds) -> bool {
     p.x >= b.left && p.x < b.left + b.width && p.y >= b.top && p.y < b.top + b.height
 }
 
@@ -1576,7 +1579,7 @@ fn route_intersects_unrelated(
             continue;
         }
         if let Some(b) = bounds.get(&s.id)
-            && plan.path.iter().any(|p| point_inside(*p, b))
+            && plan.path.iter().any(|p| point_inside(*p, &b.rect()))
         {
             return true;
         }
@@ -1968,11 +1971,11 @@ fn body_safe_plan(
     let source_out = plan
         .path
         .iter()
-        .position(|p| !point_inside(*p, &plan.route.base.from));
+        .position(|p| !point_inside(*p, &plan.route.base.from.rect()));
     let target_out = plan
         .path
         .iter()
-        .rposition(|p| !point_inside(*p, &plan.route.base.to));
+        .rposition(|p| !point_inside(*p, &plan.route.base.to.rect()));
     let (Some(si), Some(ti)) = (source_out, target_out) else {
         return plan.clone();
     };
@@ -2064,7 +2067,7 @@ fn transition_obstacles(
             continue;
         }
         if let Some(b) = bounds.get(&s.id) {
-            claims.push(rect_claim(&format!("state:{}", s.id), b));
+            claims.push(rect_claim(&format!("state:{}", s.id), &b.rect()));
         }
     }
     for nb in note_bounds {
@@ -2161,9 +2164,7 @@ pub fn create_state_transition_render_plans(
                 )
             })
             .collect();
-        let space_index = base_obstacles
-            .add(&obstacle_claims.drain(..))
-            .map_err(|e| e)?;
+        let space_index = base_obstacles.add(&obstacle_claims).map_err(|e| e)?;
         let route_space = create_state_search_space(&space_index, |_| 0);
         let needs = disjoint
             .iter()
@@ -2193,7 +2194,7 @@ fn place_state_transition_labels(
             continue;
         }
         if let Some(b) = bounds.get(&s.id) {
-            claims.push(rect_claim(&format!("state:{}", s.id), b));
+            claims.push(rect_claim(&format!("state:{}", s.id), &b.rect()));
         }
     }
     for (i, plan) in plans.iter().enumerate() {
@@ -2298,7 +2299,7 @@ fn place_state_transition_labels(
         let shares_loop = plans.iter().any(|c| {
             c.route.base.transition.from == plan.route.base.transition.from
                 && ((c.route.kind == RouteKind::Vertical
-                    && plan.route.kind == RouteKind::SelfLane { lane: _ })
+                    && matches!(plan.route.kind, RouteKind::SelfLane { .. }))
                     || (matches!(c.route.kind, RouteKind::SelfLane { .. })
                         && plan.route.kind == RouteKind::Vertical))
         });
@@ -2384,6 +2385,7 @@ fn place_state_transition_labels(
         if chosen.is_none() {
             'search: for dist in 1..500 {
                 for dx in -dist..=dist {
+                    let dx: i32 = dx;
                     let dy = dist - dx.abs();
                     let ys: Vec<i32> = if dy == 0 {
                         vec![y]
@@ -2410,6 +2412,7 @@ fn place_state_transition_labels(
         if !is_clear(&space, x, y) {
             'fallback: for dist in 1..500 {
                 for dx in -dist..=dist {
+                    let dx: i32 = dx;
                     let dy = dist - dx.abs();
                     let ys: Vec<i32> = if dy == 0 {
                         vec![y]

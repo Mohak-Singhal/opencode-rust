@@ -118,21 +118,21 @@ mod tests {
     }
     #[test]
     fn choice_inline_snapshot() {
-        let out = render_state_diagram("stateDiagram-v2\n  [*] --> Editing\n  Editing --> Decision: submit\n  Decision --> Saved: ok\n  Decision --> Error: fail\n  Error --> Editing: retry", &opts()).unwrap();
+        let out = render_state_diagram("stateDiagram-v2\n  direction LR\n  state Decision <<choice>>\n  [*] --> Editing\n  Editing --> Editing: type\n  Editing --> Decision: submit\n  Decision --> Saved: ok\n  Decision --> Error: fail\n  Error --> Editing: retry", &opts()).unwrap();
         let expected = [
             "              ╭─────────╮   submit          ok      ╭───────╮",
             "●────────────▶│ Editing ├────────────▶◆────────────▶│ Saved │",
-            "                    ╰──┬──────╯             │             ╰───────╯",
-            "                     ▲ │    ▲ type          │ fail",
-            "                     │ ╰────╯               │",
-            "                     │                      ▼",
-            "                     │                  ╭───────╮",
-            "                     │                  │ Error │",
-            "                     │                  ╰───┬───╯",
-            "                     │                      │",
-            "                     │                      │",
-            "                     │        retry         │",
-            "                     ╰──────────────────────╯",
+            "              ╰──┬──────╯             │             ╰───────╯",
+            "               ▲ │    ▲ type          │ fail",
+            "               │ ╰────╯               │",
+            "               │                      ▼",
+            "               │                  ╭───────╮",
+            "               │                  │ Error │",
+            "               │                  ╰───┬───╯",
+            "               │                      │",
+            "               │                      │",
+            "               │        retry         │",
+            "               ╰──────────────────────╯",
         ]
         .join("\n");
         assert_eq!(out, expected);

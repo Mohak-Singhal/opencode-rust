@@ -72,9 +72,9 @@ fn set_arrow_departure_fade(
         x,
         y,
         if dir == 1 {
-            border.right_t
-        } else {
             border.left_t
+        } else {
+            border.right_t
         },
         Some(fade1),
     );
@@ -409,6 +409,7 @@ pub fn draw_sequence_diagram_grid(
                 head_x,
                 direction,
                 inline_label,
+                to_x: _,
             } => {
                 let mstyle = if message.style == SequenceMessageStyle::Dashed {
                     MessageStyleKind::Response

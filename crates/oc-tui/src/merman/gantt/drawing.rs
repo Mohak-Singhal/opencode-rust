@@ -318,7 +318,10 @@ mod tests {
     use crate::merman::gantt::parser::parse_mermaid_gantt_diagram;
     #[test]
     fn utc_roundtrip() {
-        assert_eq!(utc_ms(2026, 8, 1, 0, 0, 0), (2026, 8, 1, 0, 0, 0));
+        assert_eq!(
+            ms_to_utc(utc_ms(2026, 8, 1, 0, 0, 0)),
+            (2026, 8, 1, 0, 0, 0)
+        );
         assert_eq!(format_time(0, "%Y-%m-%d"), "1970-01-01");
         assert_eq!(format_time(utc_ms(2026, 8, 3, 0, 0, 0), "%Ss"), "00s");
     }
