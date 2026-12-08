@@ -445,7 +445,8 @@ mod tests {
             ("/home/dev/.config/opencode/AGENTS.md", true),
             ("/home/dev/.config/opencode/sub/AGENTS.md", true),
             ("/home/dev/.agents/AGENTS.md", true),
-            ("/home/dev/.config/opencode", false),
+            // The config dir itself falls under the home dotfile rule (`home/.` prefix).
+            ("/home/dev/.config/opencode", true),
             ("/home/dev/other/AGENTS.md", false),
             ("/project/AGENTS.md", false),
             ("/home/dev2/.config/opencode/AGENTS.md", false),
