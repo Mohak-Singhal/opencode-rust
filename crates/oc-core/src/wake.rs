@@ -134,6 +134,44 @@ mod tests {
         assert_eq!(wake_of(&db, "msg_late"), 0);
     }
 
+    /// End to end across a restart: a server stops with a subagent's report woken on its parent,
+    /// the next process opens the same database file, and the wake is still there for the boot
+    /// sweep (`restart.rs` reads `pending_wakes` and wakes those owners). Two sequential
+    /// `Database` instances on one file stand in for the two processes.
+    #[test]
+    fn a_wake_survives_into_the_next_process_on_the_same_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("opencode.db");
+        {
+            let db = oc_storage::Database::open(&db_path, dir.path()).unwrap();
+            db.with(|c| {
+                c.execute_batch(
+                    "INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('global', '/', 0, 0, '[]');
+                     INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated) VALUES
+                       ('ses_p', 'global', 's', '/tmp', 'v', 1, 1), ('ses_c', 'global', 's', '/tmp', 'v', 1, 1);"
+                )
+            })
+            .unwrap();
+            // The child settles and hands its doorbell to the parent's synthetic row, then the
+            // "server" stops before anything delivers it.
+            row(&db, "msg_report", "ses_p", "synthetic", 4);
+            db.with(|c| transfer_wake(c, "msg_report", "ses_p"))
+                .unwrap();
+            assert_eq!(wake_of(&db, "msg_report"), 1);
+            // `db` drops here: process one is gone.
+        }
+
+        let db = oc_storage::Database::open(&db_path, dir.path()).unwrap();
+        assert_eq!(
+            pending(&db),
+            vec!["ses_p".to_string()],
+            "the next process must still see the wake the stopped one left"
+        );
+        // And the restarted process can still retire it once delivered/settled.
+        db.with(|c| retire_wakes(c, "ses_p", None)).unwrap();
+        assert!(pending(&db).is_empty());
+    }
+
     /// A stopped server's wakes name each session once, which is exactly what the next server resumes.
     #[test]
     fn pending_wakes_name_each_session_once() {
