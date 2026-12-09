@@ -1,0 +1,16 @@
+{
+  "name": "integration-command-connect-unknown",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/integration/openai/connect/command",
+    "location": true,
+    "body": {
+      "methodID": "nope"
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

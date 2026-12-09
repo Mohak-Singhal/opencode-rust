@@ -1,0 +1,26 @@
+{
+  "name": "pty-connect",
+  "setup": [
+    {
+      "name": "create-pty",
+      "request": {
+        "method": "POST",
+        "path": "/api/pty",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "ptyID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/pty/{{ptyID}}/connect",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

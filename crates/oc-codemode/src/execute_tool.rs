@@ -20,7 +20,7 @@ pub const DESCRIPTION: &str = concat!(
     "Inside `execute`, the only callable tools are those explicitly listed in the Code Mode catalog instructions or returned by the `search` function. Ignore tools shown outside the Code Mode catalog. They are not available in the Code Mode runtime.\n",
     "Call tools through `tools` using only exact paths and signatures from the catalog. Do not infer or normalize tool names; preserve bracket notation such as `tools.<namespace>[\"tool-name\"](input)`.\n",
     "Prefer an explicit `return`; if omitted, the final top-level expression becomes the result.\n",
-    "Await every call whose completion matters; pending calls are interrupted when execution ends. Run independent calls concurrently with `Promise.allSettled`."
+    "Await every call whose completion matters; pending calls are interrupted when execution ends. Do as much as you can in one script: start independent calls together with `Promise.allSettled`, and run dependent steps in order."
 );
 
 /// Upstream `description(full_codemode)`; `has_bun` gates the `Bun.*` runtime contract until `Bun` globals are

@@ -15,8 +15,10 @@
 //      unconfigured transport seam, unknown flags)
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { createServer } from "node:net";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { createServer as createHttpServer } from "node:http";
+import { createServer, connect as netConnect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -80,13 +82,39 @@ function validateCases(cases, sourceName) {
     const where = `${sourceName} case[${i}]${c?.name ? ` (${c.name})` : ""}`;
     if (!c || typeof c !== "object") problems.push(`${where}: not an object`);
     else if (typeof c.name !== "string" || !c.name) problems.push(`${where}: missing string "name"`);
-    else if (!c.request || typeof c.request.method !== "string" || typeof c.request.path !== "string") {
-      problems.push(`${where}: missing request.method / request.path`);
-    } else if (!c.request.path.startsWith("/")) {
+    else if (!c.ws && (!c.request || typeof c.request.method !== "string" || typeof c.request.path !== "string")) {
+      problems.push(`${where}: missing request.method / request.path (or a "ws" case)`);
+    } else if (c.request && typeof c.request.path === "string" && !c.request.path.startsWith("/")) {
       problems.push(`${where}: request.path must start with "/"`);
+    }
+    if (c?.ws !== undefined && (typeof c.ws?.path !== "string" || !c.ws.path.startsWith("/"))) {
+      problems.push(`${where}: ws.path must be a string starting with "/"`);
     }
     if (c?.expectStatus !== undefined && typeof c.expectStatus !== "number") {
       problems.push(`${where}: expectStatus must be a number`);
+    }
+    if (c?.streamFrames !== undefined && (!Number.isInteger(c.streamFrames) || c.streamFrames < 1)) {
+      problems.push(`${where}: streamFrames must be a positive integer`);
+    }
+    if (c?.streamTrigger !== undefined && (typeof c.streamTrigger !== "object" || c.streamTrigger === null)) {
+      problems.push(`${where}: streamTrigger must be an object`);
+    }
+    if (c?.setup !== undefined) {
+      if (!Array.isArray(c.setup)) problems.push(`${where}: setup must be an array`);
+      else c.setup.forEach((s, j) => {
+        if (s?.writeFile) {
+          if (typeof s.writeFile.path !== "string") problems.push(`${where} setup[${j}]: writeFile needs a string path`);
+        } else if (s?.waitStubHits !== undefined) {
+          if (typeof s.waitStubHits !== "number" || s.waitStubHits < 1) problems.push(`${where} setup[${j}]: waitStubHits must be a positive number`);
+        } else if (s?.waitStubChunks !== undefined) {
+          if (typeof s.waitStubChunks !== "number" || s.waitStubChunks < 1) problems.push(`${where} setup[${j}]: waitStubChunks must be a positive number`);
+        } else if (!s || typeof s !== "object" || typeof s.request?.method !== "string" || typeof s.request?.path !== "string") {
+          problems.push(`${where} setup[${j}]: needs request.method / request.path (or writeFile/waitStubHits)`);
+        }
+        for (const [varName, path] of Object.entries(s?.capture ?? {})) {
+          if (typeof path !== "string" || !path.startsWith("$")) problems.push(`${where} setup[${j}]: capture "${varName}" must be a "$…" path`);
+        }
+      });
     }
     for (const rule of c?.normalize ?? []) {
       if (!KNOWN_RULES.has(rule) && !parsePathMask(rule)) {
@@ -188,6 +216,15 @@ function serverEnv(callerEnv, sideDir) {
   }
   env.HOME = sideDir;
   env.OPENCODE_TEST_HOME = sideDir;
+  // The pinned upstream is launched from a local Bun checkout (local-channel flags default on), while opencode-rs is a
+  // release-channel binary. Hold these Code Mode feature flags off on both sides for release-default comparisons.
+  env.OPENCODE_FLAGS = "-codemode_agents,-full_codemode,-opencode_api,-machines,-artifacts,-home_memory,-google_ai_plan,-sqlite_fts";
+  // Pin both servers to the same models.dev snapshot; local upstream otherwise refreshes its catalog during tests.
+  env.OPENCODE_MODELS_PATH = join(REPO_ROOT, "assets", "models-dev", "snapshot.txt");
+  // Freeze the catalog at that snapshot on both sides: live refresh timing is
+  // external-world noise (new providers appear mid-run on whichever side
+  // refreshes first), not behavior to compare case-by-case.
+  env.OPENCODE_DISABLE_MODELS_FETCH = "1";
   env.XDG_DATA_HOME = join(sideDir, ".local", "share");
   env.XDG_CACHE_HOME = join(sideDir, ".cache");
   env.XDG_CONFIG_HOME = join(sideDir, ".config");
@@ -355,7 +392,178 @@ async function provisionServers(upstreamRef, portBinary) {
 
 // ---------- transport seam (the ONLY live-server seam) ----------
 
+/** Merge raw WS frames into comparable entries: consecutive text/binary
+ * payloads coalesce (chunk boundaries are transport timing, not behavior),
+ * a leading-0x00 binary JSON frame becomes a "meta" entry, and text frames
+ * carrying JSON objects stay structured "json" entries. */
+export function normalizeWsFrames(rawFrames) {
+  const entries = [];
+  for (const frame of rawFrames) {
+    if (frame.kind === "close") {
+      entries.push({ kind: "close", code: frame.code ?? null, reason: frame.reason ?? "" });
+      continue;
+    }
+    const data = Buffer.isBuffer(frame.data) ? frame.data : Buffer.from(String(frame.data ?? ""));
+    if (frame.kind === "binary" && data[0] === 0) {
+      try {
+        const parsed = JSON.parse(data.subarray(1).toString("utf8"));
+        if (parsed && typeof parsed === "object") {
+          entries.push({ kind: "meta", data: parsed });
+          continue;
+        }
+      } catch { /* not a meta frame: fall through to binary */ }
+    }
+    if (frame.kind === "text") {
+      try {
+        const parsed = JSON.parse(data.toString("utf8"));
+        if (parsed && typeof parsed === "object") {
+          entries.push({ kind: "json", data: parsed });
+          continue;
+        }
+      } catch { /* plain text */ }
+    }
+    const text = data.toString("utf8");
+    const last = entries[entries.length - 1];
+    if (last && last.kind === frame.kind && typeof last.data === "string") last.data += text;
+    else entries.push({ kind: frame.kind, data: text });
+  }
+  return entries;
+}
+
+function wsSendFrame(socket, opcode, payload) {
+  const mask = randomBytes(4);
+  const len = payload.length;
+  let header;
+  if (len < 126) header = Buffer.from([0x80 | opcode, 0x80 | len]);
+  else if (len < 65536) { header = Buffer.alloc(4); header[0] = 0x80 | opcode; header[1] = 0x80 | 126; header.writeUInt16BE(len, 2); }
+  else { header = Buffer.alloc(10); header[0] = 0x80 | opcode; header[1] = 0x80 | 127; header.writeBigUInt64BE(BigInt(len), 2); }
+  const masked = Buffer.alloc(len);
+  for (let i = 0; i < len; i++) masked[i] = payload[i] ^ mask[i % 4];
+  socket.write(Buffer.concat([header, mask, masked]));
+}
+
+/** Minimal stdlib WebSocket client for `ws` cases: handshake (auth +
+ * Origin + directory headers), then collect frames until `untilText`
+ * appears in the concatenated payloads (+settle grace), `collectMs`
+ * elapses, the peer closes, or `timeoutMs` hits. Optionally sends one
+ * text frame (`send`) shortly after connect. */
+async function wsExchange(baseUrl, password, locationDir, opts) {
+  const url = new URL(opts.path, baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
+  const key = randomBytes(16).toString("base64");
+  const lines = [
+    `GET ${url.pathname}${url.search} HTTP/1.1`,
+    `Host: ${url.host}`,
+    `Origin: http://${url.host}`,
+    "Upgrade: websocket",
+    "Connection: Upgrade",
+    `Sec-WebSocket-Key: ${key}`,
+    "Sec-WebSocket-Version: 13",
+  ];
+  if (password) lines.push(`Authorization: ${basicAuth(password)}`);
+  if (locationDir) lines.push(`x-opencode-directory: ${encodeURIComponent(locationDir)}`);
+  const socket = netConnect(Number(url.port), url.hostname);
+  socket.setNoDelay(true);
+  const rawFrames = [];
+  let status = 0;
+  let buffer = Buffer.alloc(0);
+  let handshaken = false;
+  let finished = false;
+  let fragOpcode = null;
+  let fragParts = [];
+  let settleTimer = null;
+  let collectTimer = null;
+  let deadlineTimer = null;
+  let sendTimer = null;
+  const done = new Promise((resolve) => {
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      for (const t of [settleTimer, collectTimer, deadlineTimer, sendTimer]) if (t) clearTimeout(t);
+      resolve();
+    };
+    const maybeSettle = () => {
+      if (!opts.untilText || settleTimer) return;
+      const text = rawFrames.map((f) => (Buffer.isBuffer(f.data) ? f.data.toString("utf8") : "")).join("");
+      if (text.includes(opts.untilText)) settleTimer = setTimeout(finish, opts.settleMs ?? 600);
+    };
+    const pushFrame = (opcode, payload, fin) => {
+      if (opcode === 9) { try { wsSendFrame(socket, 10, payload); } catch { finish(); } return; }
+      if (opcode === 10) return;
+      if (opcode === 8) {
+        const code = payload.length >= 2 ? payload.readUInt16BE(0) : null;
+        rawFrames.push({ kind: "close", data: payload, code, reason: code === null ? "" : payload.subarray(2).toString("utf8") });
+        finish();
+        return;
+      }
+      if (opcode === 0) { fragParts.push(payload); }
+      else { fragOpcode = opcode; fragParts = [payload]; }
+      if (!fin) return;
+      const kind = fragOpcode === 2 ? "binary" : "text";
+      rawFrames.push({ kind, data: Buffer.concat(fragParts) });
+      fragOpcode = null; fragParts = [];
+      maybeSettle();
+    };
+    const drain = () => {
+      for (;;) {
+        if (buffer.length < 2) return;
+        const b0 = buffer[0]; const b1 = buffer[1];
+        const fin = (b0 & 0x80) !== 0; const opcode = b0 & 0x0f;
+        let len = b1 & 0x7f; let pos = 2;
+        if (len === 126) { if (buffer.length < pos + 2) return; len = buffer.readUInt16BE(pos); pos += 2; }
+        else if (len === 127) { if (buffer.length < pos + 8) return; len = Number(buffer.readBigUInt64BE(pos)); pos += 8; }
+        const masked = (b1 & 0x80) !== 0;
+        if (masked) { if (buffer.length < pos + 4) return; pos += 4; }
+        if (buffer.length < pos + len) return;
+        let payload = buffer.subarray(pos, pos + len);
+        if (masked) {
+          const maskOff = pos - 4;
+          payload = Buffer.from(payload);
+          for (let i = 0; i < payload.length; i++) payload[i] ^= buffer[maskOff + (i % 4)];
+        }
+        buffer = buffer.subarray(pos + len);
+        pushFrame(opcode, Buffer.from(payload), fin);
+        if (finished) return;
+      }
+    };
+    socket.on("data", (chunk) => {
+      if (!handshaken) {
+        buffer = Buffer.concat([buffer, chunk]);
+        const idx = buffer.indexOf("\r\n\r\n");
+        if (idx < 0) return;
+        const head = buffer.subarray(0, idx).toString("utf8");
+        status = Number(head.split(" ")[1] ?? 0);
+        buffer = buffer.subarray(idx + 4);
+        handshaken = true;
+        if (status !== 101) { finish(); return; }
+        if (opts.send !== undefined) {
+          sendTimer = setTimeout(() => { try { wsSendFrame(socket, 1, Buffer.from(opts.send, "utf8")); } catch { finish(); } }, opts.sendAfterMs ?? 400);
+        }
+        collectTimer = setTimeout(finish, opts.untilText ? (opts.timeoutMs ?? 12000) : (opts.collectMs ?? 4000));
+        maybeSettle();
+        drain();
+        return;
+      }
+      buffer = Buffer.concat([buffer, chunk]);
+      drain();
+    });
+    socket.on("error", () => finish());
+    socket.on("close", () => finish());
+    deadlineTimer = setTimeout(() => { finish(); }, (opts.timeoutMs ?? 12000) + 5000);
+  });
+  await new Promise((resolve, reject) => {
+    socket.once("connect", () => { socket.write(`${lines.join("\r\n")}\r\n\r\n`); resolve(); });
+    socket.once("error", reject);
+  });
+  await done;
+  try { socket.destroy(); } catch { /* already closed */ }
+  return { status, frames: normalizeWsFrames(rawFrames) };
+}
+
 async function fetchCase(baseUrl, testCase, password, locationDir) {
+  if (testCase.ws) {
+    const { status, frames } = await wsExchange(baseUrl, password, locationDir, testCase.ws);
+    return { status, body: substituteHome({ frames }, testCase._sideHome) };
+  }
   const { method, path, body, headers } = testCase.request;
   const url = new URL(path, baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
   const init = { method: method.toUpperCase(), headers: { ...(headers ?? {}) } };
@@ -371,6 +579,26 @@ async function fetchCase(baseUrl, testCase, password, locationDir) {
     init.body = typeof body === "string" ? body : JSON.stringify(body);
   }
   const res = await fetch(url, init);
+  if (testCase.streamTrigger !== undefined) {
+    // Mid-stream case: the case request opened an SSE stream; fire the
+    // trigger action concurrently, then collect frames. Frame types/order
+    // are compared like any other body (volatile fields masked per case).
+    const st = testCase.streamTrigger;
+    const triggered = (async () => {
+      if (st.trigger) {
+        await fetchCase(baseUrl, { request: st.trigger, _sideHome: testCase._sideHome }, password, locationDir);
+      }
+    })().catch(() => { /* trigger result is observed via the stream */ });
+    const frames = await readSseFrames(res, st.frames ?? 2, st.timeoutMs ?? 10000, new Set(st.skipTypes ?? ["models-dev.refreshed", "integration.updated", "provider.updated", "model.updated"]));
+    await triggered;
+    return { status: res.status, body: substituteHome(frames, testCase._sideHome) };
+  }
+  if (testCase.streamFrames !== undefined) {
+    // Streaming case: read until N complete SSE events (or streamMs timeout),
+    // then compare the parsed frames like any JSON body.
+    const frames = await readSseFrames(res, testCase.streamFrames, testCase.streamMs ?? 10000);
+    return { status: res.status, body: substituteHome(frames, testCase._sideHome) };
+  }
   const text = await res.text();
   let parsed = text;
   try {
@@ -382,6 +610,274 @@ async function fetchCase(baseUrl, testCase, password, locationDir) {
     parsed = substituteHome(parsed, testCase._sideHome);
   }
   return { status: res.status, body: parsed };
+}
+
+/** Read up to `count` SSE events from a streaming response, then cancel.
+ * `skipTypes` drops frame types emitted asynchronously at server startup
+ * (the catalog-refresh cascade: `models-dev.refreshed`, `integration.updated`,
+ * `provider.updated`, `model.updated`): their arrival relative to a trigger
+ * is a boot-timing race on both sides, so trigger cases collect past them. */
+async function readSseFrames(res, count, timeoutMs, skipTypes) {
+  if (!res.body) {
+    const text = await res.text();
+    return text ? [text] : [];
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const frames = [];
+  const deadline = Date.now() + timeoutMs;
+  try {
+    while (frames.length < count && Date.now() < deadline) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx;
+      while (frames.length < count && (idx = buffer.indexOf("\n\n")) >= 0) {
+        const raw = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        const frame = parseSseFrame(raw);
+        if (frame !== undefined && !(skipTypes && typeof frame === "object" && skipTypes.has(frame.type))) frames.push(frame);
+      }
+    }
+  } finally {
+    try { await reader.cancel(); } catch { /* already closed */ }
+  }
+  return frames;
+}
+
+function parseSseFrame(raw) {
+  let event;
+  const dataLines = [];
+  for (const line of raw.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+  }
+  if (dataLines.length === 0) return undefined;
+  const text = dataLines.join("\n");
+  let data;
+  try { data = JSON.parse(text); } catch { data = text; }
+  return event !== undefined ? { event, data } : data;
+}
+
+/** Read a "$.data.id"-style path out of a parsed response (setup captures). */
+function getPathValue(value, path) {
+  if (typeof path !== "string" || !path.startsWith("$")) return undefined;
+  let cur = value;
+  const re = /\.([^.[\]]+)|\[(\d+)\]/g;
+  let m;
+  const rest = path.slice(1);
+  while ((m = re.exec(rest)) !== null) {
+    if (cur == null) return undefined;
+    cur = cur[m[1] !== undefined ? m[1] : m[2]];
+  }
+  return cur;
+}
+
+/** Substitute {{name}} placeholders in strings (setup-templated paths/bodies).
+ * A placeholder that is the whole string substitutes the captured value
+ * verbatim (object captures round-trip into request bodies, e.g. export→import);
+ * placeholders embedded in a longer string substitute their text form. */
+function substituteVars(value, vars) {
+  if (typeof value === "string") {
+    const whole = value.match(/^\{\{(\w+)\}\}$/);
+    if (whole && vars[whole[1]] !== undefined) return structuredClone(vars[whole[1]]);
+    return value.replace(/\{\{(\w+)\}\}/g, (_, k) => (vars[k] !== undefined ? String(vars[k]) : `{{${k}}}`));
+  }
+  if (Array.isArray(value)) return value.map((v) => substituteVars(v, vars));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = substituteVars(v, vars);
+    return out;
+  }
+  return value;
+}
+
+// ---------- stub provider (opt-in per case via writeFile config) ----------
+// One scripted OpenAI-compatible endpoint shared by both servers: cases point
+// their provider config's baseURL at it ({{stubPort}}) so prompts settle
+// deterministically instead of depending on live model availability.
+// `stubScript` is set from the case's `stub` field before its setup runs.
+let stubScript = {};
+let stubPort = "";
+const stubCaptured = [];
+let stubChunksSent = 0;
+
+function stubChatBody(req) {
+  const text = stubScript.content ?? "ok";
+  // Tool-call scripts fire only until a tool result comes back; after that
+  // the stub answers with text (lets permission/tool flows settle).
+  const hasToolResult = (req.messages ?? []).some((m) => m.role === "tool" || m.role === "function");
+  const toolCalls = (hasToolResult ? [] : (stubScript.toolCalls ?? [])).map((t, i) => ({
+    id: `call_stub_${i}`,
+    type: "function",
+    function: { name: t.name, arguments: JSON.stringify(t.arguments ?? {}) },
+  }));
+  if (req.stream) {
+    const chunks = [];
+    const base = { id: "chatcmpl-stub", object: "chat.completion.chunk", created: 1, model: req.model ?? "m" };
+    if (toolCalls.length > 0) {
+      chunks.push({ ...base, choices: [{ index: 0, delta: { role: "assistant", tool_calls: toolCalls.map((t, i) => ({ index: i, id: t.id, type: "function", function: t.function })) }, finish_reason: null }] });
+      chunks.push({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
+    } else {
+      chunks.push({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] });
+      chunks.push({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
+    }
+    return { type: "sse", payload: chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n" };
+  }
+  const message = toolCalls.length > 0
+    ? { role: "assistant", content: null, tool_calls: toolCalls }
+    : { role: "assistant", content: text };
+  return {
+    type: "json",
+    payload: JSON.stringify({
+      id: "chatcmpl-stub", object: "chat.completion", created: 1, model: req.model ?? "m",
+      choices: [{ index: 0, message, finish_reason: toolCalls.length > 0 ? "tool_calls" : "stop" }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    }),
+  };
+}
+
+async function startStubProvider() {
+  const server = createHttpServer(async (req, res) => {
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const raw = Buffer.concat(chunks).toString("utf8");
+      let parsed = {};
+      try { parsed = JSON.parse(raw || "{}"); } catch { /* keep {} */ }
+      stubCaptured.push({ path: req.url, body: parsed });
+      if (stubScript.delayMs) await sleep(stubScript.delayMs);
+      if (req.url?.startsWith("/.well-known/opencode")) {
+        // Wellknown discovery manifest (auth method required for add success).
+        const payload = JSON.stringify({ auth: { command: ["echo", "sk-probe-123"], env: "PROBE_KEY" }, config: { theme: "opencode" } });
+        res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
+        res.end(payload);
+        return;
+      }
+      if (req.url?.startsWith("/v1/models") || req.url?.startsWith("/models")) {
+        const payload = JSON.stringify({ object: "list", data: [{ id: "m", object: "model", created: 1, owned_by: "stub" }] });
+        res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
+        res.end(payload);
+        return;
+      }
+      const out = stubChatBody(parsed);
+      if (out.type === "sse" && stubScript.stallMs && parsed.stream) {
+        // Staged stream: first chunk now, the rest after `stallMs` — lets a
+        // case interrupt deterministically after first token (see
+        // waitStubChunks). A client disconnect during the stall is normal.
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+        const cut = out.payload.indexOf("\n\n");
+        const first = cut >= 0 ? out.payload.slice(0, cut + 2) : out.payload;
+        const rest = cut >= 0 ? out.payload.slice(cut + 2) : "";
+        res.write(first);
+        // Title-generation side requests don't count: cases wait on the
+        // main execution stream's first token.
+        if (!JSON.stringify(parsed).includes("name conversations")) stubChunksSent++;
+        await sleep(stubScript.stallMs);
+        if (!res.destroyed && !res.writableEnded) { res.write(rest); res.end(); }
+      } else if (out.type === "sse") {
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+        res.end(out.payload);
+      } else {
+        res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out.payload) });
+        res.end(out.payload);
+      }
+    } catch (err) {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: String(err?.message ?? err) } }));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  stubPort = String(server.address().port);
+  return server;
+}
+
+/** Run a case's setup steps on one side (capturing response values per side),
+ * then the case request with {{var}} substitutions applied. */
+async function fetchWithSetup(baseUrl, testCase, password, locationDir, home) {
+  const vars = { cwd: locationDir ?? "", home: home ?? "", stubPort };
+  for (const step of testCase.setup ?? []) {
+    if (step.waitStubChunks !== undefined) {
+      // Wait until the stub has sent N more first-chunks (a token is in
+      // flight to the client), then act (e.g. interrupt mid-stream).
+      const target = stubChunksSent + step.waitStubChunks;
+      const deadline = Date.now() + (step.waitTimeoutMs ?? 15000);
+      while (stubChunksSent < target) {
+        if (Date.now() > deadline) throw new Error(`setup ${step.name ?? testCase.name}: stub chunks never reached ${target}`);
+        await sleep(25);
+      }
+      continue;
+    }
+    if (step.waitStubHits !== undefined) {
+      // Deterministic mid-flight point: wait until the stub provider has
+      // received N more requests (a stream is genuinely in flight), then act.
+      const target = stubCaptured.length + step.waitStubHits;
+      const deadline = Date.now() + (step.waitTimeoutMs ?? 15000);
+      while (stubCaptured.length < target) {
+        if (Date.now() > deadline) throw new Error(`setup ${step.name ?? testCase.name}: stub hits never reached ${target}`);
+        await sleep(50);
+      }
+      continue;
+    }
+    if (step.writeFile) {
+      const path = substituteVars(step.writeFile.path, vars);
+      const content = substituteVars(step.writeFile.content, vars);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, typeof content === "string" ? content : JSON.stringify(content));
+      continue;
+    }
+    const req = {
+      name: step.name ?? testCase.name,
+      request: substituteVars(step.request, vars),
+      streamFrames: step.streamFrames,
+      streamMs: step.streamMs,
+    };
+    let res;
+    if (step.poll) {
+      // Poll until the path resolves (async materialization, e.g. a promoted
+      // user message) or the deadline passes; captures read the final response.
+      const deadline = Date.now() + (step.poll.timeoutMs ?? 10000);
+      for (;;) {
+        res = await fetchCase(baseUrl, { ...req, _sideHome: home }, password, locationDir);
+        const paths = step.poll.paths ?? [step.poll.path];
+        const statusOk = step.poll.status === undefined
+          || [step.poll.status].flat().includes(res.status);
+        const satisfied = statusOk && (step.poll.path === undefined && step.poll.paths === undefined ? true : paths.some((p) => {
+          const probe = getPathValue(res.body, p);
+          return step.poll.equals !== undefined
+            ? probe === step.poll.equals
+            : step.poll.min !== undefined
+              ? typeof probe === "number" && probe >= step.poll.min
+              : probe !== undefined && probe !== null && probe !== "";
+        })) && (step.poll.minLength === undefined || (() => {
+          const arr = getPathValue(res.body, step.poll.minLength.path);
+          return Array.isArray(arr) && arr.length >= step.poll.minLength.min;
+        })());
+        if (satisfied) break;
+        if (Date.now() > deadline) {
+          throw new Error(`setup ${step.name ?? testCase.name}: poll ${paths.join(" | ")} timed out (status ${res.status})`);
+        }
+        await sleep(100);
+      }
+    } else {
+      res = await fetchCase(baseUrl, { ...req, _sideHome: home }, password, locationDir);
+    }
+    for (const [varName, path] of Object.entries(step.capture ?? {})) {
+      const v = getPathValue(res.body, path);
+      if (v === undefined) {
+        throw new Error(`setup ${step.name ?? testCase.name}: capture "${varName}" at ${path} missing (status ${res.status})`);
+      }
+      vars[varName] = v;
+    }
+  }
+  const finalCase = {
+    ...testCase,
+    request: testCase.request ? substituteVars(testCase.request, vars) : testCase.request,
+    ws: testCase.ws ? substituteVars(testCase.ws, vars) : testCase.ws,
+    streamTrigger: testCase.streamTrigger ? substituteVars(testCase.streamTrigger, vars) : testCase.streamTrigger,
+  };
+  return fetchCase(baseUrl, { ...finalCase, _sideHome: home }, password, locationDir);
 }
 
 function substituteHome(value, home) {
@@ -471,6 +967,24 @@ function runSelftest() {
     "ids rule over-masked a plain snake_case string",
   );
 
+  // WS frame normalization: chunk coalescing, meta frames, JSON frames.
+  {
+    const merged = normalizeWsFrames([
+      { kind: "binary", data: Buffer.from([0, ...Buffer.from('{"cursor":3}')]) },
+      { kind: "text", data: Buffer.from("ab") },
+      { kind: "text", data: Buffer.from("cd") },
+      { kind: "text", data: Buffer.from('{"type":"attached"}') },
+      { kind: "binary", data: Buffer.from("xy") },
+      { kind: "binary", data: Buffer.from("z") },
+      { kind: "close", data: Buffer.alloc(0), code: 1000, reason: "" },
+    ]);
+    assert(merged[0].kind === "meta" && merged[0].data.cursor === 3, "WS meta frame not parsed");
+    assert(merged[1].kind === "text" && merged[1].data === "abcd", `WS text frames not coalesced: ${JSON.stringify(merged)}`);
+    assert(merged[2].kind === "json" && merged[2].data.type === "attached", "WS JSON frame not structured");
+    assert(merged[3].kind === "binary" && merged[3].data === "xyz", "WS binary frames not coalesced");
+    assert(merged[4].kind === "close" && merged[4].code === 1000, "WS close frame wrong");
+  }
+
   // Path masks pin one field regardless of its shape.
   assert(
     cmp({ session: { id: "anything-1" } }, { session: { id: "something-else" } }, ["$.session.id"]).pass,
@@ -483,6 +997,13 @@ function runSelftest() {
     "canonicalStringify is not stable across key orders",
   );
   assert(normalize({ b: 1, a: 2 }, []).hasOwnProperty("a"), "normalize sanity check failed");
+
+  const reportUp = "# Report\n\n- opencode version: local\n- install/channel: local\n- Log directory: /tmp/upstream\n- OS: Darwin";
+  const reportPort = "# Report\n\n- opencode version: 2.4.6\n- install/channel: latest\n- Log directory: /tmp/port\n- OS: Darwin";
+  assert(
+    canonicalStringify(normalize(reportUp, ["runtime-metadata"])) === canonicalStringify(normalize(reportPort, ["runtime-metadata"])),
+    "runtime-metadata rule did not mask only build/home-specific report lines",
+  );
 
   console.log("differential selftest passed");
 }
@@ -590,14 +1111,16 @@ async function main() {
     portPassword = provisioned.portPassword;
   }
 
+  const stubServer = await startStubProvider();
   let failures = 0;
   try {
     for (const testCase of cases) {
+      stubScript = testCase.stub ?? {};
       let upstream;
       let port;
       try {
-        upstream = await fetchCase(upstreamBase, { ...testCase, _sideHome: provisioned?.upstreamHome }, upstreamPassword, provisioned?.cwd);
-        port = await fetchCase(portBase, { ...testCase, _sideHome: provisioned?.portHome }, portPassword, provisioned?.cwd);
+        upstream = await fetchWithSetup(upstreamBase, testCase, upstreamPassword, provisioned?.cwd, provisioned?.upstreamHome);
+        port = await fetchWithSetup(portBase, testCase, portPassword, provisioned?.cwd, provisioned?.portHome);
       } catch (err) {
         failures++;
         console.log(`FAIL ${testCase.name}: transport error: ${err.message}`);
@@ -616,12 +1139,21 @@ async function main() {
       } else {
         failures++;
         const d = result.firstDiff;
-        console.log(
-          `FAIL ${testCase.name}: first diff at ${d.path} (${d.reason}) upstream=${JSON.stringify(d.upstream)} port=${JSON.stringify(d.port)}`,
-        );
+        if (Array.isArray(d.upstream) && Array.isArray(d.port) && d.upstream.every((x) => x && typeof x === "object" && "id" in x) && d.port.every((x) => x && typeof x === "object" && "id" in x)) {
+          const upIds = new Set(d.upstream.map((x) => x.id));
+          const portIds = new Set(d.port.map((x) => x.id));
+          console.log(`FAIL ${testCase.name}: first diff at ${d.path} (${d.reason}); missing in port=[${[...upIds].filter((id) => !portIds.has(id)).join(", ")}]; extra in port=[${[...portIds].filter((id) => !upIds.has(id)).join(", ")}]`);
+        } else if (typeof d.upstream === "string" && typeof d.port === "string") {
+          let i = 0;
+          while (i < d.upstream.length && i < d.port.length && d.upstream[i] === d.port[i]) i++;
+          console.log(`FAIL ${testCase.name}: first diff at ${d.path} (${d.reason}); text offset=${i}; upstream=${JSON.stringify(d.upstream.slice(Math.max(0, i - 100), i + 180))}; port=${JSON.stringify(d.port.slice(Math.max(0, i - 100), i + 180))}`);
+        } else {
+          console.log(`FAIL ${testCase.name}: first diff at ${d.path} (${d.reason}) upstream=${JSON.stringify(d.upstream)} port=${JSON.stringify(d.port)}`);
+        }
       }
     }
   } finally {
+    stubServer.close();
     if (provisioned) await provisioned.teardownAll();
   }
 

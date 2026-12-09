@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::mpsc;
 
+use oc_schema::types::LocationRef;
+
 use crate::bus::Bus;
 
 /// `pty.bun.ts` on Windows: a detached server starts with Ctrl+C ignored, and ConPTY shells inherit that, so the
@@ -88,6 +90,9 @@ struct Subscriber {
 
 struct Session {
     info: PtyInfo,
+    /// Location directory the PTY was created in; carried on its events'
+    /// envelope `location` (upstream attaches the ambient location).
+    directory: String,
     buffer: VecDeque<u16>,
     buffer_cursor: u64,
     cursor: u64,
@@ -157,8 +162,15 @@ impl Ptys {
         }
     }
 
-    fn publish(&self, kind: &str, data: serde_json::Value) {
-        self.bus.publish(kind, data, None);
+    fn publish(&self, kind: &str, data: serde_json::Value, directory: &str) {
+        self.bus.publish(
+            kind,
+            data,
+            Some(LocationRef {
+                directory: directory.to_string(),
+                workspace_id: None,
+            }),
+        );
     }
 
     pub fn list(&self) -> Vec<PtyInfo> {
@@ -182,6 +194,7 @@ impl Ptys {
         &self,
         input: CreateInput,
         default_cwd: &str,
+        event_directory: &str,
         default_shell: &str,
     ) -> Result<PtyInfo, PtyError> {
         let id = oc_schema::id::pty();
@@ -254,6 +267,7 @@ impl Ptys {
             id.clone(),
             Session {
                 info: info.clone(),
+                directory: event_directory.to_string(),
                 buffer: VecDeque::new(),
                 buffer_cursor: 0,
                 cursor: 0,
@@ -292,7 +306,7 @@ impl Ptys {
             let code = child.wait().ok().map(|s| s.exit_code() as i64);
             this.on_exit(&id, code);
         });
-        self.publish("pty.created", json!({"info": info}));
+        self.publish("pty.created", json!({"info": info}), event_directory);
         Ok(info)
     }
 
@@ -318,7 +332,7 @@ impl Ptys {
     }
 
     fn on_exit(&self, id: &str, code: Option<i64>) {
-        let info = {
+        let directory = {
             let mut s = self.sessions.lock();
             let Some(session) = s.get_mut(id) else { return };
             session.info.status = "exited".into();
@@ -328,10 +342,9 @@ impl Ptys {
                     let _ = sub.tx.send(Chunk::End(code));
                 }
             }
-            session.info.clone()
+            session.directory.clone()
         };
-        let _ = info;
-        self.publish("pty.exited", json!({"id": id, "exitCode": code}));
+        self.publish("pty.exited", json!({"id": id, "exitCode": code}), &directory);
         let mut exited = self.exited.lock();
         exited.push(id.to_string());
         while exited.len() > EXITED_LIMIT {
@@ -346,9 +359,11 @@ impl Ptys {
         title: Option<String>,
         size: Option<(u16, u16)>,
     ) -> Result<PtyInfo, PtyError> {
+        let mut directory = String::new();
         let info = {
             let mut s = self.sessions.lock();
             let session = s.get_mut(id).ok_or_else(|| PtyError::NotFound(id.into()))?;
+            directory = session.directory.clone();
             if let Some(t) = title.filter(|t| !t.is_empty()) {
                 session.info.title = t;
             }
@@ -364,7 +379,7 @@ impl Ptys {
             }
             session.info.clone()
         };
-        self.publish("pty.updated", json!({"info": info}));
+        self.publish("pty.updated", json!({"info": info}), &directory);
         Ok(info)
     }
 
@@ -395,7 +410,8 @@ impl Ptys {
             let _ = sub.tx.send(Chunk::End(None));
         }
         self.exited.lock().retain(|e| e != id);
-        self.publish("pty.deleted", json!({"id": id}));
+        let directory = session.directory.clone();
+        self.publish("pty.deleted", json!({"id": id}), &directory);
         Ok(())
     }
 

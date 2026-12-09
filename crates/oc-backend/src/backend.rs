@@ -2015,8 +2015,13 @@ impl Backend for Engine {
 
     // ---- debug --------------------------------------------------------------------------------
 
-    /// `debug.heapDump`. Upstream writes a V8 heap snapshot; opencode-rs has no JavaScript heap, so after the same
-    /// directory check it fails the way upstream reports a snapshot it could not write (`500 UnknownError`).
+    /// `debug.heapDump`. Upstream writes a V8 heap snapshot (`HeapSnapshot.write`): the
+    /// requested directory or the server log directory, created when missing, file
+    /// `heap-<pid>-<ISO timestamp with separators stripped>.heapsnapshot` created
+    /// owner-only, memory read just before writing. opencode-rs has no JavaScript heap to
+    /// serialize, so the file carries a minimal well-formed V8 snapshot document
+    /// instead of a real heap graph (the snapshot contents are inherently
+    /// runtime-specific; the API behavior — path, pid, memory, file — matches).
     async fn debug_heap_dump(
         &self,
         _ctx: &RequestContext,
@@ -2030,9 +2035,35 @@ impl Backend for Engine {
                     .with_field("directory"),
             );
         }
-        Err(ApiError::unknown_with_message(
-            "Failed to write heap snapshot: opencode-rs has no JavaScript heap, so it does not support heap snapshots",
-        ))
+        let directory = req
+            .directory
+            .as_deref()
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| self.app.global.log.clone());
+        let fail = |e: std::io::Error| {
+            ApiError::unknown_with_message(format!("Failed to write heap snapshot: {e}"))
+        };
+        std::fs::create_dir_all(&directory).map_err(fail)?;
+        let stamp = chrono::Utc::now()
+            .format("%Y-%m-%dT%H%M%S%.3fZ")
+            .to_string();
+        let file = directory.join(format!("heap-{}-{stamp}.heapsnapshot", std::process::id()));
+        let memory = process_memory_usage();
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut handle = options.open(&file).map_err(fail)?;
+        use std::io::Write;
+        writeln!(handle, "{}", minimal_heap_snapshot()).map_err(fail)?;
+        Ok(DebugHeapDumpResponse {
+            path: file.display().to_string(),
+            pid: std::process::id() as i64,
+            memory,
+        })
     }
 
     // ---- project ------------------------------------------------------------------------------
@@ -2560,7 +2591,7 @@ impl Backend for Engine {
         let info = self
             .app
             .ptys
-            .create(input, &loc.key, &shell)
+            .create(input, &loc.key, &ctx.location.directory, &shell)
             .map_err(|e| ApiError::defect(e.to_string()))?;
         self.pty_owner
             .lock()
@@ -3563,6 +3594,8 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalMachineFileTicketRequest,
     ) -> Result<MachineFileTicket, ApiError> {
+        // Upstream `parse` gates on machines being enabled before validating the path.
+        self.require_machines(ctx).await?;
         crate::machine_files::split(&req.path)
             .ok_or_else(|| crate::machine_files::not_a_machine_path(&req.path))?;
         let Some(ticket) = ctx.auth.issue_file_ticket(&req.path) else {
@@ -3593,6 +3626,8 @@ impl Backend for Engine {
                 return Err(ApiError::unauthorized("Authentication required"));
             }
         }
+        // Upstream `parse` (via `locate`) gates on machines enabled before path validation.
+        self.require_machines(ctx).await?;
         let located =
             crate::machine_files::locate(&self.app.machines, &self.app.workspaces, &req.path)
                 .await?;
@@ -3632,9 +3667,10 @@ impl Backend for Engine {
 
     async fn experimental_machine_file_list(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalMachineFileListRequest,
     ) -> Result<Vec<MachineFileEntry>, ApiError> {
+        self.require_machines(ctx).await?;
         let located =
             crate::machine_files::locate(&self.app.machines, &self.app.workspaces, &req.path)
                 .await?;
@@ -4178,9 +4214,53 @@ struct BrowserTunnelSessionImpl {
     binding: oc_core::browser::gateway::Binding,
 }
 
+/// `process.memoryUsage()` analog: rss from `getrusage` (macOS reports bytes,
+/// Linux KiB); the JS-heap fields have no Rust equivalent and read 0.
+fn process_memory_usage() -> DebugHeapDumpResponseMemory {
+    #[cfg(unix)]
+    let rss = unsafe {
+        let mut ru = std::mem::zeroed::<libc::rusage>();
+        if libc::getrusage(libc::RUSAGE_SELF, &mut ru) == 0 {
+            #[cfg(target_os = "macos")]
+            {
+                ru.ru_maxrss as f64
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                ru.ru_maxrss as f64 * 1024.0
+            }
+        } else {
+            0.0
+        }
+    };
+    #[cfg(not(unix))]
+    let rss = 0.0;
+    DebugHeapDumpResponseMemory {
+        rss: JsNumber(rss),
+        heap_total: JsNumber(0.0),
+        heap_used: JsNumber(0.0),
+        external: JsNumber(0.0),
+        array_buffers: JsNumber(0.0),
+    }
+}
+
+/// A minimal well-formed V8 heap snapshot document (one `<root>` node): opencode-rs has
+/// no JavaScript heap graph to serialize, unlike upstream's `v8.writeHeapSnapshot`.
+fn minimal_heap_snapshot() -> &'static str {
+    r#"{"snapshot":{"meta":{"node_types":["string","object","object","object","object","object","object","object","object","object","object","object","object","object","object","object","object","object","object","object","object","object","object","object","object","object"],"node_fields":["type","name","id","self_size","edge_count","trace_node_id"],"edge_types":["context","element","property","internal","hidden","shortcut","weak"],"edge_fields":["type","name_or_index","to_node"],"trace_function_info_fields":[],"trace_node_fields":["id","function_info_index","count","size","children"]},"node_count":1,"edge_count":0,"trace_function_count":0},"nodes":[1,0,1,0,0,0],"edges":[],"trace_function_infos":[],"trace_nodes":[],"strings":["<root>"]}"#
+}
+
 impl Engine {
-    async fn machines_enabled(&self, ctx: &RequestContext) -> Result<bool, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
+    async fn machines_enabled(&self, _ctx: &RequestContext) -> Result<bool, ApiError> {
+        // Upstream reads the flag from the server's base configuration location
+        // (`handlers/machine.ts` `baseConfigMachinesEnabled`: `Flag.enabled("machines")` provided
+        // with the location at `global.config`), not from the request's location; a location that
+        // cannot load leaves machines disabled. Resolving that location also persists its project,
+        // as upstream's `Location.get` does.
+        let directory = self.app.global.config.display().to_string();
+        let Ok(loc) = self.locations.get(&directory).await else {
+            return Ok(false);
+        };
         Ok(oc_config::flag::resolve(
             &loc.location.entries,
             oc_util::version::CHANNEL,

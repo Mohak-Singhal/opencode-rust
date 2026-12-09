@@ -157,6 +157,15 @@ SPECIAL = {
 # persistent PTY `title` of `null` clears the user title, an absent one leaves it alone.
 DOUBLE_OPTION = {("PersistentPty.UpdateInput", "title")}
 
+# Optional properties upstream always serializes (as `null` when unset): the blob list cursor's
+# previous/next exist on every page upstream (`{previous: ..., next: ...}` with explicit
+# `undefined` in the core result, which the HTTP layer encodes as `null`), unlike the sessions
+# cursor whose port-side JSON already carries the nulls by hand.
+NULL_SERIALIZE = {
+    ("BlobListResponseCursor", "previous"),
+    ("BlobListResponseCursor", "next"),
+}
+
 # Numeric / boolean query parameters (OpenAPI shows them as strings; upstream decodes
 # NumberFromString + checks). (op, name) -> (rust kind, min, max)
 # kind: "int" = Int with isGreaterThanOrEqualTo(min)/isLessThanOrEqualTo(max), "pos" = PositiveInt
@@ -542,7 +551,8 @@ class Gen:
                     if "f64" in fl:
                         fl = fl | {"opt"}
                 attrs.append("default")
-                attrs.append('skip_serializing_if = "Option::is_none"')
+                if (name, pname) not in NULL_SERIALIZE:
+                    attrs.append('skip_serializing_if = "Option::is_none"')
             elif ty.startswith("Option<"):
                 attrs.append("default")
             if "f64" in fl:
@@ -772,6 +782,10 @@ for info in op_infos:
         if "$ref" in inner:
             resolved = SCHEMAS[ref_name(inner["$ref"])]
         pattern = resolved.get("pattern") if isinstance(resolved, dict) else None
+        # Push.DeviceID's regex brand is not exported into the OpenAPI schema;
+        # upstream validates lowercase-canonical UUIDs at the params layer.
+        if oid in ("experimental.push.device.session.set", "experimental.push.device.session.remove") and name == "deviceID":
+            pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         num = QUERY_NUMERIC.get((oid, name))
         if loc == "path":
             ty, _ = g.rtype(inner, P + pascal(name))
@@ -834,7 +848,13 @@ for info in op_infos:
         if body_kind == "json":
             decode.append(f"body: call.json_body_for({rust_str(oid)})?")
         else:
-            decode.append("body: call.bytes_body()?")
+            # Upstream blob.create streams the raw request body and reads its
+            # content-type as a mime hint — any media type is accepted, unlike
+            # fs.write whose schema payload gates on application/octet-stream.
+            if oid == "experimental.blob.create":
+                decode.append("body: call.bytes_body_any()")
+            else:
+                decode.append("body: call.bytes_body()?")
     info["req_fields"] = fields
     info["decode"] = decode
     info["body_kind"] = body_kind

@@ -1,0 +1,14 @@
+{
+  "name": "fs-write",
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/fs/write?path={{cwd}}/probe-write.txt",
+    "location": true,
+    "headers": { "content-type": "application/octet-stream" },
+    "body": "written via fs.write"
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

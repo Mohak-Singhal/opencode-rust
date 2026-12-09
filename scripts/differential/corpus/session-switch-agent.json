@@ -1,0 +1,30 @@
+{
+  "name": "session-switch-agent",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/session/{{sessionID}}/agent",
+    "location": true,
+    "body": {
+      "agent": "build"
+    }
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

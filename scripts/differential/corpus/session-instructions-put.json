@@ -1,0 +1,30 @@
+{
+  "name": "session-instructions-put",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "PUT",
+    "path": "/api/experimental/session/{{sessionID}}/instructions/entries/probe-key",
+    "location": true,
+    "body": {
+      "value": "hello"
+    }
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

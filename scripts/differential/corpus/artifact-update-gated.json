@@ -1,0 +1,16 @@
+{
+  "name": "artifact-update-gated",
+  "setup": [],
+  "request": {
+    "method": "PATCH",
+    "path": "/api/experimental/artifacts/art_00000000000000000000000000",
+    "location": true,
+    "body": {
+      "files": {}
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

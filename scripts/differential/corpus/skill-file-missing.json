@@ -1,0 +1,13 @@
+{
+  "name": "skill-file-missing",
+  "setup": [],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/skill/nope/file/x.txt",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

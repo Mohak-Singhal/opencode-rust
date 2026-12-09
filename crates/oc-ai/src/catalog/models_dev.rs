@@ -34,11 +34,23 @@ pub const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Bundled snapshot of the catalog at [`CATALOG_PATH`].
 pub const SNAPSHOT: &str = include_str!("../../../../assets/models-dev/snapshot.txt");
 
+/// One voice model a provider's catalog entry speaks (`ModelsDev.VoiceModel`): a realtime model that answers
+/// in speech and calls tools, by the first API it speaks.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VoiceEntry {
+    pub id: String,
+    pub name: String,
+    pub api: String,
+    pub release_date: String,
+}
+
 /// One normalized provider (`ModelsDev.Snapshot`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     pub info: ProviderInfo,
     pub models: Vec<ModelInfo>,
+    /// The provider's voice models (`voices`): listed by `Voice.models` even without a connection.
+    pub voices: Vec<VoiceEntry>,
     pub environment: Vec<String>,
     /// On `openai` only: the model IDs (modes included) each ChatGPT subscription sign-in can use; see
     /// [`OPENAI_SUBSCRIPTIONS`].
@@ -88,7 +100,15 @@ pub fn body_digest(text: &str) -> String {
 
 /// The model types opencode keeps (`TYPES`). Only chat models are offered for sessions; the others
 /// are listed on request, realtime ones as voice models.
-pub const TYPES: &[&str] = &["chat", "decision", "image", "video", "realtime"];
+pub const TYPES: &[&str] = &[
+    "chat",
+    "decision",
+    "image",
+    "video",
+    "realtime",
+    "embedding",
+    "transcription",
+];
 
 /// Temporary stopgap until the official v2 models.dev API, which returns these by default: the ChatGPT subscription
 /// sign-ins (Codex, Sign in with ChatGPT) serve a subset of OpenAI's models. models.dev lists each as a provider it
@@ -98,7 +118,7 @@ pub const OPENAI_SUBSCRIPTIONS: &[&str] = &["openai-codex", "openai-chatgpt"];
 
 /// `catalogPath`: the experimental v2 API, limited to the model types opencode keeps, with the hidden OpenAI
 /// subscription lists included.
-pub const CATALOG_PATH: &str = "/experimental/v2.0/api.json?type=chat,decision,image,video,realtime&include=openai-codex,openai-chatgpt";
+pub const CATALOG_PATH: &str = "/experimental/v2.0/api.json?type=chat,decision,image,video,realtime,embedding,transcription&include=openai-codex,openai-chatgpt";
 
 type Decoded<T> = Result<T, String>;
 
@@ -510,6 +530,10 @@ struct SourceApi {
     reasoning_field: Option<String>,
     max_tokens_field: Option<String>,
     media_input: Option<String>,
+    /// `capabilities.effort_updates` / `system_updates`: mid-conversation parameter
+    /// updates the API accepts (only a tested `true` turns the flag on upstream).
+    effort_updates: Option<bool>,
+    system_updates: Option<bool>,
 }
 
 fn d_api(value: &Value) -> Option<SourceApi> {
@@ -520,6 +544,8 @@ fn d_api(value: &Value) -> Option<SourceApi> {
             ..Default::default()
         };
         if let Some(capabilities) = d_opt_record(o.get("capabilities"), "")? {
+            out.effort_updates = d_opt_bool(capabilities.get("effort_updates"), "")?;
+            out.system_updates = d_opt_bool(capabilities.get("system_updates"), "")?;
             if let Some(tools) = d_opt_record(capabilities.get("tools"), "")? {
                 out.freeform = tools
                     .get("freeform")
@@ -660,6 +686,29 @@ fn route(
             (protocol, api, opencodeai)
         })
         .collect();
+    if model.kind == "realtime" {
+        let (protocol, api, _) = apis.first()?;
+        return Some(Route {
+            protocol: protocol.clone(),
+            package: String::new(),
+            freeform: None,
+            base_url: api.base_url.clone().filter(|url| !url.is_empty()),
+            compatibility: None,
+        });
+    }
+    // Transcription models use their named transcriptions protocol, not a provider package entrypoint.
+    if model.kind == "transcription" {
+        let (protocol, api, package) = apis
+            .iter()
+            .find(|(protocol, _, package)| protocol == "transcriptions" && package.is_some())?;
+        return Some(Route {
+            protocol: protocol.clone(),
+            package: package.clone().unwrap_or_default(),
+            freeform: None,
+            base_url: api.base_url.clone().filter(|url| !url.is_empty()),
+            compatibility: None,
+        });
+    }
     let suffix = format!("/{}s", model.kind);
     let eligible = |api: &(String, SourceApi, Option<String>)| {
         if model.kind == "chat" {
@@ -712,11 +761,16 @@ fn route(
             .media_input
             .clone()
             .filter(|m| matches!(m.as_str(), "assets" | "state" | "root")),
+        // Only a tested yes on this API turns one on; unset/false keeps protocol detection.
+        supports_effort_updates: (api.effort_updates == Some(true)).then_some(true),
+        supports_system_updates: (api.system_updates == Some(true)).then_some(true),
         ..Default::default()
     };
     let has_compatibility = compatibility.reasoning_field.is_some()
         || compatibility.max_tokens_field.is_some()
-        || compatibility.media_input.is_some();
+        || compatibility.media_input.is_some()
+        || compatibility.supports_effort_updates.is_some()
+        || compatibility.supports_system_updates.is_some();
     // An empty base_url is how models.dev says it has no URL for the API.
     let base_url = if BUILDS_OWN_URL.contains(&package.as_str()) {
         None
@@ -1063,7 +1117,8 @@ fn model_info(
         family: model.family.clone().filter(|f| !f.is_empty()),
         name: input.name.unwrap_or_else(|| model.name.clone()),
         compatibility: route.compatibility.clone(),
-        package: (route.package != provider.package).then(|| route.package.clone()),
+        package: (!route.package.is_empty() && route.package != provider.package)
+            .then(|| route.package.clone()),
         settings: if settings.is_empty() {
             None
         } else {
@@ -1150,6 +1205,7 @@ pub fn normalize_with_options(input: &Object, recommended: bool, speeds: bool) -
         }
         let provider_id = item.id.clone();
         let mut sources: Vec<(SourceModel, Route)> = vec![];
+        let mut voices: Vec<VoiceEntry> = vec![];
         for (key, value) in item.models {
             let model = match d_model(value) {
                 Ok(model) => model,
@@ -1158,6 +1214,26 @@ pub fn normalize_with_options(input: &Object, recommended: bool, speeds: bool) -
                     continue;
                 }
             };
+            // Translation and streaming models are realtime too, but don't answer in speech or call tools.
+            let voice_api = if model.kind == "realtime" {
+                model.api.keys().next().cloned()
+            } else {
+                None
+            };
+            let speaks = model
+                .output
+                .iter()
+                .any(|output| output.starts_with("audio"));
+            if let Some(api) = voice_api {
+                if speaks && model.tools && model.status.as_deref() != Some("deprecated") {
+                    voices.push(VoiceEntry {
+                        id: model.id.clone(),
+                        name: model.name.clone(),
+                        api,
+                        release_date: model.release_date.clone(),
+                    });
+                }
+            }
             // The fetch already asks for these types, but custom files and v1 catalogs may hold any type.
             if !TYPES.contains(&model.kind.as_str()) {
                 continue;
@@ -1171,11 +1247,19 @@ pub fn normalize_with_options(input: &Object, recommended: bool, speeds: bool) -
         }
         // v2 lists APIs per model, so the provider defaults are what most of its models use. A model that
         // builds its own URL would inherit a provider baseURL, so then every model carries its own instead.
-        let packages: Vec<String> = sources.iter().map(|(_, r)| r.package.clone()).collect();
+        let packages: Vec<String> = sources
+            .iter()
+            .filter(|(_, route)| !route.package.is_empty())
+            .map(|(_, route)| route.package.clone())
+            .collect();
         let Some(package) = most_common(&packages) else {
             continue;
         };
-        let urls: Vec<Option<String>> = sources.iter().map(|(_, r)| r.base_url.clone()).collect();
+        let urls: Vec<Option<String>> = sources
+            .iter()
+            .filter(|(_, route)| !route.package.is_empty())
+            .map(|(_, route)| route.base_url.clone())
+            .collect();
         let base_url = if urls.iter().all(Option::is_some) {
             most_common(&urls).flatten()
         } else {
@@ -1216,7 +1300,9 @@ pub fn normalize_with_options(input: &Object, recommended: bool, speeds: bool) -
                 },
             );
             let mut probe = base.clone();
-            probe.package = Some(route.package.clone());
+            if !route.package.is_empty() {
+                probe.package = Some(route.package.clone());
+            }
             let variants = variant::resolve(&probe, &variant::supports(&model.reasoning));
             base.variants = variants.clone();
             models.push(base);
@@ -1331,6 +1417,7 @@ pub fn normalize_with_options(input: &Object, recommended: bool, speeds: bool) -
         snapshots.push(Snapshot {
             info,
             models,
+            voices,
             environment: item.env.clone(),
             subscriptions,
         });
@@ -1421,6 +1508,7 @@ pub fn filter_snapshots(data: &[Snapshot]) -> Vec<Snapshot> {
         .filter(|p| !DROPPED_PROVIDERS.contains(&p.info.id.as_str()))
         .map(|p| Snapshot {
             info: p.info.clone(),
+            voices: p.voices.clone(),
             environment: p.environment.clone(),
             subscriptions: p.subscriptions.clone(),
             models: p
@@ -2114,6 +2202,69 @@ pub struct IntegrationSpec {
     pub id: String,
     pub name: Option<String>,
     pub methods: Vec<IntegrationMethod>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a tested `true` on the selected API turns the update flags on (upstream
+    /// `models-dev.ts` route compatibility): azure's responses API declares effort updates,
+    /// minimax's messages API declares system updates.
+    #[test]
+    fn bundled_compatibility_carries_tested_update_capabilities() {
+        let snapshots = bundled();
+        let compat = |pid: &str, mid: &str| {
+            snapshots
+                .iter()
+                .find(|snapshot| snapshot.info.id == pid)
+                .and_then(|snapshot| snapshot.models.iter().find(|m| m.id == mid))
+                .and_then(|m| m.compatibility.clone())
+                .unwrap_or_else(|| panic!("{pid}/{mid} compatibility"))
+        };
+        assert_eq!(compat("azure", "gpt-6.1-sol").supports_effort_updates, Some(true));
+        assert_eq!(
+            compat("minimax-coding-plan", "MiniMax-M4").supports_system_updates,
+            Some(true)
+        );
+    }
+
+    /// The bundled snapshot's voices are exactly the realtime models that answer in speech and call tools:
+    /// first API named, deprecated and translation/streaming models left out (upstream `models-dev.ts`).
+    #[test]
+    fn bundled_voices_are_the_speaking_realtime_models_by_api() {
+        let snapshots = bundled();
+        let voices = |id: &str, api: &str| -> Vec<String> {
+            snapshots
+                .iter()
+                .find(|snapshot| snapshot.info.id == id)
+                .unwrap_or_else(|| panic!("{id} in bundled snapshot"))
+                .voices
+                .iter()
+                .filter(|voice| voice.api == api)
+                .map(|voice| voice.id.clone())
+                .collect()
+        };
+        assert_eq!(voices("openai", "live"), ["gpt-live-1.1"]);
+        assert_eq!(
+            voices("openai", "realtime"),
+            [
+                "gpt-realtime-1.5",
+                "gpt-realtime-2.1",
+                "gpt-realtime-2.1-mini"
+            ]
+        );
+        assert_eq!(voices("xai", "realtime"), ["grok-voice-3.0"]);
+        assert_eq!(
+            voices("google", "bidi-generate-content"),
+            [
+                "gemini-3.8-live",
+                "gemini-3.8-live-extended-thinking",
+                "gemini-4-live",
+                "gemini-3.1-flash-live-preview",
+            ]
+        );
+    }
 }
 
 /// Integrations registered by the models.dev plugin: providers with env vars get a key method and an

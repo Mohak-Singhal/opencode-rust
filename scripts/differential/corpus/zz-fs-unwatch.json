@@ -1,0 +1,14 @@
+{
+  "name": "fs-unwatch",
+  "request": {
+    "method": "DELETE",
+    "path": "/api/experimental/fs/watch",
+    "location": true,
+    "body": { "path": "probe-read.txt" }
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

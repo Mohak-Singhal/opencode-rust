@@ -1,0 +1,24 @@
+{
+  "name": "fs-read",
+  "setup": [
+    {
+      "name": "write-file",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/fs/write?path={{cwd}}/probe-read.txt",
+        "location": true,
+        "headers": { "content-type": "application/octet-stream" },
+        "body": "read me back"
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/fs/read/{{cwd}}/probe-read.txt",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

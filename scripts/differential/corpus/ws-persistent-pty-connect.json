@@ -1,0 +1,60 @@
+{
+  "name": "ws-persistent-pty-connect",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "create-terminal",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/session/{{sessionID}}/terminal",
+        "location": true,
+        "body": {
+          "args": [],
+          "title": "probe",
+          "env": {}
+        }
+      },
+      "capture": {
+        "ptyID": "$.data.id"
+      }
+    },
+    {
+      "name": "mint-ticket",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/persistent-pty/{{ptyID}}/connect-token",
+        "location": true,
+        "body": {},
+        "headers": {
+          "x-opencode-ticket": "1"
+        }
+      },
+      "capture": {
+        "ticket": "$.data.ticket"
+      }
+    }
+  ],
+  "ws": {
+    "path": "/api/experimental/persistent-pty/{{ptyID}}/connect?ticket={{ticket}}",
+    "collectMs": 5000,
+    "timeoutMs": 12000
+  },
+  "expectStatus": 101,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.**.pid",
+    "$.frames.*.data.endOffset"
+  ]
+}

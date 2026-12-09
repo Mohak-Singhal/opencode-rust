@@ -1,0 +1,14 @@
+{
+  "name": "oauth-complete-missing",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/integration/openai/connect/oauth/nope/complete",
+    "location": true,
+    "body": {}
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

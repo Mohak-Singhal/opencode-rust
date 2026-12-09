@@ -1,0 +1,27 @@
+{
+  "name": "session-export",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/session/{{sessionID}}/export",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "name": "session-fork",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/session/{{sessionID}}/fork",
+    "location": true,
+    "body": {
+      "before": null
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

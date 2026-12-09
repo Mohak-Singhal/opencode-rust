@@ -1,0 +1,13 @@
+{
+  "name": "generate-text",
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/generate/text",
+    "location": true,
+    "body": { "prompt": "hi", "model": { "providerID": "probe", "id": "m" } }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

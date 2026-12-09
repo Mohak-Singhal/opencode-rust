@@ -1,0 +1,40 @@
+{
+  "name": "session-environment",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "put-env",
+      "request": {
+        "method": "PUT",
+        "path": "/api/session/{{sessionID}}/environment",
+        "location": true,
+        "body": {
+          "variables": {
+            "PROBE": "1"
+          }
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/session/{{sessionID}}",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

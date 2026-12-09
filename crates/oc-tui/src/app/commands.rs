@@ -267,6 +267,8 @@ pub fn settings() -> Vec<(
         b,
         json!(false),
     ));
+    let (a, b) = onoff();
+    v.push(("Input", "Shortcut hints", "prompt.hints", a, b, json!(true)));
     v.push((
         "Input",
         "Leader timeout",

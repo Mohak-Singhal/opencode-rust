@@ -1,0 +1,29 @@
+{
+  "name": "session-skill-unknown",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/session/{{sessionID}}/skill",
+    "location": true,
+    "body": {
+      "id": "nope"
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

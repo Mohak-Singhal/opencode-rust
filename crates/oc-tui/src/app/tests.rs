@@ -552,6 +552,78 @@ fn streaming_events_update_view() {
     assert!(contains(&lines, "esc again to interrupt"));
 }
 
+#[test]
+fn double_escape_interrupts_a_stream_and_preserves_the_queued_prompt() {
+    // Scripted keystroke scenario: text typed during streaming queues in the
+    // editor; first esc arms the interrupt hint, second esc fires it (counter
+    // resets), and the queued prompt survives the interrupted settle.
+    let mut a = app();
+    let sid = session(&mut a);
+    let ev = |kind: &str, data: serde_json::Value| Event {
+        id: format!("evt_{}", crate::util::id_body(false)),
+        created: 80000,
+        kind: kind.into(),
+        data,
+        ..Default::default()
+    };
+    a.on_event(ev("session.execution.started", json!({"sessionID": sid})));
+    a.on_event(ev("session.step.started", json!({"sessionID": sid, "assistantMessageID": "msg_9", "agent": "build", "model": {"id":"claude-sonnet","providerID":"anthropic"}, "started": 80000})));
+    a.on_event(ev("session.text.started", json!({"sessionID": sid, "assistantMessageID": "msg_9", "ordinal": 0})));
+    a.on_event(ev("session.text.delta", json!({"sessionID": sid, "assistantMessageID": "msg_9", "ordinal": 0, "delta": "Streaming reply"})));
+    for c in "queued".chars() {
+        a.on_key(Stroke::key(&c.to_string()));
+    }
+    assert_eq!(a.editor.text, "queued");
+    let lines = render(&mut a, 80, 60);
+    assert!(contains(&lines, "esc interrupt"), "{}", lines.join("\n"));
+    a.on_key(Stroke::key("escape"));
+    assert_eq!(a.interrupt, 1, "first esc arms the interrupt");
+    let lines = render(&mut a, 80, 60);
+    assert!(contains(&lines, "esc again to interrupt"), "{}", lines.join("\n"));
+    a.on_key(Stroke::key("escape"));
+    assert_eq!(a.interrupt, 0, "second esc fires the interrupt and disarms");
+    assert_eq!(a.editor.text, "queued", "queued prompt survives");
+    a.on_event(ev("session.execution.interrupted", json!({"sessionID": sid, "reason": "user"})));
+    let lines = render(&mut a, 80, 60);
+    assert!(
+        !lines.iter().any(|l| l.contains("to interrupt")),
+        "busy hint gone after settle: {}",
+        lines.join("\n")
+    );
+    assert_eq!(a.editor.text, "queued", "queued prompt survives the settle");
+}
+
+#[test]
+fn submit_while_streaming_queues_the_prompt() {
+    // Enter during streaming admits the prompt optimistically to the pending
+    // queue (editor clears immediately) instead of sending it mid-turn.
+    let mut a = app();
+    let sid = session(&mut a);
+    let ev = |kind: &str, data: serde_json::Value| Event {
+        id: format!("evt_{}", crate::util::id_body(false)),
+        created: 80000,
+        kind: kind.into(),
+        data,
+        ..Default::default()
+    };
+    a.on_event(ev("session.execution.started", json!({"sessionID": sid})));
+    a.on_event(ev("session.step.started", json!({"sessionID": sid, "assistantMessageID": "msg_9", "agent": "build", "model": {"id":"claude-sonnet","providerID":"anthropic"}, "started": 80000})));
+    a.on_event(ev("session.text.started", json!({"sessionID": sid, "assistantMessageID": "msg_9", "ordinal": 0})));
+    a.on_event(ev("session.text.delta", json!({"sessionID": sid, "assistantMessageID": "msg_9", "ordinal": 0, "delta": "Streaming reply"})));
+    for c in "next prompt".chars() {
+        a.on_key(Stroke::key(&c.to_string()));
+    }
+    assert_eq!(a.editor.text, "next prompt");
+    a.on_key(Stroke::key("return"));
+    assert_eq!(a.editor.text, "", "editor clears on submit");
+    let pending = a.store.pending.get(&sid).cloned().unwrap_or_default();
+    assert_eq!(pending.len(), 1, "one queued prompt admitted: {pending:?}");
+    assert_eq!(
+        pending[0].payload.get("text").and_then(|t| t.as_str()),
+        Some("next prompt")
+    );
+}
+
 // session-tabs.tsx: the routed session's tab opens from the first route, so `--session` starts with its tab (and
 // the tab bar) like a session opened from the list.
 #[test]
@@ -1605,6 +1677,46 @@ fn wheel_scroll_speed_and_acceleration() {
         t += 10;
     }
     assert!(pos(&app) > 30, "a fast streak moved {} lines", pos(&app));
+}
+
+/// Scrollback paging by keyboard: pageup/pagedown move by half the transcript
+/// height (`session.page.up/down`), ctrl+alt+d/u by a quarter, clamped at the
+/// top; the rendered frame follows the scroll position.
+#[test]
+fn page_keys_scroll_the_transcript_and_back() {
+    let mut a = super::perf::perf_app();
+    let sid = super::perf::long_session(&mut a, 8);
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| a.draw(f)).unwrap();
+    a.transcript_complete();
+    let _ = a.view(&sid);
+    let h = a.transcript_rect.height as usize;
+    assert!(h >= 8, "transcript height {h}");
+    let pos = |app: &App| app.views.get(&sid).unwrap().scroll_from_bottom;
+    assert_eq!(pos(&a), 0);
+    let frame_text = |app: &mut App| render(app, 100, 30).join("\n");
+    let bottom = frame_text(&mut a);
+    a.on_key(Stroke::key("pageup"));
+    assert_eq!(pos(&a), (h / 2).max(1), "page up moves half a page");
+    let page1 = frame_text(&mut a);
+    assert_ne!(page1, bottom, "frame follows the scroll position");
+    a.on_key(Stroke::key("pageup"));
+    assert_eq!(pos(&a), 2 * (h / 2).max(1));
+    a.on_key(Stroke::key("pagedown"));
+    assert_eq!(pos(&a), (h / 2).max(1), "page down returns one page");
+    // Half-page down keybind is ctrl+alt+d.
+    let mut half = Stroke::key("d");
+    half.ctrl = true;
+    half.meta = true;
+    a.on_key(half);
+    assert_eq!(
+        pos(&a),
+        (h / 2).max(1) - (h / 4).max(1),
+        "half page down moves a quarter page"
+    );
+    a.on_key(Stroke::key("pagedown"));
+    assert_eq!(pos(&a), 0, "clamped back at the bottom");
+    let _ = term;
 }
 
 /// opencode-rs's own: with text in the prompt, Home and End move to the current line's start and end; an empty prompt leaves

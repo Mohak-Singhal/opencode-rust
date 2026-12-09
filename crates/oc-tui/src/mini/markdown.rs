@@ -289,8 +289,23 @@ pub fn info_string_filetype(lang: &str) -> Option<String> {
     Some(ft.into())
 }
 
-/// Mermaid fence → terminal-grid buffer, `None` if unsupported.
-fn mermaid_buffer(text: &str, width: usize, st: &MdStyle) -> Option<Buffer> {
+/// FNV-1a fold for the streaming last-good block key (mirrors `ui::markdown`).
+fn fnv1a(text: &str, mut hash: u64) -> u64 {
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Mermaid fence → terminal-grid buffer, `None` if unsupported. With a `key` (top-level fences
+/// of a streaming document), a broken replacement keeps the block's last good diagram.
+fn mermaid_buffer(
+    text: &str,
+    width: usize,
+    st: &MdStyle,
+    key: Option<(u64, usize)>,
+) -> Option<Buffer> {
     use crate::merman::core::color::DiagramRgba;
     let to_d = |c: Color| DiagramRgba::from_ints(c.r as i32, c.g as i32, c.b as i32, c.a as i32);
     let text_c = to_d(st.fg);
@@ -319,7 +334,10 @@ fn mermaid_buffer(text: &str, width: usize, st: &MdStyle) -> Option<Buffer> {
         label_background: text_c,
         mono: st.mono,
     };
-    let lines = crate::merman::try_render_mermaid_styled(text, width, &palette)?;
+    let lines = match key {
+        Some(key) => crate::merman::render_mermaid_styled_cached(key, text, width, &palette)?,
+        None => crate::merman::try_render_mermaid_styled(text, width, &palette)?,
+    };
     if lines
         .iter()
         .all(|l| l.iter().all(|r| r.text.trim().is_empty()))
@@ -393,9 +411,10 @@ fn render_code(
     width: usize,
     st: &MdStyle,
     conceal: bool,
+    key: Option<(u64, usize)>,
 ) -> Buffer {
     if lang.is_some_and(|l| l.eq_ignore_ascii_case("mermaid"))
-        && let Some(buf) = mermaid_buffer(text, width, st)
+        && let Some(buf) = mermaid_buffer(text, width, st, key)
     {
         return buf;
     }
@@ -422,7 +441,7 @@ pub fn code_block(
     conceal: bool,
 ) -> Buffer {
     if filetype.is_some_and(|f| f.eq_ignore_ascii_case("mermaid"))
-        && let Some(buf) = mermaid_buffer(text, width, st)
+        && let Some(buf) = mermaid_buffer(text, width, st, None)
     {
         return buf;
     }
@@ -800,7 +819,7 @@ fn list_item_content(item: &ListItem, width: usize, st: &MdStyle) -> Buffer {
                 markdown_code(strip_trailing_newlines(&t.raw), width, st, None)
             }
             Kind::List { .. } => list(t, width, st),
-            Kind::Code { lang, text } => render_code(text, lang.as_deref(), width, st, false),
+            Kind::Code { lang, text } => render_code(text, lang.as_deref(), width, st, false, None),
             Kind::Blockquote { .. } => blockquote(t, width, st),
             Kind::Hr => hr(width, st),
             Kind::Table { header, rows, .. } => table(header, rows, width, st),
@@ -826,9 +845,11 @@ fn list_item_content(item: &ListItem, width: usize, st: &MdStyle) -> Buffer {
     buf
 }
 
-fn render_block(token: &Token, width: usize, st: &MdStyle) -> Option<Buffer> {
+fn render_block(token: &Token, width: usize, st: &MdStyle, key: (u64, usize)) -> Option<Buffer> {
     Some(match &token.kind {
-        Kind::Code { lang, text } => render_code(text, lang.as_deref(), width, st, false),
+        Kind::Code { lang, text } => {
+            render_code(text, lang.as_deref(), width, st, false, Some(key))
+        }
         Kind::Table { header, rows, .. } => {
             if header.is_empty() || rows.is_empty() {
                 markdown_code(&token.raw, width, st, None)
@@ -867,7 +888,16 @@ pub fn render_state(state: &ParseState, width: usize, st: &MdStyle) -> Rendered 
     let mut blocks: Vec<Block> = Vec::new();
     let mut tokens_of: Vec<(&Token, usize)> = Vec::new();
     let mut gap = String::new();
+    // Streaming last-good keys: hash of preceding source + code-block ordinal, stable across
+    // append-only updates of this document (nested fences render without retention).
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut ordinal: usize = 0;
     for (i, t) in state.tokens.iter().enumerate() {
+        let key = (hash, ordinal);
+        if matches!(t.kind, Kind::Code { .. }) {
+            ordinal += 1;
+        }
+        hash = fnv1a(&t.raw, hash);
         if t.kind == Kind::Space {
             gap.push_str(&t.raw);
             continue;
@@ -883,7 +913,7 @@ pub fn render_state(state: &ParseState, width: usize, st: &MdStyle) -> Rendered 
         };
         tokens_of.push((t, i + 1));
         gap.clear();
-        if let Some(buf) = render_block(t, width, st) {
+        if let Some(buf) = render_block(t, width, st, key) {
             blocks.push(Block {
                 margin_top: margin,
                 buf,
@@ -923,6 +953,49 @@ mod tests {
         assert!(text.contains("Done"), "{text}");
         assert!(text.contains('╭'), "{text}");
         assert!(!text.contains("flowchart LR"), "{text}");
+    }
+    #[test]
+    fn streaming_mermaid_keeps_the_last_good_diagram() {
+        let good = buffer_text(
+            "Before.\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```",
+            60,
+        );
+        assert!(good.contains("Start"), "{good}");
+        let broken = buffer_text(
+            "Before.\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n@@@\n",
+            60,
+        );
+        assert_eq!(broken, good, "the last good diagram is retained verbatim");
+    }
+    #[test]
+    fn resize_relayouts_the_same_parsed_state() {
+        // The retained incremental parse state re-renders at each new width: prose rewraps
+        // and the diagram re-prepares narrow, instead of keeping the wide layout.
+        let syntax = MiniSyntax::default();
+        let st = MdStyle {
+            syntax: &syntax,
+            fg: Color::WHITE,
+            mono: false,
+        };
+        let content = "Some prose that keeps going and going so wrapping is visible at narrow widths.\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```";
+        let (state, _) = render(content, None, false, 100, &st);
+        let text_at = |width: usize| {
+            let buf = render_state(&state, width, &st).compose(width as u16);
+            (0..buf.height)
+                .map(|y| buf.row_text(y))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        for width in [100usize, 36, 100] {
+            let text = text_at(width);
+            assert!(
+                text.lines().all(|l| l.trim_end().chars().count() <= width),
+                "width {width}: {text}"
+            );
+            assert!(text.contains("Start") && text.contains("Done"), "width {width}: {text}");
+            assert!(!text.contains("```"), "width {width}: {text}");
+        }
+        assert!(text_at(36).lines().count() > text_at(100).lines().count());
     }
     #[test]
     fn unsupported_mermaid_fence_falls_back_to_raw() {

@@ -1,0 +1,13 @@
+{
+  "name": "config-shells",
+  "request": {
+    "method": "GET",
+    "path": "/api/config/shell",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

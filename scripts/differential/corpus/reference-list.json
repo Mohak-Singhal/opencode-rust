@@ -1,0 +1,13 @@
+{
+  "name": "reference-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/reference",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

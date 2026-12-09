@@ -669,6 +669,7 @@ fn lower_messages(
                                     "input".into(),
                                     json!(freeform::to_raw_with_header(custom, &c.input, header)),
                                 );
+                                o.insert("status".into(), json!("completed"));
                                 input.push(Value::Object(o));
                                 continue;
                             }
@@ -687,6 +688,8 @@ fn lower_messages(
                                 c.input.clone()
                             };
                             o.insert("arguments".into(), json!(encode(&input_value)));
+                            // Responses replays prior function calls as completed input items.
+                            o.insert("status".into(), json!("completed"));
                             input.push(Value::Object(o));
                         }
                         ContentPart::ToolResult(r) if r.provider_executed == Some(true) => {
@@ -2239,5 +2242,34 @@ impl StreamParser for ResponsesParser {
             TERMINAL_TYPES.contains(&event.get("type").and_then(Value::as_str).unwrap_or(""));
         let events = self.handle(&event)?;
         Ok(Step { events, terminal })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replayed_function_calls_are_marked_completed() {
+        let model = crate::providers::language_model("openai", "gpt-4o", &Object::new())
+            .expect("OpenAI model route");
+        let request =
+            LLMRequest::new(model).message(Message::assistant(vec![ContentPart::ToolCall(
+                ToolCallPart {
+                    id: "call_1".into(),
+                    name: "read".into(),
+                    namespace: None,
+                    input: json!({"filePath":"README.md"}),
+                    provider_executed: None,
+                    cache: None,
+                    metadata: None,
+                    provider_metadata: None,
+                },
+            )]));
+        let lowered = lower_messages(&request, &Adapter::base(), None).expect("lower request");
+        assert_eq!(lowered.len(), 1);
+        assert_eq!(lowered[0]["type"], "function_call");
+        assert_eq!(lowered[0]["status"], "completed");
+        assert_eq!(lowered[0]["call_id"], "call_1");
     }
 }

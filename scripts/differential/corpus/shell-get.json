@@ -1,0 +1,31 @@
+{
+  "name": "shell-get",
+  "setup": [
+    {
+      "name": "create-shell",
+      "request": {
+        "method": "POST",
+        "path": "/api/shell",
+        "location": true,
+        "body": {
+          "command": "sleep 2"
+        }
+      },
+      "capture": {
+        "shellID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/shell/{{shellID}}",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.**.pid",
+    "$.data.time.started"
+  ]
+}

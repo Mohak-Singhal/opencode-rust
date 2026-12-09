@@ -68,6 +68,13 @@ struct Ctx<'a> {
     table: Option<Table>,
     link: Option<String>,
     pending_item: Option<Vec<Seg>>,
+    /// FNV-1a hash of the source text consumed so far (outside code blocks): the streaming
+    /// last-good key's document half (`merman::render_mermaid_styled_cached`).
+    hash: u64,
+    /// Code blocks seen so far in this render.
+    ordinal: usize,
+    /// `(hash, ordinal)` captured when the current code block opened.
+    fence: (u64, usize),
 }
 
 #[derive(Default)]
@@ -212,6 +219,9 @@ pub fn render(text: &str, width: usize, o: &MdOpts) -> Vec<SLine> {
         table: None,
         link: None,
         pending_item: None,
+        hash: 0xcbf2_9ce4_8422_2325,
+        ordinal: 0,
+        fence: (0, 0),
     };
     let md = &o.theme.markdown;
     // Adjacent text events are one run, as OpenTUI's chunks are: a session ID or URL is not split at `_`.
@@ -250,6 +260,8 @@ pub fn render(text: &str, width: usize, o: &MdOpts) -> Vec<SLine> {
                         .push(c.st(md.block_quote).add_modifier(Modifier::ITALIC));
                 }
                 Tag::CodeBlock(kind) => {
+                    c.fence = (c.hash, c.ordinal);
+                    c.ordinal += 1;
                     c.flush();
                     let lang = match kind {
                         CodeBlockKind::Fenced(l) => {
@@ -362,7 +374,7 @@ pub fn render(text: &str, width: usize, o: &MdOpts) -> Vec<SLine> {
                         let available = width.saturating_sub(pw).max(1);
                         // Merman: mermaid fences render as diagrams; latex/math fences as math.
                         let diagram_lines = if lang.eq_ignore_ascii_case("mermaid") {
-                            mermaid_diagram_lines(&code, available, o, base)
+                            mermaid_diagram_lines(&code, available, o, base, c.fence)
                         } else if lang.eq_ignore_ascii_case("latex")
                             || lang.eq_ignore_ascii_case("math")
                         {
@@ -486,6 +498,11 @@ pub fn render(text: &str, width: usize, o: &MdOpts) -> Vec<SLine> {
                 _ => {}
             },
             Event::Text(t) => {
+                if c.code.is_none() {
+                    // Source text before any later fence identifies this document's blocks
+                    // across streaming updates; fence content itself is excluded.
+                    c.hash = fnv1a(&t, c.hash);
+                }
                 if let Some((_, code)) = c.code.as_mut() {
                     code.push_str(&t);
                 } else if o.conceal && !o.mono && c.link.is_none() && t.contains('$') {
@@ -535,6 +552,7 @@ pub fn render(text: &str, width: usize, o: &MdOpts) -> Vec<SLine> {
                 }
             }
             Event::Code(t) => {
+                c.hash = fnv1a(&t, c.hash);
                 let style = if o.mono {
                     base
                 } else {
@@ -640,14 +658,26 @@ fn diagram_palette(o: &MdOpts) -> crate::merman::DiagramPalette {
     }
 }
 
+/// FNV-1a fold for the streaming last-good block key.
+fn fnv1a(text: &str, mut hash: u64) -> u64 {
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
 fn mermaid_diagram_lines(
     code: &str,
     available: usize,
     o: &MdOpts,
     base: Style,
+    key: (u64, usize),
 ) -> Option<Vec<Vec<Seg>>> {
     let palette = diagram_palette(o);
-    let lines = crate::merman::try_render_mermaid_styled(code, available, &palette)?;
+    // Streaming: a broken replacement fence keeps the block's last good diagram
+    // (`merman/src/markdown.ts` `lastGood`), instead of flickering to the raw fence.
+    let lines = crate::merman::render_mermaid_styled_cached(key, code, available, &palette)?;
     if lines
         .iter()
         .all(|l| l.iter().all(|r| r.text.trim().is_empty()))
@@ -1048,6 +1078,88 @@ mod tests {
         assert!(joined.contains('╭'), "{joined}");
         assert!(!joined.contains("```"), "{joined}");
         assert!(!joined.contains("flowchart LR"), "{joined}");
+    }
+
+    #[test]
+    fn streaming_mermaid_keeps_the_last_good_diagram() {
+        // Upstream `lastGood` (`merman/src/markdown.ts`): while a replacement fence streams in
+        // broken, the previous diagram stays instead of flickering to the raw fence.
+        let good = lines(
+            "Before.\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```",
+            true,
+        );
+        assert!(good.join("\n").contains("Start"), "{good:?}");
+        let broken = lines(
+            "Before.\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n@@@\n",
+            true,
+        );
+        assert_eq!(broken, good, "the last good diagram is retained verbatim");
+    }
+
+    #[test]
+    fn streaming_mermaid_renders_the_prefix_before_a_tail_error() {
+        // No last-good yet: an error only in the incomplete tail renders the lines before it.
+        let t = lines(
+            "Other intro.\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n@@@\n```",
+            true,
+        );
+        let joined = t.join("\n");
+        assert!(
+            joined.contains("Start") && joined.contains("Done"),
+            "{joined}"
+        );
+        assert!(!joined.contains("@@@"), "{joined}");
+    }
+
+    #[test]
+    fn mermaid_error_with_content_after_it_falls_back_to_raw() {
+        let t = lines(
+            "Third intro.\n\n```mermaid\nflowchart LR\n  @@@\n  A[Start] --> B[Done]\n```",
+            true,
+        );
+        let joined = t.join("\n");
+        assert!(
+            joined.contains("flowchart LR") && joined.contains("@@@"),
+            "{joined}"
+        );
+    }
+
+    #[test]
+    fn resize_relayouts_prose_and_diagrams_to_the_new_width() {
+        // Upstream re-renders every block at the new terminal width (OpenTUI blocks
+        // re-measure; the merman renderer re-prepares at the new layout width). The port
+        // renders from source text each frame, so every width must be honored exactly —
+        // including shrinking back after growing (no stale wide layout retained).
+        let doc = "Some prose that keeps going and going so wrapping is visible at narrow widths.\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```";
+        let rendered = |width: usize| {
+            let doc_json: serde_json::Value = serde_json::from_str(OPENCODE_V2).unwrap();
+            let t = resolve::resolve_document(&doc_json, Mode::Dark).unwrap();
+            let st = SyntaxStyle::from_theme(&t);
+            let o = MdOpts {
+                theme: &t,
+                syntax: &st,
+                conceal: true,
+                fg: t.markdown.text,
+                mono: false,
+                links: None,
+            };
+            render(doc, width, &o)
+        };
+        for width in [100usize, 36, 100] {
+            let rows = rendered(width);
+            assert!(
+                rows.iter().all(|l| l.width() <= width),
+                "width {width}: {:?}",
+                rows.iter().map(|l| l.text()).collect::<Vec<_>>()
+            );
+            let joined = rows.iter().map(|l| l.text()).collect::<Vec<_>>().join("\n");
+            assert!(joined.contains("Start") && joined.contains("Done"), "width {width}: {joined}");
+            assert!(!joined.contains("```"), "width {width}: {joined}");
+        }
+        assert!(
+            rendered(36).len() > rendered(100).len(),
+            "narrow width wraps prose onto more lines"
+        );
     }
 
     #[test]

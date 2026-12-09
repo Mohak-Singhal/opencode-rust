@@ -1,0 +1,13 @@
+{
+  "name": "media-get-missing",
+  "setup": [],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/media/0000000000000000000000000000000000000000000000000000000000000000",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

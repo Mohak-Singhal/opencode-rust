@@ -242,6 +242,39 @@ impl App {
             .max(1)
     }
 
+    /// The OpenCode Go allowance rows shown before workspace model budgets in `/usage`.
+    fn go_usage_rows(&self, theme: &crate::theme::Theme) -> Vec<Opt> {
+        let Some(go) = self.usage_info().and_then(|info| info.go.as_ref()) else {
+            return Vec::new();
+        };
+        [
+            ("rolling", "5-hour"),
+            ("weekly", "Weekly"),
+            ("monthly", "Monthly"),
+        ]
+        .into_iter()
+        .filter_map(|(key, title)| {
+            let meter = go.get(key)?;
+            let percent = meter.get("percent")?.as_f64()?;
+            let resets = meter.get("resetsAt")?.as_f64()?;
+            if !percent.is_finite() || !resets.is_finite() {
+                return None;
+            }
+            let limited = meter.get("limited").and_then(serde_json::Value::as_bool) == Some(true);
+            let mut row = Opt::new(title, format!("go:{key}"))
+                .cat("OpenCode Go")
+                .desc(format!("resets {}", ul::format_reset(resets)))
+                .foot(format!("{}% used", percent.round() as i64));
+            // Go meters are independent windows, so every row keeps its percentage visible.
+            row.footer_active_only = Some(false);
+            if limited {
+                row.footer_color = Some(theme.text.feedback.error.base);
+            }
+            Some(row)
+        })
+        .collect()
+    }
+
     /// Rebuild the open usage dialog (or its per-model view) from the current limits.
     pub(super) fn refresh_usage_dialog(&mut self) {
         let Some(top) = self.dialogs.last() else {
@@ -269,17 +302,23 @@ impl App {
         match state {
             Some(true) => {
                 let rows = self.usage_rows();
-                let opts: Vec<Opt> = rows
-                    .iter()
-                    .map(|(m, u, level)| {
-                        let mut o = Opt::new(m.name.clone(), format!("{}/{}", m.provider_id, m.id));
-                        o.footer = Some(format!("{} left", ul::format_dollars(u.left)));
-                        if matches!(level, Level::Out | Level::Reached) {
-                            o.footer_color = Some(t.text.feedback.error.base);
-                        }
-                        o
-                    })
-                    .collect();
+                let mut opts = self.go_usage_rows(&t);
+                let has_go = !opts.is_empty();
+                opts.extend(rows.iter().map(|(m, u, level)| {
+                    let mut o = Opt::new(m.name.clone(), format!("{}/{}", m.provider_id, m.id));
+                    if has_go {
+                        o.category = Some("Console limits".into());
+                    }
+                    o.footer = Some(format!("{} left", ul::format_dollars(u.left)));
+                    if matches!(level, Level::Out | Level::Reached) {
+                        o.footer_color = Some(t.text.feedback.error.base);
+                    }
+                    o
+                }));
+                let description = self
+                    .usage_info()
+                    .and_then(|info| info.workspace.name.as_ref())
+                    .map(|name| format!("Workspace: {name}"));
                 let Some(d) = self.dialogs.last_mut() else {
                     return;
                 };
@@ -287,6 +326,7 @@ impl App {
                     Some(sel) => {
                         let current = sel.selected_value();
                         sel.options = opts;
+                        sel.description = description.clone();
                         if let Some(v) = current
                             && let Some(i) = sel
                                 .visible()
@@ -299,6 +339,7 @@ impl App {
                     None => {
                         let mut sel = Select::new("Usage", opts);
                         sel.placeholder = "Search models".into();
+                        sel.description = description;
                         sel.footer_active_only = true;
                         sel.focus_current = false;
                         sel.empty = Some("No limits apply to your models. Paid models stop only if the workspace runs out of credits.".into());

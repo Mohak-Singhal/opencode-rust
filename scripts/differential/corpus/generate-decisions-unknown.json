@@ -1,0 +1,32 @@
+{
+  "name": "generate-decisions-unknown",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/generate/decisions",
+    "location": true,
+    "body": {
+      "model": {
+        "providerID": "probe",
+        "id": "m"
+      },
+      "input": [
+        {
+          "type": "text",
+          "text": "evidence"
+        }
+      ],
+      "questions": [
+        {
+          "type": "predicate",
+          "name": "q",
+          "instructions": "is it true?"
+        }
+      ]
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

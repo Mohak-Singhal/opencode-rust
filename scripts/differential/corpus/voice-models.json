@@ -1,0 +1,13 @@
+{
+  "name": "voice-models",
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/voice/models",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

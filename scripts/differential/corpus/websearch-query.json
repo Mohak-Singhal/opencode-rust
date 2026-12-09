@@ -1,0 +1,16 @@
+{
+  "name": "websearch-query",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/websearch",
+    "location": true,
+    "body": {
+      "query": "hello"
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -218,6 +218,15 @@ impl BusEvent {
     pub const REMOVED: &'static str = "persistent-pty.removed";
     pub const UPDATED: &'static str = "persistent-pty.updated";
 
+    /// Owning session (for deriving the event envelope location).
+    pub fn session_id(&self) -> &str {
+        match self {
+            BusEvent::Added { session_id, .. }
+            | BusEvent::Updated { session_id, .. }
+            | BusEvent::Removed { session_id, .. } => session_id,
+        }
+    }
+
     pub fn event_type(&self) -> &'static str {
         match self {
             BusEvent::Added { .. } => Self::ADDED,

@@ -1,0 +1,15 @@
+{
+  "name": "blob-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/blob",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.cursor.next",
+    "$.cursor.previous"
+  ]
+}

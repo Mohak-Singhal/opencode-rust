@@ -1,0 +1,14 @@
+{
+  "name": "space-write",
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/space/write",
+    "body": { "changes": [{ "space": "probe", "key": "k", "value": "v" }] }
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.**.cursor"
+  ]
+}

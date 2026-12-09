@@ -1633,10 +1633,10 @@ impl App {
                     .and_then(|m| m.as_str())
                     .unwrap_or("Session failed")
                     .to_string();
-                // The free-limit and Go-limit notices in the transcript replace the toast and the notification.
+                // Free-limit, Go-limit and Go-access notices replace the toast and the notification.
                 let free_limit = matches!(
                     ev.data.pointer("/error/type").and_then(|t| t.as_str()),
-                    Some("provider.free-limit" | "provider.go-limit")
+                    Some("provider.free-limit" | "provider.go-limit" | "provider.go-access")
                 );
                 if !free_limit {
                     crate::attention::notify(self, "error", &msg, None);
@@ -1902,6 +1902,8 @@ mod catchup230_tests;
 mod catchup231_tests;
 #[cfg(test)]
 mod catchup241_tests;
+#[cfg(test)]
+mod catchup246_tests;
 #[cfg(test)]
 mod data_tests;
 #[cfg(test)]

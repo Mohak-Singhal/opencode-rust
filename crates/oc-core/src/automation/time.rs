@@ -45,9 +45,12 @@ pub enum NamedData {
 }
 
 /// Ids ICU accepts that the tz database (and chrono-tz) dropped, with the zone they follow.
-const ICU_ONLY: [(&str, &str); 2] = [
+const ICU_ONLY: [(&str, &str); 3] = [
     ("US/Pacific-New", "America/Los_Angeles"),
     ("Canada/East-Saskatchewan", "America/Regina"),
+    // Bun's ICU names the Kolkata zone by its legacy canonical id when it is
+    // resolved as a named zone here (the /etc/localtime default path below).
+    ("Asia/Calcutta", "Asia/Kolkata"),
 ];
 
 /// ECMA-402 offset time zone ids: `±HH`, `±HHMM` or `±HH:MM` (hours 00-23, minutes 00-59).
@@ -113,6 +116,16 @@ pub fn zone_make_local() -> Zone {
                     .map(|i| path[i + "zoneinfo/".len()..].to_string())
             })
             .and_then(|id| local_id_opt(&id))
+            // Bun's ICU names the system default zone by its canonical id, which
+            // for the Kolkata zone is the legacy "Asia/Calcutta" (TZ-env naming
+            // differs and stays on the `local_id` path above).
+            .map(|id| {
+                if id == "Asia/Kolkata" {
+                    "Asia/Calcutta".to_string()
+                } else {
+                    id
+                }
+            })
             .unwrap_or_else(|| "UTC".to_string()),
     };
     zone_make_named(&id).unwrap_or(Zone::Named {

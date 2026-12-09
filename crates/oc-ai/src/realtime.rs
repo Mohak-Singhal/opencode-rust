@@ -144,7 +144,8 @@ pub struct ConnectInput {
 }
 
 /// Which of an engine's transports applies, or why not instead of posting a request nothing can use.
-pub fn unsupported_transport(engine: Engine, requested: TransportType) -> Option<String> {
+/// Upstream names the model, not the engine (`realtime.ts`: `${input.model} only supports …`).
+pub fn unsupported_transport(engine: Engine, model: &str, requested: TransportType) -> Option<String> {
     if engine.transports.contains(&requested) {
         return None;
     }
@@ -155,7 +156,7 @@ pub fn unsupported_transport(engine: Engine, requested: TransportType) -> Option
         .collect::<Vec<_>>();
     Some(format!(
         "{} only supports {} transport",
-        engine.id,
+        model,
         supported.join(", ")
     ))
 }
@@ -164,7 +165,7 @@ pub fn unsupported_transport(engine: Engine, requested: TransportType) -> Option
 /// provider expects it.
 pub async fn connect(client: &reqwest::Client, input: &ConnectInput) -> Result<Transport, AIError> {
     let engine = input.engine;
-    if let Some(message) = unsupported_transport(engine, input.transport.kind()) {
+    if let Some(message) = unsupported_transport(engine, &input.model, input.transport.kind()) {
         return Err(AIError::invalid_request(message));
     }
     let mut session = input.session.clone().unwrap_or_default();
@@ -471,12 +472,12 @@ mod tests {
 
     #[test]
     fn only_the_transports_an_engine_speaks_are_accepted() {
-        assert!(unsupported_transport(engine("openai-live"), TransportType::Websocket).is_some());
-        assert!(unsupported_transport(engine("openai-live"), TransportType::Webrtc).is_none());
-        assert!(unsupported_transport(engine("gemini-live"), TransportType::Webrtc).is_some());
+        assert!(unsupported_transport(engine("openai-live"), "gpt-live-1.1", TransportType::Websocket).is_some());
+        assert!(unsupported_transport(engine("openai-live"), "gpt-live-1.1", TransportType::Webrtc).is_none());
+        assert!(unsupported_transport(engine("gemini-live"), "gemini-4-live", TransportType::Webrtc).is_some());
         assert_eq!(
-            unsupported_transport(engine("xai-realtime"), TransportType::Webrtc).unwrap(),
-            "xai-realtime only supports websocket transport"
+            unsupported_transport(engine("xai-realtime"), "grok-voice-3.0", TransportType::Webrtc).unwrap(),
+            "grok-voice-3.0 only supports websocket transport"
         );
     }
 

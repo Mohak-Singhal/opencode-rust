@@ -1,0 +1,30 @@
+{
+  "name": "push-session-set",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "PUT",
+    "path": "/api/experimental/push/session/{{sessionID}}",
+    "location": true,
+    "body": {
+      "level": "all"
+    }
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

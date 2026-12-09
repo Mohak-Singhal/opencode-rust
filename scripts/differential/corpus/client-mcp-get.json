@@ -1,0 +1,13 @@
+{
+  "name": "client-mcp-get",
+  "setup": [],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/client-mcp?name=probe",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

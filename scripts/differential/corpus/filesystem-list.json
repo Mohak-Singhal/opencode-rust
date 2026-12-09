@@ -1,0 +1,13 @@
+{
+  "name": "filesystem-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/fs/list",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

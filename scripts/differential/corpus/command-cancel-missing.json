@@ -1,0 +1,13 @@
+{
+  "name": "command-cancel-missing",
+  "setup": [],
+  "request": {
+    "method": "DELETE",
+    "path": "/api/integration/openai/connect/command/nope",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

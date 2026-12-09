@@ -1,0 +1,13 @@
+{
+  "name": "vcs-branch-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/vcs/branch",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

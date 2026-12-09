@@ -102,6 +102,11 @@ pub enum Outcome {
 pub enum StepError {
     #[error("interrupted")]
     Interrupted,
+    /// A tool call was declined (permission/question): the drain records a
+    /// deliberate user stop reason before settling as interrupted (upstream
+    /// `stopReason("user")` on decline).
+    #[error("declined")]
+    Declined,
     #[error("{0}")]
     Failed(#[from] StepFailed),
     #[error(transparent)]
@@ -471,115 +476,17 @@ async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
     // Interrupted while waiting, the step stops its tools and still reads each exit
     // once all have ended, so what they raised while stopping counts; a user's stop
     // waits up to `COOPERATIVE_STOP` for the calls it asked to stop first.
-    let mut interrupted_while_waiting = false;
-    let results: Vec<ToolRun> = {
-        let tokens: Vec<CancellationToken> = runs.iter().map(|r| r.cancel.clone()).collect();
-        let interrupt_all = || tokens.iter().for_each(CancellationToken::cancel);
-        let mut watch: futures::stream::FuturesUnordered<
-            futures::future::BoxFuture<'static, (usize, ToolRun)>,
-        > = futures::stream::FuturesUnordered::new();
-        for (index, r) in runs.iter_mut().enumerate() {
-            let handle = r.handle.take();
-            watch.push(
-                async move {
-                    // A tool that panics is a defect of that call (upstream: a tool fiber
-                    // that dies), not an interruption of the step.
-                    let run = match handle {
-                        None => ToolRun::Interrupted,
-                        Some(handle) => match handle.await {
-                            Ok(run) => run,
-                            Err(e) if e.is_panic() => {
-                                ToolRun::Defect(panic_message(e.into_panic()))
-                            }
-                            Err(_) => ToolRun::Interrupted,
-                        },
-                    };
-                    (index, run)
-                }
-                .boxed(),
-            );
-        }
-        let handing_off_now = || {
-            input.handoff_prepared.as_ref().is_some_and(|f| f())
-        };
-        let mut slots: Vec<Option<ToolRun>> = Vec::new();
-        slots.resize_with(runs.len(), || None);
-        let mut finished = 0usize;
-        let mut cooperative = !runs.is_empty()
-            && stream_interrupted
-            && !runs.iter().all(|r| r.cancel.is_cancelled());
-        let mut stopped_for_failure = false;
-        'join: while finished < runs.len() {
-            if stream_interrupted {
-                break 'join;
-            }
-            tokio::select! {
-                biased;
-                _ = input.cancel.cancelled() => {
-                    interrupted_while_waiting = true;
-                    break 'join;
-                }
-                next = watch.next() => {
-                    let Some((index, run)) = next else { break 'join };
-                    finished += 1;
-                    let trips = matches!(run, ToolRun::Declined { .. } | ToolRun::Defect(_))
-                        || (!handing_off_now() && matches!(run, ToolRun::Interrupted));
-                    slots[index] = Some(run);
-                    if trips && finished < runs.len() && !stopped_for_failure {
-                        stopped_for_failure = true;
-                        cooperative = !stop_tools(&mut runs, user_stop());
-                        if cooperative {
-                            // User stop: give listening tools the grace window, then
-                            // interrupt whatever has not settled (upstream stopTools).
-                            match tokio::time::timeout(COOPERATIVE_STOP, async {
-                                while let Some((i, r)) = watch.next().await {
-                                    slots[i] = Some(r);
-                                }
-                            })
-                            .await
-                            {
-                                Ok(()) => {}
-                                Err(_) => interrupt_all(),
-                            }
-                            break 'join;
-                        }
-                        interrupt_all();
-                    }
-                }
-            }
-        }
-        if finished < runs.len() || stopped_for_failure {
-            if !stream_interrupted && !stopped_for_failure {
-                interrupted_while_waiting = true;
-                cooperative = !stop_tools(&mut runs, user_stop());
-            }
-            if cooperative {
-                match tokio::time::timeout(COOPERATIVE_STOP, async {
-                    while let Some((i, r)) = watch.next().await {
-                        slots[i] = Some(r);
-                    }
-                })
-                .await
-                {
-                    Ok(()) => {}
-                    Err(_) => {
-                        interrupt_all();
-                        while let Some((i, r)) = watch.next().await {
-                            slots[i] = Some(r);
-                        }
-                    }
-                }
-            } else {
-                while let Some((i, r)) = watch.next().await {
-                    slots[i] = Some(r);
-                }
-            }
-        }
-        slots
-            .into_iter()
-            .map(|slot| slot.unwrap_or(ToolRun::Interrupted))
-            .collect()
-    };
+    let handing_off = || input.handoff_prepared.as_ref().is_some_and(|f| f());
+    let join = join_tool_runs(
+        &mut runs,
+        &input.cancel,
+        stream_interrupted,
+        &user_stop,
+        &handing_off,
+    )
+    .await;
+    let results = join.results;
+    let interrupted_while_waiting = join.interrupted_while_waiting;
 
     let mut declines: Vec<(String, Option<String>)> = Vec::new();
     let mut tools_interrupted = interrupted_while_waiting;
@@ -836,7 +743,7 @@ async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
                 needs_continuation: true,
             });
         }
-        return Err(StepError::Interrupted);
+        return Err(StepError::Declined);
     }
     if tools_interrupted {
         if let Some(d) = tool_defect {
@@ -862,6 +769,133 @@ async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
     Ok(Outcome::Completed { needs_continuation })
 }
 
+/// What the join section decided (extracted from `attempt_inner`).
+struct JoinOutcome {
+    results: Vec<ToolRun>,
+    interrupted_while_waiting: bool,
+}
+
+/// The join section of `attempt_inner`, extracted so the production stop/grace semantics
+/// are directly testable: await every call, but the first Declined/Defect (or a
+/// non-handoff Interrupted) stops the siblings via `stop_tools`; a user stop gives
+/// listening tools `COOPERATIVE_STOP` to settle before interrupting the rest.
+async fn join_tool_runs(
+    runs: &mut Vec<Run>,
+    cancel: &CancellationToken,
+    stream_interrupted: bool,
+    user_stop: &(dyn Fn() -> bool + Send + Sync),
+    handing_off: &(dyn Fn() -> bool + Send + Sync),
+) -> JoinOutcome {
+    let mut interrupted_while_waiting = false;
+    let results: Vec<ToolRun> = {
+        let tokens: Vec<CancellationToken> = runs.iter().map(|r| r.cancel.clone()).collect();
+        let interrupt_all = || tokens.iter().for_each(CancellationToken::cancel);
+        let mut watch: futures::stream::FuturesUnordered<
+            futures::future::BoxFuture<'static, (usize, ToolRun)>,
+        > = futures::stream::FuturesUnordered::new();
+        for (index, r) in runs.iter_mut().enumerate() {
+            let handle = r.handle.take();
+            watch.push(
+                async move {
+                    // A tool that panics is a defect of that call (upstream: a tool fiber
+                    // that dies), not an interruption of the step.
+                    let run = match handle {
+                        None => ToolRun::Interrupted,
+                        Some(handle) => match handle.await {
+                            Ok(run) => run,
+                            Err(e) if e.is_panic() => {
+                                ToolRun::Defect(panic_message(e.into_panic()))
+                            }
+                            Err(_) => ToolRun::Interrupted,
+                        },
+                    };
+                    (index, run)
+                }
+                .boxed(),
+            );
+        }
+        let mut slots: Vec<Option<ToolRun>> = Vec::new();
+        slots.resize_with(runs.len(), || None);
+        let mut finished = 0usize;
+        let mut cooperative =
+            !runs.is_empty() && stream_interrupted && !runs.iter().all(|r| r.cancel.is_cancelled());
+        let mut stopped_for_failure = false;
+        'join: while finished < runs.len() {
+            if stream_interrupted {
+                break 'join;
+            }
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    interrupted_while_waiting = true;
+                    break 'join;
+                }
+                next = watch.next() => {
+                    let Some((index, run)) = next else { break 'join };
+                    finished += 1;
+                    let trips = matches!(run, ToolRun::Declined { .. } | ToolRun::Defect(_))
+                        || (!handing_off() && matches!(run, ToolRun::Interrupted));
+                    slots[index] = Some(run);
+                    if trips && finished < runs.len() && !stopped_for_failure {
+                        stopped_for_failure = true;
+                        cooperative = !stop_tools(runs, user_stop());
+                        if cooperative {
+                            // User stop: give listening tools the grace window, then
+                            // interrupt whatever has not settled (upstream stopTools).
+                            match tokio::time::timeout(COOPERATIVE_STOP, async {
+                                while let Some((i, r)) = watch.next().await {
+                                    slots[i] = Some(r);
+                                }
+                            })
+                            .await
+                            {
+                                Ok(()) => {}
+                                Err(_) => interrupt_all(),
+                            }
+                            break 'join;
+                        }
+                        interrupt_all();
+                    }
+                }
+            }
+        }
+        if finished < runs.len() || stopped_for_failure {
+            if !stream_interrupted && !stopped_for_failure {
+                interrupted_while_waiting = true;
+                cooperative = !stop_tools(runs, user_stop());
+            }
+            if cooperative {
+                match tokio::time::timeout(COOPERATIVE_STOP, async {
+                    while let Some((i, r)) = watch.next().await {
+                        slots[i] = Some(r);
+                    }
+                })
+                .await
+                {
+                    Ok(()) => {}
+                    Err(_) => {
+                        interrupt_all();
+                        while let Some((i, r)) = watch.next().await {
+                            slots[i] = Some(r);
+                        }
+                    }
+                }
+            } else {
+                while let Some((i, r)) = watch.next().await {
+                    slots[i] = Some(r);
+                }
+            }
+        }
+        slots
+            .into_iter()
+            .map(|slot| slot.unwrap_or(ToolRun::Interrupted))
+            .collect()
+    };
+    JoinOutcome {
+        results,
+        interrupted_while_waiting,
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -877,6 +911,7 @@ mod tests {
         started: Arc<std::sync::Mutex<Vec<String>>>,
         cancelled: Arc<std::sync::Mutex<Vec<String>>>,
         block_released: Arc<AtomicBool>,
+        interrupt_released: Arc<AtomicBool>,
     }
 
     impl Scripted {
@@ -885,6 +920,7 @@ mod tests {
                 started: Arc::new(std::sync::Mutex::new(Vec::new())),
                 cancelled: Arc::new(std::sync::Mutex::new(Vec::new())),
                 block_released: Arc::new(AtomicBool::new(false)),
+                interrupt_released: Arc::new(AtomicBool::new(false)),
             }
         }
     }
@@ -896,7 +932,7 @@ mod tests {
             call: ToolCall,
             _progress: Progress,
             cancel: CancellationToken,
-            _stop: oc_tools::Stop,
+            stop: oc_tools::Stop,
         ) -> ToolRun {
             self.started.lock().unwrap().push(call.name.clone());
             match call.name.as_str() {
@@ -906,6 +942,42 @@ mod tests {
                     error: SessionError::new("tool.execution", "nope"),
                     metadata: None,
                 },
+                // Registers a stop listener (so a user stop is cooperative) but never
+                // settles on it: only the cancel token ends it. Exercises grace expiry.
+                "deaf" => {
+                    let _listener = stop.listen().expect("deaf tool listener");
+                    let cancelled = self.cancelled.clone();
+                    let name = call.name.clone();
+                    cancel.cancelled().await;
+                    cancelled.lock().unwrap().push(name);
+                    ToolRun::Interrupted
+                }
+                // Returns Interrupted once the test releases it (handoff trip test).
+                "interrupt" => {
+                    let released = self.interrupt_released.clone();
+                    loop {
+                        if released.load(Ordering::Relaxed) {
+                            return ToolRun::Interrupted;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    }
+                }
+                "cooperative" => {
+                    let listener = stop.listen().expect("cooperative tool listener");
+                    let cancelled = self.cancelled.clone();
+                    let name = call.name.clone();
+                    tokio::select! {
+                        _ = listener.stopped() => ToolRun::Ok {
+                            content: vec![],
+                            metadata: None,
+                            terminal: false,
+                        },
+                        _ = cancel.cancelled() => {
+                            cancelled.lock().unwrap().push(name);
+                            ToolRun::Interrupted
+                        }
+                    }
+                }
                 "block" => {
                     let released = self.block_released.clone();
                     let cancelled = self.cancelled.clone();
@@ -983,7 +1055,9 @@ mod tests {
         slots.resize_with(runs.len(), || None);
         let mut finished = 0usize;
         while finished < runs.len() {
-            let Some((index, run)) = watch.next().await else { break };
+            let Some((index, run)) = watch.next().await else {
+                break;
+            };
             finished += 1;
             let trips = matches!(run, ToolRun::Declined { .. } | ToolRun::Defect(_))
                 || (!handoff && matches!(run, ToolRun::Interrupted));
@@ -1014,17 +1088,7 @@ mod tests {
                 let runner2 = runner.clone();
                 let c = cancel.clone();
                 let st = stop.clone();
-                let task = async move {
-                    runner2
-                        .run(
-                            call,
-                            Arc::new(|_| {}),
-                            c,
-                            st,
-                        )
-                        .await
-                }
-                .boxed();
+                let task = async move { runner2.run(call, Arc::new(|_| {}), c, st).await }.boxed();
                 Run {
                     task: Some(task),
                     handle: None,
@@ -1057,7 +1121,9 @@ mod tests {
             runner.cancelled.lock().unwrap()
         );
         assert!(
-            results.iter().any(|r| matches!(r, ToolRun::Declined { .. })),
+            results
+                .iter()
+                .any(|r| matches!(r, ToolRun::Declined { .. })),
             "decline classified"
         );
     }
@@ -1073,7 +1139,12 @@ mod tests {
         .await
         .expect("step must not wait for the blocked sibling");
         assert!(
-            runner.cancelled.lock().unwrap().iter().any(|n| n == "block"),
+            runner
+                .cancelled
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|n| n == "block"),
             "blocked sibling was cancelled on defect"
         );
         assert!(results.iter().any(|r| matches!(r, ToolRun::Defect(_))));
@@ -1093,6 +1164,100 @@ mod tests {
         assert!(results.iter().any(|r| matches!(r, ToolRun::Ok { .. })));
     }
 
+    async fn wait_for_started(runner: &Scripted, count: usize) {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if runner.started.lock().unwrap().len() >= count {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("tool calls started");
+    }
+
+    async fn collect_runs(runs: &mut [Run]) -> Vec<ToolRun> {
+        let handles: Vec<_> = runs
+            .iter_mut()
+            .filter_map(|run| run.handle.take())
+            .collect();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async move {
+            let mut results = Vec::with_capacity(handles.len());
+            for handle in handles {
+                results.push(handle.await.expect("tool task must not panic"));
+            }
+            results
+        })
+        .await
+        .expect("cancelled tools settle promptly")
+    }
+
+    #[tokio::test]
+    async fn user_stop_cooperates_with_listeners_and_interrupts_other_tools() {
+        let runner = Arc::new(Scripted::new());
+        let mut runs = runs_for(&runner, &["cooperative", "block"]);
+        start_tools(&mut runs);
+        wait_for_started(&runner, 2).await;
+
+        assert!(
+            !stop_tools(&mut runs, true),
+            "a registered stop listener means the stop is cooperative"
+        );
+        let results = collect_runs(&mut runs).await;
+        assert!(
+            results
+                .iter()
+                .any(|result| matches!(result, ToolRun::Ok { .. }))
+        );
+        assert!(
+            results
+                .iter()
+                .any(|result| matches!(result, ToolRun::Interrupted))
+        );
+        assert_eq!(
+            *runner.cancelled.lock().unwrap(),
+            vec!["block".to_string()],
+            "only the non-listening sibling is immediately interrupted"
+        );
+    }
+
+    #[tokio::test]
+    async fn non_user_teardown_interrupts_even_cooperative_tools() {
+        let runner = Arc::new(Scripted::new());
+        let mut runs = runs_for(&runner, &["cooperative", "block"]);
+        start_tools(&mut runs);
+        wait_for_started(&runner, 2).await;
+
+        assert!(
+            stop_tools(&mut runs, false),
+            "teardown interrupts every tool immediately"
+        );
+        let results = collect_runs(&mut runs).await;
+        assert_eq!(results.len(), 2);
+        assert!(
+            results
+                .iter()
+                .all(|result| matches!(result, ToolRun::Interrupted))
+        );
+        let mut cancelled = runner.cancelled.lock().unwrap().clone();
+        cancelled.sort();
+        assert_eq!(
+            cancelled,
+            vec!["block".to_string(), "cooperative".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn stopping_before_start_never_runs_queued_tool_futures() {
+        let runner = Arc::new(Scripted::new());
+        let mut runs = runs_for(&runner, &["ok", "block"]);
+        assert!(stop_tools(&mut runs, false));
+        start_tools(&mut runs);
+        assert!(runner.started.lock().unwrap().is_empty());
+        assert!(runs.iter().all(|run| run.handle.is_none()));
+    }
+
     #[tokio::test]
     async fn step_user_stop_lets_listening_tool_settle_cooperatively() {
         // A run whose stop listener is registered: stop_tools(user=true) must
@@ -1102,7 +1267,158 @@ mod tests {
         assert!(stop.trigger(), "trigger reports a waiting listener");
         // Listener resolves (would settle its own call).
         let mut fut = Box::pin(listener.stopped());
-        assert!(matches!(fut.as_mut().poll(&mut Context::from_waker(&futures::task::noop_waker())), Poll::Ready(())));
-        assert!(stop.listen().is_some(), "late listen still available (already triggered)");
+        assert!(matches!(
+            fut.as_mut()
+                .poll(&mut Context::from_waker(&futures::task::noop_waker())),
+            Poll::Ready(())
+        ));
+        assert!(
+            stop.listen().is_some(),
+            "late listen still available (already triggered)"
+        );
+    }
+
+    // ---- production join (`join_tool_runs`, extracted from `attempt_inner`) ----
+
+    #[tokio::test]
+    async fn production_grace_expiry_interrupts_a_deaf_sibling() {
+        // Paused clock: the 5s cooperative-stop grace is virtual time. A user stop
+        // cooperates with listening tools (`stop_tools` returns false), but `deaf`
+        // never settles on its listener, so grace expiry must interrupt it via its
+        // cancel token; the non-listening sibling is interrupted immediately.
+        tokio::time::pause();
+        let runner = Arc::new(Scripted::new());
+        let mut runs = runs_for(&runner, &["deaf", "block"]);
+        start_tools(&mut runs);
+        let cancel = CancellationToken::new();
+        let join_cancel = cancel.clone();
+        let join = tokio::spawn(async move {
+            join_tool_runs(&mut runs, &join_cancel, false, &|| true, &|| false).await
+        });
+        wait_for_started(&runner, 2).await;
+        cancel.cancel();
+        let outcome = join.await.expect("join task");
+        assert!(outcome.interrupted_while_waiting);
+        assert_eq!(outcome.results.len(), 2);
+        assert!(
+            outcome
+                .results
+                .iter()
+                .all(|r| matches!(r, ToolRun::Interrupted)),
+            "results mismatch"
+        );
+        let mut cancelled = runner.cancelled.lock().unwrap().clone();
+        cancelled.sort();
+        assert_eq!(cancelled, vec!["block".to_string(), "deaf".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn production_decline_trips_grace_and_listening_sibling_settles_uninterrupted() {
+        let runner = Arc::new(Scripted::new());
+        let mut runs = runs_for(&runner, &["decline", "cooperative"]);
+        start_tools(&mut runs);
+        let cancel = CancellationToken::new();
+        let outcome = join_tool_runs(&mut runs, &cancel, false, &|| true, &|| false).await;
+        assert!(!outcome.interrupted_while_waiting);
+        assert!(
+            matches!(outcome.results[0], ToolRun::Declined { .. }),
+            "first result must be the decline"
+        );
+        assert!(
+            matches!(outcome.results[1], ToolRun::Ok { .. }),
+            "cooperative sibling must settle Ok"
+        );
+        assert!(
+            runner.cancelled.lock().unwrap().is_empty(),
+            "cooperative sibling settled inside the grace window, never interrupted: {:?}",
+            runner.cancelled.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn production_defect_and_sibling_completion_settle_in_call_order() {
+        // Simultaneous completion/failure: a defect trips the stop, but a
+        // sibling that settles Ok inside the cooperative grace keeps its Ok
+        // result, and results stay in call order regardless of which lands
+        // first (defect-first and completion-first orderings).
+        for names in [&["defect", "cooperative"][..], &["cooperative", "defect"][..]] {
+            let runner = Arc::new(Scripted::new());
+            let mut runs = runs_for(&runner, names);
+            start_tools(&mut runs);
+            let cancel = CancellationToken::new();
+            let outcome = join_tool_runs(&mut runs, &cancel, false, &|| true, &|| false).await;
+            assert!(!outcome.interrupted_while_waiting, "{names:?}");
+            for (slot, name) in outcome.results.iter().zip(names.iter()) {
+                if *name == "defect" {
+                    assert!(
+                        matches!(slot, ToolRun::Defect(m) if m == "boom"),
+                        "{names:?}: defect slot must preserve the defect"
+                    );
+                } else {
+                    assert!(
+                        matches!(slot, ToolRun::Ok { .. }),
+                        "{names:?}: sibling completion must be preserved"
+                    );
+                }
+            }
+            assert!(
+                runner.cancelled.lock().unwrap().is_empty(),
+                "{names:?}: sibling settled inside grace, never interrupted"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn production_handoff_interrupted_sibling_does_not_stop_the_rest() {
+        // During a handoff, an Interrupted exit is not a failure: it must not stop its
+        // sibling. Without the handoff flag the same exit trips the stop immediately.
+        for handing_off in [true, false] {
+            let runner = Arc::new(Scripted::new());
+            let mut runs = runs_for(&runner, &["interrupt", "block"]);
+            start_tools(&mut runs);
+            let cancel = CancellationToken::new();
+            let join_cancel = cancel.clone();
+            let runner2 = runner.clone();
+            let join = tokio::spawn(async move {
+                join_tool_runs(&mut runs, &join_cancel, false, &|| false, &move || {
+                    handing_off
+                })
+                .await
+            });
+            wait_for_started(&runner2, 2).await;
+            runner.interrupt_released.store(true, Ordering::Relaxed);
+            // Give the join loop its turn to process the Interrupted result.
+            for _ in 0..20 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                if !runner.cancelled.lock().unwrap().is_empty() {
+                    break;
+                }
+            }
+            if handing_off {
+                assert!(
+                    runner.cancelled.lock().unwrap().is_empty(),
+                    "handoff: interrupted sibling must not stop the block sibling"
+                );
+                runner.block_released.store(true, Ordering::Relaxed);
+            }
+            let outcome = join.await.expect("join task");
+            assert!(
+                matches!(outcome.results[0], ToolRun::Interrupted),
+                "interrupt sibling must be Interrupted"
+            );
+            if handing_off {
+                assert!(
+                    matches!(outcome.results[1], ToolRun::Ok { .. }),
+                    "cooperative sibling must settle Ok"
+                );
+                assert!(runner.cancelled.lock().unwrap().is_empty());
+            } else {
+                assert!(
+                    matches!(outcome.results[1], ToolRun::Interrupted),
+                    "tripped sibling must be Interrupted"
+                );
+                assert_eq!(*runner.cancelled.lock().unwrap(), vec!["block".to_string()]);
+            }
+        }
     }
 }

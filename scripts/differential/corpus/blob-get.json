@@ -1,0 +1,26 @@
+{
+  "name": "blob-get",
+  "setup": [
+    {
+      "name": "create-blob",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/blob?name=hello.txt",
+        "location": true,
+        "headers": { "content-type": "text/plain" },
+        "body": "hello blob"
+      },
+      "capture": { "blobID": "$.data.id" }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/blob/{{blobID}}",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

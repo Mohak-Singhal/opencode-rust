@@ -1,0 +1,13 @@
+{
+  "name": "automation-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/automation",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

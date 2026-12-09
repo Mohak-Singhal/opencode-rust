@@ -1098,6 +1098,22 @@ impl ToolHost for CoreHost {
             .map_err(|e| e.to_string())
     }
 
+    async fn generate_decisions(&self, request: Value) -> Result<Value, String> {
+        let engine = self
+            .engine
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or("decision generation is unavailable")?;
+        let key = self
+            .location
+            .clone()
+            .ok_or("decision generation is unavailable")?;
+        engine
+            .generate_decisions(&key, &request)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     async fn generate_video_start(&self, request: Value) -> Result<Value, String> {
         let engine = self
             .engine

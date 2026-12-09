@@ -1,0 +1,14 @@
+{
+  "name": "ws-client-mcp-initialize",
+  "ws": {
+    "path": "/api/experimental/client-mcp?name=probe",
+    "untilText": "\"initialize\"",
+    "timeoutMs": 10000
+  },
+  "expectStatus": 101,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.frames.*.data.params.clientInfo.version"
+  ]
+}

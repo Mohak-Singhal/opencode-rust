@@ -1,0 +1,12 @@
+{
+  "name": "machine-file-ticket",
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/machine/file/ticket?path=wrk_x%3A%2Ftmp",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

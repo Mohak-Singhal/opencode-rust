@@ -1,0 +1,53 @@
+{
+  "name": "space-subscribe",
+  "setup": [
+    {
+      "name": "open-stream",
+      "request": {
+        "method": "GET",
+        "path": "/api/event"
+      },
+      "streamFrames": 1,
+      "capture": {
+        "streamID": "$.0.data.stream"
+      }
+    },
+    {
+      "name": "write-space",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/space/write",
+        "body": {
+          "changes": [
+            {
+              "space": "probe",
+              "key": "k",
+              "value": "v"
+            }
+          ]
+        }
+      },
+      "capture": {
+        "cursor": "$.spaces.0.cursor"
+      }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/space/subscribe",
+    "location": true,
+    "body": {
+      "stream": "{{streamID}}",
+      "spaces": [
+        {
+          "space": "probe",
+          "cursor": "{{cursor}}"
+        }
+      ]
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

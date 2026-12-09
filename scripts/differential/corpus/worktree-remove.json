@@ -1,0 +1,31 @@
+{
+  "name": "worktree-remove",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id",
+        "projectID": "$.data.projectID"
+      }
+    }
+  ],
+  "request": {
+    "method": "DELETE",
+    "path": "/api/worktree",
+    "location": true,
+    "body": {
+      "projectID": "{{projectID}}",
+      "directory": "{{cwd}}/wt-probe"
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

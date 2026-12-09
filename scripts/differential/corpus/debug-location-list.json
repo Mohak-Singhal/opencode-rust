@@ -1,0 +1,13 @@
+{
+  "name": "debug-location-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/debug/location",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

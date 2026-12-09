@@ -88,14 +88,18 @@ fn prompt_shape(p: &crate::state::PromptInfo) -> Value {
 }
 
 impl App {
-    /// `session.step.failed` with the free-limit or Go-limit error on the routed session: restore the
-    /// prompt, and offer OpenCode Go on the first free allowance hit in a day.
+    /// `session.step.failed` with a free-limit, Go-limit or Go-access error on the routed session:
+    /// restore the prompt; only the free allowance offers OpenCode Go.
     pub fn free_limit_hit(&mut self, ev: &Event) {
         let kind = ev.data.pointer("/error/type").and_then(|t| t.as_str());
-        if !matches!(kind, Some("provider.free-limit" | "provider.go-limit")) {
+        if !matches!(
+            kind,
+            Some("provider.free-limit" | "provider.go-limit" | "provider.go-access")
+        ) {
             return;
         }
-        let go_limit = kind == Some("provider.go-limit");
+        // Go limit/access errors must never show the free-tier Go upsell.
+        let go_limit = matches!(kind, Some("provider.go-limit" | "provider.go-access"));
         let Some(sid) = ev.session_id().map(|s| s.to_string()) else {
             return;
         };

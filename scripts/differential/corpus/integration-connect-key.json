@@ -1,0 +1,16 @@
+{
+  "name": "integration-connect-key",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/integration/openai/connect/key",
+    "location": true,
+    "body": {
+      "key": "sk-probe"
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "session-remove",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": { "method": "POST", "path": "/api/session", "location": true, "body": {} },
+      "capture": { "sessionID": "$.data.id" }
+    }
+  ],
+  "request": {
+    "method": "DELETE",
+    "path": "/api/session/{{sessionID}}",
+    "location": true
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

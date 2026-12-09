@@ -490,7 +490,7 @@ async fn stops_a_timed_out_command_with_sigterm_then_sigkill_after_the_grace_per
     let result = service.result(&info, 2000, 51200).await;
     assert_eq!(result.info.status, ShellStatus::Timeout);
     assert_eq!(result.info.signal.as_deref(), Some("SIGKILL"));
-    assert_eq!(result.capture.unwrap().output, "(no output)");
+    assert_eq!(result.capture.unwrap().output, "");
     assert!(env.fake.ops("terminate").is_empty());
     assert!(Path::new(&info.file).exists());
 }

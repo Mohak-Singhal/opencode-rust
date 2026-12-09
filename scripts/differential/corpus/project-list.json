@@ -1,0 +1,16 @@
+{
+  "name": "project-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/project",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.0.id",
+    "$.1.id",
+    "$.*.time.active"
+  ]
+}

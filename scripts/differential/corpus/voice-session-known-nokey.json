@@ -1,0 +1,19 @@
+{
+  "name": "voice-session-known-nokey",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/voice/session",
+    "location": true,
+    "body": {
+      "model": "gpt-live-1.1",
+      "transport": {
+        "type": "websocket"
+      }
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

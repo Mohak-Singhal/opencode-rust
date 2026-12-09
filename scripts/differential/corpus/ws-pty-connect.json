@@ -1,0 +1,44 @@
+{
+  "name": "ws-pty-connect",
+  "setup": [
+    {
+      "name": "create-pty",
+      "request": {
+        "method": "POST",
+        "path": "/api/pty",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "ptyID": "$.data.id"
+      }
+    },
+    {
+      "name": "mint-ticket",
+      "request": {
+        "method": "POST",
+        "path": "/api/pty/{{ptyID}}/connect-token",
+        "location": true,
+        "body": {},
+        "headers": {
+          "x-opencode-ticket": "1"
+        }
+      },
+      "capture": {
+        "ticket": "$.data.ticket"
+      }
+    }
+  ],
+  "ws": {
+    "path": "/api/pty/{{ptyID}}/connect?ticket={{ticket}}",
+    "send": "echo hi\r",
+    "untilText": "hi\r\n",
+    "timeoutMs": 15000
+  },
+  "expectStatus": 101,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.frames.*.data.cursor"
+  ]
+}

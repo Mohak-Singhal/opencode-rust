@@ -1,0 +1,14 @@
+{
+  "name": "integration-get",
+  "setup": [],
+  "request": {
+    "method": "GET",
+    "path": "/api/integration/openai",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

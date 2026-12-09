@@ -1,0 +1,109 @@
+{
+  "name": "zz-stub-session-command",
+  "setup": [
+    {
+      "name": "write-provider-config",
+      "writeFile": {
+        "path": "{{home}}/.config/opencode/opencode.json",
+        "content": {
+          "provider": {
+            "probe": {
+              "npm": "@ai-sdk/openai-compatible",
+              "name": "Probe",
+              "options": {
+                "baseURL": "http://127.0.0.1:{{stubPort}}/v1",
+                "apiKey": "sk-test"
+              },
+              "models": {
+                "m": {
+                  "id": "m",
+                  "name": "Probe Model"
+                }
+              }
+            }
+          },
+          "model": "probe/m",
+          "commands": {
+            "greet": {
+              "template": "Say hello",
+              "description": "Greet"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "reload-location",
+      "request": {
+        "method": "POST",
+        "path": "/api/location/reload",
+        "location": true
+      }
+    },
+    {
+      "name": "wait-provider",
+      "request": {
+        "method": "GET",
+        "path": "/api/provider/probe",
+        "location": true
+      },
+      "poll": {
+        "path": "$.data.id",
+        "timeoutMs": 20000
+      }
+    },
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "command",
+      "request": {
+        "method": "POST",
+        "path": "/api/session/{{sessionID}}/command",
+        "location": true,
+        "body": {
+          "name": "greet",
+          "text": "bob"
+        }
+      }
+    },
+    {
+      "name": "wait-settled",
+      "request": {
+        "method": "GET",
+        "path": "/api/session/{{sessionID}}/message",
+        "location": true
+      },
+      "poll": {
+        "paths": [
+          "$.data.0.time.completed",
+          "$.data.1.time.completed"
+        ],
+        "timeoutMs": 20000
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/session/{{sessionID}}/message",
+    "location": true
+  },
+  "stub": {},
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.data.*.time.*",
+    "$.cursor.next",
+    "$.cursor.previous"
+  ]
+}

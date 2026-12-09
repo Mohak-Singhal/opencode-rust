@@ -230,10 +230,22 @@ pub fn resource_files(resource: &ResourceContent) -> Vec<ToolContentPart> {
                 blob,
                 mime_type: Some(mime),
                 ..
-            } if MEDIA_MIMES.contains(&mime.as_str()) => Some(ToolContentPart::File {
-                uri: format!("data:{mime};base64,{blob}"),
-                mime: mime.clone(),
-            }),
+            } => {
+                // MCP servers (notably Dropbox) may append parameters such as `; charset=binary`.
+                // The read tool accepts the media type essence, not the parameterized header value.
+                let mime = mime
+                    .split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase();
+                MEDIA_MIMES
+                    .contains(&mime.as_str())
+                    .then(|| ToolContentPart::File {
+                        uri: format!("data:{mime};base64,{blob}"),
+                        mime,
+                    })
+            }
             _ => None,
         })
         .collect()
@@ -446,6 +458,33 @@ mod tests {
             vec![ToolContentPart::File {
                 uri: "data:image/png;base64,AA".into(),
                 mime: "image/png".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn resource_file_mime_parameters_are_stripped_before_attachment() {
+        let resource = ResourceContent {
+            server: "dropbox".into(),
+            uri: "dropbox://file/1".into(),
+            contents: vec![
+                ResourceContentPart::Blob {
+                    uri: "dropbox://file/1".into(),
+                    blob: "AQID".into(),
+                    mime_type: Some("IMAGE/PNG; charset=binary".into()),
+                },
+                ResourceContentPart::Blob {
+                    uri: "dropbox://file/2".into(),
+                    blob: "BAUG".into(),
+                    mime_type: Some("text/plain; charset=utf-8".into()),
+                },
+            ],
+        };
+        assert_eq!(
+            resource_files(&resource),
+            vec![ToolContentPart::File {
+                uri: "data:image/png;base64,AQID".into(),
+                mime: "image/png".into(),
             }]
         );
     }

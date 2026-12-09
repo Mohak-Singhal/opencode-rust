@@ -1,0 +1,20 @@
+{
+  "name": "session-permission-list",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": { "method": "POST", "path": "/api/session", "location": true, "body": {} },
+      "capture": { "sessionID": "$.data.id" }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/session/{{sessionID}}/permission",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

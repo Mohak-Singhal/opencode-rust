@@ -1,0 +1,53 @@
+{
+  "name": "session-message-get",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "prompt",
+      "request": {
+        "method": "POST",
+        "path": "/api/session/{{sessionID}}/prompt",
+        "location": true,
+        "body": {
+          "text": "hello"
+        }
+      },
+      "capture": {
+        "messageID": "$.data.id"
+      }
+    },
+    {
+      "name": "wait-message",
+      "request": {
+        "method": "GET",
+        "path": "/api/session/{{sessionID}}/message",
+        "location": true
+      },
+      "poll": {
+        "path": "$.data.0.id",
+        "timeoutMs": 15000
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/session/{{sessionID}}/message/{{messageID}}",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "session-get-missing",
+  "request": {
+    "method": "GET",
+    "path": "/api/session/ses_01JAX3KQ7Z9T2M4N6P8QRSTVWY",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

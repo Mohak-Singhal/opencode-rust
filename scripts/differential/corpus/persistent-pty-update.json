@@ -1,0 +1,49 @@
+{
+  "name": "persistent-pty-update",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "create-terminal",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/session/{{sessionID}}/terminal",
+        "location": true,
+        "body": {
+          "args": [],
+          "title": "probe",
+          "env": {}
+        }
+      },
+      "capture": {
+        "ptyID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "PUT",
+    "path": "/api/experimental/persistent-pty/{{ptyID}}",
+    "location": true,
+    "body": {
+      "title": "Renamed"
+    }
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.**.pid",
+    "$.data.output.tail",
+    "$.data.output.head"
+  ]
+}

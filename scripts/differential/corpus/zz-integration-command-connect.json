@@ -1,0 +1,53 @@
+{
+  "name": "zz-integration-command-connect",
+  "setup": [
+    {
+      "name": "add-wellknown",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/integration/wellknown",
+        "location": true,
+        "body": {
+          "url": "http://127.0.0.1:{{stubPort}}"
+        }
+      }
+    },
+    {
+      "name": "connect-command",
+      "request": {
+        "method": "POST",
+        "path": "/api/integration/http%3A%2F%2F127.0.0.1%3A{{stubPort}}/connect/command",
+        "location": true,
+        "body": {
+          "methodID": "login"
+        }
+      },
+      "capture": {
+        "attemptID": "$.data.attemptID"
+      }
+    },
+    {
+      "name": "wait-complete",
+      "request": {
+        "method": "GET",
+        "path": "/api/integration/http%3A%2F%2F127.0.0.1%3A{{stubPort}}/connect/command/{{attemptID}}",
+        "location": true
+      },
+      "poll": {
+        "path": "$.data.status",
+        "equals": "complete",
+        "timeoutMs": 20000
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/integration/http%3A%2F%2F127.0.0.1%3A{{stubPort}}/connect/command/{{attemptID}}",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

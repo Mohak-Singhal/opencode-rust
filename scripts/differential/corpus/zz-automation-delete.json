@@ -1,0 +1,50 @@
+{
+  "name": "automation-delete",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "create-automation",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/automation",
+        "location": true,
+        "body": {
+          "sessionID": "{{sessionID}}",
+          "name": "probe",
+          "trigger": {
+            "type": "every",
+            "every": "1 hour"
+          },
+          "action": {
+            "type": "shell",
+            "command": "true"
+          }
+        }
+      },
+      "capture": {
+        "automationID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "DELETE",
+    "path": "/api/experimental/automation/{{automationID}}",
+    "location": true
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

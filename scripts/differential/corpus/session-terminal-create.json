@@ -1,0 +1,22 @@
+{
+  "name": "session-terminal-create",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": { "method": "POST", "path": "/api/session", "location": true, "body": {} },
+      "capture": { "sessionID": "$.data.id" }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/session/{{sessionID}}/terminal",
+    "location": true,
+    "body": { "args": [], "title": "probe", "env": {} }
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.**.pid"
+  ]
+}

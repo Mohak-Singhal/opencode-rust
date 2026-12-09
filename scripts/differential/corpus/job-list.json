@@ -1,0 +1,13 @@
+{
+  "name": "job-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/job",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

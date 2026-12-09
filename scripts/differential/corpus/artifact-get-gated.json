@@ -1,0 +1,13 @@
+{
+  "name": "artifact-get-gated",
+  "setup": [],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/artifacts/art_00000000000000000000000000",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

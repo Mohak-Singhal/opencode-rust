@@ -37,7 +37,7 @@ use crate::location::Location;
 
 /// Built-in (internal) plugin ids in activation order (`core/src/plugin/internal.ts` `pre`, the
 /// provider and web-search plugins, `post`), as `plugin.list` reports them.
-pub const BUILTIN_PLUGINS: [&str; 102] = [
+pub const BUILTIN_PLUGINS: [&str; 105] = [
     "opencode.tool.input.repair",
     "opencode.config.worktree",
     "opencode.config.mcp",
@@ -63,6 +63,7 @@ pub const BUILTIN_PLUGINS: [&str; 102] = [
     "opencode.provider.digitalocean",
     "opencode.provider.github.copilot",
     "opencode.provider.gitlab",
+    "opencode.provider.google-ai-plan",
     "opencode.provider.google.vertex",
     "opencode.provider.kilo",
     "opencode.provider.llmgateway",
@@ -91,7 +92,6 @@ pub const BUILTIN_PLUGINS: [&str; 102] = [
     "opencode.tool.patch",
     "opencode.prompt.openai",
     "opencode.prompt.anthropic",
-    "opencode.prompt.kimi",
     "opencode.prompt.arcee",
     "opencode.prompt.meta",
     "opencode.prompt.verbosity",
@@ -101,6 +101,7 @@ pub const BUILTIN_PLUGINS: [&str; 102] = [
     "opencode.tool.grep",
     "opencode.tool.image-generate",
     "opencode.tool.video-generate",
+    "opencode.tool.classify",
     "opencode.tools",
     "opencode.tools.mcp-events",
     "opencode.tools.mcp-resources",
@@ -109,6 +110,7 @@ pub const BUILTIN_PLUGINS: [&str; 102] = [
     "opencode.tool.artifact",
     // 2.3.1: replaces `opencode.tool.schedule`; its tools and `/automation` need automations enabled (top-level `automations`, 2.4.1).
     "opencode.tool.automation",
+    "opencode.tool.cancel",
     "opencode.tool.cd",
     "opencode.tool.machine",
     "opencode.tool.session-interrupt",
@@ -116,6 +118,7 @@ pub const BUILTIN_PLUGINS: [&str; 102] = [
     "opencode.tool.shell",
     "opencode.tool.skill",
     "opencode.tool.subagent",
+    "opencode.tool.codemode-agents",
     "opencode.tool.todo",
     "opencode.tool.webfetch",
     "opencode.tool.websearch",
@@ -145,7 +148,7 @@ pub const BUILTIN_PLUGINS: [&str; 102] = [
 ];
 
 /// Index of the first `post` internal plugin in [`BUILTIN_PLUGINS`].
-const POST_START: usize = 82;
+const POST_START: usize = 85;
 
 /// The opencode-rs-native internal plugins in upstream order.
 pub fn internal_plugins() -> InternalPlugins {
@@ -316,6 +319,7 @@ pub fn tool_plugin(tool: &dyn Tool) -> Option<&'static str> {
         oc_tools::tools::cd::NAME => "opencode.tool.cd",
         "webfetch" => "opencode.tool.webfetch",
         "websearch" => "opencode.tool.websearch",
+        "classify" => "opencode.tool.classify",
         "write" => "opencode.tool.write",
         _ if tool.options().namespace.as_deref() == Some(crate::automation::tools::NAMESPACE) => {
             crate::automation::PLUGIN_ID
@@ -1850,8 +1854,14 @@ impl Plugins {
         } else {
             builtin
         };
-        // `opencode.browser` (a `post` plugin before the compatibility and skill config plugins) adds its skill.
+        // `opencode.tool.codemode-agents` is a pre plugin: it registers its skill only when the feature is enabled.
         let mut builtin = builtin;
+        if oc_config::flag::enabled(&location.entries, "codemode_agents")
+            && self.builtin_enabled(&location.key, "opencode.tool.codemode-agents")
+        {
+            crate::skills::add(&mut builtin, crate::skills::codemode_agents());
+        }
+        // `opencode.browser` (a `post` plugin before the compatibility and skill config plugins) adds its skill.
         if self.builtin_enabled(&location.key, "opencode.browser") {
             crate::skills::add(&mut builtin, crate::skills::browser());
         }
@@ -2959,6 +2969,7 @@ fn record_json(record: &oc_ai::catalog::ProviderRecord) -> Value {
     let mut v = json!({
         "provider": record.provider,
         "models": record.models.values().collect::<Vec<_>>(),
+        "voices": record.voices,
     });
     if let Some(key) = &record.source_connection {
         v["sourceConnection"] = match key.split_once(':') {
@@ -2990,6 +3001,15 @@ fn record_from_json(v: &Value) -> Option<oc_ai::catalog::ProviderRecord> {
             models.insert(model.id.clone(), model);
         }
     }
+    let voices = v
+        .get("voices")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|voice| {
+            serde_json::from_value::<oc_ai::catalog::VoiceEntry>(voice.clone()).ok()
+        })
+        .collect();
     let source_connection = v.get("sourceConnection").and_then(|c| match c {
         Value::String(s) => Some(s.clone()),
         Value::Object(o) => match o.get("type").and_then(Value::as_str) {
@@ -3002,6 +3022,7 @@ fn record_from_json(v: &Value) -> Option<oc_ai::catalog::ProviderRecord> {
     Some(oc_ai::catalog::ProviderRecord {
         provider,
         models,
+        voices,
         source_connection,
     })
 }
@@ -4219,10 +4240,29 @@ impl PluginApi for CoreApi {
 #[cfg(test)]
 mod tests {
     use super::{
-        activation_notifications, record_from_json, skill_files_from_json, skill_files_json,
+        BUILTIN_PLUGINS, POST_START, activation_notifications, record_from_json, record_json,
+        skill_files_from_json, skill_files_json,
     };
 
     /// The skill domain's files cross the sidecar as `[[id, [[path, text]]]]`; skills without files are left out.
+    #[test]
+    fn builtin_registry_matches_v246_order_and_excludes_removed_kimi_plugin() {
+        assert_eq!(BUILTIN_PLUGINS.len(), 105);
+        assert_eq!(BUILTIN_PLUGINS[POST_START], "opencode.config.instruction");
+        assert!(!BUILTIN_PLUGINS.contains(&"opencode.prompt.kimi"));
+        for id in [
+            "opencode.provider.google-ai-plan",
+            "opencode.tool.classify",
+            "opencode.tool.cancel",
+            "opencode.tool.codemode-agents",
+        ] {
+            assert!(
+                BUILTIN_PLUGINS.contains(&id),
+                "missing built-in plugin {id}"
+            );
+        }
+    }
+
     #[test]
     fn skill_files_round_trip() {
         let skill = |id: &str, files: Vec<(&str, &str)>| oc_config::sources::Skill {
@@ -4320,10 +4360,26 @@ mod tests {
         );
         let mut model = oc_ai::catalog::ModelInfo::default_for("baseten", "gpt-test");
         model.package = Some("aisdk:@ai-sdk/openai".into());
-        let record =
-            record_from_json(&serde_json::json!({"provider": provider, "models": [model]}))
-                .expect("valid transformed provider record");
+        let voice = oc_ai::catalog::VoiceEntry {
+            id: "gpt-live-1.1".into(),
+            name: "GPT-Live 1.1".into(),
+            api: "live".into(),
+            release_date: "2026-11-19".into(),
+        };
+        let record = record_from_json(&serde_json::json!({
+            "provider": provider,
+            "models": [model],
+            "voices": [voice],
+        }))
+        .expect("valid transformed provider record");
         assert_eq!(record.provider.package, "@opencode/ai/providers/baseten");
+        assert_eq!(record.voices.len(), 1);
+        assert_eq!(record.voices[0].id, "gpt-live-1.1");
+        assert_eq!(record.voices[0].api, "live");
+        assert_eq!(
+            record_json(&record)["voices"][0]["release_date"],
+            "2026-11-19"
+        );
         let model = record.models.get("gpt-test").expect("transformed model");
         assert_eq!(model.provider_id, "baseten");
         assert_eq!(

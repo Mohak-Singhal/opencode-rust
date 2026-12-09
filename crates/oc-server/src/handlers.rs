@@ -265,6 +265,11 @@ async fn browser_tunnel(
     uri: Uri,
     ws: Option<WebSocketUpgrade>,
 ) -> Result<Response, ApiError> {
+    // The WS endpoint answers plain HTTP with a bare 400 before any ticket/auth
+    // handling (upstream HttpApi ws dispatch rejects non-upgrades up front).
+    if ws.is_none() {
+        return Err(ApiError::Empty(StatusCode::BAD_REQUEST));
+    }
     // Tickets travel only in the header. Reject any query string so credentials can never leak
     // into access logs or referrers, and require the browser's origin check before preparation.
     let ticket = call
@@ -1284,9 +1289,11 @@ mod tests {
         assert_eq!(res.status(), HttpStatus::RANGE_NOT_SATISFIABLE);
         assert_eq!(header_str(&res, "content-range"), Some("bytes */10"));
 
-        // experimental.browser.tunnel: the ticket header is mandatory before any upgrade.
+        // experimental.browser.tunnel: a plain HTTP request (no WebSocket upgrade)
+        // is rejected with a bare 400 before ticket handling, matching upstream's
+        // ws dispatch; the ticket gate below only applies to real upgrades.
         let res = call(&router, "GET", "/api/experimental/browser/tunnel", &[]).await;
-        assert_eq!(res.status(), HttpStatus::UNAUTHORIZED);
+        assert_eq!(res.status(), HttpStatus::BAD_REQUEST);
 
         // experimental.machine.link: without a WebSocket upgrade there is no link.
         let res = call(&router, "GET", "/api/experimental/machine/link", &[]).await;
@@ -1395,7 +1402,8 @@ mod tests {
         .await;
         assert_eq!(res.status(), HttpStatus::BAD_REQUEST, "name is required");
 
-        // WebSocket ops without an upgrade: mcp.client answers 400, the pty connects defect (500).
+        // WebSocket ops without an upgrade: all answer a bare 400 (upstream ws
+        // dispatch rejects non-upgrades before ticket/origin handling).
         let res = call(
             &router,
             "GET",
@@ -1406,7 +1414,7 @@ mod tests {
         assert_eq!(res.status(), HttpStatus::BAD_REQUEST);
 
         let res = call(&router, "GET", "/api/pty/pty_fake/connect", &[]).await;
-        assert_eq!(res.status(), HttpStatus::INTERNAL_SERVER_ERROR);
+        assert_eq!(res.status(), HttpStatus::BAD_REQUEST);
 
         let res = call(
             &router,
@@ -1415,7 +1423,7 @@ mod tests {
             &[],
         )
         .await;
-        assert_eq!(res.status(), HttpStatus::INTERNAL_SERVER_ERROR);
+        assert_eq!(res.status(), HttpStatus::BAD_REQUEST);
     }
 
     /// `event.subscribe` over a live `/api/event`: `server.connected` arrives first carrying the

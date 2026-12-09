@@ -1,0 +1,34 @@
+{
+  "name": "session-context-raw",
+  "setup": [
+    {
+      "name": "create-prime-session",
+      "request": { "method": "POST", "path": "/api/session", "location": true, "body": {} },
+      "capture": { "primeID": "$.data.id" }
+    },
+    {
+      "name": "prompt-prime-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session/{{primeID}}/prompt",
+        "location": true,
+        "body": { "text": "hello" }
+      }
+    },
+    {
+      "name": "create-session",
+      "request": { "method": "POST", "path": "/api/session", "location": true, "body": {} },
+      "capture": { "sessionID": "$.data.id" }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/session/{{sessionID}}/context/raw",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

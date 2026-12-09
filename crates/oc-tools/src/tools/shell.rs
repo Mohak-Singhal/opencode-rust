@@ -139,7 +139,9 @@ fn result_messages(output: &ShellOutput, timeout: Option<u64>) -> Vec<String> {
         shell_result::notice(&output.base, timeout)
     };
     let mut out = Vec::new();
-    if !output.base.output.is_empty() {
+    if output.base.output.is_empty() {
+        out.push(shell_result::no_output(output.base.exit));
+    } else {
         out.push(output.base.output.clone());
     }
     if let Some(n) = notice {

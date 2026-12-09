@@ -1,0 +1,49 @@
+{
+  "name": "session-form-cancel",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "create-form",
+      "request": {
+        "method": "POST",
+        "path": "/api/session/{{sessionID}}/form",
+        "location": true,
+        "body": {
+          "title": "Probe",
+          "fields": [
+            {
+              "type": "string",
+              "key": "name",
+              "title": "Name",
+              "required": true
+            }
+          ]
+        }
+      },
+      "capture": {
+        "formID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "DELETE",
+    "path": "/api/session/{{sessionID}}/form/{{formID}}",
+    "location": true
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

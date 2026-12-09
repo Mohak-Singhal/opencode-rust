@@ -1,0 +1,21 @@
+{
+  "name": "session-interrupt-case",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": { "method": "POST", "path": "/api/session", "location": true, "body": {} },
+      "capture": { "sessionID": "$.data.id" }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/session/{{sessionID}}/interrupt",
+    "location": true,
+    "body": {}
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

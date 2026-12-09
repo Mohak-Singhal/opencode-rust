@@ -336,8 +336,9 @@ impl Row {
         kind(&self.trigger)
     }
 
-    /// `toInfo(row)`: `Automation.Info` JSON in schema key order (times in epoch ms).
-    pub fn info(&self) -> Value {
+    /// `toInfo(row, running)`: `Automation.Info` JSON in schema key order (times in epoch ms);
+    /// `running` is present (true) only while a run is in flight in this process.
+    pub fn info(&self, running: bool) -> Value {
         let mut out = Map::new();
         out.insert("id".into(), json!(self.id));
         out.insert("name".into(), json!(self.name));
@@ -365,6 +366,9 @@ impl Row {
         }
         if let Some(v) = &self.last_output {
             out.insert("lastOutput".into(), json!(v));
+        }
+        if running {
+            out.insert("running".into(), json!(true));
         }
         if !self.state.is_null() {
             out.insert("state".into(), self.state.clone());
@@ -478,7 +482,72 @@ fn expired(expires_at: Option<i64>, now: i64) -> bool {
     expires_at.is_some_and(|e| now > e)
 }
 
-/// `deliverySummary(sessionID, subagent?)`
+/// `Model.resolveRef`: a requested subagent model must be an available chat model and its optional variant must
+/// exist. The second list contains the non-chat model types so errors can explain why they cannot run subagents.
+fn resolve_prompt_model(
+    input: &str,
+    available: &[&oc_ai::catalog::types::ModelInfo],
+    other: &[&oc_ai::catalog::types::ModelInfo],
+) -> Result<oc_schema::ModelRef, AutomationError> {
+    let reference = oc_tools::tools::subagent::parse_model(input).ok_or_else(|| {
+        AutomationError::Invalid(format!(
+            "Invalid model \"{input}\". Use \"providerID/modelID\" or \"providerID/modelID#variant\"."
+        ))
+    })?;
+    let model = available
+        .iter()
+        .copied()
+        .find(|model| model.provider_id == reference.provider_id && model.id == reference.id);
+    let Some(model) = model else {
+        let other = other
+            .iter()
+            .copied()
+            .find(|model| model.provider_id == reference.provider_id && model.id == reference.id);
+        let reason = match other.and_then(|model| model.kind.as_deref()) {
+            Some("image") => format!(
+                "Model \"{}/{}\" is an image model; subagents need a chat model. Use the models tool to find one.",
+                reference.provider_id, reference.id
+            ),
+            Some("video") => format!(
+                "Model \"{}/{}\" is a video model; subagents need a chat model. Use the models tool to find one.",
+                reference.provider_id, reference.id
+            ),
+            Some("decision") => format!(
+                "Model \"{}/{}\" is a decision model; subagents need a chat model. Use the models tool to find one.",
+                reference.provider_id, reference.id
+            ),
+            _ => format!(
+                "Model \"{}/{}\" is not available. Use the models tool to see what is available.",
+                reference.provider_id, reference.id
+            ),
+        };
+        return Err(AutomationError::Invalid(reason));
+    };
+    if let Some(variant) = reference.variant.as_deref()
+        && model.variant(variant).is_none()
+    {
+        let reason = if model.variants.is_empty() {
+            format!(
+                "Model \"{}/{}\" has no variants. Omit the variant.",
+                reference.provider_id, reference.id
+            )
+        } else {
+            let variants = model
+                .variants
+                .iter()
+                .map(|variant| variant.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "Variant \"{variant}\" is not available for \"{}/{}\". Available: {variants}.",
+                reference.provider_id, reference.id
+            )
+        };
+        return Err(AutomationError::Invalid(reason));
+    }
+    Ok(reference)
+}
+
 fn delivery_summary(session_id: &str, subagent: bool) -> String {
     format!(
         "{} {session_id}",
@@ -637,6 +706,9 @@ pub struct Automations {
     watches: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
     /// This service, for the shell commands a run leaves running (forked in the service's scope).
     this: Weak<Automations>,
+    /// Runs in progress in this process, counted (`inflight` upstream): a shell run
+    /// counts from launch until its forked completion watcher settles it.
+    inflight: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 type Values<'a> = Vec<(&'a str, Sql)>;
@@ -674,6 +746,7 @@ impl Automations {
             clock,
             watches: Mutex::new(HashMap::new()),
             this: this.clone(),
+            inflight: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -687,6 +760,26 @@ impl Automations {
 
     pub fn clock(&self) -> &Clock {
         &self.clock
+    }
+
+    /// `info(row)` with this process's in-flight runs (`toInfo(row, inflight.has(id))` upstream).
+    fn info(&self, row: &Row) -> Value {
+        row.info(self.inflight.lock().contains_key(&row.id))
+    }
+
+    fn inflight_enter(&self, id: &str) {
+        *self.inflight.lock().entry(id.to_string()).or_default() += 1;
+    }
+
+    fn inflight_leave(map: &Arc<Mutex<HashMap<String, usize>>>, id: &str) {
+        let mut guard = map.lock();
+        match guard.get_mut(id) {
+            Some(count) if *count > 1 => *count -= 1,
+            Some(_) => {
+                guard.remove(id);
+            }
+            None => {}
+        }
     }
 
     /// This process's lease owner id.
@@ -912,7 +1005,7 @@ impl Automations {
         owner: &SessionInfo,
         id: &str,
         invocation: Option<&Invocation>,
-    ) -> Result<crate::agent::Agent, AutomationError> {
+    ) -> Result<(crate::agent::Agent, crate::runner::CheckEnv), AutomationError> {
         let env = self.env(owner, &owner.location.directory).await?;
         if env.location.project.id != owner.project_id {
             return Err(AutomationError::Invalid(
@@ -985,7 +1078,7 @@ impl Automations {
             effect: oc_schema::types::Effect::Deny,
         }];
         match crate::permission::unattended(deny, app.permissions.assert(input)).await {
-            Ok(()) => Ok(agent),
+            Ok(()) => Ok((agent, env)),
             Err(blocked @ PermissionError::Blocked { .. }) => Err(AutomationError::Invalid(
                 format!("Cannot start subagent {id}: {blocked}"),
             )),
@@ -1023,7 +1116,33 @@ impl Automations {
                 "The session that created this automation moved to another project".into(),
             ));
         }
-        let agent = self.subagent(&owner, subagent, None).await?;
+        let (agent, env) = self.subagent(&owner, subagent, None).await?;
+        let model = match to.get("model") {
+            None => agent.model.clone().or_else(|| owner.model.clone()),
+            Some(Value::String(input)) => {
+                let engine = self.runner()?;
+                let catalog = engine
+                    .models
+                    .catalog_at(&env.location.entries, Some(&env.location.key))
+                    .await
+                    .map_err(|error| AutomationError::Other(error.to_string()))?;
+                let other_types = vec![
+                    "image".to_string(),
+                    "video".to_string(),
+                    "decision".to_string(),
+                ];
+                Some(resolve_prompt_model(
+                    input,
+                    &catalog.available_models(),
+                    &catalog.available_models_of(&other_types),
+                )?)
+            }
+            Some(_) => {
+                return Err(AutomationError::Invalid(
+                    "Target model must be a model reference string".into(),
+                ));
+            }
+        };
         let app = self
             .app()
             .ok_or_else(|| AutomationError::Other("The server is shutting down".into()))?;
@@ -1036,7 +1155,7 @@ impl Automations {
                 id: Some(run_session_id(&row.id, row.run_count + 1)),
                 parent_id: Some(owner.id.clone()),
                 agent: Some(agent.id.clone()),
-                model: agent.model.clone().or_else(|| owner.model.clone()),
+                model,
                 title: Some(row.name.clone()),
                 ..Default::default()
             })
@@ -1175,7 +1294,18 @@ impl Automations {
         event: Option<&event::Message>,
         manual: bool,
     ) -> Result<(), AutomationError> {
-        match self.run_action_inner(row, now, event, manual).await {
+        // Shell runs count as in flight from launch until their forked completion
+        // watcher settles (`run_shell` owns the decrement); other actions are
+        // awaited here, so the count drops when they finish (upstream `running()`).
+        let shell = kind(&row.action) == "shell";
+        if !shell {
+            self.inflight_enter(&row.id);
+        }
+        let result = self.run_action_inner(row, now, event, manual).await;
+        if !shell {
+            Self::inflight_leave(&self.inflight, &row.id);
+        }
+        match result {
             Err(AutomationError::Invalid(reason)) if !manual => {
                 self.pause_with(row, now, &reason);
                 Ok(())
@@ -1230,22 +1360,26 @@ impl Automations {
         self.settle(row, &values, true);
         let id = row.id.clone();
         let this = self.this.clone();
+        self.inflight_enter(&id);
+        let inflight = self.inflight.clone();
         let finish = async move {
             let (output, fired) = match started {
                 Ok(started) => started.wait().await,
                 Err(error) => (error.message(), false),
             };
-            let Some(me) = this.upgrade() else { return };
-            // A late completion must not replace a newer run's result or the reason the automation paused.
-            let result = me.db.with(|c| {
-                c.execute(
-                    "UPDATE automation SET last_outcome = ?, last_output = ?, time_updated = ? WHERE id = ? AND run_count = ? AND status != 'paused'",
-                    rusqlite::params![if fired { "fired" } else { "failed" }, code::bounded_output(&output), me.clock.now(), id, run],
-                )
-            });
-            if let Err(e) = result {
-                tracing::error!(automation = %id, error = %e, "automation update failed");
+            if let Some(me) = this.upgrade() {
+                // A late completion must not replace a newer run's result or the reason the automation paused.
+                let result = me.db.with(|c| {
+                    c.execute(
+                        "UPDATE automation SET last_outcome = ?, last_output = ?, time_updated = ? WHERE id = ? AND run_count = ? AND status != 'paused'",
+                        rusqlite::params![if fired { "fired" } else { "failed" }, code::bounded_output(&output), me.clock.now(), id, run],
+                    )
+                });
+                if let Err(e) = result {
+                    tracing::error!(automation = %id, error = %e, "automation update failed");
+                }
             }
+            Self::inflight_leave(&inflight, &id);
         };
         tokio::spawn(finish);
         Ok(())
@@ -1377,7 +1511,13 @@ impl Automations {
             return Ok(());
         };
         let to = match &send.subagent {
-            Some(agent) => json!({ "subagent": agent }),
+            Some(agent) => {
+                let mut target = json!({ "subagent": agent });
+                if let Some(model) = &send.model {
+                    target["model"] = json!(model);
+                }
+                target
+            }
             None => json!({ "session": owner.id }),
         };
         let sent = async {
@@ -2002,7 +2142,7 @@ impl Automations {
             .with(|c| c.query_row(&sql, rusqlite::params_from_iter(params), Row::read))
             .map_err(|e| AutomationError::Other(e.to_string()))?;
         self.doorbell.open();
-        Ok(row.info())
+        Ok(self.info(&row))
     }
 
     /// An event watch's creation checks (`create` with an `event` trigger): the session's current agent, the
@@ -2390,7 +2530,7 @@ impl Automations {
         Ok(matching
             .iter()
             .filter(|row| shown.contains(&row.directory))
-            .map(Row::info)
+            .map(|row| self.info(row))
             .collect())
     }
 
@@ -2423,13 +2563,14 @@ impl Automations {
 
     /// `get(id)`: fails with `Disabled` where the automation's directory has automations off.
     pub async fn get(&self, id: &str) -> Result<Value, AutomationError> {
-        Ok(self.find_visible(id).await?.info())
+        let row = self.find_visible(id).await?;
+        Ok(self.info(&row))
     }
 
     pub async fn pause(&self, id: &str) -> Result<Value, AutomationError> {
         let row = self.find_visible(id).await?;
         if row.status != "active" {
-            return Ok(row.info());
+            return Ok(self.info(&row));
         }
         let now = self.clock.now();
         let _ = self.db.with(|c| {
@@ -2438,13 +2579,14 @@ impl Automations {
         if row.trigger_type() == "event" {
             self.remove_watch(id);
         }
-        Ok(self.find(id)?.info())
+        let row = self.find(id)?;
+        Ok(self.info(&row))
     }
 
     pub async fn resume(&self, id: &str) -> Result<Value, AutomationError> {
         let row = self.find_visible(id).await?;
         if row.status != "paused" {
-            return Ok(row.info());
+            return Ok(self.info(&row));
         }
         let now = self.clock.now();
         // An `at` that fell due while paused runs once, late, unless it has expired; a repeating automation resumes
@@ -2466,7 +2608,8 @@ impl Automations {
             )
         });
         self.doorbell.open();
-        Ok(self.find(id)?.info())
+        let row = self.find(id)?;
+        Ok(self.info(&row))
     }
 
     /// Run an active timer automation once without moving its next scheduled slot.
@@ -2507,7 +2650,7 @@ impl Automations {
                 );
             }
         }
-        self.find(id).map(|row| row.info())
+        self.find(id).map(|row| self.info(&row))
     }
 
     pub async fn remove(&self, id: &str) -> Result<(), AutomationError> {
@@ -2544,6 +2687,43 @@ mod tests {
     const NOW: i64 = 1_800_000_000_000;
     const NEXT_DUE: i64 = NOW + 3_600_000;
 
+    #[test]
+    fn code_handoff_model_overrides_subagent_and_owner_defaults() {
+        let agent = oc_schema::ModelRef {
+            provider_id: "anthropic".into(),
+            id: "claude-sonnet".into(),
+            variant: None,
+        };
+        let owner = oc_schema::ModelRef {
+            provider_id: "openai".into(),
+            id: "gpt-4.1".into(),
+            variant: None,
+        };
+        assert_eq!(Some(agent.clone()).or(Some(owner.clone())), Some(agent));
+        assert_eq!(
+            None::<oc_schema::ModelRef>.or(Some(owner.clone())),
+            Some(owner)
+        );
+
+        let mut gemini = oc_ai::catalog::types::ModelInfo::default_for("google", "gemini");
+        gemini.variants = vec![oc_ai::catalog::types::Variant {
+            id: "fast".into(),
+            ..Default::default()
+        }];
+        let resolved = resolve_prompt_model("google/gemini#fast", &[&gemini], &[]).unwrap();
+        assert_eq!(resolved.provider_id, "google");
+        assert_eq!(resolved.id, "gemini");
+        assert_eq!(resolved.variant.as_deref(), Some("fast"));
+        assert!(resolve_prompt_model("google/gemini#missing", &[&gemini], &[]).is_err());
+        assert!(resolve_prompt_model("google/unknown", &[&gemini], &[]).is_err());
+
+        let mut decision =
+            oc_ai::catalog::types::ModelInfo::default_for("google", "decision-model");
+        decision.kind = Some("decision".into());
+        let error = resolve_prompt_model("google/decision-model", &[], &[&decision]).unwrap_err();
+        assert!(error.to_string().contains("decision model"));
+    }
+
     /// Records admitted prompts instead of running a session; can be told to refuse admission.
     struct RecordingPrompter {
         calls: Mutex<Vec<(String, String, String, Map<String, Value>)>>,
@@ -2558,9 +2738,7 @@ mod tests {
             text: String,
             metadata: Map<String, Value>,
         ) -> BoxFuture<'static, Result<(), AutomationError>> {
-            self.calls
-                .lock()
-                .push((session_id, id, text, metadata));
+            self.calls.lock().push((session_id, id, text, metadata));
             let fail = self.fail.load(Ordering::SeqCst);
             Box::pin(async move {
                 if fail {
@@ -2718,13 +2896,20 @@ mod tests {
         let fx = Fixture::build(None).await;
         fx.insert("aut_manual_paused", fx.timer(), "paused");
 
-        let err = fx.automations.run_now("aut_manual_paused").await.unwrap_err();
+        let err = fx
+            .automations
+            .run_now("aut_manual_paused")
+            .await
+            .unwrap_err();
         assert_eq!(
             err,
             AutomationError::Invalid("Resume the automation before running it".into())
         );
         assert!(fx.prompter.calls.lock().is_empty());
-        assert_eq!(fx.automations.row("aut_manual_paused").unwrap().run_count, 0);
+        assert_eq!(
+            fx.automations.row("aut_manual_paused").unwrap().run_count,
+            0
+        );
     }
 
     /// An event-triggered automation has no manual run: it fires only when its event arrives.
@@ -2737,12 +2922,14 @@ mod tests {
             "active",
         );
 
-        let err = fx.automations.run_now("aut_manual_event").await.unwrap_err();
+        let err = fx
+            .automations
+            .run_now("aut_manual_event")
+            .await
+            .unwrap_err();
         assert_eq!(
             err,
-            AutomationError::Invalid(
-                "An event automation runs only when its event arrives".into()
-            )
+            AutomationError::Invalid("An event automation runs only when its event arrives".into())
         );
         assert!(fx.prompter.calls.lock().is_empty());
     }
@@ -2758,7 +2945,10 @@ mod tests {
         let info = fx.automations.run_now("aut_manual_failure").await.unwrap();
         assert_eq!(info["lastOutcome"], "failed");
         assert!(
-            info["lastOutput"].as_str().unwrap().contains("admission refused"),
+            info["lastOutput"]
+                .as_str()
+                .unwrap()
+                .contains("admission refused"),
             "{info}"
         );
         assert_eq!(info["nextDueAt"], NEXT_DUE);

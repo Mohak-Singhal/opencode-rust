@@ -1,0 +1,29 @@
+{
+  "name": "pty-get",
+  "setup": [
+    {
+      "name": "create-pty",
+      "request": {
+        "method": "POST",
+        "path": "/api/pty",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "ptyID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/pty/{{ptyID}}",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.**.pid",
+    "$.data.title"
+  ]
+}

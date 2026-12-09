@@ -1,0 +1,12 @@
+{
+  "name": "plugin-gui-missing",
+  "request": {
+    "method": "GET",
+    "path": "/api/plugin/gui?id=opencode.gui.nope",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

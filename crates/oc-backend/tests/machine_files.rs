@@ -7,6 +7,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use oc_backend::Engine;
@@ -72,9 +73,11 @@ impl EnvironmentDriver for LocalFsDriver {
                 actual: info.kind,
             });
         }
-        let bytes = tokio::fs::read(path).await.map_err(|_| EnvironmentError::NotFound {
-            path: path.to_string(),
-        })?;
+        let bytes = tokio::fs::read(path)
+            .await
+            .map_err(|_| EnvironmentError::NotFound {
+                path: path.to_string(),
+            })?;
         let slice = match range {
             Some(r) => {
                 let start = (r.offset as usize).min(bytes.len());
@@ -132,10 +135,14 @@ impl EnvironmentDriver for LocalFsDriver {
             }
         })?;
         let mut out = Vec::new();
-        while let Some(entry) = read.next_entry().await.map_err(|e| EnvironmentError::Failed {
-            path: path.to_string(),
-            message: e.to_string(),
-        })? {
+        while let Some(entry) = read
+            .next_entry()
+            .await
+            .map_err(|e| EnvironmentError::Failed {
+                path: path.to_string(),
+                message: e.to_string(),
+            })?
+        {
             let ft = entry
                 .file_type()
                 .await
@@ -197,7 +204,65 @@ impl EnvironmentDriver for LocalFsDriver {
     }
 }
 
-struct LocalWorkspaceDriver;
+/// Changes the target between the backend's one-byte metadata probe and its full read.
+struct RacingDriver {
+    reads: AtomicUsize,
+}
+
+#[async_trait]
+impl EnvironmentDriver for RacingDriver {
+    async fn spawn(&self, spec: SpawnSpec) -> Result<SpawnOutput, EnvironmentError> {
+        LocalFsDriver.spawn(spec).await
+    }
+
+    async fn read(
+        &self,
+        path: &str,
+        range: Option<ReadRange>,
+    ) -> Result<(FileInfo, Vec<u8>), EnvironmentError> {
+        if self.reads.fetch_add(1, Ordering::SeqCst) == 1 {
+            tokio::fs::write(path, b"changed while reading")
+                .await
+                .map_err(|error| EnvironmentError::Failed {
+                    path: path.to_string(),
+                    message: error.to_string(),
+                })?;
+        }
+        LocalFsDriver.read(path, range).await
+    }
+
+    async fn write(&self, path: &str, bytes: &[u8]) -> Result<(), EnvironmentError> {
+        LocalFsDriver.write(path, bytes).await
+    }
+
+    async fn append(&self, path: &str, bytes: &[u8]) -> Result<(), EnvironmentError> {
+        LocalFsDriver.append(path, bytes).await
+    }
+
+    async fn stat(&self, path: &str) -> Result<FileInfo, EnvironmentError> {
+        LocalFsDriver.stat(path).await
+    }
+
+    async fn list(&self, path: &str) -> Result<Vec<DirEntry>, EnvironmentError> {
+        LocalFsDriver.list(path).await
+    }
+
+    async fn remove(&self, path: &str) -> Result<(), EnvironmentError> {
+        LocalFsDriver.remove(path).await
+    }
+
+    async fn move_file(&self, from: &str, to: &str) -> Result<(), EnvironmentError> {
+        LocalFsDriver.move_file(from, to).await
+    }
+
+    async fn mkdir(&self, path: &str) -> Result<(), EnvironmentError> {
+        LocalFsDriver.mkdir(path).await
+    }
+}
+
+struct LocalWorkspaceDriver {
+    environment: Arc<dyn EnvironmentDriver>,
+}
 
 #[async_trait]
 impl WorkspaceDriver for LocalWorkspaceDriver {
@@ -215,7 +280,7 @@ impl WorkspaceDriver for LocalWorkspaceDriver {
         _binding: serde_json::Value,
         _save_binding: SaveBindingFn,
     ) -> Result<Arc<dyn EnvironmentDriver>, WorkspaceError> {
-        Ok(Arc::new(LocalFsDriver))
+        Ok(self.environment.clone())
     }
 
     async fn suspend_for_idle(
@@ -243,9 +308,14 @@ struct Fixture {
     engine: Arc<Engine>,
     workspace: String,
     dir: std::path::PathBuf,
+    config: std::path::PathBuf,
 }
 
 async fn fixture() -> Fixture {
+    fixture_with_environment(Arc::new(LocalFsDriver)).await
+}
+
+async fn fixture_with_environment(environment: Arc<dyn EnvironmentDriver>) -> Fixture {
     let root = tempfile::tempdir().unwrap();
     let path = |name: &str| {
         let p = root.path().join(name);
@@ -261,11 +331,12 @@ async fn fixture() -> Fixture {
         std::os::unix::fs::symlink(dir.join("hello.txt"), dir.join("link.txt")).unwrap();
         std::os::unix::fs::symlink(dir.join("missing.txt"), dir.join("broken.txt")).unwrap();
     }
+    let config = path("config");
     let global = oc_util::Global {
         home: path("home"),
         data: path("data"),
         cache: path("cache"),
-        config: path("config"),
+        config: config.clone(),
         state: path("state"),
         tmp: path("tmp"),
         bin: path("bin"),
@@ -273,7 +344,8 @@ async fn fixture() -> Fixture {
         repos: path("repos"),
     };
     let app = oc_core::app::App::new(global, oc_storage::Database::memory().unwrap(), "test");
-    app.workspace_drivers.register(Arc::new(LocalWorkspaceDriver));
+    app.workspace_drivers
+        .register(Arc::new(LocalWorkspaceDriver { environment }));
     let workspace = app.workspaces.create("testlocal", None).await.unwrap();
     let engine = Engine::new(app);
     Fixture {
@@ -281,6 +353,7 @@ async fn fixture() -> Fixture {
         engine,
         workspace,
         dir,
+        config,
     }
 }
 
@@ -292,9 +365,20 @@ fn ws_path(fx: &Fixture, suffix: &str) -> String {
     format!("{}:{}{suffix}", fx.workspace, fx.dir.display())
 }
 
+/// Machine file ops are gated on `experimental.machines` in the base config location
+/// (upstream `parse` → `requireEnabled`), so file tests enable it there up front.
+fn enable_machines(fx: &Fixture) {
+    std::fs::write(
+        fx.config.join("opencode.json"),
+        r#"{"experimental":{"machines":true}}"#,
+    )
+    .unwrap();
+}
+
 #[tokio::test]
 async fn machine_file_read_serves_workspace_bytes_and_rejects_bad_paths() {
     let fx = fixture().await;
+    enable_machines(&fx);
 
     let file = fx
         .engine
@@ -353,8 +437,30 @@ async fn machine_file_read_serves_workspace_bytes_and_rejects_bad_paths() {
 }
 
 #[tokio::test]
+async fn machine_file_read_rejects_a_file_changed_between_probe_and_full_read() {
+    let fx = fixture_with_environment(Arc::new(RacingDriver {
+        reads: AtomicUsize::new(0),
+    }))
+    .await;
+    enable_machines(&fx);
+    let error = fx
+        .engine
+        .experimental_machine_file_read(
+            &ctx(),
+            ExperimentalMachineFileReadRequest {
+                path: ws_path(&fx, "/hello.txt"),
+                ticket: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("changed while it was read"));
+}
+
+#[tokio::test]
 async fn machine_file_list_resolves_symlinks_skips_dangling_and_sorts_dirs_first() {
     let fx = fixture().await;
+    enable_machines(&fx);
     let entries = fx
         .engine
         .experimental_machine_file_list(
@@ -387,18 +493,59 @@ async fn machine_file_list_resolves_symlinks_skips_dangling_and_sorts_dirs_first
         ]
     );
     assert!(
-        entries.iter().all(|e| e.path.starts_with(&format!("{}:", fx.workspace))),
+        entries
+            .iter()
+            .all(|e| e.path.starts_with(&format!("{}:", fx.workspace))),
         "{entries:?}"
+    );
+}
+
+#[tokio::test]
+async fn machines_stay_disabled_when_only_the_request_location_enables_them() {
+    let fx = fixture().await;
+    // Enabling `experimental.machines` in the request location's own config does not turn machines
+    // on: upstream reads the flag from the base configuration location (`global.config`) only.
+    std::fs::write(
+        fx.dir.join("opencode.json"),
+        r#"{"experimental":{"machines":true}}"#,
+    )
+    .unwrap();
+    let ctx = RequestContext::for_test(&fx.dir.display().to_string());
+    let error = fx
+        .engine
+        .experimental_machine_list(&ctx, ExperimentalMachineListRequest {})
+        .await
+        .unwrap_err();
+    assert_eq!(error.status(), 403, "{error}");
+    assert!(
+        error.to_string().contains("Machines are disabled"),
+        "{error}"
+    );
+    // File ops gate before path validation too (upstream `parse`): a bad path still gets the
+    // 403, not a 400 — pinned by the differential machine-file-list/read cases.
+    let error = fx
+        .engine
+        .experimental_machine_file_list(
+            &ctx,
+            ExperimentalMachineFileListRequest { path: "/tmp".into() },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.status(), 403, "{error}");
+    assert!(
+        error.to_string().contains("Machines are disabled"),
+        "{error}"
     );
 }
 
 #[tokio::test]
 async fn machine_add_list_remove_round_trip_at_the_backend() {
     let fx = fixture().await;
-    // Machine ops are gated behind `experimental.machines` in the *location's* config:
-    // enable it in this fixture directory and address requests there.
+    // Machine ops are gated behind `experimental.machines` in the server's *base* configuration
+    // (upstream `baseConfigMachinesEnabled` reads the location at the global config directory):
+    // enable it there, not in the request location's config.
     std::fs::write(
-        fx.dir.join("opencode.json"),
+        fx.config.join("opencode.json"),
         r#"{"experimental":{"machines":true}}"#,
     )
     .unwrap();
@@ -459,7 +606,10 @@ async fn machine_add_list_remove_round_trip_at_the_backend() {
         .await
         .unwrap();
     assert_eq!(again.name, "alpha");
-    assert_ne!(again.join, invite.join, "a fresh invite carries a fresh secret");
+    assert_ne!(
+        again.join, invite.join,
+        "a fresh invite carries a fresh secret"
+    );
 
     fx.engine
         .experimental_machine_remove(

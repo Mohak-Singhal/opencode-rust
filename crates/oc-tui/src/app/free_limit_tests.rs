@@ -232,3 +232,23 @@ fn shell_mode_keeps_the_composer_and_skips_the_offer() {
     assert!(a.editor.shell);
     assert!(a.dialogs.is_empty());
 }
+
+#[test]
+fn go_access_restores_the_prompt_without_showing_the_free_tier_upsell() {
+    let mut a = app();
+    let sid = free_limit_session(&mut a);
+    let mut event = step_failed(&sid, "msg_2");
+    event.data["error"]["type"] = json!("provider.go-access");
+    event.data["error"]["message"] = json!("OpenCode Go subscription ended.");
+    a.on_event(event);
+
+    assert_eq!(a.editor.text, "hello there");
+    assert!(
+        a.dialogs.is_empty(),
+        "Go access errors do not offer the free-tier upsell"
+    );
+    assert!(
+        a.toast.is_none(),
+        "Go access errors replace generic failure notifications"
+    );
+}

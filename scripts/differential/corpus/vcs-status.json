@@ -1,0 +1,19 @@
+{
+  "name": "vcs-status",
+  "setup": [
+    {
+      "name": "reload-location",
+      "request": { "method": "POST", "path": "/api/location/reload", "location": true }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/vcs/status",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

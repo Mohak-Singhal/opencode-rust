@@ -1,0 +1,16 @@
+{
+  "name": "wellknown-add-success",
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/integration/wellknown",
+    "location": true,
+    "body": {
+      "url": "http://127.0.0.1:{{stubPort}}"
+    }
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

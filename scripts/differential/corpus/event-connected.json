@@ -1,0 +1,14 @@
+{
+  "name": "event-connected",
+  "request": {
+    "method": "GET",
+    "path": "/api/event"
+  },
+  "streamFrames": 1,
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "stream-ids"
+  ]
+}

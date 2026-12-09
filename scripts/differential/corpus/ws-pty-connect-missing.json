@@ -1,0 +1,12 @@
+{
+  "name": "ws-pty-connect-missing",
+  "ws": {
+    "path": "/api/pty/pty_missing/connect",
+    "collectMs": 3000,
+    "timeoutMs": 10000
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -603,6 +603,12 @@ pub trait ToolHost: Send + Sync {
         Err(unsupported("image generation"))
     }
 
+    /// `Generate.decisions` at the session's location: a `Generate.DecisionRequest` JSON body in, the
+    /// `Generate.DecisionResult` JSON out.
+    async fn generate_decisions(&self, _request: Value) -> Result<Value, String> {
+        Err(unsupported("decision generation"))
+    }
+
     /// `VideoGeneration.start` at the session's location: returns `{ "id": "video_...", "status": "running" }`.
     async fn generate_video_start(&self, _request: Value) -> Result<Value, String> {
         Err(unsupported("video generation"))

@@ -1,0 +1,42 @@
+{
+  "name": "persistent-pty-connect",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "create-terminal",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/session/{{sessionID}}/terminal",
+        "location": true,
+        "body": {
+          "args": [],
+          "title": "probe",
+          "env": {}
+        }
+      },
+      "capture": {
+        "ptyID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/persistent-pty/{{ptyID}}/connect",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

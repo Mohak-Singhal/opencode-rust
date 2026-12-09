@@ -1,0 +1,152 @@
+{
+  "name": "zz-stub-abort-midstream",
+  "setup": [
+    {
+      "name": "write-provider-config",
+      "writeFile": {
+        "path": "{{home}}/.config/opencode/opencode.json",
+        "content": {
+          "provider": {
+            "probe": {
+              "npm": "@ai-sdk/openai-compatible",
+              "name": "Probe",
+              "options": {
+                "baseURL": "http://127.0.0.1:{{stubPort}}/v1",
+                "apiKey": "sk-test"
+              },
+              "models": {
+                "m": {
+                  "id": "m",
+                  "name": "Probe Model"
+                }
+              }
+            }
+          },
+          "model": "probe/m"
+        }
+      }
+    },
+    {
+      "name": "reload-location",
+      "request": {
+        "method": "POST",
+        "path": "/api/location/reload",
+        "location": true
+      }
+    },
+    {
+      "name": "wait-provider",
+      "request": {
+        "method": "GET",
+        "path": "/api/provider/probe",
+        "location": true
+      },
+      "poll": {
+        "path": "$.data.id",
+        "timeoutMs": 20000
+      }
+    },
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "prompt",
+      "request": {
+        "method": "POST",
+        "path": "/api/session/{{sessionID}}/prompt",
+        "location": true,
+        "body": {
+          "text": "hello"
+        }
+      },
+      "capture": {
+        "messageID": "$.data.id"
+      }
+    },
+    {
+      "name": "wait-first-token",
+      "waitStubChunks": 1,
+      "waitTimeoutMs": 20000
+    },
+    {
+      "name": "interrupt",
+      "request": {
+        "method": "POST",
+        "path": "/api/session/{{sessionID}}/interrupt",
+        "location": true,
+        "body": {}
+      }
+    },
+    {
+      "name": "wait-settled",
+      "request": {
+        "method": "GET",
+        "path": "/api/session/{{sessionID}}/message",
+        "location": true
+      },
+      "poll": {
+        "paths": [
+          "$.data.0.time.completed",
+          "$.data.1.time.completed",
+          "$.data.0.error",
+          "$.data.1.error",
+          "$.data.0.outcome",
+          "$.data.1.outcome"
+        ],
+        "timeoutMs": 45000,
+        "minLength": {
+          "path": "$.data",
+          "min": 2
+        }
+      }
+    },
+    {
+      "name": "wait-materialized",
+      "request": {
+        "method": "GET",
+        "path": "/api/session/{{sessionID}}/message",
+        "location": true
+      },
+      "poll": {
+        "paths": [
+          "$.data.0.time.completed",
+          "$.data.1.time.completed",
+          "$.data.0.error",
+          "$.data.1.error",
+          "$.data.0.outcome",
+          "$.data.1.outcome"
+        ],
+        "timeoutMs": 45000,
+        "minLength": {
+          "path": "$.data",
+          "min": 2
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/session/{{sessionID}}/message",
+    "location": true
+  },
+  "stub": {
+    "stallMs": 12000
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.cursor.next",
+    "$.cursor.previous",
+    "$.data.*.time.*"
+  ]
+}

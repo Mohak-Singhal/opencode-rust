@@ -1,0 +1,12 @@
+{
+  "name": "space-reset",
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/space/reset"
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

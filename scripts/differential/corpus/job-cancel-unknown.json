@@ -1,0 +1,14 @@
+{
+  "name": "job-cancel-unknown",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/job/nope/cancel",
+    "location": true,
+    "body": {}
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

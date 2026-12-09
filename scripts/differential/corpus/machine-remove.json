@@ -1,0 +1,13 @@
+{
+  "name": "machine-remove",
+  "setup": [],
+  "request": {
+    "method": "DELETE",
+    "path": "/api/experimental/machine/alpha",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

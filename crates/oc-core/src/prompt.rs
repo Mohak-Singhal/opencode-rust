@@ -16,7 +16,6 @@ const GPT_6_2_IDS: [&str; 7] = [
 ];
 const GPT: &str = include_str!("../../../assets/prompt/system/gpt.txt");
 const ASTRA: &str = include_str!("../../../assets/prompt/system/gpt-astra.txt");
-const KIMI: &str = include_str!("../../../assets/prompt/system/kimi.txt");
 const META: &str = include_str!("../../../assets/prompt/system/meta.txt");
 const TRINITY: &str = include_str!("../../../assets/prompt/system/trinity.txt");
 const ANTHROPIC: &str = include_str!("../../../assets/prompt/system/anthropic.txt");
@@ -76,7 +75,7 @@ pub fn system_parts(
     };
     if agent_system.is_none() {
         let id = model.id.to_lowercase();
-        let hooks: [(bool, Option<String>, bool); 5] = [
+        let hooks: [(bool, Option<String>, bool); 4] = [
             (
                 id.contains("gpt"),
                 Some(
@@ -92,13 +91,8 @@ pub fn system_parts(
                 false,
             ),
             (id.contains("claude"), Some(ANTHROPIC.to_string()), true),
-            (id.contains("kimi"), Some(KIMI.to_string()), false),
             (id.contains("trinity"), Some(TRINITY.to_string()), false),
-            (
-                id.contains("muse"),
-                Some(META.replace("{{MODEL_NAME}}", model.name)),
-                false,
-            ),
+            (id.contains("muse"), Some(META.to_string()), true),
         ];
         for (matched, template, append) in hooks {
             if !matched {

@@ -1,0 +1,28 @@
+{
+  "name": "persistent-pty-list",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id",
+        "projectID": "$.data.projectID"
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/session/{{sessionID}}/terminal",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

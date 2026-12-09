@@ -1,0 +1,12 @@
+{
+  "name": "pty-shutdown",
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/persistent-pty/shutdown",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

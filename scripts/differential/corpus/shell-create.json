@@ -1,0 +1,16 @@
+{
+  "name": "shell-create",
+  "request": {
+    "method": "POST",
+    "path": "/api/shell",
+    "location": true,
+    "body": { "command": "sleep 2" }
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.**.pid",
+    "$.data.time.started"
+  ]
+}

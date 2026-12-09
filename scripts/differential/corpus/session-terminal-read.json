@@ -1,0 +1,40 @@
+{
+  "name": "session-terminal-read",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "create-terminal",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/session/{{sessionID}}/terminal",
+        "location": true,
+        "body": {
+          "args": [],
+          "title": "probe",
+          "env": {}
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/session/{{sessionID}}/terminal/read?lines=5",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

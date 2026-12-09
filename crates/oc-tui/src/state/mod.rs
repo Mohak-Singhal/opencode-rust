@@ -96,10 +96,8 @@ fn write_lines<T: Serialize>(path: &Path, items: &[T]) {
         text.push_str(&serde_json::to_string(i).unwrap_or_default());
         text.push('\n');
     }
-    if let Some(p) = path.parent() {
-        let _ = std::fs::create_dir_all(p);
-    }
-    let _ = std::fs::write(path, text);
+    // Rewrites (history truncation and stash removal) must never leave a partially-written JSONL file.
+    let _ = crate::util::paths::write_atomic(path, text.as_bytes());
 }
 
 fn append_line<T: Serialize>(path: &Path, item: &T) {
@@ -107,12 +105,17 @@ fn append_line<T: Serialize>(path: &Path, item: &T) {
     if let Some(p) = path.parent() {
         let _ = std::fs::create_dir_all(p);
     }
+    let Ok(mut line) = serde_json::to_vec(item) else {
+        return;
+    };
+    line.push(b'\n');
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
     {
-        let _ = writeln!(f, "{}", serde_json::to_string(item).unwrap_or_default());
+        // One append write keeps each serialized JSONL entry together with other local writers.
+        let _ = f.write_all(&line);
     }
 }
 
@@ -614,6 +617,60 @@ mod tests {
             text: text.into(),
             ..PromptInfo::empty()
         }
+    }
+
+    /// JSONL rewrites (`write_lines`, used by history truncation and stash removal) go through
+    /// same-directory atomic rename, so a concurrent reader only ever sees a complete old or
+    /// new file — never a torn one. Deterministic: a barrier releases reader and writer
+    /// together, and every interleaving must satisfy the invariant.
+    #[test]
+    fn jsonl_rewrites_are_never_torn_for_concurrent_readers() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Barrier};
+        let path = tmp("prompt-history-atomic.jsonl");
+        let entries: Vec<PromptInfo> = (0..MAX_HISTORY).map(|i| p(&format!("entry {i}"))).collect();
+        write_lines(&path, &entries);
+        let barrier = Arc::new(Barrier::new(2));
+        let done = Arc::new(AtomicBool::new(false));
+        let writer = {
+            let path = path.clone();
+            let barrier = barrier.clone();
+            let done = done.clone();
+            let entries = entries.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                for i in 0..100 {
+                    let mut rotated = entries.clone();
+                    rotated.rotate_left(i % entries.len());
+                    write_lines(&path, &rotated);
+                }
+                done.store(true, Ordering::Release);
+            })
+        };
+        barrier.wait();
+        let mut reads = 0;
+        loop {
+            let text = std::fs::read_to_string(&path).expect("history stays readable");
+            let lines: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+            assert_eq!(
+                lines.len(),
+                MAX_HISTORY,
+                "torn rewrite: {} lines",
+                lines.len()
+            );
+            for line in &lines {
+                let value: serde_json::Value =
+                    serde_json::from_str(line).expect("complete JSON per line");
+                PromptInfo::parse(&value).expect("complete prompt entry per line");
+            }
+            reads += 1;
+            if done.load(Ordering::Acquire) {
+                break;
+            }
+        }
+        writer.join().unwrap();
+        assert!(reads > 0, "reader never ran");
+        assert_eq!(History::load(path).entries.len(), MAX_HISTORY);
     }
 
     #[test]

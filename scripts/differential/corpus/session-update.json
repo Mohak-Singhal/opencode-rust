@@ -1,0 +1,21 @@
+{
+  "name": "session-update",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": { "method": "POST", "path": "/api/session", "location": true, "body": {} },
+      "capture": { "sessionID": "$.data.id" }
+    }
+  ],
+  "request": {
+    "method": "PATCH",
+    "path": "/api/session/{{sessionID}}",
+    "location": true,
+    "body": { "title": "Renamed session" }
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

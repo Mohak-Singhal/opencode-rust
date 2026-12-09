@@ -27,14 +27,17 @@ const PREFIXED_ID_RE = /\b[a-z]{2,6}_(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{8,}\b/g;
 const ISO_TS_RE =
   /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/g;
 const ISO_DATE_RE = /\b\d{4}-\d{2}-\d{2}\b/g;
+// ctime-style wall-clock strings (e.g. zsh's "Restored session: Wed Dec  9 21:37:01 IST 2026").
+const CTIME_RE = /\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +\d{1,2} \d{2}:\d{2}:\d{2} \S+ \d{4}\b/g;
 const STREAM_ID_RE = /\bstream[-_][A-Za-z0-9_-]+\b/gi;
 const DURATION_STRING_RE = /^\d+(?:\.\d+)?(?:ms|s|m|h)?$/;
+const RUNTIME_METADATA_RE = /^- (?:opencode version|install\/channel|Log directory): .*$/gm;
 
 const TIMESTAMP_KEY_RE = /(?:^|_)(?:time|date|timestamp|created|updated|expires?|_at$)|(?:At|Time|Date)$|timestamp/i;
 const DURATION_KEY_RE = /duration|elapsed|latency|took/i;
 const STREAM_ID_KEY_RE = /stream.?id/i;
 
-export const KNOWN_RULES = new Set(["ids", "timestamps", "durations", "stream-ids"]);
+export const KNOWN_RULES = new Set(["ids", "timestamps", "durations", "stream-ids", "runtime-metadata"]);
 
 /** Parse a "$.a.b[0]" / "$.**.id" mask into tokens; returns null for non-masks. */
 export function parsePathMask(rule) {
@@ -72,6 +75,8 @@ function matchTokens(maskTokens, pathTokens) {
 
 function maskString(value, rules) {
   let out = value;
+  // These report-skill lines are runtime/build/home-specific, not behavioral content.
+  if (rules.has("runtime-metadata")) out = out.replace(RUNTIME_METADATA_RE, (line) => line.slice(0, line.indexOf(":") + 1) + " <runtime>");
   if (rules.has("stream-ids")) out = out.replace(STREAM_ID_RE, "<stream-id>");
   if (rules.has("ids")) {
     // Prefixed first, so ses_<ulid-shaped-suffix> is consumed as one id.
@@ -82,6 +87,7 @@ function maskString(value, rules) {
   if (rules.has("timestamps")) {
     out = out.replace(ISO_TS_RE, "<timestamp>");
     out = out.replace(ISO_DATE_RE, "<timestamp>");
+    out = out.replace(CTIME_RE, "<timestamp>");
   }
   return out;
 }

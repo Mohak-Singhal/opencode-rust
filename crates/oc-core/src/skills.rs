@@ -104,7 +104,21 @@ fn report_content(
 
 #[cfg(test)]
 mod tests {
-    use super::terminal_with;
+    use super::{codemode_agents, terminal_with};
+
+    #[test]
+    fn codemode_agents_skill_matches_the_v246_builtin_metadata() {
+        let skill = codemode_agents();
+        assert_eq!(skill.id, "codemode-agents");
+        assert_eq!(skill.name, "Code Mode agents");
+        assert_eq!(
+            skill.path,
+            std::path::PathBuf::from("skill://codemode-agents/SKILL.md")
+        );
+        assert!(skill.content.contains("agent.start()"));
+        assert!(skill.content.contains("llm()"));
+        assert!(skill.content.contains("Schemas"));
+    }
 
     #[test]
     fn report_terminal_omits_empty_environment_values() {
@@ -185,6 +199,21 @@ pub fn builtin_with(version: &str, plugins: &[String], log_dir: &std::path::Path
         });
     }
     out
+}
+
+/// The built-in Code Mode agents skill added by `opencode.tool.codemode-agents` when the feature flag is enabled.
+pub fn codemode_agents() -> Skill {
+    Skill {
+        id: "codemode-agents".into(),
+        name: "Code Mode agents".into(),
+        description: Some("Read before writing a Code Mode script that calls agent(), agent.start() or llm(): the full API, schemas, and patterns for fanning work out, verifying it and combining the results.".into()),
+        autoinvoke: None,
+        path: PathBuf::from("skill://codemode-agents/SKILL.md"),
+        content: include_str!("../../../assets/skills/codemode-agents.md")
+            .trim_end_matches('\n')
+            .to_string(),
+        files: Vec::new(),
+    }
 }
 
 /// The built-in `browser` skill that the `opencode.browser` plugin adds (plugin-browser/src/skill.ts).

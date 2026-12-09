@@ -1,0 +1,14 @@
+{
+  "name": "pty-handoff",
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/persistent-pty/handoff",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.handoff.instanceID",
+    "$.handoff.ticket"
+  ]
+}

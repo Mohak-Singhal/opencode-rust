@@ -1,0 +1,66 @@
+{
+  "name": "session-revert-clear",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "prompt",
+      "request": {
+        "method": "POST",
+        "path": "/api/session/{{sessionID}}/prompt",
+        "location": true,
+        "body": {
+          "text": "hello"
+        }
+      },
+      "capture": {
+        "messageID": "$.data.id"
+      }
+    },
+    {
+      "name": "wait-message",
+      "request": {
+        "method": "GET",
+        "path": "/api/session/{{sessionID}}/message",
+        "location": true
+      },
+      "poll": {
+        "paths": [
+          "$.data.0.time.completed",
+          "$.data.1.time.completed"
+        ],
+        "timeoutMs": 20000
+      }
+    },
+    {
+      "name": "stage",
+      "request": {
+        "method": "POST",
+        "path": "/api/session/{{sessionID}}/revert/stage",
+        "location": true,
+        "body": {
+          "messageID": "{{messageID}}"
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "DELETE",
+    "path": "/api/session/{{sessionID}}/revert",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

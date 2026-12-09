@@ -6,6 +6,16 @@ use serde_json::{Value, json};
 
 pub const MISSING: &str = "Shell command output is no longer available.";
 
+/// `ShellResult.noOutput(exit)`: what the model reads for a command that
+/// printed nothing; the capture itself stays empty.
+pub fn no_output(exit: Option<i64>) -> String {
+    if exit == Some(0) {
+        "(no output, exit code 0)".to_string()
+    } else {
+        "(no output)".to_string()
+    }
+}
+
 /// Captured tail (`capture`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Capture {
@@ -72,7 +82,7 @@ pub fn interrupted(result: &ShellResult) -> Interrupted {
     let (output, notice) = match &result.capture {
         None => (MISSING.to_string(), stopped),
         Some(capture) if capture.truncated => (capture.output.clone(), stopped),
-        Some(capture) if capture.output == "(no output)" => (
+        Some(capture) if capture.output.is_empty() => (
             String::new(),
             format!(
                 "[no output; output file: {}]\n\n{stopped}",
@@ -286,7 +296,14 @@ pub fn user_notification(result: &ShellResult) -> Notification {
     } else {
         Some(notice(&captured, None).unwrap_or_else(|| "Exit code: unknown".into()))
     };
-    let text = [Some(captured.output.clone()), status]
+    let text = [
+        Some(if captured.output.is_empty() {
+            no_output(captured.exit)
+        } else {
+            captured.output.clone()
+        }),
+        status,
+    ]
         .into_iter()
         .flatten()
         .filter(|s| !s.is_empty())
@@ -471,11 +488,7 @@ pub fn capture_tail_of(
     } else {
         &page
     };
-    let shown = if shown.is_empty() {
-        "(no output)"
-    } else {
-        shown
-    };
+    let shown = shown;
     Capture {
         output: format!("{shown}{stopped_early}"),
         truncated: false,
@@ -531,7 +544,7 @@ mod tests {
         assert_eq!(
             capture_of(b"", 2000, 51200),
             Capture {
-                output: "(no output)".into(),
+                output: String::new(),
                 truncated: false,
                 killed: None
             }
@@ -747,11 +760,18 @@ mod tests {
     }
 
     #[test]
+    fn no_output_names_the_exit_code_only_on_success() {
+        assert_eq!(no_output(Some(0)), "(no output, exit code 0)");
+        assert_eq!(no_output(Some(1)), "(no output)");
+        assert_eq!(no_output(None), "(no output)");
+    }
+
+    #[test]
     fn interrupted_says_once_there_was_no_output_and_that_a_command_still_stopping_is_not_done() {
         let result = ShellResult {
             info: stopped_info(ShellStatus::Running),
             capture: Some(Capture {
-                output: "(no output)".into(),
+                output: String::new(),
                 truncated: false,
                 killed: None,
             }),

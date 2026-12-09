@@ -489,3 +489,33 @@ fn toast_click_runs_its_action() {
         Some(super::usage::PURPOSE)
     );
 }
+
+#[test]
+fn usage_dialog_shows_opencode_go_allowance_windows_before_console_budgets() {
+    let (mut a, _) = console_app(true);
+    let mut info = limits();
+    info.go = Some(json!({
+        "rolling": { "percent": 35.6, "limited": false, "resetsAt": 1_793_491_200_000.0 },
+        "weekly": { "percent": 68.2, "limited": false, "resetsAt": 1_793_491_200_000.0 },
+        "monthly": { "percent": 100.0, "limited": true, "resetsAt": 1_793_491_200_000.0 }
+    }));
+    a.store.location_mut("/work/proj").usage_limits = Some(Some(info));
+    a.run_command("usage.show", None);
+    let lines = render(&mut a, 110, 40);
+    let joined = lines.join("\n");
+    for expected in [
+        "OpenCode Go",
+        "5-hour",
+        "Weekly",
+        "Monthly",
+        "36% used",
+        "68% used",
+        "100% used",
+        "Console limits",
+    ] {
+        assert!(
+            contains(&lines, expected),
+            "missing {expected:?}:\n{joined}"
+        );
+    }
+}

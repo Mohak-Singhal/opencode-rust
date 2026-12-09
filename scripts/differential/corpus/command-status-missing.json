@@ -1,0 +1,13 @@
+{
+  "name": "command-status-missing",
+  "setup": [],
+  "request": {
+    "method": "GET",
+    "path": "/api/integration/openai/connect/command/nope",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

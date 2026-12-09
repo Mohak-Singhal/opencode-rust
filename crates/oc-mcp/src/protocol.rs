@@ -1217,9 +1217,13 @@ impl Client {
                         ));
                     }
                     if closed {
+                        // The transport died (e.g. the server process exited):
+                        // upstream surfaces the SDK's bare ConnectionClosed here,
+                        // and the connection layer's `explain` appends the
+                        // transport's own exit error as the reason.
                         return Err(McpError::sdk(
-                            SdkErrorCode::EraNegotiationFailed,
-                            "Version negotiation failed: the connection closed during the server/discover probe (this transport probed in place — the disposable sibling probe requires the SDK's base StdioClientTransport)",
+                            SdkErrorCode::ConnectionClosed,
+                            "Connection closed",
                         ));
                     }
                     return Ok(None);

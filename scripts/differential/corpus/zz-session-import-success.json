@@ -1,0 +1,48 @@
+{
+  "name": "zz-session-import-success",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id",
+        "projectID": "$.data.projectID"
+      }
+    },
+    {
+      "name": "export-session",
+      "request": {
+        "method": "GET",
+        "path": "/api/experimental/session/{{sessionID}}/export",
+        "location": true
+      },
+      "capture": {
+        "exportJson": "$.data"
+      }
+    },
+    {
+      "name": "delete-session",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/session/{{sessionID}}",
+        "location": true
+      }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/session/import",
+    "location": true,
+    "body": "{{exportJson}}"
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ],
+  "expectStatus": 200
+}

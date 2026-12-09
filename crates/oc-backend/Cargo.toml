@@ -38,6 +38,9 @@ reqwest.workspace = true
 which.workspace = true
 chrono.workspace = true
 chrono-tz = { version = "0.10", features = ["case-insensitive"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 axum.workspace = true
 
 [dev-dependencies]

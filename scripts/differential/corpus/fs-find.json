@@ -1,0 +1,13 @@
+{
+  "name": "fs-find",
+  "request": {
+    "method": "GET",
+    "path": "/api/fs/find?query=opencode",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "name": "persistent-pty-snapshot",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "create-terminal",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/session/{{sessionID}}/terminal",
+        "location": true,
+        "body": {
+          "args": [],
+          "title": "probe",
+          "env": {}
+        }
+      },
+      "capture": {
+        "ptyID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/persistent-pty/{{ptyID}}/snapshot",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.data.info.pid",
+    "$.data.output.tail",
+    "$.data.output.head"
+  ]
+}

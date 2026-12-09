@@ -1,0 +1,13 @@
+{
+  "name": "machine-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/machine",
+    "location": true
+  },
+  "expectStatus": 403,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

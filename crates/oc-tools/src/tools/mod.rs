@@ -1,6 +1,7 @@
 //! Built-in tool implementations (`core/src/tool/plugin/*`).
 
 pub mod cd;
+pub mod classify;
 pub mod code_mode;
 pub mod edit;
 pub mod glob;

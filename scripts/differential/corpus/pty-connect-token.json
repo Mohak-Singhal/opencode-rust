@@ -1,0 +1,28 @@
+{
+  "name": "pty-connect-token",
+  "setup": [
+    {
+      "name": "create-pty",
+      "request": {
+        "method": "POST",
+        "path": "/api/pty",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "ptyID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/pty/{{ptyID}}/connect-token",
+    "location": true,
+    "body": {}
+  },
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.data.ticket"
+  ]
+}

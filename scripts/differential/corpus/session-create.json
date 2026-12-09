@@ -1,0 +1,14 @@
+{
+  "name": "session-create",
+  "request": {
+    "method": "POST",
+    "path": "/api/session",
+    "location": true,
+    "body": {}
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

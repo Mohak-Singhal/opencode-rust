@@ -375,6 +375,8 @@ pub struct Compatibility {
     pub supports_thinking_block_binding: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_effort_updates: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_system_updates: Option<bool>,
     /// `"assets" | "state" | "root"`: where a System One decision host reads media (models.dev
     /// `compatibility.media_input`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -403,6 +405,7 @@ impl Compatibility {
             require_signature,
             supports_thinking_block_binding,
             supports_effort_updates,
+            supports_system_updates,
             media_input
         )
     }

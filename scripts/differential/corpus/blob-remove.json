@@ -1,0 +1,25 @@
+{
+  "name": "blob-remove",
+  "setup": [
+    {
+      "name": "create-blob",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/blob?name=hello.txt",
+        "location": true,
+        "headers": { "content-type": "text/plain" },
+        "body": "hello blob"
+      },
+      "capture": { "blobID": "$.data.id" }
+    }
+  ],
+  "request": {
+    "method": "DELETE",
+    "path": "/api/experimental/blob/{{blobID}}",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

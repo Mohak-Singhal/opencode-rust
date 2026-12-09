@@ -1,0 +1,13 @@
+{
+  "name": "artifact-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/artifacts",
+    "location": true
+  },
+  "expectStatus": 403,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

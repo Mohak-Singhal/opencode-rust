@@ -102,6 +102,11 @@ pub(crate) async fn connect(
     call: Call,
     ws: Option<WebSocketUpgrade>,
 ) -> Result<Response, ApiError> {
+    // Plain HTTP (no upgrade) is a bare 400 before origin/ticket handling,
+    // matching upstream's ws-endpoint dispatch.
+    if ws.is_none() {
+        return Err(ApiError::Empty(StatusCode::BAD_REQUEST));
+    }
     if !is_allowed_request_origin(&call.headers, &app.cors) {
         return Err(ApiError::Empty(StatusCode::FORBIDDEN));
     }
@@ -213,6 +218,9 @@ pub(crate) async fn persistent_connect(
     call: Call,
     ws: Option<WebSocketUpgrade>,
 ) -> Result<Response, ApiError> {
+    if ws.is_none() {
+        return Err(ApiError::Empty(StatusCode::BAD_REQUEST));
+    }
     if !is_allowed_request_origin(&call.headers, &app.cors) {
         return Err(ApiError::Empty(StatusCode::FORBIDDEN));
     }

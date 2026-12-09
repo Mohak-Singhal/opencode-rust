@@ -1,0 +1,14 @@
+{
+  "name": "provider-get",
+  "setup": [],
+  "request": {
+    "method": "GET",
+    "path": "/api/provider/openai",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "artifact-providers",
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/artifacts/providers",
+    "location": true
+  },
+  "expectStatus": 403,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

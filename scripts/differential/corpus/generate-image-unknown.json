@@ -1,0 +1,20 @@
+{
+  "name": "generate-image-unknown",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/generate/image",
+    "location": true,
+    "body": {
+      "model": {
+        "providerID": "probe",
+        "id": "m"
+      },
+      "prompt": "cat"
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

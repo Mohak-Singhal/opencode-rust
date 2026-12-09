@@ -1,0 +1,13 @@
+{
+  "name": "artifact-delete-gated",
+  "setup": [],
+  "request": {
+    "method": "DELETE",
+    "path": "/api/experimental/artifacts/art_00000000000000000000000000",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

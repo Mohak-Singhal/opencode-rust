@@ -593,3 +593,23 @@ fn navigation_without_the_full_render_matches_the_complete_one() {
         app.tcache.stats.rendered
     );
 }
+
+/// Terminal-resize event path: `on_term(Resize)` marks the app dirty and the
+/// next transcript sync must relayout exactly like a fresh render at the new
+/// width (and back), with no stale-width cache lines.
+#[test]
+fn resize_event_relayouts_transcript_cache() {
+    let mut a = perf_app();
+    let sid = long_session(&mut a, 8);
+    let s = sid.as_str();
+    check(&mut a, s, 100, "initial 100");
+
+    a.dirty = false;
+    crate::app::event_loop::on_term(&mut a, crossterm::event::Event::Resize(36, 24));
+    assert!(a.dirty, "resize event must mark the app dirty");
+    check(&mut a, s, 36, "resized to 36");
+
+    crate::app::event_loop::on_term(&mut a, crossterm::event::Event::Resize(100, 30));
+    assert!(a.dirty, "resize back must mark the app dirty");
+    check(&mut a, s, 100, "restored to 100");
+}

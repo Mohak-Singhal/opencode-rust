@@ -1196,20 +1196,19 @@ impl App {
         let mut items: Vec<AcItem> = Vec::new();
         for c in self.commands() {
             let Some(name) = c.slash else { continue };
-            for n in std::iter::once(name).chain(c.aliases.iter().copied()) {
-                items.push(AcItem {
-                    display: format!("/{n}"),
-                    description: Some(c.description.clone().unwrap_or_else(|| c.title.clone())),
-                    value: c.id.clone(),
-                    kind: if c.args {
-                        "command-args".into()
-                    } else {
-                        "command".into()
-                    },
-                    data: json!({ "name": n }),
-                    ..Default::default()
-                });
-            }
+            items.push(AcItem {
+                display: format!("/{name}"),
+                description: Some(c.description.clone().unwrap_or_else(|| c.title.clone())),
+                value: c.id.clone(),
+                kind: if c.args {
+                    "command-args".into()
+                } else {
+                    "command".into()
+                },
+                // Keep aliases on the canonical row; a matching alias is shown only while searching it.
+                data: json!({ "name": name, "aliases": c.aliases }),
+                ..Default::default()
+            });
         }
         for c in self
             .loc()
@@ -1221,44 +1220,80 @@ impl App {
                 description: c.description.clone(),
                 value: c.name.clone(),
                 kind: "server".into(),
-                data: json!({ "name": c.name }),
+                data: json!({ "name": c.name, "aliases": [] }),
                 ..Default::default()
             });
         }
         items.sort_by(|a, b| a.display.cmp(&b.display));
         let max = items
             .iter()
-            .map(|i| crate::util::locale::width(&i.display))
+            .map(|item| {
+                let canonical = crate::util::locale::width(&item.display);
+                let aliases = item
+                    .data
+                    .get("aliases")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(|alias| crate::util::locale::width(&format!("/{alias}")))
+                    .max()
+                    .unwrap_or(0);
+                canonical.max(aliases)
+            })
             .max()
             .unwrap_or(0);
-        for i in items.iter_mut() {
-            i.display = format!("{:<w$}", i.display, w = max + 2);
+        for item in &mut items {
+            item.display = format!("{:<w$}", item.display, w = max + 2);
         }
         if query.is_empty() {
             return items;
         }
         let mut scored: Vec<(f64, AcItem)> = items
             .into_iter()
-            .filter_map(|i| {
-                let d = dialog::fuzzy(query, i.display.trim().trim_start_matches('/'));
-                let s = i
+            .filter_map(|mut item| {
+                let canonical = item.display.trim().trim_start_matches('/').to_string();
+                let aliases: Vec<String> = item
+                    .data
+                    .get("aliases")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+                let name_score = dialog::fuzzy(query, &canonical).unwrap_or(0.0);
+                let alias_score = aliases
+                    .iter()
+                    .filter_map(|alias| dialog::fuzzy(query, alias))
+                    .fold(0.0_f64, f64::max);
+                let description_score = item
                     .description
                     .as_deref()
-                    .and_then(|x| dialog::fuzzy(query, x));
-                let best = d.unwrap_or(0.0).max(s.unwrap_or(0.0) * 0.5);
-                if d.is_none() && s.is_none() {
+                    .and_then(|description| dialog::fuzzy(query, description))
+                    .unwrap_or(0.0)
+                    * 0.5;
+                let best = name_score.max(alias_score).max(description_score);
+                if best == 0.0 {
                     return None;
                 }
-                let bonus = if i.display.trim().starts_with(&format!("/{query}")) {
-                    2.0
-                } else {
-                    1.0
-                };
-                Some((best * bonus, i))
+                let matched_alias = aliases
+                    .iter()
+                    .find(|alias| alias.as_str() == query)
+                    .or_else(|| aliases.iter().find(|alias| alias.starts_with(query)))
+                    .cloned();
+                if let Some(alias) = matched_alias {
+                    item.display = format!("/{alias:<width$}", width = max.saturating_sub(1));
+                    item.data["name"] = json!(alias);
+                }
+                let named = canonical.starts_with(query)
+                    || aliases.iter().any(|alias| alias.starts_with(query));
+                let bonus = if named { 2.0 } else { 1.0 };
+                Some((best * bonus, item))
             })
             .collect();
         scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-        scored.into_iter().take(10).map(|(_, i)| i).collect()
+        scored.into_iter().take(10).map(|(_, item)| item).collect()
     }
 
     fn reference_items(&self, query: &str) -> Vec<AcItem> {

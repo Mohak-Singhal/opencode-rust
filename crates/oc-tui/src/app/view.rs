@@ -15,6 +15,7 @@ use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
+use serde_json::Value;
 use std::collections::HashSet;
 
 static SLINE_BLANK: SLine = SLine {
@@ -744,9 +745,16 @@ impl App {
             } else {
                 None
             };
-            let command = kb.shortcut("command.palette.show");
+            // `prompt.hints` controls the agent and command shortcuts below the prompt.
+            // The live-work key remains visible because it is an actionable status item.
+            let hints = self.config.get("prompt.hints").and_then(Value::as_bool) != Some(false);
+            let command = if hints {
+                kb.shortcut("command.palette.show")
+            } else {
+                String::new()
+            };
             let (usage_ok, shortcuts_ok) = if status.is_empty() {
-                (false, term_w >= 44)
+                (false, hints && term_w >= 44)
             } else {
                 let w = term_w.saturating_sub(8);
                 let avail = w.saturating_sub(28.min(w / 2));

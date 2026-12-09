@@ -277,6 +277,12 @@ impl Call {
         serde_json::from_value(value).map_err(|e| ApiError::schema("Payload", e.to_string()))
     }
 
+    /// Raw payload of any content type (upstream `blob.create` streams the request
+    /// body and treats its content-type as a mime hint — no media-type gate).
+    pub fn bytes_body_any(&self) -> Bytes {
+        self.body.clone()
+    }
+
     /// Raw `application/octet-stream` payload.
     pub fn bytes_body(&self) -> Result<Bytes, ApiError> {
         let ct = self.content_type().unwrap_or_default();

@@ -1,0 +1,24 @@
+{
+  "name": "space-sync",
+  "setup": [
+    {
+      "name": "write-space",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/space/write",
+        "body": { "changes": [{ "space": "probe", "key": "k", "value": "v" }] }
+      }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/space/sync",
+    "body": { "spaces": [{ "space": "probe" }] }
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.**.cursor"
+  ]
+}

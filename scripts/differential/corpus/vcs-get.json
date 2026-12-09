@@ -1,0 +1,13 @@
+{
+  "name": "vcs-get",
+  "request": {
+    "method": "GET",
+    "path": "/api/vcs",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

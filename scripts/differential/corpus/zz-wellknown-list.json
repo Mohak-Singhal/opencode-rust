@@ -1,0 +1,113 @@
+{
+  "name": "zz-wellknown-list",
+  "setup": [
+    {
+      "name": "write-provider-config",
+      "writeFile": {
+        "path": "{{home}}/.config/opencode/opencode.json",
+        "content": {
+          "provider": {
+            "probe": {
+              "npm": "@ai-sdk/openai-compatible",
+              "name": "Probe",
+              "options": {
+                "baseURL": "http://127.0.0.1:{{stubPort}}/v1",
+                "apiKey": "sk-test"
+              },
+              "models": {
+                "m": {
+                  "id": "m",
+                  "name": "Probe Model"
+                }
+              }
+            }
+          },
+          "model": "probe/m"
+        }
+      }
+    },
+    {
+      "name": "reload-location",
+      "request": {
+        "method": "POST",
+        "path": "/api/location/reload",
+        "location": true
+      }
+    },
+    {
+      "name": "wait-provider",
+      "request": {
+        "method": "GET",
+        "path": "/api/provider/probe",
+        "location": true
+      },
+      "poll": {
+        "path": "$.data.id",
+        "timeoutMs": 20000
+      }
+    },
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "prompt",
+      "request": {
+        "method": "POST",
+        "path": "/api/session/{{sessionID}}/prompt",
+        "location": true,
+        "body": {
+          "text": "hello"
+        }
+      },
+      "capture": {
+        "messageID": "$.data.id"
+      }
+    },
+    {
+      "name": "wait-settled",
+      "request": {
+        "method": "GET",
+        "path": "/api/session/{{sessionID}}/message",
+        "location": true
+      },
+      "poll": {
+        "paths": [
+          "$.data.0.time.completed",
+          "$.data.1.time.completed"
+        ],
+        "timeoutMs": 20000
+      }
+    },
+    {
+      "name": "add-wellknown",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/integration/wellknown",
+        "location": true,
+        "body": {
+          "url": "http://127.0.0.1:{{stubPort}}"
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/integration",
+    "location": true
+  },
+  "expectStatus": 200,
+  "stub": {},
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

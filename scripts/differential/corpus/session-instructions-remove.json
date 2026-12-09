@@ -1,0 +1,38 @@
+{
+  "name": "session-instructions-remove",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "put-entry",
+      "request": {
+        "method": "PUT",
+        "path": "/api/experimental/session/{{sessionID}}/instructions/entries/probe-key",
+        "location": true,
+        "body": {
+          "value": "hello"
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "DELETE",
+    "path": "/api/experimental/session/{{sessionID}}/instructions/entries/probe-key",
+    "location": true
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

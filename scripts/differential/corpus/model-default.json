@@ -1,0 +1,13 @@
+{
+  "name": "model-default",
+  "request": {
+    "method": "GET",
+    "path": "/api/model/default",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "name": "push-device-update",
+  "setup": [
+    {
+      "name": "register-device",
+      "request": {
+        "method": "PUT",
+        "path": "/api/experimental/push/device/3f8a2b1c-4d5e-4f6a-8b9c-0d1e2f3a4b5c",
+        "body": {
+          "callbackURL": "https://example.com/cb",
+          "expiresAt": 9999999999999,
+          "publicKey": "BHJ7SG2aUdj/DuBUFy5jPmJU4sbZBAMuNcWBABK7ubupkMaGVXFtoK1aCv16Tv1DVFdu79AT2+LLLWpsvH82KhQ=",
+          "platform": "ios",
+          "name": "Probe"
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "PATCH",
+    "path": "/api/experimental/push/device/3f8a2b1c-4d5e-4f6a-8b9c-0d1e2f3a4b5c",
+    "location": true,
+    "body": {
+      "name": "Renamed"
+    }
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

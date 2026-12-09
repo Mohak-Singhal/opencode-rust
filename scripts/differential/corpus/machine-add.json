@@ -1,0 +1,16 @@
+{
+  "name": "machine-add",
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/machine",
+    "location": true,
+    "body": {
+      "name": "alpha",
+      "reach": [{ "type": "url", "url": "ws://127.0.0.1:4096/api/experimental/machine/link" }]
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

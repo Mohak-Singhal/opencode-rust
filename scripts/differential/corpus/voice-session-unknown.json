@@ -1,0 +1,14 @@
+{
+  "name": "voice-session-unknown",
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/voice/session",
+    "location": true,
+    "body": { "model": "nope", "transport": { "type": "websocket" } }
+  },
+  "expectStatus": 400,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

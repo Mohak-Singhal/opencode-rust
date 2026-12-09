@@ -76,11 +76,13 @@ pub struct RunInput {
     pub event: Option<Value>,
 }
 
-/// `{ send: { prompt, to?: { subagent } } }`
+/// `{ send: { prompt, to?: { subagent, model? } }`
 #[derive(Debug, Clone, PartialEq)]
 pub struct Send {
     pub prompt: String,
     pub subagent: Option<String>,
+    /// Optional model override for the spawned child session (`providerID/modelID#variant`).
+    pub model: Option<String>,
 }
 
 /// The result of one run.
@@ -434,17 +436,27 @@ pub fn decode_result(value: &Value) -> Result<(Option<Value>, bool, Option<Send>
                 return Err(issue("Expected no excess property", &["send", key]));
             }
             let prompt = non_blank(send, "prompt", &["send"])?;
-            let subagent = match send.get("to") {
-                None => None,
+            let (subagent, model) = match send.get("to") {
+                None => (None, None),
                 Some(Value::Object(to)) => {
-                    if let Some(key) = excess(to, &["subagent"]) {
+                    if let Some(key) = excess(to, &["subagent", "model"]) {
                         return Err(issue("Expected no excess property", &["send", "to", key]));
                     }
-                    Some(non_blank(to, "subagent", &["send", "to"])?)
+                    let subagent = Some(non_blank(to, "subagent", &["send", "to"])?);
+                    let model = if to.contains_key("model") {
+                        Some(non_blank(to, "model", &["send", "to"])?)
+                    } else {
+                        None
+                    };
+                    (subagent, model)
                 }
                 Some(_) => return Err(issue("Expected object", &["send", "to"])),
             };
-            Some(Send { prompt, subagent })
+            Some(Send {
+                prompt,
+                subagent,
+                model,
+            })
         }
         Some(_) => return Err(issue("Expected object", &["send"])),
     };
@@ -646,6 +658,10 @@ mod tests {
             "Expected a string matching the RegExp \\S\n  at [\"send\"][\"to\"][\"subagent\"]"
         );
         assert_eq!(
+            failure(json!({"send": {"prompt": "x", "to": {"subagent": "general", "model": " "}}})),
+            "Expected a string matching the RegExp \\S\n  at [\"send\"][\"to\"][\"model\"]"
+        );
+        assert_eq!(
             failure(json!({"send": "x"})),
             "Expected object\n  at [\"send\"]"
         );
@@ -688,14 +704,15 @@ mod tests {
         );
         assert_eq!(
             decode_result(
-                &json!({"state": 1, "done": true, "send": {"prompt": "\n x", "to": {"subagent": "general"}}})
+                &json!({"state": 1, "done": true, "send": {"prompt": "\n x", "to": {"subagent": "general", "model": "google/gemini#fast"}}})
             ),
             Ok((
                 Some(json!(1)),
                 true,
                 Some(Send {
                     prompt: "\n x".into(),
-                    subagent: Some("general".into())
+                    subagent: Some("general".into()),
+                    model: Some("google/gemini#fast".into())
                 })
             ))
         );

@@ -1,0 +1,16 @@
+{
+  "name": "permission-saved-update-missing",
+  "setup": [],
+  "request": {
+    "method": "PATCH",
+    "path": "/api/permission/saved/prm_01JAX3KQ7Z9T2M4N6P8QRSTVWY",
+    "location": true,
+    "body": {
+      "action": "shell"
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

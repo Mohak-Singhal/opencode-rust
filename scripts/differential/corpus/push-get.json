@@ -1,0 +1,13 @@
+{
+  "name": "push-get",
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/push",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "machine-link-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/machine/link",
+    "location": true
+  },
+  "expectStatus": 404,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

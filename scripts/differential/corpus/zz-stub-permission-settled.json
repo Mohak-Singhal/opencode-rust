@@ -1,0 +1,155 @@
+{
+  "name": "zz-stub-permission-settled",
+  "setup": [
+    {
+      "name": "write-provider-config",
+      "writeFile": {
+        "path": "{{home}}/.config/opencode/opencode.json",
+        "content": {
+          "provider": {
+            "probe": {
+              "npm": "@ai-sdk/openai-compatible",
+              "name": "Probe",
+              "options": {
+                "baseURL": "http://127.0.0.1:{{stubPort}}/v1",
+                "apiKey": "sk-test"
+              },
+              "models": {
+                "m": {
+                  "id": "m",
+                  "name": "Probe Model"
+                }
+              }
+            }
+          },
+          "model": "probe/m",
+          "permission": {
+            "shell": "ask"
+          }
+        }
+      }
+    },
+    {
+      "name": "reload-location",
+      "request": {
+        "method": "POST",
+        "path": "/api/location/reload",
+        "location": true
+      }
+    },
+    {
+      "name": "wait-provider",
+      "request": {
+        "method": "GET",
+        "path": "/api/provider/probe",
+        "location": true
+      },
+      "poll": {
+        "path": "$.data.id",
+        "timeoutMs": 20000
+      }
+    },
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "prompt",
+      "request": {
+        "method": "POST",
+        "path": "/api/session/{{sessionID}}/prompt",
+        "location": true,
+        "body": {
+          "text": "hello"
+        }
+      },
+      "capture": {
+        "messageID": "$.data.id"
+      }
+    },
+    {
+      "name": "wait-ask",
+      "request": {
+        "method": "GET",
+        "path": "/api/session/{{sessionID}}/permission",
+        "location": true
+      },
+      "poll": {
+        "path": "$.data.0.id",
+        "timeoutMs": 20000
+      },
+      "capture": {
+        "requestID": "$.data.0.id"
+      }
+    },
+    {
+      "name": "reply",
+      "request": {
+        "method": "POST",
+        "path": "/api/session/{{sessionID}}/permission/{{requestID}}/reply",
+        "location": true,
+        "body": {
+          "decision": "once"
+        }
+      },
+      "poll": {
+        "status": 204,
+        "timeoutMs": 20000
+      }
+    },
+    {
+      "name": "wait-settled",
+      "request": {
+        "method": "GET",
+        "path": "/api/session/{{sessionID}}/message",
+        "location": true
+      },
+      "poll": {
+        "paths": [
+          "$.data.0.time.completed",
+          "$.data.1.time.completed",
+          "$.data.0.outcome",
+          "$.data.1.outcome"
+        ],
+        "minLength": {
+          "path": "$.data",
+          "min": 3
+        },
+        "timeoutMs": 30000
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/session/{{sessionID}}/message",
+    "location": true
+  },
+  "stub": {
+    "toolCalls": [
+      {
+        "name": "shell",
+        "arguments": {
+          "command": "true"
+        }
+      }
+    ]
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.data.*.time.*",
+    "$.cursor.next",
+    "$.cursor.previous",
+    "$.data.*.content.*.time.*",
+    "$.data.*.content.*.state.time.*"
+  ]
+}

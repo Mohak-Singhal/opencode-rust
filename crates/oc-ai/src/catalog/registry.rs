@@ -2,6 +2,7 @@
 //! plugin folds over provider definitions, availability, model transforms, effective model merge,
 //! sorting, default and small model selection.
 
+use super::models_dev::VoiceEntry;
 use super::native::{rewrite_model, rewrite_provider};
 use super::types::{
     Activation, ModelInfo, ModelStatus, ProviderInfo, merge_headers, merge_overlay, model_settings,
@@ -16,6 +17,9 @@ use std::sync::Arc;
 pub struct ProviderRecord {
     pub provider: ProviderInfo,
     pub models: IndexMap<String, ModelInfo>,
+    /// The provider's voice models from models.dev (`voices` on the snapshot): offered by `Voice.models`
+    /// whether or not the provider has a connection.
+    pub voices: Vec<VoiceEntry>,
     /// Key of the integration connection the models were discovered with (account-specific inventories).
     pub source_connection: Option<String>,
 }
@@ -25,6 +29,7 @@ impl ProviderRecord {
         Self {
             provider: ProviderInfo::empty(id),
             models: IndexMap::new(),
+            voices: vec![],
             source_connection: None,
         }
     }
@@ -83,9 +88,15 @@ impl ProviderEditor {
             ProviderRecord {
                 provider: info,
                 models,
+                voices: vec![],
                 source_connection,
             },
         );
+    }
+
+    /// Set a provider's voice models (the models.dev plugin's `voices`).
+    pub fn set_voices(&mut self, id: &str, voices: Vec<VoiceEntry>) {
+        self.entry(id).voices = voices;
     }
 
     fn entry(&mut self, id: &str) -> &mut ProviderRecord {
@@ -614,6 +625,23 @@ impl Catalog {
             .get(provider_id)
             .map(|m| m.values().collect())
             .unwrap_or_default()
+    }
+
+    /// The provider's models.dev voice entries for one realtime API, newest first.
+    /// These are deliberately independent of provider availability: upstream still lists models as unavailable
+    /// when the server has no credential for their provider.
+    pub fn voice_entries(&self, provider_id: &str, api: &str) -> Vec<VoiceEntry> {
+        let Some(record) = self.inner.records.get(provider_id) else {
+            return Vec::new();
+        };
+        let mut voices: Vec<VoiceEntry> = record
+            .voices
+            .iter()
+            .filter(|voice| voice.api == api)
+            .cloned()
+            .collect();
+        voices.sort_by(|a, b| b.release_date.cmp(&a.release_date));
+        voices
     }
 
     /// Enabled models, newest first, with the preferred free models first when only free OpenCode

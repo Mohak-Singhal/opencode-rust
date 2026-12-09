@@ -1,0 +1,14 @@
+{
+  "name": "skill-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/skill",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "runtime-metadata"
+  ]
+}

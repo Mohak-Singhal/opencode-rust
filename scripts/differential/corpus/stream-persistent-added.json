@@ -1,0 +1,50 @@
+{
+  "name": "stream-persistent-added",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/event",
+    "location": true
+  },
+  "streamTrigger": {
+    "frames": 2,
+    "trigger": {
+      "method": "POST",
+      "path": "/api/experimental/session/{{sessionID}}/terminal",
+      "location": true,
+      "body": {
+        "args": [],
+        "title": "probe",
+        "env": {}
+      }
+    },
+    "skipTypes": [
+      "models-dev.refreshed",
+      "integration.updated",
+      "provider.updated",
+      "model.updated",
+      "session.execution.started",
+      "shell.exited"
+    ]
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "stream-ids",
+    "$.**.pid"
+  ]
+}

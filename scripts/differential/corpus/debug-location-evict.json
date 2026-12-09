@@ -1,0 +1,12 @@
+{
+  "name": "debug-location-evict",
+  "request": {
+    "method": "DELETE",
+    "path": "/api/debug/location",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

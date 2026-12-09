@@ -1,0 +1,27 @@
+{
+  "name": "pty-remove",
+  "setup": [
+    {
+      "name": "create-pty",
+      "request": {
+        "method": "POST",
+        "path": "/api/pty",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "ptyID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "DELETE",
+    "path": "/api/pty/{{ptyID}}",
+    "location": true
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

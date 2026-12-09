@@ -1,0 +1,32 @@
+{
+  "name": "project-update",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id",
+        "projectID": "$.data.projectID"
+      }
+    }
+  ],
+  "request": {
+    "method": "PATCH",
+    "path": "/api/project/{{projectID}}",
+    "location": true,
+    "body": {
+      "name": "Probe"
+    }
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.time.active"
+  ]
+}

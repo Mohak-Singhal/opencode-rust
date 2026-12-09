@@ -39,7 +39,7 @@ pub use config::{
 };
 pub use models_dev::{
     CatalogCache, IntegrationMethod, IntegrationSpec, MemoryCache, ModelsDev, ModelsDevOptions,
-    Snapshot,
+    Snapshot, VoiceEntry,
 };
 pub use plugins::{DataPlugins, ModelsDevPlugin};
 pub use registry::{Access, Catalog, CatalogPlugin, ModelEditor, ProviderEditor, ProviderRecord};

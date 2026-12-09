@@ -1,0 +1,16 @@
+{
+  "name": "integration-oauth-connect",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/integration/openai/connect/oauth",
+    "location": true,
+    "body": {
+      "methodID": "oauth"
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

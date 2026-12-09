@@ -1,0 +1,13 @@
+{
+  "name": "artifact-view-gated",
+  "setup": [],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/artifacts/art_00000000000000000000000000/view/index.html",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

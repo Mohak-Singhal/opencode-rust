@@ -1,0 +1,13 @@
+{
+  "name": "push-settings-set",
+  "request": {
+    "method": "PUT",
+    "path": "/api/experimental/push/settings",
+    "body": { "paused": true }
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "migration-v1-status",
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/migration/v1",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

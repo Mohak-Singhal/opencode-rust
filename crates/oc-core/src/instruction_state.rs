@@ -191,7 +191,17 @@ pub fn initial_keyed(
     sources: &[Source],
 ) -> anyhow::Result<Vec<(String, String)>> {
     let Some(state) = find(bus, session)? else {
-        anyhow::bail!("Instruction state not found during assembly: {session}");
+        // No prepared state (e.g. stateless generation on a fresh session):
+        // render the initial baseline from the current sources without
+        // publishing, mirroring `preview`'s missing-state path. The drain
+        // always prepares first, so this only serves generate-style loads.
+        let admission = instructions::diff(sources, None).map_err(|m| anyhow::anyhow!(m))?;
+        let observed: HashMap<String, Value> = admission.blobs.iter().cloned().collect();
+        let current = apply_delta(&Map::new(), &admission.delta);
+        return Ok(instructions::render_initial_keyed(
+            sources,
+            &deref(&current, &observed)?,
+        ));
     };
     let hashes: Vec<String> = state
         .initial

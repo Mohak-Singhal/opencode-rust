@@ -188,30 +188,12 @@ fn valid_device_id(id: &str) -> bool {
         })
 }
 
+/// Upstream `validURL` (`push/list.ts`): parseable, https, no username/password.
 fn valid_callback(url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
     };
-    parsed.as_str() == url
-        && parsed.scheme() == "https"
-        && parsed.username().is_empty()
-        && parsed.password().is_none()
-        && parsed.query().is_none()
-        && parsed.fragment().is_none()
-        && matches!(
-            parsed.origin().ascii_serialization().as_str(),
-            "https://opencode-notify-relay.anomalyco.workers.dev"
-                | "https://notify.dev.opencode.ai"
-        )
-        && parsed
-            .path()
-            .strip_prefix("/v2/notify/")
-            .is_some_and(|token| {
-                !token.is_empty()
-                    && token
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            })
+    parsed.scheme() == "https" && parsed.username().is_empty() && parsed.password().is_none()
 }
 
 pub fn get(engine: &Engine) -> Result<PushInfo, ApiError> {
@@ -229,7 +211,7 @@ pub fn register(
     }
     if !valid_callback(&input.callback_url) {
         return Err(ApiError::invalid_request(
-            "callbackURL must be a /v2/notify/ URL on a notification relay",
+            "callbackURL must be an https URL with no username or password",
         ));
     }
     let time = now();

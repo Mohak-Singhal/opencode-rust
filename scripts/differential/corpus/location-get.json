@@ -1,0 +1,13 @@
+{
+  "name": "location-get",
+  "request": {
+    "method": "GET",
+    "path": "/api/location",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

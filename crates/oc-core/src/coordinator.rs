@@ -108,6 +108,18 @@ impl Coordinator {
 
     /// Why the key's execution is being stopped, once [`Coordinator::interrupt`] stopped it; `None` while it runs, for
     /// teardown, and once it settled (`interruption`, 2.3.0). The step reads it to let tools stop on their own.
+    /// Record a deliberate stop reason for a running execution (upstream drain
+    /// `stopReason`, e.g. `"user"` when a tool call was declined) so the
+    /// terminal settle uses it when no explicit interrupt reason was recorded.
+    pub fn record_stop_reason(&self, key: &str, reason: Reason) {
+        if let Some(exec) = self.inner.executions.lock().get(key).cloned() {
+            let mut g = exec.lock();
+            if g.reason.is_none() {
+                g.reason = Some(reason);
+            }
+        }
+    }
+
     pub fn interruption(&self, key: &str) -> Option<Reason> {
         let exec = self.inner.executions.lock().get(key).cloned()?;
         let reason = exec.lock().reason;

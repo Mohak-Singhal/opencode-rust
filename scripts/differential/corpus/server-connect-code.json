@@ -1,0 +1,13 @@
+{
+  "name": "server-connect-code",
+  "setup": [],
+  "request": {
+    "method": "GET",
+    "path": "/auth/connect/nope",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "location-reload",
+  "request": {
+    "method": "POST",
+    "path": "/api/location/reload",
+    "location": true
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

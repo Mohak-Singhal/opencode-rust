@@ -1,0 +1,15 @@
+{
+  "name": "client-mcp-token",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/client-mcp/token?name=probe",
+    "location": true,
+    "body": {}
+  },
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.data.ticket"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "machine-update",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/machine/alpha/update",
+    "location": true,
+    "body": {}
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

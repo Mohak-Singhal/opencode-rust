@@ -89,7 +89,7 @@ async fn source(integrations: &Integrations, engine: Engine) -> Option<(String, 
 /// are the models an engine speaks; a provider with a connection offers the enabled ones at their own URLs, and one
 /// without lists them all, unavailable.
 async fn offered(catalog: &Catalog, integrations: &Integrations) -> Vec<Offer> {
-    let realtime = catalog.available_models_of(&["realtime".to_string()]);
+    let available = catalog.available_models_of(&["realtime".to_string()]);
     let mut out: Vec<Offer> = Vec::new();
     for engine in realtime::ENGINES {
         let found = source(integrations, *engine).await;
@@ -97,22 +97,42 @@ async fn offered(catalog: &Catalog, integrations: &Integrations) -> Vec<Offer> {
             .as_ref()
             .map(|(provider, _)| provider.clone())
             .unwrap_or_else(|| engine.provider.into());
-        for model in realtime
-            .iter()
-            .filter(|model| model.provider_id == provider)
-        {
-            // A model is offered once, under the engine that speaks its API. OpenAI lists GPT-Live and realtime models
-            // in one catalog, so an id both engines accept reaches two offers only when the catalog says which.
-            if out.iter().any(|offer| offer.info.model == model.id) {
-                continue;
+        let voices = catalog.voice_entries(&provider, engine.api);
+
+        if let Some((_, connection)) = found {
+            // With a usable connection, only offer models the location's effective catalog enables.
+            for voice in &voices {
+                let Some(model) = available
+                    .iter()
+                    .find(|model| model.provider_id == provider && model.model_id == voice.id)
+                else {
+                    continue;
+                };
+                if out.iter().any(|offer| offer.info.model == model.id) {
+                    continue;
+                }
+                out.push(Offer {
+                    engine: *engine,
+                    provider: provider.clone(),
+                    model: Some((*model).clone()),
+                    info: VoiceModel::of(*engine, &provider, &model.id, &model.name, true),
+                    connection: Some(connection.clone()),
+                });
             }
-            out.push(Offer {
-                engine: *engine,
-                provider: provider.clone(),
-                model: Some((*model).clone()),
-                info: VoiceModel::of(*engine, &provider, &model.id, &model.name, found.is_some()),
-                connection: found.as_ref().map(|(_, connection)| connection.clone()),
-            });
+        } else {
+            // Without credentials, upstream still lists models.dev voice models as unavailable.
+            for voice in voices {
+                if out.iter().any(|offer| offer.info.model == voice.id) {
+                    continue;
+                }
+                out.push(Offer {
+                    engine: *engine,
+                    provider: provider.clone(),
+                    model: None,
+                    info: VoiceModel::of(*engine, &provider, &voice.id, &voice.name, false),
+                    connection: None,
+                });
+            }
         }
     }
     out
@@ -283,18 +303,30 @@ pub async fn session(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oc_ai::catalog::{Access, Catalog, CatalogPlugin, ModelInfo, ProviderEditor, ProviderInfo};
+    use oc_ai::catalog::{
+        Access, Catalog, CatalogPlugin, ModelInfo, ProviderEditor, ProviderInfo, VoiceEntry,
+    };
     use oc_ai::credentials::{EnvSource, Integrations, MemoryCredentialStore, Method};
     use std::sync::Arc;
 
     /// Providers whose models a test controls, the way models.dev registers voice models.
-    struct Providers(Vec<(ProviderInfo, Vec<ModelInfo>)>);
+    struct Providers(Vec<(ProviderInfo, Vec<ModelInfo>, Vec<VoiceEntry>)>);
 
     impl CatalogPlugin for Providers {
         fn providers(&mut self, editor: &mut ProviderEditor) {
-            for (info, models) in &self.0 {
+            for (info, models, voices) in &self.0 {
                 editor.add(info.clone(), models.clone(), None);
+                editor.set_voices(&info.id, voices.clone());
             }
+        }
+    }
+
+    /// The voice API a fixture provider's single voice model speaks, per engine.
+    fn voice_api(id: &str) -> &'static str {
+        match id {
+            "xai" => "realtime",
+            "google" => "bidi-generate-content",
+            _ => "live",
         }
     }
 
@@ -317,7 +349,13 @@ mod tests {
                 chat.kind = Some("chat".into());
                 models.push(chat);
             }
-            list.0.push((info, models));
+            let voices = vec![VoiceEntry {
+                id: (*voice).into(),
+                name: format!("{id} voice"),
+                api: voice_api(id).into(),
+                release_date: "2026-01-01".into(),
+            }];
+            list.0.push((info, models, voices));
         }
         let mut plugins: Vec<Box<dyn CatalogPlugin + '_>> = vec![Box::new(list)];
         let mut access = Access::new();
@@ -357,7 +395,7 @@ mod tests {
         let list = models(&catalog, &integrations(None)).await;
         assert_eq!(list.models.len(), 1, "a chat model is not a voice model");
         assert_eq!(list.models[0].model, "gpt-realtime");
-        // GPT-Live owns the whole live API, so an id both engines accept belongs to it.
+        // models.dev says which API the model speaks; the fixture voice speaks `live`, GPT-Live's API.
         assert_eq!(list.models[0].engine, "openai-live");
         assert_eq!(list.models[0].provider, "openai");
         // Without a key nothing starts a session, so there is no default.
@@ -417,5 +455,81 @@ mod tests {
             message.contains("ChatGPT sign-in can't start voice sessions"),
             "{message}"
         );
+    }
+
+    /// A catalog whose openai provider speaks two voice APIs, newest voice first in neither list order.
+    fn two_api_catalog(key_env: Option<&str>) -> Catalog {
+        let mut info = ProviderInfo::empty("openai");
+        info.integration_id = key_env.map(|_| "openai".into());
+        let realtime_model = |id: &str| {
+            let mut model = ModelInfo::default_for("openai", id);
+            model.kind = Some("realtime".into());
+            model.name = format!("{id} name");
+            model
+        };
+        let models = vec![
+            realtime_model("gpt-live-x"),
+            realtime_model("gpt-realtime-x"),
+        ];
+        let voices = vec![
+            VoiceEntry {
+                id: "gpt-realtime-x".into(),
+                name: "gpt-realtime-x name".into(),
+                api: "realtime".into(),
+                release_date: "2026-02-01".into(),
+            },
+            VoiceEntry {
+                id: "gpt-live-x".into(),
+                name: "gpt-live-x name".into(),
+                api: "live".into(),
+                release_date: "2026-01-01".into(),
+            },
+        ];
+        let mut plugins: Vec<Box<dyn CatalogPlugin + '_>> =
+            vec![Box::new(Providers(vec![(info, models, voices)]))];
+        let mut access = Access::new();
+        if key_env.is_some() {
+            access = access.integration("openai", vec!["env".into()]);
+        }
+        Catalog::build(&mut plugins, &access)
+    }
+
+    #[tokio::test]
+    async fn without_a_connection_each_engine_lists_its_own_api_unavailable() {
+        let catalog = two_api_catalog(None);
+        let list = models(&catalog, &integrations(None)).await;
+        let offered: Vec<(&str, &str, bool)> = list
+            .models
+            .iter()
+            .map(|model| (model.model.as_str(), model.engine.as_str(), model.available))
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                ("gpt-live-x", "openai-live", false),
+                ("gpt-realtime-x", "openai-realtime", false),
+            ],
+            "models.dev says which API each model speaks, so each engine lists only its own"
+        );
+        assert_eq!(list.default, None);
+    }
+
+    #[tokio::test]
+    async fn with_a_connection_only_models_the_catalog_voices_name_are_offered() {
+        let catalog = two_api_catalog(Some("OPENAI_API_KEY"));
+        let list = models(&catalog, &integrations(Some("sk-test"))).await;
+        let offered: Vec<(&str, &str, bool)> = list
+            .models
+            .iter()
+            .map(|model| (model.model.as_str(), model.engine.as_str(), model.available))
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                ("gpt-live-x", "openai-live", true),
+                ("gpt-realtime-x", "openai-realtime", true),
+            ]
+        );
+        assert_eq!(list.default.as_deref(), Some("gpt-live-x"));
     }
 }

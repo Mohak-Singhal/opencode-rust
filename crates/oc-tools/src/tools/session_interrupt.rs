@@ -1,4 +1,4 @@
-//! `core/src/tool/plugin/session-interrupt.ts` v2.4.2. Enabled by `full_codemode` only.
+//! `core/src/tool/plugin/session-interrupt.ts` v2.4.6. Always available in Code Mode, independent of `full_codemode`.
 
 use crate::tool::{
     DefinitionContext, ErrorCause, Tool, ToolContext, ToolDefinition, ToolError, ToolOptions,

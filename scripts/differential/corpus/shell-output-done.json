@@ -1,0 +1,42 @@
+{
+  "name": "shell-output-done",
+  "setup": [
+    {
+      "name": "create-shell",
+      "request": {
+        "method": "POST",
+        "path": "/api/shell",
+        "location": true,
+        "body": {
+          "command": "true"
+        }
+      },
+      "capture": {
+        "shellID": "$.data.id"
+      }
+    },
+    {
+      "name": "wait-done",
+      "request": {
+        "method": "GET",
+        "path": "/api/shell/{{shellID}}",
+        "location": true
+      },
+      "poll": {
+        "path": "$.data.time.completed",
+        "timeoutMs": 15000
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/shell/{{shellID}}/output",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.data.time.started"
+  ]
+}

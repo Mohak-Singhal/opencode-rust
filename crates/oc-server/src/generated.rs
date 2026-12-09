@@ -1026,9 +1026,9 @@ pub struct BlobListResponse {
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct BlobListResponseCursor {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub previous: Option<BlobListCursor>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub next: Option<BlobListCursor>,
 }
 
@@ -19919,7 +19919,7 @@ pub(crate) async fn dispatch(
             let req = ExperimentalBlobCreateRequest {
                 name: call.query_str("name", None)?,
                 session_id: call.query_str("sessionID", Some("^ses"))?,
-                body: call.bytes_body()?,
+                body: call.bytes_body_any(),
             };
             let out = backend.experimental_blob_create(&call.ctx, req).await?;
             Ok(respond::data(&out))
@@ -20137,7 +20137,7 @@ pub(crate) async fn dispatch(
         }
         Op::ExperimentalPushDeviceSessionSet => {
             let req = ExperimentalPushDeviceSessionSetRequest {
-                device_id: call.path_str("deviceID", None)?,
+                device_id: call.path_str("deviceID", Some("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"))?,
                 session_id: call.path_str("sessionID", Some("^ses"))?,
                 body: call.json_body_for("experimental.push.device.session.set")?,
             };
@@ -20146,7 +20146,7 @@ pub(crate) async fn dispatch(
         }
         Op::ExperimentalPushDeviceSessionRemove => {
             let req = ExperimentalPushDeviceSessionRemoveRequest {
-                device_id: call.path_str("deviceID", None)?,
+                device_id: call.path_str("deviceID", Some("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"))?,
                 session_id: call.path_str("sessionID", Some("^ses"))?,
             };
             let out = backend.experimental_push_device_session_remove(&call.ctx, req).await?;

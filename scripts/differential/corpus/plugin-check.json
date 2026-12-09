@@ -1,0 +1,13 @@
+{
+  "name": "plugin-check",
+  "request": {
+    "method": "POST",
+    "path": "/api/plugin/check",
+    "location": true,
+    "body": { "target": "nope" }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

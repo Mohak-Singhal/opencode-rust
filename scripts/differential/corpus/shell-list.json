@@ -1,0 +1,15 @@
+{
+  "name": "shell-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/shell",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.**.pid",
+    "$.data.*.time.started"
+  ]
+}

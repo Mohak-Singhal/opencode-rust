@@ -1,0 +1,13 @@
+{
+  "name": "command-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/command",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

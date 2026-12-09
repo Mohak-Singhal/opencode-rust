@@ -1,0 +1,22 @@
+{
+  "name": "mcp-add",
+  "setup": [],
+  "request": {
+    "method": "PUT",
+    "path": "/api/experimental/mcp/probe",
+    "location": true,
+    "body": {
+      "config": {
+        "type": "local",
+        "command": [
+          "true"
+        ]
+      }
+    }
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

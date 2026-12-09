@@ -1,0 +1,14 @@
+{
+  "name": "rpc-call-unknown",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/rpc/nope/nope",
+    "location": true,
+    "body": {}
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

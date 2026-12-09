@@ -1,0 +1,13 @@
+{
+  "name": "vcs-diff",
+  "request": {
+    "method": "GET",
+    "path": "/api/vcs/diff?mode=working",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

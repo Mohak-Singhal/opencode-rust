@@ -1,0 +1,31 @@
+{
+  "name": "mcp-connect",
+  "setup": [
+    {
+      "name": "add-mcp",
+      "request": {
+        "method": "PUT",
+        "path": "/api/experimental/mcp/probe",
+        "location": true,
+        "body": {
+          "config": {
+            "type": "local",
+            "command": [
+              "true"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/mcp/probe/connect",
+    "location": true,
+    "body": {}
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

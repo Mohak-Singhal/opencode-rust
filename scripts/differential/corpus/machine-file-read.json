@@ -1,0 +1,12 @@
+{
+  "name": "machine-file-read",
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/machine/file/read?path=/tmp",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

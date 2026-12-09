@@ -1,0 +1,14 @@
+{
+  "name": "heap-dump",
+  "request": {
+    "method": "POST",
+    "path": "/api/debug/heap-dump"
+  },
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.pid",
+    "$.path",
+    "$.memory"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "pair",
+  "request": {
+    "method": "POST",
+    "path": "/api/pair"
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.code",
+    "$.data.code"
+  ]
+}

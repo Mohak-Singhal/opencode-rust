@@ -1,0 +1,16 @@
+{
+  "name": "wellknown-invalid",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/integration/wellknown",
+    "location": true,
+    "body": {
+      "url": "not-a-url"
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

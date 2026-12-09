@@ -248,6 +248,22 @@ pub const CATALOG_PACKAGES: &[&str] = &[
     "@opencode/ai/providers/zai-coding-plan/chat",
     "@opencode/ai/providers/zai-coding-plan/messages",
     "@opencode/ai/providers/zai-coding-plan/responses",
+    "@opencode/ai/protocols/deepgram-transcription",
+    "@opencode/ai/protocols/google-transcription",
+    "@opencode/ai/protocols/openai-transcription",
+    "@opencode/ai/providers/alibaba/embeddings",
+    "@opencode/ai/providers/azure/embeddings",
+    "@opencode/ai/providers/cohere/embeddings",
+    "@opencode/ai/providers/deepinfra/embeddings",
+    "@opencode/ai/providers/digitalocean/embeddings",
+    "@opencode/ai/providers/elevenlabs",
+    "@opencode/ai/providers/fireworks/embeddings",
+    "@opencode/ai/providers/google-vertex/embeddings",
+    "@opencode/ai/providers/google/embeddings",
+    "@opencode/ai/providers/openai-compatible/embeddings",
+    "@opencode/ai/providers/openai/embeddings",
+    "@opencode/ai/providers/openrouter/embeddings",
+    "@opencode/ai/providers/vercel-ai-gateway/embeddings",
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -646,6 +662,7 @@ pub fn catalog_compatibility(input: &Compatibility) -> Compatibility {
         cache_format: input.cache_format.clone(),
         supports_thinking_block_binding: input.supports_thinking_block_binding,
         supports_effort_updates: input.supports_effort_updates,
+        supports_system_updates: input.supports_system_updates,
         media_input: input.media_input.clone(),
         ..Default::default()
     }
@@ -656,6 +673,7 @@ pub fn provider_compatibility(input: &Compatibility) -> Compatibility {
     Compatibility {
         supports_thinking_block_binding: None,
         supports_effort_updates: None,
+        supports_system_updates: None,
         ..catalog_compatibility(input)
     }
 }

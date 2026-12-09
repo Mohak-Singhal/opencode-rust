@@ -1,0 +1,45 @@
+{
+  "name": "session-inbox-update",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "synthetic",
+      "request": {
+        "method": "POST",
+        "path": "/api/session/{{sessionID}}/synthetic",
+        "location": true,
+        "body": {
+          "text": "probe note",
+          "resume": false
+        }
+      },
+      "capture": {
+        "inboxID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "PATCH",
+    "path": "/api/session/{{sessionID}}/inbox/{{inboxID}}",
+    "location": true,
+    "body": {
+      "delivery": "queue"
+    }
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

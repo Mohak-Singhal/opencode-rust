@@ -4,6 +4,7 @@ use oc_ai::{AIError, ErrorKind};
 use oc_schema::types::{ErrorResponse, SessionError};
 use once_cell::sync::Lazy;
 use regex::Regex;
+use serde_json::Value;
 
 const TOKEN_SHARING: &[(&str, &str)] = &[
     (
@@ -47,6 +48,28 @@ const TOKEN_SHARING: &[(&str, &str)] = &[
         "This ChatGPT connection isn't authorized for this request. Reconnect to ChatGPT or choose another connection.",
     ),
 ];
+
+/// `GoRefusal.decode`: only a 403 with a recognized Go refusal envelope is a Go access error.
+fn go_refusal(body: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    let Some(metadata) = value.get("metadata") else {
+        return false;
+    };
+    let workspace = metadata
+        .get("workspace")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let reason = metadata
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    static WORKSPACE: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"^(?:org|wrk)_[A-Za-z0-9_-]+$").unwrap());
+    WORKSPACE.is_match(workspace)
+        && matches!(reason, "none" | "upcoming" | "lapsed" | "paused" | "ended")
+}
 
 pub fn from_ai(e: &AIError) -> SessionError {
     let kind = match &e.kind {
@@ -117,6 +140,16 @@ pub fn from_ai(e: &AIError) -> SessionError {
                 "Can't reach {host}. Check the network connection. ({})",
                 e.message
             ),
+            ..error
+        };
+    }
+    // A Go refusal is an access/subscription state, not a generic provider-auth failure.
+    if matches!(e.kind, ErrorKind::Authentication)
+        && e.http.as_ref().is_some_and(|http| http.status == 403)
+        && go_refusal(body)
+    {
+        return SessionError {
+            kind: "provider.go-access".into(),
             ..error
         };
     }
@@ -334,6 +367,43 @@ mod tests {
     }
 
     // "tells a budget on the requested model from one pausing all model use"
+    #[test]
+    fn go_refusals_are_access_errors_only_for_valid_403_envelopes() {
+        let refusal = json!({"metadata": {"workspace": "wrk_go_access", "reason": "ended"}});
+        let error = AIError::new(ErrorKind::Authentication, "OpenCode Go subscription ended")
+            .with_http(Some(oc_ai::error::HttpContext {
+                url: "https://opencode.ai/inference/go/openai/v1/chat/completions".into(),
+                status: 403,
+                headers: IndexMap::new(),
+            }))
+            .with_body(refusal.to_string());
+        let classified = from_ai(&error);
+        assert_eq!(classified.kind, "provider.go-access");
+        assert_eq!(classified.message, error.message);
+        assert_eq!(classified.status, Some(403));
+
+        for (status, body) in [
+            (
+                403,
+                json!({"metadata": {"workspace": "wrk_go_access", "reason": "unknown"}}),
+            ),
+            (
+                403,
+                json!({"metadata": {"workspace": "other_workspace", "reason": "ended"}}),
+            ),
+            (401, refusal),
+        ] {
+            let invalid = AIError::new(ErrorKind::Authentication, "Authentication failed")
+                .with_http(Some(oc_ai::error::HttpContext {
+                    url: "https://opencode.ai/inference/go/openai/v1/chat/completions".into(),
+                    status,
+                    headers: IndexMap::new(),
+                }))
+                .with_body(body.to_string());
+            assert_eq!(from_ai(&invalid).kind, "provider.auth");
+        }
+    }
+
     #[test]
     fn budget_limits() {
         let refuse = |body: &serde_json::Value| {

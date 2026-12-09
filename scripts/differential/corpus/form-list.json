@@ -1,0 +1,13 @@
+{
+  "name": "form-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/form",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

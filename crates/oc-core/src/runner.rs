@@ -1079,14 +1079,33 @@ impl Engine {
                 crate::automation::tools::tools(&self.automations),
             );
         }
-        // `opencode.tool.session-interrupt` is offered only with experimental full Code Mode.
-        if full_codemode(&location.entries)
+        // `opencode.tool.classify` is added only while at least one decision model is available. The snapshot is
+        // rebuilt as the model catalog changes, so the Code Mode tool appears/disappears with provider availability.
+        let decision_models = self.app.plugins.catalog(key).is_some_and(|catalog| {
+            !catalog
+                .available_models_of(&["decision".to_string()])
+                .is_empty()
+        });
+        if decision_models
             && self.app.plugins.enabled(key).is_none_or(|enabled| {
                 enabled
                     .iter()
-                    .any(|e| e == oc_tools::tools::session_interrupt::PLUGIN)
+                    .any(|e| e == oc_tools::tools::classify::PLUGIN)
             })
         {
+            crate::plugins::insert_tools(
+                &mut registry,
+                oc_tools::tools::classify::PLUGIN,
+                vec![Arc::new(oc_tools::tools::classify::ClassifyTool)],
+            );
+        }
+        // `opencode.session.interrupt` is a Code Mode-only tool, but v2.4.6 exposes it without
+        // requiring the experimental full Code Mode shell/tool bundle.
+        if self.app.plugins.enabled(key).is_none_or(|enabled| {
+            enabled
+                .iter()
+                .any(|e| e == oc_tools::tools::session_interrupt::PLUGIN)
+        }) {
             crate::plugins::insert_tools(
                 &mut registry,
                 oc_tools::tools::session_interrupt::PLUGIN,
@@ -1424,9 +1443,16 @@ impl Engine {
     /// then `execute`.
     pub fn estimate_tools(&self, loaded: &Loaded) -> Vec<ToolEntry> {
         let snapshot = &loaded.sel.snapshot;
+        // Snapshot-basis definitions (upstream `sel.tools.definitions`): built at
+        // select time with the shell resolved, but without the per-request subagent
+        // list or model id the wire request adds.
+        let mut ctx = self.definition_context(loaded);
+        ctx.subagents = None;
+        ctx.model_id = None;
+        ctx.api_model_id = None;
         snapshot
             .definitions(
-                &DefinitionContext::default(),
+                &ctx,
                 crate::codemode::execute_definition_for(
                     snapshot,
                     full_codemode(&loaded.sel.location.entries),
@@ -2215,6 +2241,15 @@ impl Engine {
                     retry_attempt = None;
                 }
                 Err(StepError::Interrupted) => return Err(DrainError::Interrupted),
+                Err(StepError::Declined) => {
+                    // Upstream records `stopReason("user")` when a decline ends
+                    // the drain, so settlement is a user interruption (idle
+                    // append), not a shutdown.
+                    self.app
+                        .coordinator()
+                        .record_stop_reason(&session_id, crate::coordinator::Reason::User);
+                    return Err(DrainError::Interrupted);
+                }
                 Err(StepError::Failed(f)) => return Err(DrainError::Failed(f.into())),
                 Err(StepError::Defect(e)) => return Err(DrainError::Failed(e)),
             }
@@ -3377,5 +3412,60 @@ mod freeform_tests {
         }
         // The shared definitions keep their encoding.
         assert!(definitions.iter().all(|d| d.freeform.is_some()));
+    }
+}
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+    use crate::app::App;
+
+    /// v2.4.6: `opencode.session.interrupt` is exposed without requiring the experimental
+    /// full-Code-Mode bundle (`full_codemode` off by default in a release channel).
+    #[tokio::test]
+    async fn session_interrupt_is_registered_without_full_codemode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut global = oc_util::Global::resolve();
+        for dir in ["data", "config", "cache", "state", "bin", "tmp", "work"] {
+            let path = tmp.path().join(dir);
+            std::fs::create_dir_all(&path).unwrap();
+            match dir {
+                "data" => global.data = path,
+                "config" => global.config = path,
+                "cache" => global.cache = path,
+                "state" => global.state = path,
+                "bin" => global.bin = path,
+                "tmp" => global.tmp = path,
+                _ => {}
+            }
+        }
+        let work = tmp.path().join("work");
+        let db =
+            oc_storage::Database::open(&global.data.join("opencode.db"), &global.data).unwrap();
+        let app = App::new(global, db, "2.4.6");
+        let engine = Engine::new(app.clone(), &crate::services::default_services(&app));
+        engine.install();
+        let location = engine
+            .location(&work.to_string_lossy())
+            .await
+            .expect("location loads");
+        assert!(
+            !oc_config::flag::enabled(&location.entries, "full_codemode"),
+            "fixture runs a release-channel default config"
+        );
+        let mcp = engine.mcp(&location).await;
+        let registry = engine.base_registry(&location, &mcp).await;
+        assert!(
+            registry
+                .list()
+                .iter()
+                .any(|(_, tool)| tool.name() == "interrupt"),
+            "opencode.session.interrupt is registered without full_codemode: {:?}",
+            registry
+                .list()
+                .iter()
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>()
+        );
     }
 }

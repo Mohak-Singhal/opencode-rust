@@ -64,7 +64,26 @@ pub fn try_render_mermaid_styled(
     available_width: usize,
     palette: &DiagramPalette,
 ) -> Option<Vec<Vec<GenericStyledRun>>> {
-    let kind = detect_mermaid_diagram(content)?;
+    render_mermaid_styled_detailed(content, available_width, palette).ok()
+}
+
+/// Why a styled render failed: a syntax error, which upstream's streaming markdown renderer
+/// recovers from with the last good diagram or a truncated prefix (`merman/src/markdown.ts`),
+/// or anything else (unsupported diagram, draw failure), which keeps the raw fence.
+#[derive(Debug)]
+pub enum MermaidRenderFailure {
+    Syntax(MermaidSyntaxError),
+    Other,
+}
+
+/// [`try_render_mermaid_styled`] with the failure kept.
+pub fn render_mermaid_styled_detailed(
+    content: &str,
+    available_width: usize,
+    palette: &DiagramPalette,
+) -> Result<Vec<Vec<GenericStyledRun>>, MermaidRenderFailure> {
+    use MermaidRenderFailure::{Other, Syntax};
+    let kind = detect_mermaid_diagram(content).ok_or(Other)?;
     let layout_max = 120usize.min(available_width.max(1)) as i32;
     let to_generic = |text: String,
                       fg: Option<crate::merman::core::color::DiagramRgba>,
@@ -114,25 +133,28 @@ pub fn try_render_mermaid_styled(
                 layout_max_width: Some(layout_max),
                 ..Default::default()
             };
-            let lines = try_render_flowchart_styled(content, &options, &colors, &backgrounds)?;
-            Some(
-                lines
-                    .into_iter()
-                    .map(|l| {
-                        l.into_iter()
-                            .map(|r| to_generic(r.text, r.fg, r.bg, r.attributes))
-                            .collect()
-                    })
-                    .collect(),
-            )
+            let diagram = parse_mermaid_flowchart_diagram(content).map_err(Syntax)?;
+            let grid = draw_flowchart_diagram_grid(&diagram, &options).map_err(|_| Other)?;
+            let resolved = resolve_flowchart_style_colors(&colors);
+            let lines = render_grid_styled_text(&grid, &resolved, &backgrounds);
+            Ok(lines
+                .into_iter()
+                .map(|l| {
+                    l.into_iter()
+                        .map(|r| to_generic(r.text, r.fg, r.bg, r.attributes))
+                        .collect()
+                })
+                .collect())
         }
         MermaidDiagramKind::Gantt => {
-            let diagram = crate::merman::gantt::parse_mermaid_gantt_diagram(content).ok()?;
+            let diagram =
+                crate::merman::gantt::parse_mermaid_gantt_diagram(content).map_err(Syntax)?;
             let options = crate::merman::gantt::GanttDiagramRenderOptions {
                 layout_max_width: Some(layout_max),
                 ..Default::default()
             };
-            let grid = crate::merman::gantt::draw_gantt_diagram_grid(&diagram, &options).ok()?;
+            let grid = crate::merman::gantt::draw_gantt_diagram_grid(&diagram, &options)
+                .map_err(|_| Other)?;
             let colors = if palette.mono {
                 mono_gantt(palette.text)
             } else {
@@ -151,22 +173,21 @@ pub fn try_render_mermaid_styled(
                 )
             };
             let lines = crate::merman::gantt::render_gantt_styled(&grid, &colors);
-            Some(
-                lines
-                    .into_iter()
-                    .map(|l| {
-                        l.into_iter()
-                            .map(|r| to_generic(r.text, r.fg, None, None))
-                            .collect()
-                    })
-                    .collect(),
-            )
+            Ok(lines
+                .into_iter()
+                .map(|l| {
+                    l.into_iter()
+                        .map(|r| to_generic(r.text, r.fg, None, None))
+                        .collect()
+                })
+                .collect())
         }
         MermaidDiagramKind::GitGraph => {
-            let diagram = crate::merman::gitgraph::parse_mermaid_gitgraph_diagram(content).ok()?;
+            let diagram =
+                crate::merman::gitgraph::parse_mermaid_gitgraph_diagram(content).map_err(Syntax)?;
             let grid =
                 crate::merman::gitgraph::draw_gitgraph_diagram_grid(&diagram, &Default::default())
-                    .ok()?;
+                    .map_err(|_| Other)?;
             let colors = if palette.mono {
                 mono_gitgraph(palette.text)
             } else {
@@ -181,25 +202,24 @@ pub fn try_render_mermaid_styled(
                 )
             };
             let lines = crate::merman::gitgraph::render_gitgraph_styled(&grid, &colors);
-            Some(
-                lines
-                    .into_iter()
-                    .map(|l| {
-                        l.into_iter()
-                            .map(|r| to_generic(r.text, r.fg, None, None))
-                            .collect()
-                    })
-                    .collect(),
-            )
+            Ok(lines
+                .into_iter()
+                .map(|l| {
+                    l.into_iter()
+                        .map(|r| to_generic(r.text, r.fg, None, None))
+                        .collect()
+                })
+                .collect())
         }
         MermaidDiagramKind::Sequence => {
-            let diagram = crate::merman::sequence::parse_mermaid_sequence_diagram(content).ok()?;
+            let diagram =
+                crate::merman::sequence::parse_mermaid_sequence_diagram(content).map_err(Syntax)?;
             let options = crate::merman::sequence::SequenceDiagramRenderOptions {
                 compact: true,
                 ..Default::default()
             };
-            let grid =
-                crate::merman::sequence::draw_sequence_diagram_grid(&diagram, &options).ok()?;
+            let grid = crate::merman::sequence::draw_sequence_diagram_grid(&diagram, &options)
+                .map_err(|_| Other)?;
             let colors = if palette.mono {
                 mono_sequence(palette.text)
             } else {
@@ -218,24 +238,24 @@ pub fn try_render_mermaid_styled(
                 )
             };
             let lines = crate::merman::sequence::render_sequence_styled(&grid, &colors);
-            Some(
-                lines
-                    .into_iter()
-                    .map(|l| {
-                        l.into_iter()
-                            .map(|r| to_generic(r.text, r.fg, r.bg, None))
-                            .collect()
-                    })
-                    .collect(),
-            )
+            Ok(lines
+                .into_iter()
+                .map(|l| {
+                    l.into_iter()
+                        .map(|r| to_generic(r.text, r.fg, r.bg, None))
+                        .collect()
+                })
+                .collect())
         }
         MermaidDiagramKind::State => {
-            let diagram = crate::merman::state::parse_mermaid_state_diagram(content).ok()?;
+            let diagram =
+                crate::merman::state::parse_mermaid_state_diagram(content).map_err(Syntax)?;
             let options = crate::merman::state::StateDiagramRenderOptions {
                 layout_max_width: Some(layout_max),
                 ..Default::default()
             };
-            let grid = crate::merman::state::draw_state_diagram_grid(&diagram, &options).ok()?;
+            let grid = crate::merman::state::draw_state_diagram_grid(&diagram, &options)
+                .map_err(|_| Other)?;
             let colors = if palette.mono {
                 mono_state(palette.text)
             } else {
@@ -265,22 +285,21 @@ pub fn try_render_mermaid_styled(
                 )]
             };
             let lines = crate::merman::state::render_state_styled(&grid, &colors, &backgrounds);
-            Some(
-                lines
-                    .into_iter()
-                    .map(|l| {
-                        l.into_iter()
-                            .map(|r| to_generic(r.text, r.fg, r.bg, None))
-                            .collect()
-                    })
-                    .collect(),
-            )
+            Ok(lines
+                .into_iter()
+                .map(|l| {
+                    l.into_iter()
+                        .map(|r| to_generic(r.text, r.fg, r.bg, None))
+                        .collect()
+                })
+                .collect())
         }
         MermaidDiagramKind::Timeline => {
-            let diagram = crate::merman::timeline::parse_mermaid_timeline_diagram(content).ok()?;
+            let diagram =
+                crate::merman::timeline::parse_mermaid_timeline_diagram(content).map_err(Syntax)?;
             let grid =
                 crate::merman::timeline::draw_timeline_diagram_grid(&diagram, &Default::default())
-                    .ok()?;
+                    .map_err(|_| Other)?;
             let colors = if palette.mono {
                 mono_timeline(palette.text)
             } else {
@@ -295,16 +314,85 @@ pub fn try_render_mermaid_styled(
                 )
             };
             let lines = crate::merman::timeline::render_timeline_styled(&grid, &colors);
-            Some(
-                lines
-                    .into_iter()
-                    .map(|l| {
-                        l.into_iter()
-                            .map(|r| to_generic(r.text, r.fg, None, None))
-                            .collect()
-                    })
-                    .collect(),
-            )
+            Ok(lines
+                .into_iter()
+                .map(|l| {
+                    l.into_iter()
+                        .map(|r| to_generic(r.text, r.fg, None, None))
+                        .collect()
+                })
+                .collect())
+        }
+    }
+}
+
+/// Streaming last-good retention (`merman/src/markdown.ts`
+/// `createMermaidCodeBlockRenderer`): the renderer keeps the last successful diagram per block,
+/// so while a replacement fence streams in broken the previous diagram stays on screen, and a
+/// fence whose error is only in its incomplete tail renders the lines before it. Callers key
+/// blocks by `(hash of the text before the fence, code-block ordinal)` — stable across
+/// append-only streaming updates of one document, like OpenTUI's per-block ids.
+pub fn render_mermaid_styled_cached(
+    key: (u64, usize),
+    content: &str,
+    available_width: usize,
+    palette: &DiagramPalette,
+) -> Option<Vec<Vec<GenericStyledRun>>> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static LAST_GOOD: RefCell<HashMap<(u64, usize), (MermaidDiagramKind, String)>> =
+            RefCell::new(HashMap::new());
+    }
+    let claim = |kind: MermaidDiagramKind, source: &str| {
+        LAST_GOOD.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() > 512 {
+                cache.clear();
+            }
+            cache.insert(key, (kind, source.to_string()));
+        });
+    };
+    match render_mermaid_styled_detailed(content, available_width, palette) {
+        Ok(lines) => {
+            if let Some(kind) = detect_mermaid_diagram(content) {
+                claim(kind, content);
+            }
+            Some(lines)
+        }
+        Err(MermaidRenderFailure::Other) => None,
+        Err(MermaidRenderFailure::Syntax(error)) => {
+            // Reuse the last good diagram for this block when it is the same kind.
+            let previous = LAST_GOOD.with(|cache| {
+                cache
+                    .borrow()
+                    .get(&key)
+                    .filter(|(kind, _)| *kind == error.kind)
+                    .map(|(_, source)| source.clone())
+            });
+            if let Some(source) = previous {
+                return render_mermaid_styled_detailed(&source, available_width, palette).ok();
+            }
+            // Incomplete tail: render the lines before the error when nothing follows it
+            // (upstream: error past line 2 with only blank lines after it).
+            let lines: Vec<&str> = content.lines().collect();
+            if error.line_number > 2
+                && error.line_number <= lines.len()
+                && !lines[error.line_number..]
+                    .iter()
+                    .any(|line| !line.trim().is_empty())
+            {
+                let prefix = lines[..error.line_number - 1].join("\n");
+                if let Ok(lines) = render_mermaid_styled_detailed(&prefix, available_width, palette)
+                    && lines
+                        .iter()
+                        .any(|line| line.iter().any(|run| !run.text.trim().is_empty()))
+                {
+                    claim(error.kind, &prefix);
+                    return Some(lines);
+                }
+            }
+            None
         }
     }
 }

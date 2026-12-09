@@ -488,13 +488,13 @@ mod tests {
         let schema = tool.definition(&DefinitionContext::default()).input_schema;
         assert_eq!(
             schema["properties"]["type"]["enum"],
-            json!(["chat", "image", "video"])
+            json!(["chat", "image", "video", "decision"])
         );
         assert!(
             schema["properties"]["type"]["description"]
                 .as_str()
                 .unwrap()
-                .contains("\"video\": generates videos from a prompt.")
+                .contains("\"decision\": a classifier that answers questions with probabilities")
         );
     }
 

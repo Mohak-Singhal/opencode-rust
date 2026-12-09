@@ -288,6 +288,8 @@ pub struct Opt {
     pub category: Option<String>,
     pub footer: Option<String>,
     pub footer_color: Option<crate::theme::Rgba>,
+    /// Override the select-wide `footer_active_only` policy for this row.
+    pub footer_active_only: Option<bool>,
     pub search_text: Option<String>,
     pub search_footer: Option<String>,
     pub gutter: Option<Seg>,
@@ -1926,7 +1928,8 @@ fn select_lines(
                     } else {
                         segs.push(pad(li - 1));
                     }
-                    let footer = if sel.footer_active_only && !active {
+                    let footer_active_only = o.footer_active_only.unwrap_or(sel.footer_active_only);
+                    let footer = if footer_active_only && !active {
                         None
                     } else if flat {
                         o.search_footer

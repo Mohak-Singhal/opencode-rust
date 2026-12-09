@@ -1,0 +1,20 @@
+{
+  "name": "generate-video-unknown",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/generate/video",
+    "location": true,
+    "body": {
+      "model": {
+        "providerID": "probe",
+        "id": "m"
+      },
+      "prompt": "cat"
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

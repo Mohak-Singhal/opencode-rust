@@ -1,0 +1,13 @@
+{
+  "name": "oauth-status-missing",
+  "setup": [],
+  "request": {
+    "method": "GET",
+    "path": "/api/integration/openai/connect/oauth/nope",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

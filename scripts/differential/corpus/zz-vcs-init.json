@@ -1,0 +1,13 @@
+{
+  "name": "vcs-init",
+  "request": {
+    "method": "POST",
+    "path": "/api/vcs/init",
+    "location": true
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

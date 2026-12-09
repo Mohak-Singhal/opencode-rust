@@ -1,0 +1,31 @@
+{
+  "name": "pty-update",
+  "setup": [
+    {
+      "name": "create-pty",
+      "request": {
+        "method": "POST",
+        "path": "/api/pty",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "ptyID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "PUT",
+    "path": "/api/pty/{{ptyID}}",
+    "location": true,
+    "body": {
+      "title": "Renamed"
+    }
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.**.pid"
+  ]
+}

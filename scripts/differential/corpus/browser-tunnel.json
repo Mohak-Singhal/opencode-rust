@@ -1,0 +1,13 @@
+{
+  "name": "browser-tunnel",
+  "setup": [],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/browser/tunnel",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

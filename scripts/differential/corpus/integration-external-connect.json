@@ -1,0 +1,16 @@
+{
+  "name": "integration-external-connect",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/integration/openai/connect/external",
+    "location": true,
+    "body": {
+      "methodID": "external"
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -228,6 +228,8 @@ impl Engine {
                     loop {
                         match rx.recv().await {
                             Ok(e) => {
+                                // Upstream persistent-pty events are unlocated
+                                // (no envelope `location`), unlike pty.* events.
                                 bus.publish(e.event_type(), e.properties(), None);
                             }
                             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,

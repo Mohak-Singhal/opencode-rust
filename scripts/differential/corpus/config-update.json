@@ -1,0 +1,14 @@
+{
+  "name": "config-update",
+  "request": {
+    "method": "PATCH",
+    "path": "/api/experimental/config",
+    "location": true,
+    "body": { "shell": null }
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -61,11 +61,31 @@ impl Engine {
         let loc = self.locations.get(&session.location.directory).await?;
         let catalog = self.catalog(&loc).await?;
         let buffer = oc_core::compaction::Settings::from_entries(&loc.location.entries).buffer;
-        let mounted = ctx.location.directory == session.location.directory
+        // `mounted` mirrors upstream's `loc.directory === directory` over canonical
+        // AbsolutePaths: the request location may arrive via a symlinked spelling
+        // (e.g. /var → /private/var on macOS) while the session's directory is the
+        // fs-canonical form stored at creation, so compare canonicalized forms.
+        let canonical = |directory: &str| {
+            let normalized = oc_core::location::canonical_directory(directory);
+            oc_util::fs::canonicalize(std::path::Path::new(&normalized))
+                .map(|p| p.display().to_string())
+                .unwrap_or(normalized)
+        };
+        let mounted = canonical(&ctx.location.directory) == canonical(&session.location.directory)
             && ctx.location.workspace_id == session.location.workspace_id;
         let live = match &self.runner {
-            Some(runner) if mounted => match runner.select(session_id).await {
-                Ok(sel) => match runner.load(sel).await {
+            Some(runner) if mounted => {
+                let attempt = async {
+                    let sel = runner.select(session_id).await?;
+                    // `prepareContext` parity: assembly reads the instruction state the
+                    // drain prepares before load; without it `load` fails and the usage
+                    // estimate silently disagrees with a live selection.
+                    oc_core::instruction_state::prepare(&self.app.bus, &sel.sources, session_id)?;
+                    let loaded = runner.load(sel).await?;
+                    Ok::<_, anyhow::Error>(loaded)
+                }
+                .await;
+                match attempt {
                     Ok(loaded) => {
                         let tools = runner
                             .estimate_tools(&loaded)
@@ -92,12 +112,8 @@ impl Engine {
                         tracing::debug!(session_id, error = %e, "context usage: live selection failed; estimating");
                         None
                     }
-                },
-                Err(e) => {
-                    tracing::debug!(session_id, error = %e, "context usage: live selection failed; estimating");
-                    None
                 }
-            },
+            }
             _ => None,
         };
         Ok(Prepared {

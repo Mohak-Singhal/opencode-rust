@@ -181,6 +181,7 @@ pub static INFO: LazyLock<Spec> = LazyLock::new(|| {
                 ("editor", Spec::Bool),
                 ("paste", Spec::Lit(&["compact", "full"])),
                 ("image_preview", Spec::Bool),
+                ("hints", Spec::Bool),
             ]),
         ),
         (

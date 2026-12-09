@@ -1,0 +1,16 @@
+{
+  "name": "pty-create",
+  "request": {
+    "method": "POST",
+    "path": "/api/pty",
+    "location": true,
+    "body": {}
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.**.pid",
+    "$.**.title"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "permission-saved-remove-missing",
+  "setup": [],
+  "request": {
+    "method": "DELETE",
+    "path": "/api/permission/saved/prm_01JAX3KQ7Z9T2M4N6P8QRSTVWY",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

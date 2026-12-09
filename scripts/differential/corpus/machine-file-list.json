@@ -1,0 +1,12 @@
+{
+  "name": "machine-file-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/machine/file/list?path=/tmp",
+    "location": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

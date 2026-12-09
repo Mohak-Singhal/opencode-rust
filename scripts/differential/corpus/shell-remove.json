@@ -1,0 +1,29 @@
+{
+  "name": "shell-remove",
+  "setup": [
+    {
+      "name": "create-shell",
+      "request": {
+        "method": "POST",
+        "path": "/api/shell",
+        "location": true,
+        "body": {
+          "command": "sleep 2"
+        }
+      },
+      "capture": {
+        "shellID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "DELETE",
+    "path": "/api/shell/{{shellID}}",
+    "location": true
+  },
+  "expectStatus": 204,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "name": "automation-resume",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "create-automation",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/automation",
+        "location": true,
+        "body": {
+          "sessionID": "{{sessionID}}",
+          "name": "probe",
+          "trigger": {
+            "type": "every",
+            "every": "1 hour"
+          },
+          "action": {
+            "type": "shell",
+            "command": "true"
+          }
+        }
+      },
+      "capture": {
+        "automationID": "$.data.id"
+      }
+    },
+    {
+      "name": "pause",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/automation/{{automationID}}/pause",
+        "location": true,
+        "body": {}
+      }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/automation/{{automationID}}/resume",
+    "location": true,
+    "body": {}
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

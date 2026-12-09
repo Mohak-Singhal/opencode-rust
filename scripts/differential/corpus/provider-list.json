@@ -1,0 +1,13 @@
+{
+  "name": "provider-list",
+  "request": {
+    "method": "GET",
+    "path": "/api/provider",
+    "location": true
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}
