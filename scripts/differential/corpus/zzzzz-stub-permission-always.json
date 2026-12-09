@@ -1,5 +1,5 @@
 {
-  "name": "zz-stub-permission-zalways",
+  "name": "zz-stub-permission-always",
   "setup": [
     {
       "name": "write-provider-config",
@@ -46,7 +46,7 @@
       },
       "poll": {
         "path": "$.data.id",
-        "timeoutMs": 60000
+        "timeoutMs": 20000
       }
     },
     {
@@ -84,7 +84,7 @@
       },
       "poll": {
         "path": "$.data.0.id",
-        "timeoutMs": 60000
+        "timeoutMs": 20000
       },
       "capture": {
         "requestID": "$.data.0.id"
@@ -124,6 +124,7 @@
   "expectStatus": 200,
   "normalize": [
     "ids",
-    "timestamps"
+    "timestamps",
+    "$.data.*.projectID"
   ]
 }

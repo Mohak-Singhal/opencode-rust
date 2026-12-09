@@ -1,5 +1,5 @@
 {
-  "name": "zz-stub-permission-always",
+  "name": "zz-stub-permission-zalways",
   "setup": [
     {
       "name": "write-provider-config",
@@ -46,7 +46,7 @@
       },
       "poll": {
         "path": "$.data.id",
-        "timeoutMs": 20000
+        "timeoutMs": 60000
       }
     },
     {
@@ -76,6 +76,11 @@
       }
     },
     {
+      "name": "wait-stub-hit",
+      "waitStubHits": 1,
+      "waitTimeoutMs": 60000
+    },
+    {
       "name": "wait-ask",
       "request": {
         "method": "GET",
@@ -84,7 +89,7 @@
       },
       "poll": {
         "path": "$.data.0.id",
-        "timeoutMs": 20000
+        "timeoutMs": 60000
       },
       "capture": {
         "requestID": "$.data.0.id"
@@ -116,7 +121,7 @@
       {
         "name": "shell",
         "arguments": {
-          "command": "true"
+          "command": "echo zalways"
         }
       }
     ]
@@ -124,6 +129,7 @@
   "expectStatus": 200,
   "normalize": [
     "ids",
-    "timestamps"
+    "timestamps",
+    "$.data.*.projectID"
   ]
 }

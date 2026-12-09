@@ -817,6 +817,7 @@ async function startStubProvider() {
 /** Run a case's setup steps on one side (capturing response values per side),
  * then the case request with {{var}} substitutions applied. */
 async function fetchWithSetup(baseUrl, testCase, password, locationDir, home) {
+  const side = home && String(home).includes("upstream") ? "upstream" : "port";
   const vars = { cwd: locationDir ?? "", home: home ?? "", stubPort };
   for (const step of testCase.setup ?? []) {
     if (step.waitStubChunks !== undefined) {
@@ -877,7 +878,7 @@ async function fetchWithSetup(baseUrl, testCase, password, locationDir, home) {
         })());
         if (satisfied) break;
         if (Date.now() > deadline) {
-          throw new Error(`setup ${step.name ?? testCase.name}: poll ${paths.join(" | ")} timed out (status ${res.status})`);
+          throw new Error(`setup ${step.name ?? testCase.name} [${side}]: poll ${paths.join(" | ")} timed out (status ${res.status}): ${JSON.stringify(res.body)?.slice(0, 300)} stubHits=${stubCaptured.length} stubChunks=${stubChunksSent} lastStub=${JSON.stringify(stubCaptured[stubCaptured.length - 1])?.slice(0, 600)}`);
         }
         await sleep(100);
       }

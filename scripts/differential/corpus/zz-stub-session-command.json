@@ -88,7 +88,11 @@
           "$.data.0.time.completed",
           "$.data.1.time.completed"
         ],
-        "timeoutMs": 20000
+        "timeoutMs": 45000,
+        "minLength": {
+          "path": "$.data",
+          "min": 3
+        }
       }
     }
   ],

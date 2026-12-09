@@ -76,6 +76,11 @@
       }
     },
     {
+      "name": "wait-stub-hit",
+      "waitStubHits": 1,
+      "waitTimeoutMs": 60000
+    },
+    {
       "name": "wait-ask",
       "request": {
         "method": "GET",

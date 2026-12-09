@@ -99,6 +99,10 @@
       },
       "capture": {
         "attemptID": "$.data.attemptID"
+      },
+      "poll": {
+        "status": 200,
+        "timeoutMs": 60000
       }
     }
   ],
