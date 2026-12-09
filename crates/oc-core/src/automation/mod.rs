@@ -1358,9 +1358,12 @@ impl Automations {
         values.extend(Self::advance(row, now, false, event, manual));
         values.push(("time_updated", Sql::Integer(now)));
         self.settle(row, &values, true);
+        // `running(row.id, …)` wraps the forked effect upstream: the count is
+        // incremented before the fork, so a `run` response always observes the
+        // in-flight shell even when the command exits immediately.
+        self.inflight_enter(&row.id);
         let id = row.id.clone();
         let this = self.this.clone();
-        self.inflight_enter(&id);
         let inflight = self.inflight.clone();
         let finish = async move {
             let (output, fired) = match started {

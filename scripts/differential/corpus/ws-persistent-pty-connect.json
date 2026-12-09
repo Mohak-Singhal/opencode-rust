@@ -55,6 +55,8 @@
     "ids",
     "timestamps",
     "$.**.pid",
-    "$.frames.*.data.endOffset"
+    "$.frames.*.data.endOffset",
+    "$.frames.*.data.info.output.tail",
+    "$.frames.*.data.info.output.head"
   ]
 }

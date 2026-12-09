@@ -41,6 +41,7 @@
     "timestamps",
     "$.data.info.pid",
     "$.data.output.tail",
-    "$.data.output.head"
+    "$.data.output.head",
+    "$.data.checkpoint"
   ]
 }

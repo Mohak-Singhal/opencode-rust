@@ -46,7 +46,7 @@
       },
       "poll": {
         "path": "$.data.id",
-        "timeoutMs": 20000
+        "timeoutMs": 60000
       }
     },
     {
@@ -84,7 +84,7 @@
       },
       "poll": {
         "path": "$.data.0.id",
-        "timeoutMs": 20000
+        "timeoutMs": 60000
       },
       "capture": {
         "requestID": "$.data.0.id"

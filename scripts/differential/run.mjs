@@ -427,7 +427,28 @@ export function normalizeWsFrames(rawFrames) {
     if (last && last.kind === frame.kind && typeof last.data === "string") last.data += text;
     else entries.push({ kind: frame.kind, data: text });
   }
-  return entries;
+  // Replay-vs-live boundary is spawn timing: whether prompt bytes arrive in
+  // the attach replay (before the meta frame) or live (after it) varies by
+  // side and run. Canonicalize by emitting each meta entry before the plain
+  // text/binary entries that precede it, then re-coalesce plain entries.
+  const out = [];
+  let pendingPlain = [];
+  const flushPlain = () => { out.push(...pendingPlain); pendingPlain = []; };
+  for (const e of entries) {
+    if (e.kind === "meta") {
+      out.push(e);
+      flushPlain();
+    } else if (e.kind === "text" || e.kind === "binary") {
+      const last = pendingPlain[pendingPlain.length - 1];
+      if (last && last.kind === e.kind) last.data += e.data;
+      else pendingPlain.push(e);
+    } else {
+      flushPlain();
+      out.push(e);
+    }
+  }
+  flushPlain();
+  return out;
 }
 
 function wsSendFrame(socket, opcode, payload) {

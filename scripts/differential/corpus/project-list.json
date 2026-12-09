@@ -11,6 +11,9 @@
     "timestamps",
     "$.0.id",
     "$.1.id",
-    "$.*.time.active"
+    "$.*.time.active",
+    "$.*.canonical",
+    "$.*.worktree",
+    "$.*.id"
   ]
 }

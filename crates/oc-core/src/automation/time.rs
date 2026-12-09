@@ -158,10 +158,16 @@ fn local_id_opt(tz: &str) -> Option<String> {
     )
 }
 
-/// `DateTime.zoneToString`.
+/// `DateTime.zoneToString`. ICU names a zone by its canonical id; for the
+/// handful of zones chrono-tz spells differently from ICU (the ICU_ONLY
+/// targets), the ICU spelling is the legacy name, so map back.
 pub fn zone_to_string(zone: &Zone) -> String {
     match zone {
-        Zone::Named { id, .. } => id.clone(),
+        Zone::Named { id, .. } => ICU_ONLY
+            .iter()
+            .find(|(_, target)| *target == id)
+            .map(|(name, _)| name.to_string())
+            .unwrap_or_else(|| id.clone()),
         Zone::Offset(offset) => offset_to_string(*offset),
     }
 }

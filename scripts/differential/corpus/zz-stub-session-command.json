@@ -49,7 +49,7 @@
       },
       "poll": {
         "path": "$.data.id",
-        "timeoutMs": 20000
+        "timeoutMs": 60000
       }
     },
     {
