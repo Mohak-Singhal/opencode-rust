@@ -2151,6 +2151,20 @@ pub fn is_suspended_session(bytes: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
+/// True if snapshot bytes are a psychoscript snapshot document (the JSON
+/// `{format: 4, header, roots, records}` shape `CodeMode.toBytes` emits;
+/// the Rust port's own serializer writes format 1): used to prove
+/// Bun-backed REPL persistence stores upstream bytes.
+pub fn is_psychoscript_snapshot(bytes: &[u8]) -> bool {
+    let Ok(doc) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return false;
+    };
+    doc.get("format").and_then(|v| v.as_u64()) == Some(4)
+        && doc.get("header").is_some()
+        && doc.get("records").is_some()
+        && doc.get("roots").is_some()
+}
+
 /// True if a suspended snapshot's pending cells contain `run_id`
 /// (upstream `snapshotContainsRun`: roots[5] -> Map("cells") -> items runId).
 pub fn snapshot_contains_run(bytes: &[u8], run_id: &str) -> bool {
@@ -2327,7 +2341,38 @@ impl BunReplSession {
 
     /// Runs one cell on the worker session.
     pub fn eval_cell(&self, run_id: &str, code: &str, cancelled: Arc<AtomicBool>) -> Result<ExecResult, String> {
-        self.run_op_outcome("cell", Some(run_id), code, cancelled, None, None)
+        self.eval_cell_with_bindings(run_id, code, cancelled, &[])
+    }
+
+    /// Runs one cell with per-cell bindings (upstream `inputs` scoping):
+    /// they ride as custom globals, visible only during this cell.
+    pub fn eval_cell_with_bindings(
+        &self,
+        run_id: &str,
+        code: &str,
+        cancelled: Arc<AtomicBool>,
+        bindings: &[(String, Json)],
+    ) -> Result<ExecResult, String> {
+        let sop = SessionOp {
+            op: Some("cell".to_string()),
+            session_id: Some(self.session_id.clone()),
+            run_id: Some(run_id.to_string()),
+            snapshot: None,
+            names: None,
+        };
+        Ok(crate::bun_backend::execute_op_raw(
+            code,
+            self.runtime.prepared_clone(),
+            self.runtime.host_clone(),
+            self.runtime.extensions_clone(),
+            self.runtime.bindings_clone(),
+            self.runtime.limits_clone(),
+            bindings.to_vec(),
+            cancelled,
+            &self.runtime.bun_pool_clone(),
+            self.runtime.session_store_clone(),
+            sop,
+        ))
     }
 
     fn run_op_outcome(

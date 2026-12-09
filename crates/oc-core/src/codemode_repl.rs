@@ -3,11 +3,12 @@
 //! binding spill to content-addressed SQLite blobs, and restore after restart.
 //!
 //! Divergences from upstream (driver decisions D1/D11):
-//! - Snapshots are this port's own graph format; byte compatibility with
-//!   upstream psychoscript snapshots is unattainable and accepted. A
-//!   mode/build mismatch resets the REPL (empty-notice path).
-//! - Mid-cell suspend/resume is deferred to leaf-1.2.3; interrupting a cell is
-//!   ordinary one-shot interruption.
+//! - Rust-backend snapshots remain this port's own graph format; armed
+//!   cells on the Bun backend (leaf-1.2.5) persist upstream psychoscript
+//!   snapshots instead. A mode/build mismatch resets the REPL
+//!   (empty-notice path), and the two formats never cross-restore.
+//! - Mid-cell suspend/resume runs through the Bun pinned-worker demux
+//!   (leaf-1.2.4); interrupting a Rust cell is ordinary one-shot interruption.
 //! - Runtime transfer (host/tool inventory changed between cells) snapshots and
 //!   restores onto the new runtime on every identity change.
 
@@ -19,9 +20,11 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value as Json, json};
 use tokio_util::sync::CancellationToken;
 
-use oc_codemode::codemode::{CodeMode, ExecResult};
+use oc_codemode::codemode::{CodeMode, ExecResult, ExecutionBackend};
+#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+use oc_codemode::repl::BunReplSession;
 use oc_codemode::repl::{
-    CellOutcome, ReplSessionHandle, SessionStore, is_untouched_global_this,
+    BindingInfo, CellOutcome, ReplSessionHandle, SessionStore, is_untouched_global_this,
 };
 use oc_schema::message::{AssistantContent, CompactionStatus, Message, ToolState};
 use oc_storage::Database;
@@ -42,6 +45,106 @@ pub const EMPTY_NOTICE: &str = "The Code Mode REPL is empty: variables, function
 /// like an upstream build bump.
 pub fn build_id() -> String {
     format!("{}+repl1", env!("CARGO_PKG_VERSION"))
+}
+
+/// Build identity for Bun/psychoscript snapshots (leaf-1.2.5): distinct from
+/// the Rust graph format so the two never cross-restore.
+pub fn build_id_for(backend: ExecutionBackend) -> String {
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    if matches!(backend, ExecutionBackend::BunCodeMode) {
+        return format!("{}+bun1", env!("CARGO_PKG_VERSION"));
+    }
+    let _ = backend;
+    build_id()
+}
+
+/// The Bun build id regardless of whether the variant is compiled in this
+/// configuration (used by the emptiness check, which must recognize Bun
+/// rows even in default-feature builds).
+fn bun_build_id() -> String {
+    format!("{}+bun1", env!("CARGO_PKG_VERSION"))
+}
+
+/// Warm handle over either backend session (leaf-1.2.5): the Rust actor
+/// thread or the Bun pinned-worker psychoscript session. Both expose the
+/// same cell/commit surface the service drives.
+enum WarmHandle {
+    Rust(ReplSessionHandle),
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    Bun(Box<BunReplSession>),
+}
+
+impl WarmHandle {
+    fn eval_cell(
+        &self,
+        run_id: &str,
+        code: &str,
+        bindings: &[(String, Json)],
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<CellOutcome, String> {
+        match self {
+            WarmHandle::Rust(handle) => handle.eval_cell(code, bindings),
+            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+            WarmHandle::Bun(session) => {
+                let result = session.eval_cell_with_bindings(run_id, code, cancelled.clone(), bindings)?;
+                let bindings_now = session.bindings(cancelled)?;
+                let cell_counter = bindings_now.iter().map(|b| b.last_cell).max().unwrap_or(0);
+                Ok(CellOutcome {
+                    result,
+                    bindings: bindings_now,
+                    cell_counter,
+                })
+            }
+        }
+    }
+
+    fn unload(
+        &self,
+        names: &[String],
+        _store: Arc<dyn SessionStore>,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Vec<(String, String)>, String> {
+        match self {
+            WarmHandle::Rust(handle) => handle.unload(names, _store),
+            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+            WarmHandle::Bun(session) => session.unload(names, cancelled),
+        }
+    }
+
+    fn bindings(
+        &self,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Vec<BindingInfo>, String> {
+        match self {
+            WarmHandle::Rust(handle) => handle.bindings(),
+            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+            WarmHandle::Bun(session) => session.bindings(cancelled),
+        }
+    }
+
+    fn snapshot(
+        &self,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Vec<u8>, String> {
+        match self {
+            WarmHandle::Rust(handle) => handle.snapshot(),
+            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+            WarmHandle::Bun(session) => session.save(cancelled),
+        }
+    }
+
+    fn forget(&mut self, cancelled: Arc<std::sync::atomic::AtomicBool>) {
+        match self {
+            WarmHandle::Rust(_) => {
+                // ReplSessionHandle::forget consumes self; call sites take the
+                // enum out first (see forget_handle helpers in the service).
+            }
+            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+            WarmHandle::Bun(session) => {
+                let _ = session.forget(cancelled);
+            }
+        }
+    }
 }
 
 /// Stable identifier for the Code Mode REPL extension profile (upstream `modeKey`).
@@ -333,12 +436,55 @@ fn save_row_in_tx(
     delete_orphan_blobs(conn, &removed)
 }
 
+
+/// Tears down a warm handle of either backend, given the entry cancel flag.
+fn forget_handle(handle: WarmHandle, cancelled: Arc<std::sync::atomic::AtomicBool>) {
+    match handle {
+        WarmHandle::Rust(handle) => handle.forget(),
+        #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+        WarmHandle::Bun(session) => {
+            let _ = session.forget(cancelled);
+        }
+    }
+}
+
+/// Spawns the warm handle for `runtime`'s backend (leaf-1.2.5): Bun runtimes
+/// get a pinned psychoscript session bridged to `store`; every other backend
+/// keeps the Rust actor thread.
+fn spawn_warm_handle(
+    runtime: CodeMode,
+    session_id: &str,
+    restore: Option<(Vec<u8>, Arc<dyn SessionStore>)>,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
+) -> Result<WarmHandle, String> {
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    if matches!(runtime.backend(), ExecutionBackend::BunCodeMode) {
+        let store = restore
+            .as_ref()
+            .map(|(_, store)| store.clone())
+            .unwrap_or_else(|| Arc::new(oc_codemode::repl::MemorySessionStore::new()) as Arc<dyn SessionStore>);
+        let runtime = runtime.with_session_store(store);
+        let session = Box::new(BunReplSession::new(runtime, session_id));
+        if let Some((bytes, _)) = &restore {
+            session.restore(bytes, cancelled.clone())?;
+        }
+        return Ok(WarmHandle::Bun(session));
+    }
+    let _ = session_id;
+    Ok(WarmHandle::Rust(ReplSessionHandle::spawn_with_cancel(
+        runtime,
+        restore,
+        cancelled,
+    )?))
+}
+
 // ---------------------------------------------------------------------------
 // Service
 // ---------------------------------------------------------------------------
 
 struct EntryState {
-    handle: Option<ReplSessionHandle>,
+    handle: Option<WarmHandle>,
+    backend: ExecutionBackend,
     store: Option<Arc<TrackedStore>>,
     runtime_id: usize,
     mode_key: String,
@@ -363,6 +509,7 @@ impl Entry {
             cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             state: Mutex::new(EntryState {
                 handle: None,
+                backend: ExecutionBackend::Rust,
                 store: None,
                 runtime_id: 0,
                 mode_key: String::new(),
@@ -423,7 +570,10 @@ impl ReplService {
             None => true,
             Some(row) => {
                 row.mode.as_deref() != Some(expected_mode_key)
-                    || row.build.as_deref() != Some(build_id().as_str())
+                    || !matches!(
+                        row.build.as_deref(),
+                        Some(b) if b == build_id() || b == bun_build_id()
+                    )
             }
         }
     }
@@ -432,7 +582,7 @@ impl ReplService {
     pub fn forget(&self, session_id: &str) {
         if let Some(entry) = self.entries.lock().unwrap().remove(session_id) {
             if let Some(handle) = entry.state.lock().unwrap().handle.take() {
-                handle.forget();
+                forget_handle(handle, entry.cancel.clone());
             }
         }
         self.background.lock().unwrap().remove(session_id);
@@ -449,7 +599,7 @@ impl ReplService {
                 && st.active_runs.is_empty();
             if hit {
                 if let Some(handle) = st.handle.take() {
-                    handle.forget();
+                    forget_handle(handle, entry.cancel.clone());
                 }
                 evicted += 1;
             }
@@ -482,7 +632,7 @@ impl ReplService {
                 && st.last_used_ms > 0;
             if hit {
                 if let Some(handle) = st.handle.take() {
-                    handle.forget();
+                    forget_handle(handle, entry.cancel.clone());
                 }
                 evicted += 1;
             }
@@ -630,7 +780,7 @@ impl ReplService {
                 match connected {
                     Some(row)
                         if row.mode.as_deref() == Some(mode_key)
-                            && row.build.as_deref() == Some(build_id().as_str()) =>
+                            && row.build.as_deref() == Some(build_id_for(runtime.backend()).as_str()) =>
                     {
                         match decompress(&row.root_blob) {
                             Ok(raw) => (
@@ -656,8 +806,8 @@ impl ReplService {
         };
         let was_restore = bytes.is_some();
         let spawn_restore = bytes.map(|b| (b, store.clone() as Arc<dyn SessionStore>));
-        let handle =
-            ReplSessionHandle::spawn_with_cancel(runtime, spawn_restore, entry.cancel.clone())?;
+        let backend = runtime.backend();
+        let handle = spawn_warm_handle(runtime, session_id, spawn_restore, entry.cancel.clone())?;
         if let Some(row) = load_row_db(&self.db, session_id) {
             st.max_visible_seq = st.max_visible_seq.max(row.visible_seq);
         }
@@ -665,6 +815,7 @@ impl ReplService {
             st.persisted = true;
         }
         st.store = Some(store);
+        st.backend = backend;
         st.handle = Some(handle);
         st.runtime_id = runtime_id;
         st.mode_key = mode_key.to_string();
@@ -752,7 +903,7 @@ impl ReplService {
         st.subagent = subagent;
         let acquired = self.acquire_handle(entry, &mut st, session_id, runtime, runtime_id, mode_key);
         let result = match acquired {
-            Ok(()) => self.eval_and_commit(&mut st, session_id, message_id, code, bindings, cancel),
+            Ok(()) => self.eval_and_commit(entry, &mut st, session_id, message_id, run_id, code, bindings, cancel),
             Err(e) => ExecResult::Failure {
                 error: oc_codemode::interp::errors::Diagnostic::new(
                     oc_codemode::interp::errors::DiagnosticKind::ExecutionFailure,
@@ -788,16 +939,18 @@ impl ReplService {
             let store = st.store.take();
             if st.mode_key == mode_key {
                 if let (Some(handle), Some(store)) = (old, store) {
-                    match handle.snapshot() {
+                    match handle.snapshot(entry.cancel.clone()) {
                         Ok(bytes) => {
-                            handle.forget();
-                            let spawn = ReplSessionHandle::spawn_with_cancel(
+                            forget_handle(handle, entry.cancel.clone());
+                            let spawn = spawn_warm_handle(
                                 (*runtime).clone(),
+                                session_id,
                                 Some((bytes, store.clone() as Arc<dyn SessionStore>)),
                                 entry.cancel.clone(),
                             );
                             return match spawn {
                                 Ok(handle) => {
+                                    st.backend = (*runtime).backend();
                                     st.handle = Some(handle);
                                     st.store = Some(store);
                                     st.runtime_id = runtime_id;
@@ -807,13 +960,13 @@ impl ReplService {
                             };
                         }
                         Err(e) => {
-                            handle.forget();
+                            forget_handle(handle, entry.cancel.clone());
                             return Err(format!("REPL runtime transfer failed: {e}"));
                         }
                     }
                 }
             } else if let Some(handle) = old {
-                handle.forget();
+                forget_handle(handle, entry.cancel.clone());
             }
             st.store = None;
             st.persisted = false;
@@ -823,23 +976,25 @@ impl ReplService {
 
     fn eval_and_commit(
         &self,
+        entry: &Entry,
         st: &mut EntryState,
         session_id: &str,
         message_id: Option<&str>,
+        run_id: &str,
         code: &str,
         bindings: &[(String, Json)],
         cancel: Option<CancellationToken>,
     ) -> ExecResult {
         let outcome = {
             let handle = st.handle.as_ref().expect("handle acquired");
-            handle.eval_cell(code, bindings)
+            handle.eval_cell(run_id, code, bindings, entry.cancel.clone())
         };
         let outcome: CellOutcome = match outcome {
             Ok(o) => o,
             Err(e) => {
                 // Session died mid-cell: evict, commit nothing (persisted row stands).
                 if let Some(handle) = st.handle.take() {
-                    handle.forget();
+                    forget_handle(handle, entry.cancel.clone());
                 }
                 st.store = None;
                 return ExecResult::Failure {
@@ -888,13 +1043,13 @@ impl ReplService {
         };
         if !cold.is_empty() {
             if let Some(handle) = st.handle.as_ref() {
-                if let Err(e) = handle.unload(&cold, store.clone() as Arc<dyn SessionStore>) {
+                if let Err(e) = handle.unload(&cold, store.clone() as Arc<dyn SessionStore>, entry.cancel.clone()) {
                     tracing::warn!(sessionID = session_id, "REPL unload failed: {e}");
                     return result;
                 }
             }
         }
-        let raw = match st.handle.as_ref().and_then(|h| h.snapshot().ok()) {
+        let raw = match st.handle.as_ref().and_then(|h| h.snapshot(entry.cancel.clone()).ok()) {
             Some(raw) => raw,
             None => {
                 tracing::warn!(sessionID = session_id, "failed to capture Code Mode REPL snapshot");
@@ -904,7 +1059,7 @@ impl ReplService {
         let bindings = st
             .handle
             .as_ref()
-            .and_then(|h| h.bindings().ok())
+            .and_then(|h| h.bindings(entry.cancel.clone()).ok())
             .unwrap_or_else(|| outcome.bindings.clone());
         let next_keys: HashSet<String> = bindings
             .iter()
@@ -926,7 +1081,7 @@ impl ReplService {
         let db = self.db.clone();
         let sid = session_id.to_string();
         let mk = st.mode_key.clone();
-        let build = build_id();
+        let build = build_id_for(st.backend);
         let now = now_ms();
         let saved = db.immediate(|c| {
             save_row_in_tx(c, &sid, visible_seq, &raw, &next_keys, &store, &mk, &build, now)
@@ -1144,6 +1299,57 @@ mod tests {
         Arc::new(
             CodeMode::new(tools, Arc::new(PingHost), vec![], ExecutionLimits::default()).unwrap(),
         )
+    }
+
+    /// Leaf-1.2.5 (G8): an armed cell on the Bun backend must persist a
+    /// psychoscript snapshot through the core ReplService and restore it in a
+    /// fresh service on the same DB (cross-restart byte compatibility).
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn codemode_repl_bun_psychoscript_snapshot_survives_restart() {
+        use oc_codemode::codemode::ExecutionBackend;
+        if !std::path::Path::new("/opt/homebrew/bin/bun").exists() {
+            eprintln!("skipping Bun psychoscript test: no bun binary");
+            return;
+        }
+        let t = test_db();
+        let svc = ReplService::new(t.db.clone());
+        let rt = Arc::new(
+            (*runtime(false)).clone().with_execution_backend(ExecutionBackend::BunCodeMode),
+        );
+        let r1 = cell(&svc, "ses_repl_1", "b1", &rt, "const marker = 'psy'.repeat(6000); const fn = async () => marker.length; marker.length");
+        assert_eq!(value(&r1), json!(18000));
+        // Persisted root snapshot must be a psychoscript snapshot (header
+        // module tag), not the Rust graph format.
+        let (root_blob, metadata): (Vec<u8>, String) = t
+            .db
+            .with(|c| {
+                c.query_row(
+                    "SELECT root_blob, metadata FROM codemode_repl_session WHERE session_id = 'ses_repl_1'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+            })
+            .unwrap()
+            .expect("persisted REPL row");
+        let raw = decompress(&root_blob).expect("root blob decompresses");
+        assert!(
+            oc_codemode::repl::is_psychoscript_snapshot(&raw),
+            "persisted snapshot is not psychoscript: first bytes {:?}",
+            &raw[..raw.len().min(16)]
+        );
+        assert!(
+            metadata.contains("\"build\":\"") && metadata.contains("bun"),
+            "metadata build must name the Bun backend: {metadata}"
+        );
+        drop(svc);
+        let svc2 = ReplService::new(t.db.clone());
+        let rt2 = Arc::new(
+            (*runtime(true)).clone().with_execution_backend(ExecutionBackend::BunCodeMode),
+        );
+        let r2 = cell(&svc2, "ses_repl_1", "b2", &rt2, "[await fn(), (await tools.pong({})).ok, typeof marker]");
+        assert_eq!(value(&r2), json!([18000, true, "string"]));
     }
 
     struct TestDb {

@@ -781,10 +781,12 @@ async fn execute_dispatch(
 ) -> Result<ExecResult, ToolError> {
     let repl_env = env.filter(|_| {
         ctx.config.codemode_repl
-            && matches!(runtime.backend(), ExecutionBackend::Rust)
+            && (matches!(runtime.backend(), ExecutionBackend::Rust)
+                || cfg!(all(feature = "bun-prototype", target_os = "macos")))
     });
     if let Some(env) = repl_env {
         let flag = env.repl.cancel_token_of(&ctx.session_id);
+        flag.store(false, std::sync::atomic::Ordering::Relaxed);
         let mode_key = codemode_repl::mode_key(ctx.config.codemode_agents);
         let cell = env.repl.run_cell(
             &ctx.session_id,
@@ -918,6 +920,18 @@ pub async fn execute_env(
         bun,
         agents,
     );
+    // Leaf-1.2.5 (G8): armed REPL cells run on the Bun/psychoscript backend
+    // when compiled in, so persisted snapshots are upstream-compatible.
+    // Operators can force the Rust serializer back with OPENCODE_RS_CODEMODE_REPL_BACKEND=rust.
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    let runtime = if env.is_some()
+        && ctx.config.codemode_repl
+        && !std::env::var_os("OPENCODE_RS_CODEMODE_REPL_BACKEND").is_some_and(|v| v == "rust")
+    {
+        runtime.with_execution_backend(oc_codemode::codemode::ExecutionBackend::BunCodeMode)
+    } else {
+        runtime
+    };
     let cancel = ctx.cancel.clone();
     // The program's calls stop showing on this call's row once it ends, however it ends.
     struct Unnest(Arc<ExecuteHost>);
