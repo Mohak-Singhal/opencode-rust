@@ -5,6 +5,9 @@ use serde_json::Value;
 
 use crate::db::{Database, now_ms};
 
+/// `kv_scan` result: (entries, next cursor).
+type KvScan = (Vec<(String, Value)>, Option<String>);
+
 impl Database {
     pub fn kv_get(&self, key: &str) -> anyhow::Result<Option<Value>> {
         let raw: Option<String> = self.with(|c| {
@@ -36,17 +39,17 @@ impl Database {
         prefix: &str,
         after: Option<&str>,
         limit: Option<usize>,
-    ) -> anyhow::Result<(Vec<(String, Value)>, Option<String>)> {
+    ) -> anyhow::Result<KvScan> {
         let limit = limit.unwrap_or(100).clamp(1, 1000);
         let end = prefix_end(prefix);
         let rows: Vec<(String, String)> = self.with(|c| {
             let mut s = c.prepare(
                 "SELECT key, value FROM kv WHERE key >= ?1 AND (?2 IS NULL OR key < ?2) AND (?3 IS NULL OR key > ?3) ORDER BY key LIMIT ?4",
             )?;
-            let r = s
+
+            s
                 .query_map(params![prefix, end, after, (limit + 1) as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect();
-            r
+                .collect()
         })?;
         let more = rows.len() > limit;
         let entries: Vec<(String, Value)> = rows

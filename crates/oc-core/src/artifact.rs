@@ -166,7 +166,7 @@ pub struct Cron {
 }
 
 /// `Artifact.Manifest`: what an artifact deploys, from its `artifact.json`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assets: Option<String>,
@@ -178,18 +178,6 @@ pub struct Manifest {
     pub bindings: Vec<Binding>,
     #[serde(default)]
     pub crons: Vec<Cron>,
-}
-
-impl Default for Manifest {
-    fn default() -> Self {
-        Manifest {
-            assets: None,
-            spa: false,
-            server: None,
-            bindings: Vec::new(),
-            crons: Vec::new(),
-        }
-    }
 }
 
 /// The stored `artifact` row (`artifact/sql.ts` + the artifact-provider migration).
@@ -290,7 +278,8 @@ fn decode_row(raw: RawRow) -> Result<Row, Error> {
         .map_err(|e| Error::Defect(format!("Invalid artifact manifest: {e}")))?;
     let receipt = receipt
         .map(|s| {
-            serde_json::from_str(&s).map_err(|e| Error::Defect(format!("Invalid artifact receipt: {e}")))
+            serde_json::from_str(&s)
+                .map_err(|e| Error::Defect(format!("Invalid artifact receipt: {e}")))
         })
         .transpose()?;
     Ok(Row {
@@ -455,9 +444,8 @@ pub struct Target {
 
 /// Runs before every non-local publish, once the provider has accepted what it publishes. Its
 /// refusal surfaces as a defect carrying the caller's message (the tools' permission denial).
-pub type AuthorizeFn = Arc<
-    dyn Fn(Target) -> futures::future::BoxFuture<'static, Result<(), String>> + Send + Sync,
->;
+pub type AuthorizeFn =
+    Arc<dyn Fn(Target) -> futures::future::BoxFuture<'static, Result<(), String>> + Send + Sync>;
 
 /// A JSON object's entries in the order a JS object enumerates them: integer-like keys first,
 /// ascending, then the others in insertion order (a repeated key keeps its first position).
@@ -756,7 +744,11 @@ pub fn create_description(providers: &Providers) -> String {
     };
     let mut lines = vec![
         "Publish a new artifact to the default artifact provider or a named override.".to_string(),
-        format!("Default provider ({}): {}", describe(&default), default.prompt),
+        format!(
+            "Default provider ({}): {}",
+            describe(&default),
+            default.prompt
+        ),
     ];
     if !others.is_empty() {
         let list: Vec<String> = others.iter().map(describe).collect();
@@ -800,9 +792,11 @@ pub fn enabled(location: &Location) -> bool {
 /// `Artifact.locate`: the directory an artifact was created in, for routes without an explicit location.
 pub fn locate(db: &oc_storage::Database, id: &str) -> Option<String> {
     db.with(|c| {
-        c.query_row("SELECT directory FROM artifact WHERE id = ?1", params![id], |r| {
-            r.get::<_, String>(0)
-        })
+        c.query_row(
+            "SELECT directory FROM artifact WHERE id = ?1",
+            params![id],
+            |r| r.get::<_, String>(0),
+        )
         .optional()
     })
     .ok()
@@ -947,8 +941,7 @@ impl<'a> Service<'a> {
             .acquire_owned()
             .await
             .map_err(|_| Error::Defect("artifact write lock closed".into()))?;
-        replace_directory_files(&self.item_dir(id), files)
-            .map_err(|e| Error::Defect(e.to_string()))
+        replace_directory_files(&self.item_dir(id), files).map_err(|e| Error::Defect(e.to_string()))
     }
 
     async fn snapshot_exists(&self, id: &str) -> bool {
@@ -1159,7 +1152,10 @@ impl<'a> Service<'a> {
         let destination = self.require_destination(&provider, &existing).await?;
         self.authorize(&provider, &destination, &visibility, &authorize)
             .await?;
-        let session_id = input.session_id.clone().or_else(|| existing.session_id.clone());
+        let session_id = input
+            .session_id
+            .clone()
+            .or_else(|| existing.session_id.clone());
         let published = self
             .provider_publish(
                 &provider,
@@ -1217,7 +1213,9 @@ impl<'a> Service<'a> {
                         )
                         .await
                     {
-                        Ok(destination) => existing.destination.as_deref() == Some(destination.as_str()),
+                        Ok(destination) => {
+                            existing.destination.as_deref() == Some(destination.as_str())
+                        }
                         Err(_) => false,
                     }
                 }
@@ -1246,8 +1244,7 @@ impl<'a> Service<'a> {
                     let mut out: Vec<(String, Vec<u8>)> = snapshot
                         .iter()
                         .filter(|(path, _)| {
-                            has_manifest
-                                && assets.as_deref().is_none_or(|a| !within(a, path))
+                            has_manifest && assets.as_deref().is_none_or(|a| !within(a, path))
                         })
                         .cloned()
                         .collect();
@@ -1377,10 +1374,7 @@ impl<'a> Service<'a> {
         if provider.is_console() {
             return true;
         }
-        provider
-            .handles
-            .as_ref()
-            .is_some_and(|h| h.read.is_some())
+        provider.handles.as_ref().is_some_and(|h| h.read.is_some())
     }
 
     /// `destinationOf`: where publishing would go right now. A destination with a wildcard would
@@ -1415,7 +1409,9 @@ impl<'a> Service<'a> {
             if let Some(receipt) = receipt {
                 target.insert("receipt".into(), receipt.clone());
             }
-            let out = self.call(provider, handle, vec![Value::Object(target)]).await?;
+            let out = self
+                .call(provider, handle, vec![Value::Object(target)])
+                .await?;
             out.as_str()
                 .map(str::to_string)
                 .ok_or_else(|| Error::Defect("artifact provider returned no destination".into()))?
@@ -1425,11 +1421,7 @@ impl<'a> Service<'a> {
 
     /// An artifact pinned elsewhere is never changed or forgotten from here. One published before
     /// destinations were pinned takes the current one only once the provider reads it there.
-    async fn require_destination(
-        &self,
-        provider: &Provider,
-        row: &Row,
-    ) -> Result<String, Error> {
+    async fn require_destination(&self, provider: &Provider, row: &Row) -> Result<String, Error> {
         let destination = self
             .provider_destination(provider, &row.id, &row.title, row.receipt.as_ref())
             .await?;
@@ -1483,15 +1475,15 @@ impl<'a> Service<'a> {
         let out = self
             .call(provider, handle, vec![json!(row.id), receipt])
             .await?;
-        Ok(js_entries(
-            out.as_object().into_iter().flatten().map(|(k, v)| {
+        Ok(js_entries(out.as_object().into_iter().flatten().map(
+            |(k, v)| {
                 let bytes = v
                     .as_str()
                     .and_then(|s| STANDARD.decode(s).ok())
                     .unwrap_or_default();
                 (k.clone(), bytes)
-            }),
-        ))
+            },
+        )))
     }
 
     /// The provider's `delete`: the record is kept unless its host deleted the artifact.
@@ -1976,15 +1968,18 @@ pub fn read_bundle(
         .iter()
         .filter(|(path, _)| {
             path == MANIFEST_FILE
-                || manifest
-                    .assets
-                    .as_deref()
-                    .is_some_and(|a| within(a, path))
+                || manifest.assets.as_deref().is_some_and(|a| within(a, path))
                 || server_files.iter().any(|(p, _)| p == path)
         })
         .cloned()
         .collect();
-    Ok(bundle(asset_files, entry, manifest, server_files, published))
+    Ok(bundle(
+        asset_files,
+        entry,
+        manifest,
+        server_files,
+        published,
+    ))
 }
 
 /// What a provider gets, the capabilities it needs, and the files saved as the snapshot.
@@ -2043,10 +2038,10 @@ fn snapshot_entry(row: &Row) -> String {
 
 /// Inlines UTF-8 text up to 64 KiB a file and 256 KiB in all, entry first, and lists the size of
 /// the rest.
-fn inline_files(
-    files: &[(String, Vec<u8>)],
-    entry: &str,
-) -> (Vec<(String, String)>, Vec<(String, usize)>) {
+/// `(inlined, omitted)` of [`inline_files`].
+type ManifestFiles = (Vec<(String, String)>, Vec<(String, usize)>);
+
+fn inline_files(files: &[(String, Vec<u8>)], entry: &str) -> ManifestFiles {
     let mut sorted: Vec<&(String, Vec<u8>)> = files.iter().collect();
     sorted.sort_by(|a, b| {
         (b.0 == entry)
@@ -2181,7 +2176,8 @@ mod tests {
         ] {
             std::fs::create_dir_all(dir).unwrap();
         }
-        let db = oc_storage::Database::open(&global.data.join("opencode.db"), &global.data).unwrap();
+        let db =
+            oc_storage::Database::open(&global.data.join("opencode.db"), &global.data).unwrap();
         let app = App::new(global, db, "test");
         let work = tmp.path().join("work");
         std::fs::create_dir_all(&work).unwrap();
@@ -2192,9 +2188,7 @@ mod tests {
             )
             .unwrap();
         }
-        let location = Location::load(&app.global, &app.bus, &work)
-            .await
-            .unwrap();
+        let location = Location::load(&app.global, &app.bus, &work).await.unwrap();
         TestSetup {
             _tmp: tmp,
             app,
@@ -2321,10 +2315,9 @@ mod tests {
             create_description(&providers)
                 .contains("Default provider (pages [static, server-code; public]): Pages prompt.")
         );
-        assert!(
-            create_description(&providers)
-                .contains("Other active providers (pass provider to override): local [static; local].")
-        );
+        assert!(create_description(&providers).contains(
+            "Other active providers (pass provider to override): local [static; local]."
+        ));
     }
 
     #[test]
@@ -2356,7 +2349,10 @@ mod tests {
             ),
             ("public/index.html", "<h1>App</h1>"),
             ("server.js", "export default {}"),
-            ("migrations/0001_init.sql", "CREATE TABLE note (id integer);"),
+            (
+                "migrations/0001_init.sql",
+                "CREATE TABLE note (id integer);",
+            ),
             ("src/app.ts", "// stays"),
         ]);
         let bundle = read_bundle(&files, None, None).unwrap();
@@ -2403,10 +2399,12 @@ mod tests {
             ("dist/index.html", "x"),
             ("dist/server.js", "y"),
         ]);
-        assert!(read_bundle(&overlap, None, None)
-            .unwrap_err()
-            .message()
-            .contains("overlap"));
+        assert!(
+            read_bundle(&overlap, None, None)
+                .unwrap_err()
+                .message()
+                .contains("overlap")
+        );
         let unserved = files(&[
             (
                 "artifact.json",
@@ -2447,7 +2445,9 @@ mod tests {
             ("index.html", ""),
         ]);
         assert_eq!(
-            read_bundle(&empty_assets, None, None).unwrap_err().message(),
+            read_bundle(&empty_assets, None, None)
+                .unwrap_err()
+                .message(),
             "artifact.json's assets folder dist has no files"
         );
     }
@@ -2491,11 +2491,19 @@ mod tests {
             error.message(),
             "Provider local can't publish this artifact: it doesn't support spa. No active provider can."
         );
-        let error = require_support(&registry, &local, &["static".into()], "public", Some("public"))
-            .unwrap_err();
-        assert!(error
-            .message()
-            .contains("it doesn't support public artifacts. No active provider can."));
+        let error = require_support(
+            &registry,
+            &local,
+            &["static".into()],
+            "public",
+            Some("public"),
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .message()
+                .contains("it doesn't support public artifacts. No active provider can.")
+        );
         let mut registry = Providers::default();
         registry.list.push(Provider {
             id: "cloud".into(),
@@ -2521,7 +2529,10 @@ mod tests {
             error.message(),
             "Artifact provider wild failed: Destination wild:* must not contain * or ?"
         );
-        assert_eq!(check_destination("wild", "wild:acct".into()).unwrap(), "wild:acct");
+        assert_eq!(
+            check_destination("wild", "wild:acct".into()).unwrap(),
+            "wild:acct"
+        );
     }
 
     #[test]
@@ -2562,7 +2573,10 @@ mod tests {
     fn artifact_plugin_publish_input_carries_bundle_and_receipt() {
         let bundle = read_bundle(
             &files(&[
-                ("artifact.json", r#"{"assets":"public","server":"server.js"}"#),
+                (
+                    "artifact.json",
+                    r#"{"assets":"public","server":"server.js"}"#,
+                ),
                 ("public/index.html", "<h1>x</h1>"),
                 ("server.js", "export default {}"),
             ]),
@@ -2654,23 +2668,29 @@ mod tests {
                 path: Some("/tasks".into()),
             }],
         };
-        row.receipt = Some(json!({"script": "app", "bindings": {"DB": {"kind": "sqlite", "id": "d1"}}}));
+        row.receipt =
+            Some(json!({"script": "app", "bindings": {"DB": {"kind": "sqlite", "id": "d1"}}}));
         insert_row(&db, &row).unwrap();
         let loaded = load_row(&db, &row.id, &row.project_id).unwrap().unwrap();
         assert_eq!(loaded, row);
         assert!(load_row(&db, &row.id, "prj_other").unwrap().is_none());
         let listed = list_rows(&db, &row.project_id, None, None).unwrap();
         assert_eq!(listed, vec![row.clone()]);
-        assert!(list_rows(&db, &row.project_id, None, Some("local"))
-            .unwrap()
-            .is_empty());
+        assert!(
+            list_rows(&db, &row.project_id, None, Some("local"))
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(locate(&db, &row.id).as_deref(), Some("/tmp/work"));
         let mut updated = row.clone();
         updated.title = "Renamed".into();
         updated.updated = 300;
         update_row(&db, &updated).unwrap();
         assert_eq!(
-            load_row(&db, &row.id, &row.project_id).unwrap().unwrap().title,
+            load_row(&db, &row.id, &row.project_id)
+                .unwrap()
+                .unwrap()
+                .title,
             "Renamed"
         );
         delete_row(&db, &row.id).unwrap();
@@ -2739,14 +2759,25 @@ mod tests {
 
         let listed = service.list(None, None).unwrap();
         assert_eq!(listed.len(), 1);
-        assert_eq!(locate(&setup.app.db, &created.id).unwrap(), setup.location.key);
+        assert_eq!(
+            locate(&setup.app.db, &created.id).unwrap(),
+            setup.location.key
+        );
 
         service.remove(&created.id).await.unwrap();
         assert!(matches!(
             service.info(&created.id).unwrap_err(),
             Error::NotFound(_)
         ));
-        assert!(!setup.app.global.data.join("artifacts").join(&created.id).exists());
+        assert!(
+            !setup
+                .app
+                .global
+                .data
+                .join("artifacts")
+                .join(&created.id)
+                .exists()
+        );
     }
 
     #[tokio::test]
@@ -2754,7 +2785,10 @@ mod tests {
         let setup = setup(false).await;
         let service = Service::new(&setup.app, &setup.location);
         assert!(!service.enabled());
-        assert!(matches!(service.list(None, None).unwrap_err(), Error::Disabled));
+        assert!(matches!(
+            service.list(None, None).unwrap_err(),
+            Error::Disabled
+        ));
     }
 
     #[tokio::test]
@@ -2807,14 +2841,16 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(!setup
-            .app
-            .global
-            .data
-            .join("artifacts")
-            .join(&created.id)
-            .join("data.json")
-            .exists());
+        assert!(
+            !setup
+                .app
+                .global
+                .data
+                .join("artifacts")
+                .join(&created.id)
+                .join("data.json")
+                .exists()
+        );
     }
 
     #[tokio::test]
@@ -2854,14 +2890,16 @@ mod tests {
             .read_local_file(&created.id, Some("app.js"))
             .unwrap();
         assert_eq!(asset.bytes, b"console.log(1)");
-        assert!(!setup
-            .app
-            .global
-            .data
-            .join("artifacts")
-            .join(&created.id)
-            .join("src")
-            .exists());
+        assert!(
+            !setup
+                .app
+                .global
+                .data
+                .join("artifacts")
+                .join(&created.id)
+                .join("src")
+                .exists()
+        );
         let content = service.get(&created.id).await.unwrap();
         assert_eq!(content["files"]["dist/index.html"], "<h1>App</h1>");
         assert!(content["files"].get("src/secret.ts").is_none());
@@ -2911,9 +2949,11 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, Error::Invalid { .. }), "{error:?}");
-        assert!(error
-            .message()
-            .contains("was published to elsewhere, but provider local now publishes to local"));
+        assert!(
+            error
+                .message()
+                .contains("was published to elsewhere, but provider local now publishes to local")
+        );
         let error = service.remove(&row.id).await.unwrap_err();
         assert!(matches!(error, Error::Invalid { .. }), "{error:?}");
         assert!(service.info(&row.id).is_ok());
@@ -2946,10 +2986,7 @@ mod tests {
                         UpdateInput {
                             title: Some(format!("Revision {i}")),
                             files: vec![
-                                (
-                                    "index.html".into(),
-                                    format!("<h1>v{i}</h1>").into_bytes(),
-                                ),
+                                ("index.html".into(), format!("<h1>v{i}</h1>").into_bytes()),
                                 (format!("assets/{i}.txt"), vec![b'x'; 256 * 1024]),
                             ],
                             ..Default::default()
@@ -2963,10 +3000,12 @@ mod tests {
         }
         let service = Service::new(&app, &location);
         let content = service.get(&created.id).await.unwrap();
-        assert!(content["files"]["index.html"]
-            .as_str()
-            .unwrap()
-            .starts_with("<h1>v"));
+        assert!(
+            content["files"]["index.html"]
+                .as_str()
+                .unwrap()
+                .starts_with("<h1>v")
+        );
     }
 
     #[tokio::test]

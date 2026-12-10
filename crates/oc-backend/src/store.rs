@@ -190,7 +190,7 @@ pub fn messages(
         asc_requested,
         kind,
         cursor,
-        |c, rows| oc_storage::stored::restore(c, rows),
+        oc_storage::stored::restore,
     )?
     .0)
 }
@@ -212,7 +212,7 @@ pub fn messages_with_refs(
         asc_requested,
         kind,
         cursor,
-        |c, rows| oc_storage::stored::keep_refs(c, rows),
+        oc_storage::stored::keep_refs,
     )
 }
 
@@ -412,11 +412,11 @@ pub fn diff_steps(
     })
 }
 
-/// `(seq, location JSON, previous.location JSON)` of the Session's location switches, ascending.
-pub fn location_switches(
-    db: &Database,
-    session: &str,
-) -> anyhow::Result<Vec<(i64, Option<String>, Option<String>)>> {
+/// `(seq, location JSON, previous.location JSON)` of one location switch.
+pub type LocationSwitch = (i64, Option<String>, Option<String>);
+
+/// The Session's location switches, ascending.
+pub fn location_switches(db: &Database, session: &str) -> anyhow::Result<Vec<LocationSwitch>> {
     db.with(|c| {
         let mut s = c.prepare(
             "SELECT seq, json_extract(data, '$.location'), json_extract(data, '$.previous.location') FROM session_message WHERE session_id = ? AND type = 'location-switched' ORDER BY seq ASC",

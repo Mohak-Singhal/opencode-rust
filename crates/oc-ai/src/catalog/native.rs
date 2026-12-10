@@ -454,15 +454,13 @@ pub fn options(replacement: &str, model_id: Option<&str>, settings: &Object) -> 
             .and_then(Value::as_object)
             .cloned(),
     };
-    if converse {
-        if let Some(body) = bedrock_request(model_id, settings) {
-            translated.body = Some(body);
-        }
+    if converse && let Some(body) = bedrock_request(model_id, settings) {
+        translated.body = Some(body);
     }
-    if replacement == OPENROUTER {
-        if let Some(headers) = open_router_request(settings) {
-            translated.headers = Some(headers);
-        }
+    if replacement == OPENROUTER
+        && let Some(headers) = open_router_request(settings)
+    {
+        translated.headers = Some(headers);
     }
     translated
 }
@@ -485,10 +483,10 @@ fn bedrock_settings(settings: &Object, converse: bool) -> Object {
         };
         out.insert("baseURL".into(), Value::String(value));
     }
-    if settings.get("apiKey").is_none() {
-        if let Some(token) = get_str(settings, "bearerToken") {
-            out.insert("apiKey".into(), Value::String(token.into()));
-        }
+    if settings.get("apiKey").is_none()
+        && let Some(token) = get_str(settings, "bearerToken")
+    {
+        out.insert("apiKey".into(), Value::String(token.into()));
     }
     if let (Some(key), Some(secret)) = (
         get_str(credentials, "accessKeyId"),
@@ -609,13 +607,13 @@ fn open_router_request(settings: &Object) -> Option<HeaderMap> {
     if let Some(url) = get_str(settings, "appUrl") {
         generated.insert("HTTP-Referer".into(), url.into());
     }
-    if let Some(keys) = settings.get("api_keys").and_then(Value::as_object) {
-        if !keys.is_empty() {
-            generated.insert(
-                "X-Provider-API-Keys".into(),
-                crate::json::encode(&Value::Object(keys.clone())),
-            );
-        }
+    if let Some(keys) = settings.get("api_keys").and_then(Value::as_object)
+        && !keys.is_empty()
+    {
+        generated.insert(
+            "X-Provider-API-Keys".into(),
+            crate::json::encode(&Value::Object(keys.clone())),
+        );
     }
     let user = settings.get("headers").and_then(headers_from_value);
     let headers = merge_headers(Some(&generated), user.as_ref()).unwrap_or_default();
@@ -739,10 +737,10 @@ fn decode_kind(kind: Kind, value: &Value) -> Option<Value> {
 pub fn decode(settings: &Object) -> Object {
     let mut out = Object::new();
     for (key, kind) in LEGACY {
-        if let Some(value) = settings.get(*key) {
-            if let Some(decoded) = decode_kind(*kind, value) {
-                out.insert((*key).to_string(), decoded);
-            }
+        if let Some(value) = settings.get(*key)
+            && let Some(decoded) = decode_kind(*kind, value)
+        {
+            out.insert((*key).to_string(), decoded);
         }
     }
     for (key, value) in settings {

@@ -60,9 +60,12 @@ fn entry_from(o: &Obj, from: usize) -> Option<(usize, Value, Value)> {
 
 /// Map/Set keys normalize -0 to +0.
 fn normalize(value: Value) -> Value {
-    match value {
-        Value::Number(n) if n == 0.0 => Value::Number(0.0),
-        other => other,
+    if let Value::Number(n) = value
+        && n == 0.0
+    {
+        Value::Number(0.0)
+    } else {
+        value
     }
 }
 
@@ -400,20 +403,23 @@ pub fn map_global(rt: &Rt) -> Value {
             }),
             method("keys", 0, move |rt, _, this, _| {
                 let target = tri!(this_map(&this, "keys"));
-                NResult::ok(iterator_object(rt, MapCursor::new(rt, target, Mode::Keys)))
+                NResult::ok(iterator_object(
+                    rt,
+                    MapCursor::cursor(rt, target, Mode::Keys),
+                ))
             }),
             method("values", 0, move |rt, _, this, _| {
                 let target = tri!(this_map(&this, "values"));
                 NResult::ok(iterator_object(
                     rt,
-                    MapCursor::new(rt, target, Mode::Values),
+                    MapCursor::cursor(rt, target, Mode::Values),
                 ))
             }),
             method("entries", 0, move |rt, _, this, _| {
                 let target = tri!(this_map(&this, "entries"));
                 NResult::ok(iterator_object(
                     rt,
-                    MapCursor::new(rt, target, Mode::Entries),
+                    MapCursor::cursor(rt, target, Mode::Entries),
                 ))
             }),
             method("forEach", 1, move |rt, site, this, args| {
@@ -477,7 +483,7 @@ impl SetRecord {
                     call_value(rt, keys, Value::Object(source.clone()), Vec::new(), site).await?;
                 let cursor = match &result {
                     Value::Object(o) if o.is_array() => {
-                        iteration::ArrayCursor::new(rt, o.clone(), Mode::Values)
+                        iteration::ArrayCursor::cursor(rt, o.clone(), Mode::Values)
                     }
                     Value::Object(_) => iterate_direct(rt, &result, None, site)?,
                     _ => {
@@ -737,21 +743,21 @@ pub fn set_global(rt: &Rt) -> Value {
                 let target = tri!(this_set(&this, "keys"));
                 NResult::ok(iterator_object(
                     rt,
-                    MapCursor::new(rt, target, Mode::Values),
+                    MapCursor::cursor(rt, target, Mode::Values),
                 ))
             }),
             method("values", 0, |rt, _, this, _| {
                 let target = tri!(this_set(&this, "values"));
                 NResult::ok(iterator_object(
                     rt,
-                    MapCursor::new(rt, target, Mode::Values),
+                    MapCursor::cursor(rt, target, Mode::Values),
                 ))
             }),
             method("entries", 0, |rt, _, this, _| {
                 let target = tri!(this_set(&this, "entries"));
                 NResult::ok(iterator_object(
                     rt,
-                    MapCursor::new(rt, target, Mode::Entries),
+                    MapCursor::cursor(rt, target, Mode::Entries),
                 ))
             }),
             method("forEach", 1, |rt, site, this, args| {

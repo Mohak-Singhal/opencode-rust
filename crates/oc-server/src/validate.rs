@@ -619,8 +619,8 @@ fn candidates(members: &[Value], v: &Value) -> Vec<usize> {
     let mut literal_of: Vec<Option<&Value>> = Vec::with_capacity(members.len());
     let mut only_literals = true;
     // key -> (literal -> members, all members owning the key)
-    let mut by_sentinel: BTreeMap<String, (Vec<(Value, BTreeSet<usize>)>, BTreeSet<usize>)> =
-        BTreeMap::new();
+    type SentinelMap = BTreeMap<String, (Vec<(Value, BTreeSet<usize>)>, BTreeSet<usize>)>;
+    let mut by_sentinel: SentinelMap = BTreeMap::new();
     let mut sentinel_count = 0usize;
     let mut otherwise: HashMap<&'static str, Vec<usize>> = HashMap::new();
     let mut has_otherwise = false;

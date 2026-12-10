@@ -58,10 +58,10 @@ fn redact_field(o: &mut Map<String, Value>, key: &str, kind: &str, id: &str) {
 }
 
 fn redact_meta(o: &mut Map<String, Value>, key: &str, kind: &str, id: &str) {
-    if let Some(Value::Object(m)) = o.get(key) {
-        if !m.is_empty() {
-            o.insert(key.into(), json!({"redacted": format!("{kind}:{id}")}));
-        }
+    if let Some(Value::Object(m)) = o.get(key)
+        && !m.is_empty()
+    {
+        o.insert(key.into(), json!({"redacted": format!("{kind}:{id}")}));
     }
 }
 
@@ -70,11 +70,11 @@ fn sanitize_data(mut data: Value) -> Value {
     if let Some(info) = data["info"].as_object_mut() {
         redact_field(info, "title", "session-title", &id);
         redact_meta(info, "metadata", "session-metadata", &id);
-        if let Some(loc) = info.get_mut("location").and_then(Value::as_object_mut) {
-            if let Some(Value::String(d)) = loc.get("directory") {
-                let r = format!("/{}", redact("session-directory", &id, d));
-                loc.insert("directory".into(), Value::String(r));
-            }
+        if let Some(loc) = info.get_mut("location").and_then(Value::as_object_mut)
+            && let Some(Value::String(d)) = loc.get("directory")
+        {
+            let r = format!("/{}", redact("session-directory", &id, d));
+            loc.insert("directory".into(), Value::String(r));
         }
         if let Some(files) = info
             .get_mut("revert")
@@ -231,14 +231,12 @@ fn sanitize_message(m: &mut Value) {
                 }
             }
         }
-        "compaction" => {
-            if o.get("status").and_then(Value::as_str) != Some("failed") {
-                redact_field(o, "summary", "compaction-summary", &id);
-                // A provider compaction's replacement window lives in `native.messages`, so it is redacted
-                // with the rest of the native data and never exported.
-                if o.get("status").and_then(Value::as_str) == Some("completed") {
-                    redact_meta(o, "native", "compaction-native", &id);
-                }
+        "compaction" if o.get("status").and_then(Value::as_str) != Some("failed") => {
+            redact_field(o, "summary", "compaction-summary", &id);
+            // A provider compaction's replacement window lives in `native.messages`, so it is redacted
+            // with the rest of the native data and never exported.
+            if o.get("status").and_then(Value::as_str) == Some("completed") {
+                redact_meta(o, "native", "compaction-native", &id);
             }
         }
         _ => {}

@@ -30,9 +30,12 @@ pub fn media_hash(uri: &str) -> Option<&str> {
 
 /// `createMediaCache`: bytes by hash; a hash names its bytes, so entries stay valid across reconnects. Concurrent
 /// reads of one hash share a request; a failed read is not cached.
+/// One cached media read.
+pub type MediaCell = Arc<tokio::sync::OnceCell<Arc<Vec<u8>>>>;
+
 #[derive(Default)]
 pub struct MediaCache {
-    cells: Mutex<HashMap<String, Arc<tokio::sync::OnceCell<Arc<Vec<u8>>>>>>,
+    cells: Mutex<HashMap<String, MediaCell>>,
 }
 
 impl MediaCache {

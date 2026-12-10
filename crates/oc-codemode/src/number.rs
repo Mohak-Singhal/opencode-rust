@@ -647,9 +647,7 @@ pub fn to_locale_string(x: f64) -> String {
         grouped.push(c);
     }
     let mut out = String::new();
-    if negative && (int_part != "0" || !frac_part.is_empty()) {
-        out.push('-');
-    } else if negative {
+    if negative {
         out.push('-');
     }
     out.push_str(&grouped);

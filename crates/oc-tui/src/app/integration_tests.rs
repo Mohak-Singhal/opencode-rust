@@ -160,7 +160,8 @@ fn has_connected_provider_needs_a_connection_or_a_configured_provider() {
     };
     let (opencode, ollama) = (model("opencode", "active"), model("ollama", "active"));
     let providers = [provider("opencode"), provider("ollama")];
-    let cases: Vec<(&str, Vec<Value>, Vec<ProviderInfo>, Vec<ModelInfo>, bool)> = vec![
+    type Case<'a> = (&'a str, Vec<Value>, Vec<ProviderInfo>, Vec<ModelInfo>, bool);
+    let cases: Vec<Case<'_>> = vec![
         ("nothing listed", vec![], vec![], vec![], false),
         (
             "only OpenCode's keyless models",

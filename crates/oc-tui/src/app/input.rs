@@ -848,12 +848,12 @@ impl App {
                 true
             }
             None => {
-                if id.ends_with("next") {
-                    if let Some(sid) = self.session_id().map(|s| s.to_string()) {
-                        let v = self.view(&sid);
-                        v.nav_slack = 0;
-                        v.scroll_from_bottom = 0;
-                    }
+                if id.ends_with("next")
+                    && let Some(sid) = self.session_id().map(|s| s.to_string())
+                {
+                    let v = self.view(&sid);
+                    v.nav_slack = 0;
+                    v.scroll_from_bottom = 0;
                 }
                 false
             }
@@ -1045,7 +1045,7 @@ impl App {
             let ok_start = i == 0 || before[..i].ends_with(char::is_whitespace);
             let q = &before[i + 1..];
             if ok_start && !q.contains(char::is_whitespace) {
-                self.open_autocomplete("reference", i, &q.to_string());
+                self.open_autocomplete("reference", i, q);
                 return;
             }
         }
@@ -1138,7 +1138,7 @@ impl App {
                     format!(
                         "{}{}",
                         oc_util::global::os_home().to_string_lossy(),
-                        &parent[1..]
+                        parent.strip_prefix('~').unwrap_or_default()
                     )
                 } else {
                     parent.clone()
@@ -2060,7 +2060,7 @@ impl App {
             }
             "speed" => {
                 self.dialogs.clear();
-                self.set_model_speed(if v == "standard" { None } else { Some(&v) });
+                self.set_model_speed(if v == "standard" { None } else { Some(v) });
             }
             "model" => {
                 self.dialogs.clear();

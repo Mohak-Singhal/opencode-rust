@@ -14,7 +14,10 @@ pub mod host;
 pub mod interp;
 #[cfg(all(feature = "jsc-prototype", target_os = "macos"))]
 mod jsc_backend;
-#[cfg(any(feature = "bun-prototype", feature = "jsc-prototype"))]
+#[cfg(all(
+    any(feature = "bun-prototype", feature = "jsc-prototype"),
+    target_os = "macos"
+))]
 mod worker_rpc;
 #[cfg(all(feature = "jsc-prototype", target_os = "macos"))]
 pub mod jsc_worker {

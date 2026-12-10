@@ -30,7 +30,7 @@ pub struct Policy {
 }
 
 fn is_timeout(e: &AIError) -> bool {
-    matches!(&e.kind, ErrorKind::Transport { code: Some(c), .. } if c == "Timeout")
+    matches!(&*e.kind, ErrorKind::Transport { code: Some(c), .. } if c == "Timeout")
 }
 
 // This machine has no network path to the provider: the host name didn't resolve, or there is no route or
@@ -50,7 +50,7 @@ const UNREACHABLE_GAP_MAX: f64 = 30_000.0;
 
 /// `ModelRetry.isUnreachable`: whether the failure says this machine has no network path to the provider's host.
 pub fn is_unreachable(error: &AIError) -> bool {
-    matches!(&error.kind, ErrorKind::Transport { code: Some(c), .. } if UNREACHABLE_CODES.contains(&c.as_str()))
+    matches!(&*error.kind, ErrorKind::Transport { code: Some(c), .. } if UNREACHABLE_CODES.contains(&c.as_str()))
 }
 
 impl Default for Policy {
@@ -162,7 +162,7 @@ pub fn not_run(error: &AIError) -> bool {
         Some("false") => return false,
         _ => {}
     }
-    match &error.kind {
+    match &*error.kind {
         ErrorKind::RateLimit { .. } => true,
         ErrorKind::ProviderInternal { .. } => {
             matches!(error.http.as_ref().map(|h| h.status), Some(503 | 529))
@@ -274,14 +274,14 @@ mod tests {
 
     fn http_error(kind: ErrorKind, status: u16, headers: &[(&str, &str)]) -> AIError {
         let mut e = AIError::new(kind, "failed");
-        e.http = Some(oc_ai::error::HttpContext {
+        e.http = Some(Box::new(oc_ai::error::HttpContext {
             url: "http://x".into(),
             status,
             headers: headers
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
-        });
+        }));
         e
     }
 

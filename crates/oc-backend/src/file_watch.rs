@@ -236,7 +236,7 @@ impl FileWatch {
                 return;
             }
             if matches!(event.kind, notify::EventKind::Remove(_))
-                && event.paths.iter().any(|p| *p == watched_directory)
+                && event.paths.contains(&watched_directory)
             {
                 let _ = tx.send(Update::Ended);
                 return;

@@ -58,7 +58,9 @@ pub fn transmit(out: &mut String, image: &Picture, id: u32, tmux: bool) {
             std::borrow::Cow::Owned(
                 image
                     .rgba
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .flat_map(|p| [p[0], p[1], p[2]])
                     .collect::<Vec<u8>>(),
             ),

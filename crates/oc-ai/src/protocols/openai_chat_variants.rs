@@ -17,10 +17,13 @@ fn opt_err(route: &str, key: &str) -> AIError {
     AIError::invalid_request(format!("Invalid {route} provider option `{key}`"))
 }
 
+/// A field validator of the ordered-subset picks below.
+pub type FieldCheck = fn(&Value) -> bool;
+
 /// Ordered subset of an object (schema struct decode), validating basic types.
 fn pick(
     value: &Value,
-    keys: &[(&str, fn(&Value) -> bool)],
+    keys: &[(&str, FieldCheck)],
     route: &str,
     field: &str,
 ) -> Result<Value, AIError> {
@@ -308,7 +311,7 @@ impl Protocol for VeniceChat {
                 )
             })
             .transpose()?;
-        const PARAMS: &[(&str, fn(&Value) -> bool)] = &[
+        const PARAMS: &[(&str, FieldCheck)] = &[
             ("enableWebSearch", is_str),
             ("enableWebScraping", is_bool),
             ("enableWebCitations", is_bool),
@@ -478,10 +481,10 @@ struct VeniceParser {
 
 impl StreamParser for VeniceParser {
     fn step(&mut self, frame: &Frame) -> Result<Step, AIError> {
-        if let Frame::Text(t) = frame {
-            if t == "[DONE]" {
-                return Ok(Step::terminal(vec![]));
-            }
+        if let Frame::Text(t) = frame
+            && t == "[DONE]"
+        {
+            return Ok(Step::terminal(vec![]));
         }
         let mut event = decode_json_frame("venice-chat", &self.label, frame)?;
         if let Some(Value::String(error)) = event.get("error") {
@@ -526,8 +529,7 @@ impl StreamParser for VeniceParser {
             0
         } else {
             (1..=text.len().min(MARKER.len() - 1))
-                .filter(|len| text.ends_with(&MARKER[..*len]))
-                .last()
+                .rfind(|len| text.ends_with(&MARKER[..*len]))
                 .unwrap_or(0)
         };
         let visible = if self.encrypted {
@@ -537,40 +539,35 @@ impl StreamParser for VeniceParser {
         } else {
             text[..text.len() - pending_len].to_string()
         };
-        if let Some(usage) = event.get_mut("usage").and_then(Value::as_object_mut) {
-            if let Some(details) = usage
+        if let Some(usage) = event.get_mut("usage").and_then(Value::as_object_mut)
+            && let Some(details) = usage
                 .get_mut("prompt_tokens_details")
                 .and_then(Value::as_object_mut)
-            {
-                if details
-                    .get("cache_write_tokens")
-                    .map(Value::is_null)
-                    .unwrap_or(true)
-                {
-                    if let Some(v) = details.get("cache_creation_input_tokens").cloned() {
-                        details.insert("cache_write_tokens".into(), v);
-                    }
-                }
-            }
+            && details
+                .get("cache_write_tokens")
+                .map(Value::is_null)
+                .unwrap_or(true)
+            && let Some(v) = details.get("cache_creation_input_tokens").cloned()
+        {
+            details.insert("cache_write_tokens".into(), v);
         }
         if let Some(choice) = event
             .get_mut("choices")
             .and_then(Value::as_array_mut)
             .and_then(|c| c.first_mut())
+            && let Some(d) = choice.get_mut("delta").and_then(Value::as_object_mut)
         {
-            if let Some(d) = choice.get_mut("delta").and_then(Value::as_object_mut) {
-                if visible.is_empty() {
-                    d.shift_remove("reasoning_content");
-                } else {
-                    d.insert("reasoning_content".into(), json!(visible));
-                }
-                if d.get("reasoning_details")
-                    .map(Value::is_null)
-                    .unwrap_or(true)
-                    && marker.is_some()
-                {
-                    d.insert("reasoning_details".into(), json!([]));
-                }
+            if visible.is_empty() {
+                d.shift_remove("reasoning_content");
+            } else {
+                d.insert("reasoning_content".into(), json!(visible));
+            }
+            if d.get("reasoning_details")
+                .map(Value::is_null)
+                .unwrap_or(true)
+                && marker.is_some()
+            {
+                d.insert("reasoning_details".into(), json!([]));
             }
         }
         let events = self.shared.handle(&event)?;

@@ -196,7 +196,7 @@ fn place_media(request: &DecisionRequest, media_input: MediaInput) -> Result<Obj
     let media: Vec<&MediaAsset> = parts
         .iter()
         .filter_map(|p| match p {
-            DecisionPart::Media { media, .. } => Some(media),
+            DecisionPart::Media { media, .. } => Some(&**media),
             _ => None,
         })
         .collect();

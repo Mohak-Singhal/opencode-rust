@@ -359,7 +359,7 @@ async fn run(key: String) {
                     failures = 0;
                     continue;
                 }
-                Some(Polled::Polled) => failures = 0,
+                Some(Polled::Poll) => failures = 0,
                 Some(Polled::Failed) => {}
             },
             Outcome::Failed => {}
@@ -388,7 +388,7 @@ enum Outcome {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Polled {
     Websocket,
-    Polled,
+    Poll,
     Failed,
 }
 
@@ -418,7 +418,7 @@ async fn stream(key: &str) -> Option<Outcome> {
             Err(_) => break Outcome::Closed,
             Ok(None) => break Outcome::Closed,
             Ok(Some(Err(error))) => {
-                let code = match &error.kind {
+                let code = match &*error.kind {
                     oc_ai::error::ErrorKind::Transport {
                         code: Some(code),
                         phase: Some(phase),
@@ -512,11 +512,7 @@ async fn poll(key: &str) -> Option<Polled> {
         .ok()
         .flatten();
         let Some((next, events)) = page else {
-            return Some(if polled {
-                Polled::Polled
-            } else {
-                Polled::Failed
-            });
+            return Some(if polled { Polled::Poll } else { Polled::Failed });
         };
         polled = true;
         let ids = deliver(&member, &events).await;
@@ -529,7 +525,7 @@ async fn poll(key: &str) -> Option<Polled> {
             )
             .await;
             if !acked.is_ok_and(|r| (200..300).contains(&r.status)) {
-                return Some(Polled::Polled);
+                return Some(Polled::Poll);
             }
         }
         // A full page means more is waiting: the next poll after its cursor answers at once.

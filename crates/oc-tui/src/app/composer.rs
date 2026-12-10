@@ -108,7 +108,7 @@ pub fn script_label(messages: &[crate::api::types::Message], job: &JobInfo) -> S
             _ => None,
         })
         .filter_map(|code| code.lines().map(str::trim).find(|line| !line.is_empty()))
-        .last();
+        .next_back();
     code.map(str::to_owned)
         .or_else(|| job.title.clone())
         .filter(|s| !s.is_empty())

@@ -153,13 +153,13 @@ impl ErrorKind {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AIError {
     #[serde(flatten)]
-    pub kind: ErrorKind,
+    pub kind: Box<ErrorKind>,
     pub message: String,
     /// Complete original response body or triggering event.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub http: Option<HttpContext>,
+    pub http: Option<Box<HttpContext>>,
     /// Diagnostic rendering of the underlying cause.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cause: Option<String>,
@@ -179,7 +179,7 @@ impl std::error::Error for AIError {}
 impl AIError {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {
-            kind,
+            kind: Box::new(kind),
             message: message.into(),
             body: None,
             http: None,
@@ -192,7 +192,7 @@ impl AIError {
     }
     pub fn with_http(mut self, http: Option<HttpContext>) -> Self {
         if self.http.is_none() {
-            self.http = http;
+            self.http = http.map(Box::new);
         }
         self
     }
@@ -282,7 +282,7 @@ impl AIError {
     }
 
     pub fn classification(&self) -> Option<FailureClassification> {
-        match &self.kind {
+        match &*self.kind {
             ErrorKind::InvalidRequest { classification, .. } => *classification,
             _ => None,
         }
@@ -295,7 +295,7 @@ impl AIError {
     /// `retryAfterMs` for `RateLimit` / `ProviderInternal` reasons (the ones retries wait for; a
     /// `QuotaExceeded` reason also carries it, for the session error).
     pub fn retry_after_ms(&self) -> Option<f64> {
-        match &self.kind {
+        match &*self.kind {
             ErrorKind::RateLimit { retry_after_ms, .. }
             | ErrorKind::ProviderInternal { retry_after_ms } => *retry_after_ms,
             _ => None,
@@ -311,7 +311,7 @@ impl AIError {
                 _ => {}
             }
         }
-        match &self.kind {
+        match &*self.kind {
             ErrorKind::RateLimit { .. } | ErrorKind::ProviderInternal { .. } => true,
             ErrorKind::Transport {
                 delivery,
@@ -332,7 +332,7 @@ impl AIError {
 
     /// Interrupted stream: incomplete-stream output or a transport read failure.
     pub fn is_interrupted_stream(&self) -> bool {
-        match &self.kind {
+        match &*self.kind {
             ErrorKind::InvalidProviderOutput { classification, .. } => {
                 classification.as_deref() == Some("incomplete-stream")
             }
@@ -679,10 +679,10 @@ pub fn classify_provider_failure(input: ProviderFailure) -> AIError {
     let client_scoped = status.map(|s| (400..500).contains(&s)).unwrap_or(true);
 
     let make = |kind: ErrorKind| AIError {
-        kind,
+        kind: Box::new(kind),
         message: input.message.clone(),
         body: input.raw_body.clone(),
-        http: input.http.clone(),
+        http: input.http.clone().map(Box::new),
         cause: input.cause.clone(),
     };
 
@@ -801,10 +801,9 @@ pub fn provider_error_message(body: &str) -> Option<String> {
         .get("errors")
         .and_then(Value::as_array)
         .and_then(|a| a.first())
+        && let Some(m) = first.as_object().and_then(|f| non_blank(f.get("message")))
     {
-        if let Some(m) = first.as_object().and_then(|f| non_blank(f.get("message"))) {
-            return Some(m);
-        }
+        return Some(m);
     }
     None
 }
@@ -823,19 +822,18 @@ pub fn retry_after_ms(headers: &IndexMap<String, String>) -> Option<f64> {
     if let Some(ms) = headers
         .get("retry-after-ms")
         .and_then(|v| v.trim().parse::<f64>().ok())
+        && ms.is_finite()
     {
-        if ms.is_finite() {
-            return Some(clamp_retry_after_ms(ms));
-        }
+        return Some(clamp_retry_after_ms(ms));
     }
     let value = headers.get("retry-after")?;
     if value.is_empty() {
         return None;
     }
-    if let Ok(seconds) = value.trim().parse::<f64>() {
-        if seconds.is_finite() {
-            return Some(clamp_retry_after_ms(seconds * 1000.0));
-        }
+    if let Ok(seconds) = value.trim().parse::<f64>()
+        && seconds.is_finite()
+    {
+        return Some(clamp_retry_after_ms(seconds * 1000.0));
     }
     if let Ok(date) = chrono::DateTime::parse_from_rfc2822(value.trim()) {
         let diff = date.timestamp_millis() - chrono::Utc::now().timestamp_millis();
@@ -1103,7 +1101,7 @@ mod tests {
             None,
         );
         assert!(
-            matches!(e.kind, ErrorKind::RateLimit { retry_after_ms: Some(ms), .. } if ms == 9_007_199_254_740_991.0)
+            matches!(&*e.kind, ErrorKind::RateLimit { retry_after_ms: Some(ms), .. } if *ms == 9_007_199_254_740_991.0)
         );
         let mut h = IndexMap::new();
         h.insert("retry-after-ms".to_string(), "1500.2".to_string());
@@ -1125,7 +1123,7 @@ mod tests {
             Some(body.into()),
         );
         assert!(
-            matches!(e.kind, ErrorKind::QuotaExceeded { retry_after_ms: Some(ms) } if ms == 30_000.0)
+            matches!(&*e.kind, ErrorKind::QuotaExceeded { retry_after_ms: Some(ms) } if *ms == 30_000.0)
         );
         assert_eq!(e.retry_after_ms(), None);
     }

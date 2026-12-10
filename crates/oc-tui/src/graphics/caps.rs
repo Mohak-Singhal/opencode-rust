@@ -232,9 +232,9 @@ impl Caps {
         let name = self.name.to_ascii_lowercase();
         if name == "kitty" || name == "ghostty" {
             self.kitty_graphics = true;
-        } else if name == "foot" && semver_at_least(&self.version, 1, 2) {
-            self.sixel = true;
-        } else if name == "wezterm" && wezterm_build_at_least(&self.version, 20200620) {
+        } else if (name == "foot" && semver_at_least(&self.version, 1, 2))
+            || (name == "wezterm" && wezterm_build_at_least(&self.version, 20200620))
+        {
             self.sixel = true;
         }
     }

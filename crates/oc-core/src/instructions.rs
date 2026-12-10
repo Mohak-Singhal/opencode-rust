@@ -803,6 +803,87 @@ pub fn agent_source(agent: &crate::agent::Agent) -> Source {
     }
 }
 
+/// The MCP servers whose instructions this session sees (`McpInstructions.load`): a server is listed when the
+/// session can reach at least one of its tools. Without `execute`, Code Mode server tools are exposed directly, so
+/// such a server is listed as a direct one.
+pub fn mcp_summaries(
+    instructions: Vec<(String, String)>,
+    tools: &[oc_mcp::types::Tool],
+    permissions: &[oc_schema::PermissionRule],
+) -> Vec<oc_mcp::naming::InstructionSummary> {
+    use crate::permission::evaluate;
+    let can_execute = evaluate("execute", "*", permissions).effect != oc_schema::Effect::Deny;
+    instructions
+        .into_iter()
+        .filter_map(|(server, text)| {
+            let owned: Vec<_> = tools.iter().filter(|t| t.server == server).collect();
+            let codemode = can_execute && owned.first().is_none_or(|t| t.codemode != Some(false));
+            let visible = owned.iter().any(|t| {
+                evaluate(&t.prefixed_name(), "*", permissions).effect != oc_schema::Effect::Deny
+            });
+            visible.then_some(oc_mcp::naming::InstructionSummary {
+                server,
+                instructions: text,
+                codemode,
+            })
+        })
+        .collect()
+}
+
+/// `core/mcp-guidance` (`core/mcp/instructions.ts`).
+pub fn mcp_source(mut servers: Vec<oc_mcp::naming::InstructionSummary>) -> Source {
+    servers.sort_by(|a, b| locale_compare(&a.server, &b.server));
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct S {
+        server: String,
+        instructions: String,
+        codemode: bool,
+    }
+    let to = |v: &Value| -> Option<Vec<oc_mcp::naming::InstructionSummary>> {
+        let items: Vec<S> = serde_json::from_value(v.clone()).ok()?;
+        Some(
+            items
+                .into_iter()
+                .map(|s| oc_mcp::naming::InstructionSummary {
+                    server: s.server,
+                    instructions: s.instructions,
+                    codemode: s.codemode,
+                })
+                .collect(),
+        )
+    };
+    let read = if servers.is_empty() {
+        Read::Removed
+    } else {
+        Read::Value(
+            serde_json::to_value(
+                servers
+                    .iter()
+                    .map(|s| S {
+                        server: s.server.clone(),
+                        instructions: s.instructions.clone(),
+                        codemode: s.codemode,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
+        )
+    };
+    Source {
+        key: "core/mcp-guidance".into(),
+        read,
+        initial: Box::new(move |v| to(v).map(|s| oc_mcp::naming::render_instructions(&s))),
+        changed: Box::new(move |p, c| {
+            let cur = to(c)?;
+            Some(match to(p) {
+                Some(prev) => oc_mcp::naming::render_instructions_update(&prev, &cur),
+                None => oc_mcp::naming::render_instructions(&cur),
+            })
+        }),
+        removed: Box::new(|_| Some("MCP server instructions are no longer available.".into())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1124,86 +1205,5 @@ mod tests {
             .with_ymd_and_hms(2026, 10, 5, 12, 0, 0)
             .unwrap();
         assert_eq!(js_date_string(d), "Mon Oct 05 2026");
-    }
-}
-
-/// The MCP servers whose instructions this session sees (`McpInstructions.load`): a server is listed when the
-/// session can reach at least one of its tools. Without `execute`, Code Mode server tools are exposed directly, so
-/// such a server is listed as a direct one.
-pub fn mcp_summaries(
-    instructions: Vec<(String, String)>,
-    tools: &[oc_mcp::types::Tool],
-    permissions: &[oc_schema::PermissionRule],
-) -> Vec<oc_mcp::naming::InstructionSummary> {
-    use crate::permission::evaluate;
-    let can_execute = evaluate("execute", "*", permissions).effect != oc_schema::Effect::Deny;
-    instructions
-        .into_iter()
-        .filter_map(|(server, text)| {
-            let owned: Vec<_> = tools.iter().filter(|t| t.server == server).collect();
-            let codemode = can_execute && owned.first().is_none_or(|t| t.codemode != Some(false));
-            let visible = owned.iter().any(|t| {
-                evaluate(&t.prefixed_name(), "*", permissions).effect != oc_schema::Effect::Deny
-            });
-            visible.then_some(oc_mcp::naming::InstructionSummary {
-                server,
-                instructions: text,
-                codemode,
-            })
-        })
-        .collect()
-}
-
-/// `core/mcp-guidance` (`core/mcp/instructions.ts`).
-pub fn mcp_source(mut servers: Vec<oc_mcp::naming::InstructionSummary>) -> Source {
-    servers.sort_by(|a, b| locale_compare(&a.server, &b.server));
-    #[derive(serde::Serialize, serde::Deserialize)]
-    struct S {
-        server: String,
-        instructions: String,
-        codemode: bool,
-    }
-    let to = |v: &Value| -> Option<Vec<oc_mcp::naming::InstructionSummary>> {
-        let items: Vec<S> = serde_json::from_value(v.clone()).ok()?;
-        Some(
-            items
-                .into_iter()
-                .map(|s| oc_mcp::naming::InstructionSummary {
-                    server: s.server,
-                    instructions: s.instructions,
-                    codemode: s.codemode,
-                })
-                .collect(),
-        )
-    };
-    let read = if servers.is_empty() {
-        Read::Removed
-    } else {
-        Read::Value(
-            serde_json::to_value(
-                servers
-                    .iter()
-                    .map(|s| S {
-                        server: s.server.clone(),
-                        instructions: s.instructions.clone(),
-                        codemode: s.codemode,
-                    })
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap(),
-        )
-    };
-    Source {
-        key: "core/mcp-guidance".into(),
-        read,
-        initial: Box::new(move |v| to(v).map(|s| oc_mcp::naming::render_instructions(&s))),
-        changed: Box::new(move |p, c| {
-            let cur = to(c)?;
-            Some(match to(p) {
-                Some(prev) => oc_mcp::naming::render_instructions_update(&prev, &cur),
-                None => oc_mcp::naming::render_instructions(&cur),
-            })
-        }),
-        removed: Box::new(|_| Some("MCP server instructions are no longer available.".into())),
     }
 }

@@ -7,7 +7,9 @@ use tokio_util::sync::CancellationToken;
 
 use futures::future::BoxFuture;
 use oc_codemode::catalog::{self, Summary};
-use oc_codemode::codemode::{CodeMode, CompatibilityProfile, ExecResult, ExecutionBackend, ExecutionLimits};
+use oc_codemode::codemode::{
+    CodeMode, CompatibilityProfile, ExecResult, ExecutionBackend, ExecutionLimits,
+};
 use oc_codemode::execute_tool::{self, ExecuteFile, ProgressRows};
 use oc_codemode::host::{
     CallResult, Extension, ExtensionInvocation, Host, HostValue, Json, ToolCallError,
@@ -35,7 +37,11 @@ pub fn execute_definition(snapshot: &Snapshot) -> Option<ToolDefinition> {
 }
 
 /// Model-facing `execute` with the full-mode schema and description only when enabled.
-pub fn execute_definition_for(snapshot: &Snapshot, full: bool, repl: bool) -> Option<ToolDefinition> {
+pub fn execute_definition_for(
+    snapshot: &Snapshot,
+    full: bool,
+    repl: bool,
+) -> Option<ToolDefinition> {
     if !snapshot.execute_enabled {
         return None;
     }
@@ -160,7 +166,7 @@ fn entries(snapshot: &Snapshot) -> Vec<ToolEntry> {
             let definition = tool
                 .codemode_definition()
                 .unwrap_or_else(|| tool.definition(&DefinitionContext::default()));
-            out.push(ToolEntry::Tool(ToolDef {
+            out.push(ToolEntry::Tool(Box::new(ToolDef {
                 path: path.join("."),
                 description: definition.description,
                 input: ToolSchema::Json(definition.input_schema),
@@ -173,7 +179,7 @@ fn entries(snapshot: &Snapshot) -> Vec<ToolEntry> {
                         .unwrap_or_else(|| json!({ "type": ["string", "null"] })),
                 )),
                 idempotent: false,
-            }));
+            })));
         }
         for (name, child) in &node.children {
             path.push(name.clone());
@@ -186,6 +192,7 @@ fn entries(snapshot: &Snapshot) -> Vec<ToolEntry> {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn runtime(
     snapshot: &Snapshot,
     host: Arc<dyn Host>,
@@ -456,7 +463,8 @@ pub fn instruction_source(snapshot: &Snapshot) -> Source {
         None => Read::Removed,
     };
     // Rendered once, against the inventory that produced `current`, and stored with the update.
-    let lookup: Box<dyn Fn(&str) -> Option<catalog::Listing> + Send + Sync> = match &inventory {
+    type LookupFn = dyn Fn(&str) -> Option<catalog::Listing> + Send + Sync;
+    let lookup: Box<LookupFn> = match &inventory {
         Some(inventory) => Box::new(catalog::lookup(inventory)),
         None => Box::new(|_| None),
     };
@@ -495,8 +503,12 @@ struct Throttle {
 }
 
 /// The host bridging programs to the registry's CodeMode tools.
+/// One `(qualified name, tool name, tool)` triple of an [`ExecuteHost`].
+type ToolListItem = (String, String, Arc<dyn Tool>);
+type ToolList = Vec<ToolListItem>;
+
 struct ExecuteHost {
-    tools: Arc<Vec<(String, String, Arc<dyn Tool>)>>,
+    tools: Arc<ToolList>,
     ctx: ToolContext,
     /// The program's calls, marked as made by the `execute` call until it ends: their permission requests show on its
     /// row (2.3.1, #64324).
@@ -637,7 +649,7 @@ impl Host for ExecuteHost {
         path: &str,
         input: Option<Json>,
     ) -> BoxFuture<'static, Result<Option<Json>, ToolCallError>> {
-        let found = self
+        let found: Option<ToolListItem> = self
             .tools
             .iter()
             .find(|(qualified, _, _)| qualified == path)
@@ -757,9 +769,6 @@ pub async fn execute_with(
     execute_in(snapshot, input, ctx, hooks, None).await
 }
 
-/// [`execute_with`] where, with `full_codemode`, programs also get the experimental `path` global resolving against
-/// `path` (the session's directory).
-
 /// Environment for persistent-REPL execution (leaf-1.2.2).
 #[derive(Clone)]
 pub struct ExecuteEnv {
@@ -794,9 +803,11 @@ async fn execute_dispatch(
             &ctx.call_id,
             &mode_key,
             env.subagent,
-            Some(
-                format!("{}\0{}", ctx.directory.to_string_lossy(), ctx.workspace_id.as_deref().unwrap_or(""))
-            ),
+            Some(format!(
+                "{}\0{}",
+                ctx.directory.to_string_lossy(),
+                ctx.workspace_id.as_deref().unwrap_or("")
+            )),
             Arc::new(runtime.clone()),
             code,
             &[],
@@ -941,7 +952,17 @@ pub async fn execute_env(
         }
     }
     let _unnest = Unnest(host.clone());
-    let result = match execute_dispatch(&runtime, &code, &ctx, env.as_ref(), cancel.clone(), stop.clone(), &host).await {
+    let result = match execute_dispatch(
+        &runtime,
+        &code,
+        &ctx,
+        env.as_ref(),
+        cancel.clone(),
+        stop.clone(),
+        &host,
+    )
+    .await
+    {
         Ok(result) => result,
         Err(e) => return Err(e),
     };
@@ -988,7 +1009,7 @@ pub async fn execute_env(
 /// The host of an automation's code (`CodeModeTool.check`): nested calls get the ids `call_<messageID>_<n>`, run
 /// through the plugin hooks, and see the declared output (or the joined text) like an `execute` call.
 struct CheckHost {
-    tools: Arc<Vec<(String, String, Arc<dyn Tool>)>>,
+    tools: Arc<ToolList>,
     ctx: ToolContext,
     hooks: Arc<dyn ExecuteHooks>,
     calls: Mutex<usize>,
@@ -1002,7 +1023,7 @@ impl Host for CheckHost {
         path: &str,
         input: Option<Json>,
     ) -> BoxFuture<'static, Result<Option<Json>, ToolCallError>> {
-        let found = self
+        let found: Option<ToolListItem> = self
             .tools
             .iter()
             .find(|(qualified, _, _)| qualified == path)
@@ -1194,7 +1215,9 @@ impl Tool for ExecuteTool {
         })
     }
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolResult, ToolError> {
-        let path = self.full.then(|| ctx.directory.to_string_lossy().into_owned());
+        let path = self
+            .full
+            .then(|| ctx.directory.to_string_lossy().into_owned());
         let env = self.env.clone().filter(|_| self.repl);
         execute_env(&self.snapshot, input, ctx, self.hooks.clone(), path, env).await
     }

@@ -1527,13 +1527,16 @@ pub fn format(document_text: &str, range: Option<Range>, options: &FormattingOpt
 // Edit
 // ---------------------------------------------------------------------------
 
+/// Custom insertion-index callback of [`ModifyOptions`].
+pub type InsertionIndexFn<'a> = dyn Fn(&[String]) -> usize;
+
 /// Options of [`modify`] (`ModificationOptions`).
 #[derive(Default)]
 pub struct ModifyOptions<'a> {
     /// `None` returns the raw edit without formatting.
     pub formatting_options: Option<FormattingOptions>,
     pub is_array_insertion: bool,
-    pub get_insertion_index: Option<&'a dyn Fn(&[String]) -> usize>,
+    pub get_insertion_index: Option<&'a InsertionIndexFn<'a>>,
 }
 
 impl ModifyOptions<'_> {

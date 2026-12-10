@@ -147,7 +147,7 @@ fn is_thinking_off(value: Option<&Value>) -> bool {
             matches!(
                 o.get("type").and_then(Value::as_str),
                 Some("disabled" | "between_tools")
-            ) && o.len() >= 1
+            ) && !o.is_empty()
         })
         .unwrap_or(false)
 }
@@ -272,10 +272,10 @@ fn decode_options(po: Option<&Object>) -> Result<Options, AIError> {
         );
     }
     for key in ["service_tier", "serviceTier"] {
-        if let Some(v) = get(key) {
-            if !v.is_string() {
-                return Err(options_error(key));
-            }
+        if let Some(v) = get(key)
+            && !v.is_string()
+        {
+            return Err(options_error(key));
         }
     }
     out.service_tier = get("service_tier").or_else(|| get("serviceTier")).cloned();
@@ -387,7 +387,7 @@ fn metadata_signature(pm: Option<&ProviderMetadata>, key: &str, field: &str) -> 
         .map(String::from)
 }
 
-fn meta_obj<'a>(metadata: Option<&'a Object>) -> Option<&'a Object> {
+fn meta_obj(metadata: Option<&Object>) -> Option<&Object> {
     metadata
 }
 
@@ -414,20 +414,18 @@ fn transformations(metadata: Option<&Object>) -> Option<Value> {
         .and_then(|a| a.get("transformations"))
         .filter(|v| !v.is_null())
         .or_else(|| m.get("transformations"));
-    if let Some(r) = raw.and_then(Value::as_object) {
-        if let Some(v) = r.get("oversized_image").and_then(Value::as_str) {
-            if v == "downsize" || v == "error" {
-                return Some(json!({"oversized_image": v}));
-            }
-        }
+    if let Some(r) = raw.and_then(Value::as_object)
+        && let Some(v) = r.get("oversized_image").and_then(Value::as_str)
+        && (v == "downsize" || v == "error")
+    {
+        return Some(json!({"oversized_image": v}));
     }
     if let Some(v) = anthropic
         .and_then(|a| a.get("oversized_image"))
         .and_then(Value::as_str)
+        && (v == "downsize" || v == "error")
     {
-        if v == "downsize" || v == "error" {
-            return Some(json!({"oversized_image": v}));
-        }
+        return Some(json!({"oversized_image": v}));
     }
     None
 }
@@ -678,17 +676,16 @@ fn splits_local_tool_results(messages: &[Message], index: usize) -> bool {
     let mut pending: Vec<&str> = vec![];
     for message in &messages[..index] {
         for part in &message.content {
-            if message.role == Role::Assistant {
-                if let ContentPart::ToolCall(c) = part {
-                    if c.provider_executed != Some(true) {
-                        pending.push(&c.id);
-                    }
-                }
+            if message.role == Role::Assistant
+                && let ContentPart::ToolCall(c) = part
+                && c.provider_executed != Some(true)
+            {
+                pending.push(&c.id);
             }
-            if message.role == Role::Tool {
-                if let ContentPart::ToolResult(r) = part {
-                    pending.retain(|id| *id != r.id);
-                }
+            if message.role == Role::Tool
+                && let ContentPart::ToolResult(r) = part
+            {
+                pending.retain(|id| *id != r.id);
             }
         }
     }
@@ -696,13 +693,12 @@ fn splits_local_tool_results(messages: &[Message], index: usize) -> bool {
 }
 
 fn append_to_user_turn(messages: &mut Vec<Value>, block: Value) {
-    if let Some(last) = messages.last_mut() {
-        if last.get("role").and_then(Value::as_str) == Some("user") {
-            if let Some(content) = last.get_mut("content").and_then(Value::as_array_mut) {
-                content.push(block);
-                return;
-            }
-        }
+    if let Some(last) = messages.last_mut()
+        && last.get("role").and_then(Value::as_str) == Some("user")
+        && let Some(content) = last.get_mut("content").and_then(Value::as_array_mut)
+    {
+        content.push(block);
+        return;
     }
     messages.push(json!({"role": "user", "content": [block]}));
 }
@@ -808,12 +804,11 @@ fn lower_messages(request: &LLMRequest, bp: &mut Breakpoints) -> Result<Vec<Valu
                                 &key,
                                 "redactedData",
                             );
-                            if signature.is_none() {
-                                if let Some(data) = redacted {
-                                    content
-                                        .push(json!({"type": "redacted_thinking", "data": data}));
-                                    continue;
-                                }
+                            if signature.is_none()
+                                && let Some(data) = redacted
+                            {
+                                content.push(json!({"type": "redacted_thinking", "data": data}));
+                                continue;
                             }
                             match signature.filter(|s| !s.trim().is_empty()) {
                                 // Unsigned reasoning (model switches, interrupted
@@ -962,10 +957,10 @@ fn apply_thinking_binding_default(
     request: &LLMRequest,
     thinking: Option<Object>,
 ) -> Option<Object> {
-    if let Some(t) = &thinking {
-        if thinking_off_obj(t) {
-            return thinking;
-        }
+    if let Some(t) = &thinking
+        && thinking_off_obj(t)
+    {
+        return thinking;
     }
     if !supports_thinking_block_binding(request) {
         return thinking;
@@ -992,17 +987,17 @@ fn apply_thinking_binding_default(
 
 fn fit_thinking(thinking: Option<Object>, max_tokens: f64) -> Option<Object> {
     let mut t = thinking?;
-    if t.get("type").and_then(Value::as_str) == Some("enabled") {
-        if let Some(b) = t.get("budget_tokens").and_then(Value::as_f64) {
-            t.insert(
-                "budget_tokens".into(),
-                num(fit_thinking_budget(
-                    b,
-                    Some(max_tokens),
-                    MIN_THINKING_BUDGET,
-                )),
-            );
-        }
+    if t.get("type").and_then(Value::as_str) == Some("enabled")
+        && let Some(b) = t.get("budget_tokens").and_then(Value::as_f64)
+    {
+        t.insert(
+            "budget_tokens".into(),
+            num(fit_thinking_budget(
+                b,
+                Some(max_tokens),
+                MIN_THINKING_BUDGET,
+            )),
+        );
     }
     Some(t)
 }
@@ -1172,10 +1167,11 @@ pub fn required_betas(body: &Value) -> Vec<&'static str> {
     if body.get("speed").is_some_and(|s| !s.is_null()) {
         betas.push("fast-mode-2026-02-01");
     }
-    if let Some(t) = body.get("thinking").and_then(Value::as_object) {
-        if !thinking_off_obj(t) && t.get("block_binding").is_some() {
-            betas.push(THINKING_BINDING_BETA);
-        }
+    if let Some(t) = body.get("thinking").and_then(Value::as_object)
+        && !thinking_off_obj(t)
+        && t.get("block_binding").is_some()
+    {
+        betas.push(THINKING_BINDING_BETA);
     }
     betas
 }
@@ -1300,10 +1296,10 @@ impl Protocol for AlibabaMessages {
                 Some((kind, budget))
             }
         };
-        if let Some(e) = request.po("effort") {
-            if !e.is_string() {
-                return Err(options_error("effort"));
-            }
+        if let Some(e) = request.po("effort")
+            && !e.is_string()
+        {
+            return Err(options_error("effort"));
         }
         let mut fields = body_fields(&without_po_key(request, "thinking"))?;
         let max_tokens = fields
@@ -1635,10 +1631,10 @@ fn valid_block(block: &Value) -> bool {
         "data",
         "tool_use_id",
     ] {
-        if let Some(v) = o.get(key) {
-            if !v.is_string() {
-                return false;
-            }
+        if let Some(v) = o.get(key)
+            && !v.is_string()
+        {
+            return false;
         }
     }
     true
@@ -1649,23 +1645,23 @@ fn valid_delta(delta: &Value) -> bool {
         return false;
     };
     for key in ["type", "text", "thinking", "partial_json", "signature"] {
-        if let Some(v) = o.get(key) {
-            if !v.is_string() {
-                return false;
-            }
+        if let Some(v) = o.get(key)
+            && !v.is_string()
+        {
+            return false;
         }
     }
     for key in ["content", "stop_reason", "stop_sequence"] {
-        if let Some(v) = o.get(key) {
-            if !(v.is_string() || v.is_null()) {
-                return false;
-            }
-        }
-    }
-    if let Some(sd) = o.get("stop_details") {
-        if !(sd.is_null() || sd.is_object()) {
+        if let Some(v) = o.get(key)
+            && !(v.is_string() || v.is_null())
+        {
             return false;
         }
+    }
+    if let Some(sd) = o.get("stop_details")
+        && !(sd.is_null() || sd.is_object())
+    {
+        return false;
     }
     true
 }
@@ -1708,19 +1704,17 @@ impl Parser {
         if !SSE_EVENTS.contains(&kind) {
             return Ok(events);
         }
-        if kind != "content_block_start" {
-            if let Some(b) = event.get("content_block") {
-                if !valid_block(b) {
-                    return Err(self.invalid_event(event));
-                }
-            }
+        if kind != "content_block_start"
+            && let Some(b) = event.get("content_block")
+            && !valid_block(b)
+        {
+            return Err(self.invalid_event(event));
         }
-        if kind != "content_block_delta" {
-            if let Some(d) = event.get("delta") {
-                if !valid_delta(d) {
-                    return Err(self.invalid_event(event));
-                }
-            }
+        if kind != "content_block_delta"
+            && let Some(d) = event.get("delta")
+            && !valid_delta(d)
+        {
+            return Err(self.invalid_event(event));
         }
         let index = event.get("index").and_then(Value::as_i64);
         match kind {
@@ -1872,10 +1866,10 @@ impl Parser {
                     .get("delta")
                     .filter(|d| d.is_object())
                     .ok_or_else(|| self.invalid_event(event))?;
-                if let Some(t) = delta.get("type").and_then(Value::as_str) {
-                    if !STREAM_DELTA_TYPES.contains(&t) {
-                        return Ok(events);
-                    }
+                if let Some(t) = delta.get("type").and_then(Value::as_str)
+                    && !STREAM_DELTA_TYPES.contains(&t)
+                {
+                    return Ok(events);
                 }
                 if !valid_delta(delta) {
                     return Err(self.invalid_event(event));
@@ -1926,15 +1920,19 @@ impl Parser {
                     "input_json_delta" => {
                         if let (Some(i), Some(partial)) =
                             (index, s("partial_json").filter(|p| !p.is_empty()))
+                            && self.tools.contains(&i.into())
                         {
-                            if self.tools.contains(&i.into()) {
-                                let mut out = vec![];
-                                self.tools.append_existing(i, partial, "Anthropic Messages tool argument delta is missing its tool call", &mut out)?;
-                                if !out.is_empty() {
-                                    self.lifecycle.step_start(&mut events);
-                                }
-                                events.extend(out);
+                            let mut out = vec![];
+                            self.tools.append_existing(
+                                i,
+                                partial,
+                                "Anthropic Messages tool argument delta is missing its tool call",
+                                &mut out,
+                            )?;
+                            if !out.is_empty() {
+                                self.lifecycle.step_start(&mut events);
                             }
+                            events.extend(out);
                         }
                     }
                     _ => {}

@@ -1273,10 +1273,10 @@ mod tests {
             Message::user(vec![
                 ContentPart::text("hi"),
                 ContentPart::Media(MediaPart {
-                    media: MediaAsset::from_source(MediaSource::Bytes {
+                    media: Box::new(MediaAsset::from_source(MediaSource::Bytes {
                         data: vec![1, 2],
                         media_type: "image/png".into(),
-                    }),
+                    })),
                     filename: Some("a.png".into()),
                     cache: None,
                     metadata: None,

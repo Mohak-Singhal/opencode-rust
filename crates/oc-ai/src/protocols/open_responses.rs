@@ -115,13 +115,18 @@ pub fn decode_event(value: Value) -> Value {
     value
 }
 
+/// Result extractor of a hosted tool item.
+pub type HostedToolResultFn = fn(&str, &Value) -> Result<ToolResultValue, AIError>;
+/// Lowering of a native tool definition into a hosted tool.
+pub type NativeToolFn = fn(&Object) -> Result<Value, AIError>;
+
 /// A provider-executed tool item handled on `response.output_item.done`.
 #[derive(Clone)]
 pub struct HostedTool {
     pub item_type: &'static str,
     pub name: &'static str,
     pub input: fn(&Value) -> Value,
-    pub result: Option<fn(&str, &Value) -> Result<ToolResultValue, AIError>>,
+    pub result: Option<HostedToolResultFn>,
 }
 
 /// Provider-specific lowering/raising hooks (`ProviderAdapter`).
@@ -130,7 +135,7 @@ pub struct Adapter {
     pub id: &'static str,
     pub name: &'static str,
     /// Lower a `native` tool definition into a hosted tool.
-    pub native_tool: Option<fn(&Object) -> Result<Value, AIError>>,
+    pub native_tool: Option<NativeToolFn>,
     /// Recognize a replayable hosted tool item.
     pub restore_hosted: Option<fn(&Value) -> bool>,
     pub hosted_tools: Vec<HostedTool>,
@@ -394,10 +399,13 @@ fn is_builtin_hosted(value: &Value) -> bool {
     }
 }
 
+/// Tool-change observer threaded through lowering.
+pub type ToolChangesFn<'a> = dyn FnMut(&ToolChanges) -> Result<Vec<Value>, AIError> + 'a;
+
 fn lower_messages(
     request: &LLMRequest,
     adapter: &Adapter,
-    mut changes: Option<&mut dyn FnMut(&ToolChanges) -> Result<Vec<Value>, AIError>>,
+    mut changes: Option<&mut ToolChangesFn<'_>>,
 ) -> Result<Vec<Value>, AIError> {
     let mut input: Vec<Value> = vec![];
     let key = metadata_key(request);
@@ -707,13 +715,13 @@ fn lower_messages(
                                 }
                                 _ => None,
                             };
-                            if let (Some(id), Some(h)) = (&id, hosted) {
-                                if h.get("id").and_then(Value::as_str) == Some(id.as_str()) {
-                                    if hosted_ids.insert(id.clone()) {
-                                        input.push(h.clone());
-                                    }
-                                    continue;
+                            if let (Some(id), Some(h)) = (&id, hosted)
+                                && h.get("id").and_then(Value::as_str) == Some(id.as_str())
+                            {
+                                if hosted_ids.insert(id.clone()) {
+                                    input.push(h.clone());
                                 }
+                                continue;
                             }
                             let content: Vec<ToolContent> = match &r.result {
                                 ToolResultValue::Content(items) => items.clone(),
@@ -784,7 +792,7 @@ pub fn lower_conversation(request: &LLMRequest, adapter: &Adapter) -> Result<Fie
 pub fn lower_conversation_with_updates(
     request: &LLMRequest,
     adapter: &Adapter,
-    changes: Option<&mut dyn FnMut(&ToolChanges) -> Result<Vec<Value>, AIError>>,
+    changes: Option<&mut ToolChangesFn<'_>>,
 ) -> Result<Fields, AIError> {
     let system = shared::join_text(request.system.iter().map(|p| p.text.as_str()));
     let mut input = Vec::new();
@@ -1492,10 +1500,10 @@ impl ResponsesParser {
     }
 
     fn on_summary_part_done(&mut self, item_id: &str, index: i64) {
-        if let Some(item) = self.reasoning_items.get_mut(item_id) {
-            if item.parts.get(&index) == Some(&PartStatus::Active) {
-                item.parts.insert(index, PartStatus::CanConclude);
-            }
+        if let Some(item) = self.reasoning_items.get_mut(item_id)
+            && item.parts.get(&index) == Some(&PartStatus::Active)
+        {
+            item.parts.insert(index, PartStatus::CanConclude);
         }
     }
 
@@ -1519,13 +1527,13 @@ impl ResponsesParser {
         if is_done && final_args.is_none() {
             return Ok(());
         }
-        if let Some(f) = final_args {
-            if !f.starts_with(&tool.input) {
-                let mut t = tool.clone();
-                t.input = f.into();
-                self.tools.start(key, t);
-                return Ok(());
-            }
+        if let Some(f) = final_args
+            && !f.starts_with(&tool.input)
+        {
+            let mut t = tool.clone();
+            t.input = f.into();
+            self.tools.start(key, t);
+            return Ok(());
         }
         let delta = match final_args {
             None => event
@@ -1694,11 +1702,10 @@ impl ResponsesParser {
                         &mut finished,
                     );
                     let (parsed, header) = freeform::parse(declared.as_ref(), &raw);
-                    if let Some(header) = header {
-                        if let Some(inner) = meta.get_mut(&self.key).and_then(Value::as_object_mut)
-                        {
-                            inner.insert("header".into(), json!(header));
-                        }
+                    if let Some(header) = header
+                        && let Some(inner) = meta.get_mut(&self.key).and_then(Value::as_object_mut)
+                    {
+                        inner.insert("header".into(), json!(header));
                     }
                     Some(parsed)
                 } else {
@@ -2110,52 +2117,50 @@ impl ResponsesParser {
     fn on_event(&mut self, event: &Value, events: &mut Vec<LLMEvent>) -> Result<(), AIError> {
         let is_done =
             event.get("type").and_then(Value::as_str) == Some("response.output_item.done");
-        if is_done {
-            if let Some(item) = event.get("item").filter(|i| i.is_object()) {
-                let item = item.clone();
-                if self.hosted_done(&item, events)? {
-                    return Ok(());
-                }
+        if is_done && let Some(item) = event.get("item").filter(|i| i.is_object()) {
+            let item = item.clone();
+            if self.hosted_done(&item, events)? {
+                return Ok(());
             }
         }
         let start = events.len();
         self.base_step(event, events)?;
-        if self.adapter.meta && is_done {
-            if let Some(item) = event
+        if self.adapter.meta
+            && is_done
+            && let Some(item) = event
                 .get("item")
                 .filter(|i| i.get("type").and_then(Value::as_str) == Some("message"))
-            {
-                let content = item.get("content").and_then(Value::as_array);
-                let Some(content) = content else {
-                    return Err(self
-                        .err("Meta returned invalid message annotations")
-                        .with_body(encode(event)));
-                };
-                let annotations: Vec<Value> = content
-                    .iter()
-                    .flat_map(|p| {
-                        p.get("annotations")
-                            .and_then(Value::as_array)
+        {
+            let content = item.get("content").and_then(Value::as_array);
+            let Some(content) = content else {
+                return Err(self
+                    .err("Meta returned invalid message annotations")
+                    .with_body(encode(event)));
+            };
+            let annotations: Vec<Value> = content
+                .iter()
+                .flat_map(|p| {
+                    p.get("annotations")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .collect();
+            if !annotations.is_empty() {
+                for e in &mut events[start..] {
+                    if let LLMEvent::TextEnd {
+                        provider_metadata, ..
+                    } = e
+                    {
+                        let mut pm = provider_metadata.clone().unwrap_or_default();
+                        let mut inner = pm
+                            .get(&self.key)
+                            .and_then(Value::as_object)
                             .cloned()
-                            .unwrap_or_default()
-                    })
-                    .collect();
-                if !annotations.is_empty() {
-                    for e in &mut events[start..] {
-                        if let LLMEvent::TextEnd {
-                            provider_metadata, ..
-                        } = e
-                        {
-                            let mut pm = provider_metadata.clone().unwrap_or_default();
-                            let mut inner = pm
-                                .get(&self.key)
-                                .and_then(Value::as_object)
-                                .cloned()
-                                .unwrap_or_default();
-                            inner.insert("annotations".into(), Value::Array(annotations.clone()));
-                            pm.insert(self.key.clone(), Value::Object(inner));
-                            *provider_metadata = Some(pm);
-                        }
+                            .unwrap_or_default();
+                        inner.insert("annotations".into(), Value::Array(annotations.clone()));
+                        pm.insert(self.key.clone(), Value::Object(inner));
+                        *provider_metadata = Some(pm);
                     }
                 }
             }
@@ -2169,16 +2174,14 @@ impl ResponsesParser {
         if self.adapter.meta {
             let is_done =
                 event.get("type").and_then(Value::as_str) == Some("response.output_item.done");
-            if is_done {
-                if let Some(id) = event
+            if is_done
+                && let Some(id) = event
                     .get("item")
                     .and_then(|i| i.get("id"))
                     .and_then(Value::as_str)
-                {
-                    if self.completed_items.contains(id) {
-                        return Ok(events);
-                    }
-                }
+                && self.completed_items.contains(id)
+            {
+                return Ok(events);
             }
             if event.get("type").and_then(Value::as_str) == Some("response.completed") {
                 let output = event
@@ -2212,14 +2215,13 @@ impl ResponsesParser {
                 }
             }
             self.on_event(&event, &mut events)?;
-            if is_done {
-                if let Some(id) = event
+            if is_done
+                && let Some(id) = event
                     .get("item")
                     .and_then(|i| i.get("id"))
                     .and_then(Value::as_str)
-                {
-                    self.completed_items.insert(id.into());
-                }
+            {
+                self.completed_items.insert(id.into());
             }
             return Ok(events);
         }

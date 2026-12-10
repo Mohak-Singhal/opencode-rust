@@ -135,10 +135,9 @@ fn split_leading_box_token(v: &str) -> (String, String) {
         .unwrap()
         .is_match(v)
         .unwrap_or(false)
+        && let Some(p) = v.find(')')
     {
-        if let Some(p) = v.find(')') {
-            return (v[..=p].to_string(), v[p + 1..].trim().to_string());
-        }
+        return (v[..=p].to_string(), v[p + 1..].trim().to_string());
     }
     match v.find(|c: char| c.is_whitespace()) {
         Some(p) => (v[..p].to_string(), v[p..].trim().to_string()),
@@ -314,11 +313,7 @@ pub fn parse_mermaid_sequence_diagram(
                 continue;
             }
             steps.push(SequenceStep::Fragment(SequenceFragment {
-                kind: if kind == "alt" {
-                    FragmentKind::End
-                } else {
-                    FragmentKind::End
-                },
+                kind: FragmentKind::End,
                 label: kind.to_string(),
             }));
             // Upstream stores the ended block kind as the end fragment label ("alt"/"loop").

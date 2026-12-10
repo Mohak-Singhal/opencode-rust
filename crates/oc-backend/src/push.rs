@@ -431,33 +431,32 @@ fn question_data(form: &serde_json::Value, reply_session_id: &str) -> serde_json
             if choices && field["custom"].as_bool() == Some(true) {
                 value["custom"] = json!(true);
             }
-            if choices {
-                if let Some(options) = field["options"]
+            if choices
+                && let Some(options) = field["options"]
                     .as_array()
                     .filter(|options| !options.is_empty())
-                {
-                    value["options"] = serde_json::Value::Array(
-                        options
-                            .iter()
-                            .map(|option| {
-                                let label = option["label"].as_str().unwrap_or_default();
-                                let mut choice = json!({"label":label});
-                                if let Some(option_value) =
-                                    option["value"].as_str().filter(|value| *value != label)
-                                {
-                                    choice["value"] = json!(option_value);
-                                }
-                                if let Some(description) = option["description"]
-                                    .as_str()
-                                    .filter(|text| !text.is_empty())
-                                {
-                                    choice["description"] = json!(description);
-                                }
-                                choice
-                            })
-                            .collect(),
-                    );
-                }
+            {
+                value["options"] = serde_json::Value::Array(
+                    options
+                        .iter()
+                        .map(|option| {
+                            let label = option["label"].as_str().unwrap_or_default();
+                            let mut choice = json!({"label":label});
+                            if let Some(option_value) =
+                                option["value"].as_str().filter(|value| *value != label)
+                            {
+                                choice["value"] = json!(option_value);
+                            }
+                            if let Some(description) = option["description"]
+                                .as_str()
+                                .filter(|text| !text.is_empty())
+                            {
+                                choice["description"] = json!(description);
+                            }
+                            choice
+                        })
+                        .collect(),
+                );
             }
             value
         })
@@ -578,10 +577,10 @@ fn notification_message(notification: &Notification) -> String {
             data["truncated"] = json!(true);
             let over = data_over(notification, &body, &data);
             if over > 0 {
-                if let Some(resource) = resource.as_str() {
-                    if let Some(shortened) = shorten(resource, over) {
-                        kept.push(json!(shortened));
-                    }
+                if let Some(resource) = resource.as_str()
+                    && let Some(shortened) = shorten(resource, over)
+                {
+                    kept.push(json!(shortened));
                 }
                 break;
             }
@@ -1255,10 +1254,10 @@ pub fn install_watcher(engine: &std::sync::Arc<Engine>) {
                     }
                 }
                 "permission.replied" => {
-                    if let Some(session_id) = event.data["sessionID"].as_str() {
-                        if let Some(ids) = asking.get_mut(session_id) {
-                            ids.remove(event.data["requestID"].as_str().unwrap_or_default());
-                        }
+                    if let Some(session_id) = event.data["sessionID"].as_str()
+                        && let Some(ids) = asking.get_mut(session_id)
+                    {
+                        ids.remove(event.data["requestID"].as_str().unwrap_or_default());
                     }
                     if let Some(id) = event.data["requestID"].as_str() {
                         clear(&engine, &[id.to_string()], event.created).await;
@@ -1276,10 +1275,10 @@ pub fn install_watcher(engine: &std::sync::Arc<Engine>) {
                 }
                 "session.viewed" => {
                     let idle = event.data["idle"].as_u64().unwrap_or(event.created);
-                    if view_clears(event.created, idle) {
-                        if let Some(id) = event.data["sessionID"].as_str() {
-                            clear(&engine, &[id.to_string()], event.created).await;
-                        }
+                    if view_clears(event.created, idle)
+                        && let Some(id) = event.data["sessionID"].as_str()
+                    {
+                        clear(&engine, &[id.to_string()], event.created).await;
                     }
                 }
                 "session.archived" => {

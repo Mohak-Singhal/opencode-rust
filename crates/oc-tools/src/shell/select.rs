@@ -172,12 +172,11 @@ fn win(bin: Option<&Path>) -> Vec<String> {
 }
 
 fn select(file: Option<&str>, compat: bool, bin: Option<&Path>) -> String {
-    if let Some(file) = file.filter(|f| !f.is_empty()) {
-        if !compat || compatible(file) {
-            if let Some(shell) = executable(file, bin) {
-                return shell;
-            }
-        }
+    if let Some(file) = file.filter(|f| !f.is_empty())
+        && (!compat || compatible(file))
+        && let Some(shell) = executable(file, bin)
+    {
+        return shell;
     }
     if cfg!(windows) {
         return win(bin).into_iter().next().unwrap_or_else(|| fallback(bin));
@@ -185,8 +184,9 @@ fn select(file: Option<&str>, compat: bool, bin: Option<&Path>) -> String {
     fallback(bin)
 }
 
-static CACHE: LazyLock<Mutex<[Option<(Option<PathBuf>, String)>; 2]>> =
-    LazyLock::new(|| Mutex::new([None, None]));
+type ShellCacheEntry = Option<(Option<PathBuf>, String)>;
+
+static CACHE: LazyLock<Mutex<[ShellCacheEntry; 2]>> = LazyLock::new(|| Mutex::new([None, None]));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Priority {
@@ -202,10 +202,10 @@ pub fn resolve(priority: Priority, config_shell: Option<&str>, bin: Option<&Path
     }
     let slot = if compat { 1 } else { 0 };
     let key = bin.map(Path::to_path_buf);
-    if let Some((cached_bin, value)) = &CACHE.lock()[slot] {
-        if *cached_bin == key {
-            return value.clone();
-        }
+    if let Some((cached_bin, value)) = &CACHE.lock()[slot]
+        && *cached_bin == key
+    {
+        return value.clone();
     }
     let env_shell = std::env::var("SHELL").ok();
     let value = select(env_shell.as_deref(), compat, bin);

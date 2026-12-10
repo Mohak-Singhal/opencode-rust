@@ -58,8 +58,8 @@ impl Engine {
     fn list_suspended(&self) -> anyhow::Result<Vec<String>> {
         self.app.db.with(|c| {
             let mut s = c.prepare("SELECT id FROM session_v2 WHERE time_suspended IS NOT NULL")?;
-            let r = s.query_map([], |r| r.get(0))?.collect();
-            r
+
+            s.query_map([], |r| r.get(0))?.collect()
         })
     }
 
@@ -317,9 +317,11 @@ impl Engine {
                         id,
                         name,
                         executed,
-                        state: oc_schema::message::ToolState::Running { .. },
+                        state: st,
                         ..
-                    } if name == "shell" => {
+                    } if name == "shell"
+                        && matches!(&**st, oc_schema::message::ToolState::Running { .. }) =>
+                    {
                         Some((a.id.clone(), id.clone(), executed == &Some(true)))
                     }
                     _ => None,
@@ -750,12 +752,12 @@ impl Engine {
                 },
                 None,
             ) = (bg.status, &bg.recovery, &bg.error)
+                && !active.contains(child_session_id)
+                && !children.contains(child_session_id)
             {
-                if !active.contains(child_session_id) && !children.contains(child_session_id) {
-                    self.app
-                        .db
-                        .with(|c| crate::session::Sessions::release(c, child_session_id))?;
-                }
+                self.app
+                    .db
+                    .with(|c| crate::session::Sessions::release(c, child_session_id))?;
             }
         }
         // Early notices wait for recovery's accounting, including sessions that exhaust their budget.
@@ -878,10 +880,10 @@ impl Engine {
 
     /// `wake`: wake a session that still exists and has no staged revert.
     fn wake_owner(&self, id: &str) {
-        if let Ok(s) = self.app.sessions.get(id) {
-            if s.revert.is_none() {
-                self.app.coordinator().wake(id, crate::inbox::Scope::Input);
-            }
+        if let Ok(s) = self.app.sessions.get(id)
+            && s.revert.is_none()
+        {
+            self.app.coordinator().wake(id, crate::inbox::Scope::Input);
         }
     }
 
@@ -1046,9 +1048,9 @@ mod tests {
     /// exactly once, and the parent runs again to completion.
     #[tokio::test]
     async fn a_child_blocked_on_a_live_provider_is_resumed_by_a_fresh_engine() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         use std::sync::Arc as StdArc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         // --- stub provider: route by sniffing the request body ---
         let release_child = StdArc::new(AtomicBool::new(false));
@@ -1079,26 +1081,30 @@ mod tests {
                                 Ok(0) | Err(_) => return,
                                 Ok(n) => {
                                     buf.extend_from_slice(&tmp[..n]);
-                                    if body_at.is_none() {
-                                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                                            let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
-                                            need = head
-                                                .lines()
-                                                .find_map(|l| {
-                                                    l.strip_prefix("content-length:")
-                                                        .and_then(|v| v.trim().parse().ok())
-                                                })
-                                                .unwrap_or(0);
-                                            body_at = Some(p + 4);
-                                            if head.contains("expect: 100-continue") {
-                                                let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await;
-                                            }
+                                    if body_at.is_none()
+                                        && let Some(p) =
+                                            buf.windows(4).position(|w| w == b"\r\n\r\n")
+                                    {
+                                        let head =
+                                            String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                                        need = head
+                                            .lines()
+                                            .find_map(|l| {
+                                                l.strip_prefix("content-length:")
+                                                    .and_then(|v| v.trim().parse().ok())
+                                            })
+                                            .unwrap_or(0);
+                                        body_at = Some(p + 4);
+                                        if head.contains("expect: 100-continue") {
+                                            let _ = stream
+                                                .write_all(b"HTTP/1.1 100 Continue\r\n\r\n")
+                                                .await;
                                         }
                                     }
-                                    if let Some(at) = body_at {
-                                        if buf.len() >= at + need {
-                                            break;
-                                        }
+                                    if let Some(at) = body_at
+                                        && buf.len() >= at + need
+                                    {
+                                        break;
                                     }
                                 }
                             }
@@ -1131,13 +1137,17 @@ mod tests {
                             .and_then(|m| m.as_array())
                             .map(|ms| {
                                 ms.iter()
-                                    .filter(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
+                                    .filter(|m| {
+                                        m.get("role").and_then(|r| r.as_str()) == Some("user")
+                                    })
                                     .filter_map(|m| match m.get("content") {
                                         Some(Value::String(s)) => Some(s.clone()),
                                         Some(Value::Array(parts)) => Some(
                                             parts
                                                 .iter()
-                                                .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                                                .filter_map(|p| {
+                                                    p.get("text").and_then(|t| t.as_str())
+                                                })
                                                 .collect::<Vec<_>>()
                                                 .join("\n"),
                                         ),
@@ -1146,7 +1156,8 @@ mod tests {
                                     .collect()
                             })
                             .unwrap_or_default();
-                        let is_child = user_texts.iter().any(|t| t.ends_with("\ndo it")) && !has_tool_role;
+                        let is_child =
+                            user_texts.iter().any(|t| t.ends_with("\ndo it")) && !has_tool_role;
                         let payload: String = if req_body.contains("name conversations") {
                             sse(vec![
                                 chunk(json!({"role":"assistant","content":"Title"}), None),
@@ -1271,7 +1282,9 @@ mod tests {
             // Parent finishes its first turn once the subagent is launched.
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             loop {
-                if idle_succeeded(&app.db, &parent_id) >= 1 && child_hits.load(Ordering::SeqCst) >= 1 {
+                if idle_succeeded(&app.db, &parent_id) >= 1
+                    && child_hits.load(Ordering::SeqCst) >= 1
+                {
                     break;
                 }
                 assert!(
@@ -1287,7 +1300,10 @@ mod tests {
                 .pending_background()
                 .iter()
                 .any(|r| r["status"] == "running" && r["recovery"]["kind"] == "subagent");
-            assert!(running_sub, "subagent job row must be Running before shutdown");
+            assert!(
+                running_sub,
+                "subagent job row must be Running before shutdown"
+            );
             // Kill: shutdown interrupts the child, keeping claim + job row.
             app.coordinator().shutdown().await;
             let _ = tokio::time::timeout(std::time::Duration::from_secs(5), run_task).await;
@@ -1301,7 +1317,10 @@ mod tests {
         let engine =
             crate::runner::Engine::new(app.clone(), &crate::services::default_services(&app));
         engine.install();
-        let resumed = engine.resume_suspended().await.expect("boot sweep succeeds");
+        let resumed = engine
+            .resume_suspended()
+            .await
+            .expect("boot sweep succeeds");
         assert!(resumed >= 1, "suspended child was not resumed");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let mut saw_report = false;
@@ -1344,6 +1363,7 @@ mod tests {
             })
             .unwrap_or(0);
         assert!(saw_report, "parent receives exactly one subagent report");
+        assert_eq!(reports, 1, "parent receives exactly one subagent report");
         stub.abort();
     }
 }

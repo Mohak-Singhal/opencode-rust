@@ -5,6 +5,7 @@
 //! real runtime (`SchemaIssue.makeFormatterStandardSchemaV1`).
 
 use serde_json::{Map, Value};
+use std::cmp::Ordering;
 
 use crate::util::js;
 
@@ -129,10 +130,10 @@ fn literal_text(value: &Value) -> String {
 
 /// Text describing what a schema expects (`Expected <describe>`).
 fn describe(root: &Value, schema: &Value) -> String {
-    if let Some(Value::String(reference)) = schema.get("$ref") {
-        if let Some((_, name)) = resolve_ref(root, reference) {
-            return name;
-        }
+    if let Some(Value::String(reference)) = schema.get("$ref")
+        && let Some((_, name)) = resolve_ref(root, reference)
+    {
+        return name;
     }
     if let Some(Value::Array(values)) = schema.get("enum") {
         return values
@@ -195,27 +196,27 @@ fn check(
     let Some(map) = schema.as_object() else {
         return;
     };
-    if let Some(Value::String(reference)) = map.get("$ref") {
-        if let Some((target, _)) = resolve_ref(root, reference) {
-            let before = issues.len();
-            let mut nested = Vec::new();
-            check(root, target, value, path, flavor, &mut nested);
-            // A failing type check on a referenced schema reports the reference name.
-            if nested.len() == 1
-                && nested[0].path == *path
-                && nested[0].message.starts_with("Expected ")
-                && !matches_base_type(target, value)
-            {
-                issues.push(Issue::new(
-                    path.clone(),
-                    format!("Expected {}", describe(root, schema)),
-                ));
-            } else {
-                issues.extend(nested);
-            }
-            let _ = before;
-            return;
+    if let Some(Value::String(reference)) = map.get("$ref")
+        && let Some((target, _)) = resolve_ref(root, reference)
+    {
+        let before = issues.len();
+        let mut nested = Vec::new();
+        check(root, target, value, path, flavor, &mut nested);
+        // A failing type check on a referenced schema reports the reference name.
+        if nested.len() == 1
+            && nested[0].path == *path
+            && nested[0].message.starts_with("Expected ")
+            && !matches_base_type(target, value)
+        {
+            issues.push(Issue::new(
+                path.clone(),
+                format!("Expected {}", describe(root, schema)),
+            ));
+        } else {
+            issues.extend(nested);
         }
+        let _ = before;
+        return;
     }
     if let Some(Value::Array(members)) = map.get("anyOf").or_else(|| map.get("oneOf")) {
         check_union(root, schema, members, value, path, flavor, issues);
@@ -256,16 +257,16 @@ fn check(
             ));
             return;
         }
-    } else if let Some(name) = names.first() {
-        if !matches_type(name, value) {
-            let expected = if name == "integer" {
-                "number"
-            } else {
-                name.as_str()
-            };
-            issues.push(Issue::new(path.clone(), format!("Expected {expected}")));
-            return;
-        }
+    } else if let Some(name) = names.first()
+        && !matches_type(name, value)
+    {
+        let expected = if name == "integer" {
+            "number"
+        } else {
+            name.as_str()
+        };
+        issues.push(Issue::new(path.clone(), format!("Expected {expected}")));
+        return;
     }
     match value {
         Value::Object(object) => check_object(root, map, object, path, flavor, issues),
@@ -395,21 +396,21 @@ fn check_array(
     if issues.len() > before {
         return;
     }
-    if let Some(min) = schema.get("minItems").and_then(Value::as_u64) {
-        if (items.len() as u64) < min {
-            issues.push(Issue::new(
-                path.clone(),
-                format!("Expected a value with a length of at least {min}"),
-            ));
-        }
+    if let Some(min) = schema.get("minItems").and_then(Value::as_u64)
+        && (items.len() as u64) < min
+    {
+        issues.push(Issue::new(
+            path.clone(),
+            format!("Expected a value with a length of at least {min}"),
+        ));
     }
-    if let Some(max) = schema.get("maxItems").and_then(Value::as_u64) {
-        if (items.len() as u64) > max {
-            issues.push(Issue::new(
-                path.clone(),
-                format!("Expected a value with a length of at most {max}"),
-            ));
-        }
+    if let Some(max) = schema.get("maxItems").and_then(Value::as_u64)
+        && (items.len() as u64) > max
+    {
+        issues.push(Issue::new(
+            path.clone(),
+            format!("Expected a value with a length of at most {max}"),
+        ));
     }
     if schema.get("uniqueItems").and_then(Value::as_bool) == Some(true) {
         let mut seen: Vec<&Value> = Vec::new();
@@ -471,29 +472,29 @@ fn check_string(
             ));
         }
     }
-    if flavor == Flavor::Effect {
-        if let Some(Value::String(pattern)) = schema.get("pattern") {
-            let literal = pattern
-                .strip_prefix('^')
-                .filter(|rest| !rest.chars().any(|c| "\\.^$|?*+()[]{}".contains(c)));
-            match literal {
-                Some(prefix) => {
-                    if !text.starts_with(prefix) {
-                        issues.push(Issue::new(
-                            path.to_vec(),
-                            format!("Expected a string starting with {}", js::quote(prefix)),
-                        ));
-                    }
+    if flavor == Flavor::Effect
+        && let Some(Value::String(pattern)) = schema.get("pattern")
+    {
+        let literal = pattern
+            .strip_prefix('^')
+            .filter(|rest| !rest.chars().any(|c| "\\.^$|?*+()[]{}".contains(c)));
+        match literal {
+            Some(prefix) => {
+                if !text.starts_with(prefix) {
+                    issues.push(Issue::new(
+                        path.to_vec(),
+                        format!("Expected a string starting with {}", js::quote(prefix)),
+                    ));
                 }
-                None => {
-                    if let Ok(re) = oc_util::regex_cache::get(pattern) {
-                        if !re.is_match(text) {
-                            issues.push(Issue::new(
-                                path.to_vec(),
-                                format!("Expected a string matching the RegExp {pattern}"),
-                            ));
-                        }
-                    }
+            }
+            None => {
+                if let Ok(re) = oc_util::regex_cache::get(pattern)
+                    && !re.is_match(text)
+                {
+                    issues.push(Issue::new(
+                        path.to_vec(),
+                        format!("Expected a string matching the RegExp {pattern}"),
+                    ));
                 }
             }
         }
@@ -514,41 +515,41 @@ fn check_number(
     }
     let minimum = num("minimum");
     let maximum = num("maximum");
-    if flavor == Flavor::Effect {
-        if let (Some(min), Some(max)) = (minimum, maximum) {
-            if !(value >= min && value <= max) {
-                issues.push(Issue::new(
-                    path.to_vec(),
-                    format!(
-                        "Expected a value between {} and {}",
-                        js::number(min),
-                        js::number(max)
-                    ),
-                ));
-            }
-            check_exclusive(schema, value, path, issues);
-            check_multiple(schema, value, path, issues);
-            return;
-        }
-    }
-    if let Some(min) = minimum {
-        if !(value >= min) {
+    if flavor == Flavor::Effect
+        && let (Some(min), Some(max)) = (minimum, maximum)
+    {
+        if !(value >= min && value <= max) {
             issues.push(Issue::new(
                 path.to_vec(),
                 format!(
-                    "Expected a value greater than or equal to {}",
-                    js::number(min)
+                    "Expected a value between {} and {}",
+                    js::number(min),
+                    js::number(max)
                 ),
             ));
         }
+        check_exclusive(schema, value, path, issues);
+        check_multiple(schema, value, path, issues);
+        return;
     }
-    if let Some(max) = maximum {
-        if !(value <= max) {
-            issues.push(Issue::new(
-                path.to_vec(),
-                format!("Expected a value less than or equal to {}", js::number(max)),
-            ));
-        }
+    if let Some(min) = minimum
+        && matches!(value.partial_cmp(&min), None | Some(Ordering::Less))
+    {
+        issues.push(Issue::new(
+            path.to_vec(),
+            format!(
+                "Expected a value greater than or equal to {}",
+                js::number(min)
+            ),
+        ));
+    }
+    if let Some(max) = maximum
+        && matches!(value.partial_cmp(&max), None | Some(Ordering::Greater))
+    {
+        issues.push(Issue::new(
+            path.to_vec(),
+            format!("Expected a value less than or equal to {}", js::number(max)),
+        ));
     }
     check_exclusive(schema, value, path, issues);
     check_multiple(schema, value, path, issues);
@@ -560,21 +561,27 @@ fn check_exclusive(
     path: &mut [PathSegment],
     issues: &mut Vec<Issue>,
 ) {
-    if let Some(min) = schema.get("exclusiveMinimum").and_then(Value::as_f64) {
-        if !(value > min) {
-            issues.push(Issue::new(
-                path.to_vec(),
-                format!("Expected a value greater than {}", js::number(min)),
-            ));
-        }
+    if let Some(min) = schema.get("exclusiveMinimum").and_then(Value::as_f64)
+        && matches!(
+            value.partial_cmp(&min),
+            None | Some(Ordering::Less | Ordering::Equal)
+        )
+    {
+        issues.push(Issue::new(
+            path.to_vec(),
+            format!("Expected a value greater than {}", js::number(min)),
+        ));
     }
-    if let Some(max) = schema.get("exclusiveMaximum").and_then(Value::as_f64) {
-        if !(value < max) {
-            issues.push(Issue::new(
-                path.to_vec(),
-                format!("Expected a value less than {}", js::number(max)),
-            ));
-        }
+    if let Some(max) = schema.get("exclusiveMaximum").and_then(Value::as_f64)
+        && matches!(
+            value.partial_cmp(&max),
+            None | Some(Ordering::Greater | Ordering::Equal)
+        )
+    {
+        issues.push(Issue::new(
+            path.to_vec(),
+            format!("Expected a value less than {}", js::number(max)),
+        ));
     }
 }
 
@@ -584,16 +591,17 @@ fn check_multiple(
     path: &mut [PathSegment],
     issues: &mut Vec<Issue>,
 ) {
-    if let Some(step) = schema.get("multipleOf").and_then(Value::as_f64) {
-        if step != 0.0 && (value / step).fract() != 0.0 {
-            issues.push(Issue::new(
-                path.to_vec(),
-                format!(
-                    "Expected a value that is a multiple of {}",
-                    js::number(step)
-                ),
-            ));
-        }
+    if let Some(step) = schema.get("multipleOf").and_then(Value::as_f64)
+        && step != 0.0
+        && (value / step).fract() != 0.0
+    {
+        issues.push(Issue::new(
+            path.to_vec(),
+            format!(
+                "Expected a value that is a multiple of {}",
+                js::number(step)
+            ),
+        ));
     }
 }
 

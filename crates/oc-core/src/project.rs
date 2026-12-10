@@ -570,10 +570,10 @@ pub fn project_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         }
         info.insert("icon".into(), Value::Object(icon));
     }
-    if let Some(v) = r.get::<_, Option<String>>("commands")? {
-        if let Ok(c) = serde_json::from_str::<Value>(&v) {
-            info.insert("commands".into(), c);
-        }
+    if let Some(v) = r.get::<_, Option<String>>("commands")?
+        && let Ok(c) = serde_json::from_str::<Value>(&v)
+    {
+        info.insert("commands".into(), c);
     }
     let mut time = json!({"created": r.get::<_, i64>("time_created")?, "updated": r.get::<_, i64>("time_updated")?, "active": r.get::<_, i64>("time_active")?});
     if let Some(archived) = r.get::<_, Option<i64>>("time_archived")? {
@@ -606,8 +606,8 @@ pub fn list(bus: &Bus, archived: bool) -> anyhow::Result<Vec<Value>> {
         let mut s = c.prepare(&format!(
             "SELECT * FROM project{filter} ORDER BY time_active DESC, id ASC"
         ))?;
-        let r = s.query_map([], project_json)?.collect();
-        r
+
+        s.query_map([], project_json)?.collect()
     })
 }
 
@@ -806,8 +806,8 @@ pub fn persist(bus: &Bus, project: &Resolved) -> anyhow::Result<()> {
         let resolved = oc_util::fs::canonicalize(&directory).unwrap_or(directory.clone());
         let candidates: Vec<(String, String)> = db.with(|c| {
             let mut s = c.prepare("SELECT id, worktree FROM project WHERE vcs IS NULL AND worktree >= ?1 AND worktree <= ?1 || char(65535)")?;
-            let r = s.query_map([resolved.display().to_string()], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
-            r
+
+            s.query_map([resolved.display().to_string()], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
         })?;
         let adopted: Vec<String> = candidates
             .into_iter()

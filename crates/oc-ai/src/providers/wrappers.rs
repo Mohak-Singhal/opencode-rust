@@ -157,9 +157,12 @@ fn object_array(v: &Value) -> bool {
     v.as_array().is_some_and(|a| a.iter().all(Value::is_object))
 }
 
+/// A lenient field validator of the shared-options tables.
+pub type SharedCheck = fn(&Value) -> bool;
+
 /// `SharedOptions`: the OpenRouter options both the Chat and the Responses route carry, in
 /// body order, each decoded leniently (a malformed value is dropped).
-const OPENROUTER_SHARED: &[(&str, fn(&Value) -> bool)] = &[
+const OPENROUTER_SHARED: &[(&str, SharedCheck)] = &[
     ("models", string_array),
     ("provider", Value::is_object),
     ("plugins", object_array),
@@ -496,24 +499,24 @@ impl GatewayParser {
 
 impl StreamParser for GatewayParser {
     fn step(&mut self, frame: &Frame) -> Result<Step, AIError> {
-        if let Frame::Text(text) = frame {
-            if let Ok(event) = serde_json::from_str::<Value>(text) {
-                let pick = |v: Option<&Value>| {
-                    v.and_then(|v| v.get("provider_metadata"))
-                        .and_then(|p| p.get("gateway"))
-                        .and_then(Value::as_object)
-                        .cloned()
-                };
-                let mut sources = vec![pick(Some(&event)), pick(event.get("response"))];
-                if let Some(choices) = event.get("choices").and_then(Value::as_array) {
-                    for c in choices {
-                        sources.push(pick(c.get("delta")));
-                    }
+        if let Frame::Text(text) = frame
+            && let Ok(event) = serde_json::from_str::<Value>(text)
+        {
+            let pick = |v: Option<&Value>| {
+                v.and_then(|v| v.get("provider_metadata"))
+                    .and_then(|p| p.get("gateway"))
+                    .and_then(Value::as_object)
+                    .cloned()
+            };
+            let mut sources = vec![pick(Some(&event)), pick(event.get("response"))];
+            if let Some(choices) = event.get("choices").and_then(Value::as_array) {
+                for c in choices {
+                    sources.push(pick(c.get("delta")));
                 }
-                let mut items: Vec<Option<&Object>> = vec![self.gateway.as_ref()];
-                items.extend(sources.iter().map(|s| s.as_ref()));
-                self.gateway = merge_records(&items);
             }
+            let mut items: Vec<Option<&Object>> = vec![self.gateway.as_ref()];
+            items.extend(sources.iter().map(|s| s.as_ref()));
+            self.gateway = merge_records(&items);
         }
         let mut step = self.inner.step(frame)?;
         self.attach(&mut step.events);

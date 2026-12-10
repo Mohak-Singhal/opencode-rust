@@ -286,7 +286,7 @@ pub fn resolve(root: &Cmd, args: &[String]) -> Outcome {
         command = command
             .subcommands
             .iter()
-            .find(|c| &c.name == name)
+            .find(|c| c.name == name)
             .expect("parsed subcommand exists");
     }
     let leaf = parsed.leaf();

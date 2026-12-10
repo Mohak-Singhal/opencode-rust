@@ -28,7 +28,7 @@ static HANDLES: AtomicU32 = AtomicU32::new(1);
 
 impl Picture {
     pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Picture {
-        let has_alpha = rgba.chunks_exact(4).any(|p| p[3] != 255);
+        let has_alpha = rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255);
         Picture {
             width,
             height,

@@ -568,7 +568,10 @@ fn double_escape_interrupts_a_stream_and_preserves_the_queued_prompt() {
     };
     a.on_event(ev("session.execution.started", json!({"sessionID": sid})));
     a.on_event(ev("session.step.started", json!({"sessionID": sid, "assistantMessageID": "msg_9", "agent": "build", "model": {"id":"claude-sonnet","providerID":"anthropic"}, "started": 80000})));
-    a.on_event(ev("session.text.started", json!({"sessionID": sid, "assistantMessageID": "msg_9", "ordinal": 0})));
+    a.on_event(ev(
+        "session.text.started",
+        json!({"sessionID": sid, "assistantMessageID": "msg_9", "ordinal": 0}),
+    ));
     a.on_event(ev("session.text.delta", json!({"sessionID": sid, "assistantMessageID": "msg_9", "ordinal": 0, "delta": "Streaming reply"})));
     for c in "queued".chars() {
         a.on_key(Stroke::key(&c.to_string()));
@@ -579,11 +582,18 @@ fn double_escape_interrupts_a_stream_and_preserves_the_queued_prompt() {
     a.on_key(Stroke::key("escape"));
     assert_eq!(a.interrupt, 1, "first esc arms the interrupt");
     let lines = render(&mut a, 80, 60);
-    assert!(contains(&lines, "esc again to interrupt"), "{}", lines.join("\n"));
+    assert!(
+        contains(&lines, "esc again to interrupt"),
+        "{}",
+        lines.join("\n")
+    );
     a.on_key(Stroke::key("escape"));
     assert_eq!(a.interrupt, 0, "second esc fires the interrupt and disarms");
     assert_eq!(a.editor.text, "queued", "queued prompt survives");
-    a.on_event(ev("session.execution.interrupted", json!({"sessionID": sid, "reason": "user"})));
+    a.on_event(ev(
+        "session.execution.interrupted",
+        json!({"sessionID": sid, "reason": "user"}),
+    ));
     let lines = render(&mut a, 80, 60);
     assert!(
         !lines.iter().any(|l| l.contains("to interrupt")),
@@ -608,7 +618,10 @@ fn submit_while_streaming_queues_the_prompt() {
     };
     a.on_event(ev("session.execution.started", json!({"sessionID": sid})));
     a.on_event(ev("session.step.started", json!({"sessionID": sid, "assistantMessageID": "msg_9", "agent": "build", "model": {"id":"claude-sonnet","providerID":"anthropic"}, "started": 80000})));
-    a.on_event(ev("session.text.started", json!({"sessionID": sid, "assistantMessageID": "msg_9", "ordinal": 0})));
+    a.on_event(ev(
+        "session.text.started",
+        json!({"sessionID": sid, "assistantMessageID": "msg_9", "ordinal": 0}),
+    ));
     a.on_event(ev("session.text.delta", json!({"sessionID": sid, "assistantMessageID": "msg_9", "ordinal": 0, "delta": "Streaming reply"})));
     for c in "next prompt".chars() {
         a.on_key(Stroke::key(&c.to_string()));
@@ -632,7 +645,7 @@ fn session_started_on_gets_its_tab() {
     a.config.set("tabs", Some(json!({"mode": "on"})));
     let sid = session(&mut a);
     a.open_initial_tab();
-    assert_eq!(a.tabs, [sid.clone()]);
+    assert_eq!(a.tabs, [sid]);
     let lines = render(&mut a, 100, 30);
     assert!(lines[0].contains("Fix parser bug"), "{}", lines.join("\n"));
     // Tabs off, or no session route: nothing opens.

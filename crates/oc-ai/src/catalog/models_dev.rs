@@ -844,10 +844,10 @@ pub fn released(date: &str) -> f64 {
     }
     // Date-time forms without an offset are local time in JavaScript.
     for format in ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M"] {
-        if let Ok(naive) = NaiveDateTime::parse_from_str(date, format) {
-            if let Some(local) = chrono::Local.from_local_datetime(&naive).earliest() {
-                return local.timestamp_millis() as f64;
-            }
+        if let Ok(naive) = NaiveDateTime::parse_from_str(date, format)
+            && let Some(local) = chrono::Local.from_local_datetime(&naive).earliest()
+        {
+            return local.timestamp_millis() as f64;
         }
     }
     0.0
@@ -1224,15 +1224,17 @@ pub fn normalize_with_options(input: &Object, recommended: bool, speeds: bool) -
                 .output
                 .iter()
                 .any(|output| output.starts_with("audio"));
-            if let Some(api) = voice_api {
-                if speaks && model.tools && model.status.as_deref() != Some("deprecated") {
-                    voices.push(VoiceEntry {
-                        id: model.id.clone(),
-                        name: model.name.clone(),
-                        api,
-                        release_date: model.release_date.clone(),
-                    });
-                }
+            if let Some(api) = voice_api
+                && speaks
+                && model.tools
+                && model.status.as_deref() != Some("deprecated")
+            {
+                voices.push(VoiceEntry {
+                    id: model.id.clone(),
+                    name: model.name.clone(),
+                    api,
+                    release_date: model.release_date.clone(),
+                });
             }
             // The fetch already asks for these types, but custom files and v1 catalogs may hold any type.
             if !TYPES.contains(&model.kind.as_str()) {
@@ -1772,6 +1774,9 @@ impl From<FetchError> for ModelsDevError {
 }
 
 /// The models.dev service: memoized catalog, cache, refresh.
+/// Memoized optional normalizations by (flag, flag): (generation, snapshots).
+type OptionsMemo = std::collections::HashMap<(bool, bool), (u64, Arc<Vec<Snapshot>>)>;
+
 pub struct ModelsDev {
     options: ModelsDevOptions,
     cache: Arc<dyn CatalogCache>,
@@ -1780,8 +1785,7 @@ pub struct ModelsDev {
     meta_key: String,
     memo: parking_lot::Mutex<Option<Arc<Vec<Snapshot>>>>,
     /// Optional normalizations share a generation but never overwrite the default catalog.
-    options_memo:
-        parking_lot::Mutex<std::collections::HashMap<(bool, bool), (u64, Arc<Vec<Snapshot>>)>>,
+    options_memo: parking_lot::Mutex<OptionsMemo>,
     /// Bumped (under `memo`) by every [`ModelsDev::invalidate`], so a read that began before one is not memoized.
     generation: std::sync::atomic::AtomicU64,
     populating: tokio::sync::Mutex<()>,
@@ -1968,17 +1972,16 @@ impl ModelsDev {
     }
 
     async fn populate(&self) -> Result<Vec<Snapshot>, ModelsDevError> {
-        if let Some(file) = &self.options.file {
-            if let Ok(text) = tokio::fs::read_to_string(file).await {
-                if let Some(Ok(snapshots)) = off_worker(move || decode_snapshot(&text)).await {
-                    return Ok(snapshots);
-                }
-            }
+        if let Some(file) = &self.options.file
+            && let Ok(text) = tokio::fs::read_to_string(file).await
+            && let Some(Ok(snapshots)) = off_worker(move || decode_snapshot(&text)).await
+        {
+            return Ok(snapshots);
         }
-        if self.options.file.is_none() {
-            if let Some(cached) = self.load_from_cache().await {
-                return normalize_off_worker(cached.catalog).await;
-            }
+        if self.options.file.is_none()
+            && let Some(cached) = self.load_from_cache().await
+        {
+            return normalize_off_worker(cached.catalog).await;
         }
         if self.options.snapshot {
             return off_worker(|| bundled().as_ref().clone())
@@ -1989,10 +1992,10 @@ impl ModelsDev {
             return Ok(vec![]);
         }
         let _guard = self.lock.lock().await;
-        if self.options.file.is_none() {
-            if let Some(stored) = self.load_from_cache().await {
-                return normalize_off_worker(stored.catalog).await;
-            }
+        if self.options.file.is_none()
+            && let Some(stored) = self.load_from_cache().await
+        {
+            return normalize_off_worker(stored.catalog).await;
         }
         normalize_off_worker(self.fetch_and_write().await?).await
     }
@@ -2204,6 +2207,26 @@ pub struct IntegrationSpec {
     pub methods: Vec<IntegrationMethod>,
 }
 
+/// Integrations registered by the models.dev plugin: providers with env vars get a key method and an
+/// env method listing every variable.
+pub fn integrations(data: &[Snapshot]) -> Vec<IntegrationSpec> {
+    // The models.dev plugin registers integrations from its filtered snapshots, so the deprecated alias
+    // providers never become integrations (core/src/plugin/models-dev.ts `snapshots`).
+    data.iter()
+        .filter(|p| !p.environment.is_empty() && !DROPPED_PROVIDERS.contains(&p.info.id.as_str()))
+        .map(|p| IntegrationSpec {
+            id: p.info.id.clone(),
+            name: Some(p.info.name.clone()),
+            methods: vec![
+                IntegrationMethod::Key { label: None },
+                IntegrationMethod::Env {
+                    names: p.environment.clone(),
+                },
+            ],
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2222,7 +2245,10 @@ mod tests {
                 .and_then(|m| m.compatibility.clone())
                 .unwrap_or_else(|| panic!("{pid}/{mid} compatibility"))
         };
-        assert_eq!(compat("azure", "gpt-6.1-sol").supports_effort_updates, Some(true));
+        assert_eq!(
+            compat("azure", "gpt-6.1-sol").supports_effort_updates,
+            Some(true)
+        );
         assert_eq!(
             compat("minimax-coding-plan", "MiniMax-M4").supports_system_updates,
             Some(true)
@@ -2265,24 +2291,4 @@ mod tests {
             ]
         );
     }
-}
-
-/// Integrations registered by the models.dev plugin: providers with env vars get a key method and an
-/// env method listing every variable.
-pub fn integrations(data: &[Snapshot]) -> Vec<IntegrationSpec> {
-    // The models.dev plugin registers integrations from its filtered snapshots, so the deprecated alias
-    // providers never become integrations (core/src/plugin/models-dev.ts `snapshots`).
-    data.iter()
-        .filter(|p| !p.environment.is_empty() && !DROPPED_PROVIDERS.contains(&p.info.id.as_str()))
-        .map(|p| IntegrationSpec {
-            id: p.info.id.clone(),
-            name: Some(p.info.name.clone()),
-            methods: vec![
-                IntegrationMethod::Key { label: None },
-                IntegrationMethod::Env {
-                    names: p.environment.clone(),
-                },
-            ],
-        })
-        .collect()
 }

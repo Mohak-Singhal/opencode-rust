@@ -101,107 +101,107 @@ fn map_scope(scope: &str) -> Option<&'static str> {
         s.strip_prefix(p)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
     };
-    Some(if starts("comment") {
-        "comment"
-    } else if starts("punctuation.definition.comment") {
-        "comment"
-    } else if starts("string.regexp") {
-        "string.regexp"
-    } else if starts("constant.character.escape") {
-        "string.escape"
-    } else if starts("punctuation.definition.string") || starts("string") {
-        "string"
-    } else if starts("constant.numeric") {
-        "number"
-    } else if starts("constant.language") {
-        "boolean"
-    } else if starts("constant") {
-        "constant"
-    } else if starts("keyword.operator") {
-        "operator"
-    } else if starts("keyword.control.import") || starts("keyword.control.export") {
-        "keyword.import"
-    } else if starts("keyword.control.flow.return")
-        || s.contains("return") && s.starts_with("keyword")
-    {
-        "keyword.return"
-    } else if starts("keyword.control.conditional") || starts("keyword.control.loop") {
-        "keyword.conditional"
-    } else if starts("keyword") {
-        "keyword"
-    } else if starts("storage.type.function") {
-        "keyword.function"
-    } else if starts("storage.type") {
-        "keyword"
-    } else if starts("storage.modifier") {
-        "keyword.modifier"
-    } else if starts("storage") {
-        "keyword"
-    } else if starts("entity.name.function")
-        || starts("support.function")
-        || starts("meta.function-call")
-    {
-        "function"
-    } else if starts("entity.name.tag") {
-        "tag"
-    } else if starts("entity.other.attribute-name") {
-        "tag.attribute"
-    } else if starts("entity.name.type")
-        || starts("entity.name.class")
-        || starts("support.type")
-        || starts("support.class")
-        || starts("entity.other.inherited-class")
-    {
-        "type"
-    } else if starts("entity.name.namespace") || starts("entity.name.module") {
-        "module"
-    } else if starts("variable.parameter") {
-        "variable.parameter"
-    } else if starts("variable.language") {
-        "variable.builtin"
-    } else if starts("variable.other.member")
-        || starts("variable.other.property")
-        || starts("meta.property")
-    {
-        "property"
-    } else if starts("variable") {
-        "variable"
-    } else if starts("markup.heading") {
-        "markup.heading"
-    } else if starts("markup.bold") {
-        "markup.bold"
-    } else if starts("markup.italic") {
-        "markup.italic"
-    } else if starts("markup.raw") {
-        "markup.raw"
-    } else if starts("markup.quote") {
-        "markup.quote"
-    } else if starts("markup.list") {
-        "markup.list"
-    } else if starts("markup.underline.link") || starts("markup.link") {
-        "markup.link"
-    } else if starts("markup.inserted") {
-        "diff.plus"
-    } else if starts("markup.deleted") {
-        "diff.minus"
-    } else if starts("meta.diff.range") || starts("meta.diff.header") {
-        "diff.delta"
-    } else if starts("punctuation.section")
-        || starts("punctuation.bracket")
-        || s.contains("brace")
-        || s.contains("bracket")
-    {
-        "punctuation.bracket"
-    } else if starts("punctuation.separator")
-        || starts("punctuation.terminator")
-        || starts("punctuation.accessor")
-    {
-        "punctuation.delimiter"
-    } else if starts("punctuation") {
-        "punctuation"
-    } else {
-        return None;
-    })
+    Some(
+        if starts("comment") || starts("punctuation.definition.comment") {
+            "comment"
+        } else if starts("string.regexp") {
+            "string.regexp"
+        } else if starts("constant.character.escape") {
+            "string.escape"
+        } else if starts("punctuation.definition.string") || starts("string") {
+            "string"
+        } else if starts("constant.numeric") {
+            "number"
+        } else if starts("constant.language") {
+            "boolean"
+        } else if starts("constant") {
+            "constant"
+        } else if starts("keyword.operator") {
+            "operator"
+        } else if starts("keyword.control.import") || starts("keyword.control.export") {
+            "keyword.import"
+        } else if starts("keyword.control.flow.return")
+            || s.contains("return") && s.starts_with("keyword")
+        {
+            "keyword.return"
+        } else if starts("keyword.control.conditional") || starts("keyword.control.loop") {
+            "keyword.conditional"
+        } else if starts("keyword") {
+            "keyword"
+        } else if starts("storage.type.function") {
+            "keyword.function"
+        } else if starts("storage.type") {
+            "keyword"
+        } else if starts("storage.modifier") {
+            "keyword.modifier"
+        } else if starts("storage") {
+            "keyword"
+        } else if starts("entity.name.function")
+            || starts("support.function")
+            || starts("meta.function-call")
+        {
+            "function"
+        } else if starts("entity.name.tag") {
+            "tag"
+        } else if starts("entity.other.attribute-name") {
+            "tag.attribute"
+        } else if starts("entity.name.type")
+            || starts("entity.name.class")
+            || starts("support.type")
+            || starts("support.class")
+            || starts("entity.other.inherited-class")
+        {
+            "type"
+        } else if starts("entity.name.namespace") || starts("entity.name.module") {
+            "module"
+        } else if starts("variable.parameter") {
+            "variable.parameter"
+        } else if starts("variable.language") {
+            "variable.builtin"
+        } else if starts("variable.other.member")
+            || starts("variable.other.property")
+            || starts("meta.property")
+        {
+            "property"
+        } else if starts("variable") {
+            "variable"
+        } else if starts("markup.heading") {
+            "markup.heading"
+        } else if starts("markup.bold") {
+            "markup.bold"
+        } else if starts("markup.italic") {
+            "markup.italic"
+        } else if starts("markup.raw") {
+            "markup.raw"
+        } else if starts("markup.quote") {
+            "markup.quote"
+        } else if starts("markup.list") {
+            "markup.list"
+        } else if starts("markup.underline.link") || starts("markup.link") {
+            "markup.link"
+        } else if starts("markup.inserted") {
+            "diff.plus"
+        } else if starts("markup.deleted") {
+            "diff.minus"
+        } else if starts("meta.diff.range") || starts("meta.diff.header") {
+            "diff.delta"
+        } else if starts("punctuation.section")
+            || starts("punctuation.bracket")
+            || s.contains("brace")
+            || s.contains("bracket")
+        {
+            "punctuation.bracket"
+        } else if starts("punctuation.separator")
+            || starts("punctuation.terminator")
+            || starts("punctuation.accessor")
+        {
+            "punctuation.delimiter"
+        } else if starts("punctuation") {
+            "punctuation"
+        } else {
+            return None;
+        },
+    )
 }
 
 pub fn token_style(t: TokenStyle) -> Style {

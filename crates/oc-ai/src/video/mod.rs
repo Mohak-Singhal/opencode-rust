@@ -448,15 +448,6 @@ pub(crate) fn url_asset(url: String, duration: Option<f64>) -> MediaAsset {
     }
     asset
 }
-pub(crate) fn unavailable(operation: &str, route: &Identity) -> AIError {
-    AIError::unsupported(
-        operation,
-        format!("{} does not support {operation}", route.name),
-        Some(&route.provider),
-        Some(&route.id),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

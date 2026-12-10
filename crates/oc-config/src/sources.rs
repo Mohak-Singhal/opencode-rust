@@ -197,7 +197,7 @@ fn decode_agent_markdown(
     let info = Info::decode(&serde_json::json!({ "agents": { name: agent } }))?;
     Some(Entry::Document {
         path: Some(file.to_path_buf()),
-        info,
+        info: Box::new(info),
         integration: None,
         wellknown: None,
     })

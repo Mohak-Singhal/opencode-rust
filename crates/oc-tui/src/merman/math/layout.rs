@@ -485,7 +485,7 @@ fn layout_matrix(
         y += row_heights[row_index] + 1;
     }
     let mut boundary_x = 0i32;
-    for boundary in 0..=column_count {
+    for (boundary, &gap) in gaps.iter().enumerate().take(column_count + 1) {
         for rule in 0..rules.get(boundary).copied().unwrap_or(0) {
             for row in 0..height {
                 set_cell(
@@ -497,7 +497,7 @@ fn layout_matrix(
                 );
             }
         }
-        boundary_x += gaps[boundary] + column_widths.get(boundary).copied().unwrap_or(0);
+        boundary_x += gap + column_widths.get(boundary).copied().unwrap_or(0);
     }
     if let Some((l, r)) = matrix_delimiters(env) {
         let baseline = result.baseline;
@@ -852,7 +852,7 @@ pub fn script_text(node: &MathNode, superscript: bool, inline: bool) -> Option<S
                 .chain(SUPERSCRIPTS_I.iter())
                 .chain(INLINE_SUPERSCRIPTS.iter())
                 .chain(INLINE_SUPERSCRIPTS2.iter())
-                .filter(|(k, _)| {
+                .filter(|(_k, _)| {
                     inline
                         || !INLINE_SUPERSCRIPTS
                             .iter()
@@ -867,15 +867,15 @@ pub fn script_text(node: &MathNode, superscript: bool, inline: bool) -> Option<S
                 .chain(SUBSCRIPTS_MORE.iter())
                 .chain(SUBSCRIPTS_X.iter())
                 .chain(INLINE_SUBSCRIPTS.iter())
-                .filter(|(k, _)| {
+                .filter(|(_k, _)| {
                     inline || !INLINE_SUBSCRIPTS.iter().any(|(ik, _)| ik == &key.as_str())
                 })
                 .find(|(k, _)| *k == key.as_str())
                 .map(|(_, v)| *v)
         };
-        match mapped {
-            Some(m) => result.push_str(m),
-            None => return None,
+        {
+            let m = mapped?;
+            result.push_str(m)
         }
     }
     Some(result)

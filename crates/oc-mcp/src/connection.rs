@@ -312,10 +312,10 @@ impl Connection {
     {
         let mut cached = self.event_types.lock().await;
         let generation = self.client.event_list_generation();
-        if let Some((cached_generation, events)) = cached.as_ref() {
-            if *cached_generation == generation {
-                return Ok(events.clone());
-            }
+        if let Some((cached_generation, events)) = cached.as_ref()
+            && *cached_generation == generation
+        {
+            return Ok(events.clone());
         }
         let events = load().await?;
         *cached = Some((self.client.event_list_generation(), events.clone()));

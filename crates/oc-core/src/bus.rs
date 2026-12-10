@@ -296,15 +296,13 @@ impl Bus {
             let _ = self.tx.send(env.clone());
             out.push(env);
         }
-        if usage {
-            if let Ok(Some((cost, tokens))) = self.db.session_usage(&session) {
-                // Published by the (global) projector upstream: no envelope location.
-                self.publish(
-                    "session.usage.updated",
-                    serde_json::json!({"sessionID": session, "cost": cost, "tokens": tokens}),
-                    None,
-                );
-            }
+        if usage && let Ok(Some((cost, tokens))) = self.db.session_usage(&session) {
+            // Published by the (global) projector upstream: no envelope location.
+            self.publish(
+                "session.usage.updated",
+                serde_json::json!({"sessionID": session, "cost": cost, "tokens": tokens}),
+                None,
+            );
         }
         Ok(out)
     }

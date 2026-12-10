@@ -624,7 +624,7 @@ impl Client {
                             Err(e) => { yield Err(e.with_http(driver.http.clone())); return; }
                         },
                         // A connection failure may resume; a timeout keeps its meaning and ends the response.
-                        Some(Err(e)) if matches!(&e.kind, crate::error::ErrorKind::Transport { code, .. } if !matches!(code.as_deref(), Some("Timeout" | "Aborted"))) => {
+                        Some(Err(e)) if matches!(&*e.kind, crate::error::ErrorKind::Transport { code, .. } if !matches!(code.as_deref(), Some("Timeout" | "Aborted"))) => {
                             dropped = Some(e);
                             break;
                         }
@@ -733,7 +733,7 @@ impl Client {
                             Err(e) => { yield Err(e.with_http(driver.http.clone())); return; }
                         },
                         // A connection failure may resume; a timeout keeps its meaning and ends the response.
-                        Some(Err(e)) if matches!(&e.kind, crate::error::ErrorKind::Transport { code, .. } if !matches!(code.as_deref(), Some("Timeout" | "Aborted"))) => {
+                        Some(Err(e)) if matches!(&*e.kind, crate::error::ErrorKind::Transport { code, .. } if !matches!(code.as_deref(), Some("Timeout" | "Aborted"))) => {
                             dropped = Some(e);
                             break;
                         }

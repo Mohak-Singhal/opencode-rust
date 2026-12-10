@@ -250,10 +250,9 @@ impl Importer {
         self.update_progress(Progress::migrating(migrated + source_total, denominator));
         let mut projects: HashMap<String, String> = db.with(|c| {
             let mut s = c.prepare("SELECT id, worktree FROM project")?;
-            let rows = s
-                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-                .collect::<rusqlite::Result<HashMap<_, _>>>();
-            rows
+
+            s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<rusqlite::Result<HashMap<_, _>>>()
         })?;
         let mut directories: HashMap<String, Option<Owner>> = HashMap::new();
         let mut lookup_timed_out = false;
@@ -658,36 +657,34 @@ fn import_session(
     let messages: Vec<SourceMessage> = {
         let mut s =
             tx.prepare("SELECT id, session_id, time_created, time_updated, data FROM message WHERE session_id = ?")?;
-        let rows = s
-            .query_map([&next.id], |r| {
-                Ok(SourceMessage {
-                    id: r.get(0)?,
-                    session_id: r.get(1)?,
-                    time_created: r.get(2)?,
-                    time_updated: r.get(3)?,
-                    data: r.get(4)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows
+
+        s.query_map([&next.id], |r| {
+            Ok(SourceMessage {
+                id: r.get(0)?,
+                session_id: r.get(1)?,
+                time_created: r.get(2)?,
+                time_updated: r.get(3)?,
+                data: r.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let parts: Vec<SourcePart> = {
         let mut s = tx.prepare(
             "SELECT id, message_id, session_id, time_created, time_updated, data FROM part WHERE session_id = ?",
         )?;
-        let rows = s
-            .query_map([&next.id], |r| {
-                Ok(SourcePart {
-                    id: r.get(0)?,
-                    message_id: r.get(1)?,
-                    session_id: r.get(2)?,
-                    time_created: r.get(3)?,
-                    time_updated: r.get(4)?,
-                    data: r.get(5)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows
+
+        s.query_map([&next.id], |r| {
+            Ok(SourcePart {
+                id: r.get(0)?,
+                message_id: r.get(1)?,
+                session_id: r.get(2)?,
+                time_created: r.get(3)?,
+                time_updated: r.get(4)?,
+                data: r.get(5)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let transformed = transform_session(&next, &messages, &parts).map_err(|e| anyhow!(e))?;
     for w in &transformed.warnings {
@@ -1166,7 +1163,7 @@ pub fn transform_session(
             .iter()
             .filter(|p| ptype(p) == "step-finish")
             .filter_map(|p| get_str(p, "snapshot").filter(|s| !s.is_empty()))
-            .last();
+            .next_back();
         let mut snapshot_files: Vec<&str> = Vec::new();
         for p in owned.iter().filter(|p| ptype(p) == "patch") {
             for f in p
@@ -1175,10 +1172,10 @@ pub fn transform_session(
                 .into_iter()
                 .flatten()
             {
-                if let Some(f) = f.as_str() {
-                    if !snapshot_files.contains(&f) {
-                        snapshot_files.push(f);
-                    }
+                if let Some(f) = f.as_str()
+                    && !snapshot_files.contains(&f)
+                {
+                    snapshot_files.push(f);
                 }
             }
         }
@@ -1252,22 +1249,22 @@ pub fn transform_session(
         m.seq = seq as i64;
     }
     let mut migrated = projected;
-    if let Some(last) = migrated.last().cloned() {
-        if let Some(notice) = legacy_tool_notice(&migrated) {
-            let mut data = Map::new();
-            data.insert("text".into(), notice.into());
-            data.insert("time".into(), json!({"created": last.time_created}));
-            let seq = migrated.len() as i64;
-            migrated.push(MessageRow {
-                id: synthetic_id(&last.id, &mut used),
-                session_id: last.session_id.clone(),
-                r#type: "system".into(),
-                seq,
-                time_created: last.time_created,
-                time_updated: last.time_updated,
-                data: Value::Object(data),
-            });
-        }
+    if let Some(last) = migrated.last().cloned()
+        && let Some(notice) = legacy_tool_notice(&migrated)
+    {
+        let mut data = Map::new();
+        data.insert("text".into(), notice.into());
+        data.insert("time".into(), json!({"created": last.time_created}));
+        let seq = migrated.len() as i64;
+        migrated.push(MessageRow {
+            id: synthetic_id(&last.id, &mut used),
+            session_id: last.session_id.clone(),
+            r#type: "system".into(),
+            seq,
+            time_created: last.time_created,
+            time_updated: last.time_updated,
+            data: Value::Object(data),
+        });
     }
     let assistants: Vec<&Map<String, Value>> = messages
         .iter()
@@ -1384,10 +1381,10 @@ fn legacy_tool_notice(messages: &[MessageRow]) -> Option<String> {
             .into_iter()
             .flatten()
         {
-            if item.get("type").and_then(Value::as_str) == Some("tool") {
-                if let Some(name) = item.get("name").and_then(Value::as_str) {
-                    called.insert(name);
-                }
+            if item.get("type").and_then(Value::as_str) == Some("tool")
+                && let Some(name) = item.get("name").and_then(Value::as_str)
+            {
+                called.insert(name);
             }
         }
     }
@@ -1562,10 +1559,8 @@ fn migrate_tool(part: &Map<String, Value>, fallback: i64) -> Value {
                 json!({"type": "tool.interrupted", "message": "Tool execution was interrupted before V2 migration"}),
             );
             let running = status == "running";
-            if running {
-                if let Some(m) = state.get("metadata") {
-                    s.insert("metadata".into(), m.clone());
-                }
+            if running && let Some(m) = state.get("metadata") {
+                s.insert("metadata".into(), m.clone());
             }
             out.insert("state".into(), Value::Object(s));
             let created = if running {
@@ -2004,10 +1999,9 @@ fn select_next_rows(
 ) -> anyhow::Result<Vec<SqlRow>> {
     let columns: HashSet<String> = {
         let mut s = c.prepare("SELECT name FROM pragma_table_info(?)")?;
-        let rows = s
-            .query_map([table], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<HashSet<_>>>()?;
-        rows
+
+        s.query_map([table], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<HashSet<_>>>()?
     };
     let missing: Vec<&str> = definition
         .iter()
@@ -2026,10 +2020,10 @@ fn select_next_rows(
             if columns.contains(*col) {
                 return format!("\"{col}\"");
             }
-            if let Strategy::Fallback(fallback) = strategy {
-                if columns.contains(*fallback) {
-                    return format!("\"{fallback}\" AS \"{col}\"");
-                }
+            if let Strategy::Fallback(fallback) = strategy
+                && columns.contains(*fallback)
+            {
+                return format!("\"{fallback}\" AS \"{col}\"");
             }
             format!("NULL AS \"{col}\"")
         })
@@ -2099,14 +2093,13 @@ fn import_next_database(
                 let mut s = source.prepare(
                     "SELECT id, session_id, type, seq, time_created, time_updated, data FROM session_message WHERE session_id = ? ORDER BY seq",
                 )?;
-                let rows = s
-                    .query_map([&session_id], |r| {
-                        (0..7)
-                            .map(|i| r.get::<_, rusqlite::types::Value>(i))
-                            .collect::<rusqlite::Result<SqlRow>>()
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                rows
+
+                s.query_map([&session_id], |r| {
+                    (0..7)
+                        .map(|i| r.get::<_, rusqlite::types::Value>(i))
+                        .collect::<rusqlite::Result<SqlRow>>()
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
             };
             db.transaction(|tx| {
                 if let Some(p) = project {

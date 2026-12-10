@@ -1161,12 +1161,8 @@ impl Number {
         )
     }
 
-    fn with_value(state: &NumberState, value: String) -> Action<NumberState, f64> {
-        Action::NextFrame(NumberState {
-            value,
-            error: None,
-            ..state.clone()
-        })
+    fn with_value(_state: &NumberState, value: String) -> Action<NumberState, f64> {
+        Action::NextFrame(NumberState { value, error: None })
     }
 
     /// `defaultIntProcessor` / `defaultFloatProcessor`.

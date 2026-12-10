@@ -47,7 +47,7 @@ pub struct ShellLocation {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShellEvent {
     Created {
-        info: ShellInfo,
+        info: Box<ShellInfo>,
         location: Option<ShellLocation>,
     },
     Exited {
@@ -843,7 +843,7 @@ impl ShellService {
             }
         });
         self.emit(ShellEvent::Created {
-            info: info.clone(),
+            info: Box::new(info.clone()),
             location: None,
         });
         Ok(info)

@@ -542,12 +542,15 @@ fn defect(error: impl std::fmt::Display) -> IntegrationError {
     IntegrationError::Defect(error.to_string())
 }
 
+/// Browser/interactive code callback of a pending OAuth attempt.
+type CodeCallback = dyn FnOnce(String) -> BoxFuture<FlowResult<OAuthValue>> + Send;
+
 enum OAuthAttempt {
     Pending {
         completing: bool,
         persisting: bool,
         mode: AttemptMode,
-        code_callback: Option<Box<dyn FnOnce(String) -> BoxFuture<FlowResult<OAuthValue>> + Send>>,
+        code_callback: Option<Box<CodeCallback>>,
         submit: Option<SubmitFn>,
         integration_id: String,
         method_id: String,

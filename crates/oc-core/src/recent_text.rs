@@ -68,7 +68,7 @@ pub fn message_to_text(message: &Message) -> String {
                     // an attempt to extract the model's thinking.
                     AssistantContent::Reasoning { .. } => vec![],
                     AssistantContent::Tool { name, state, .. } => {
-                        let input = match state {
+                        let input = match &**state {
                             ToolState::Streaming { input } => input.clone(),
                             ToolState::Running { input, .. }
                             | ToolState::Completed { input, .. }
@@ -77,7 +77,7 @@ pub fn message_to_text(message: &Message) -> String {
                             }
                         };
                         let call = format!("[Assistant tool call]: {name}({input})");
-                        match state {
+                        match &**state {
                             ToolState::Completed { content, .. } => {
                                 vec![
                                     call,

@@ -135,6 +135,7 @@ impl ToolStream {
     }
 
     /// `appendOrStart`: start the tool from delta identity when unknown.
+    #[allow(clippy::too_many_arguments)]
     pub fn append_or_start(
         &mut self,
         key: impl Into<StreamKey>,
@@ -158,10 +159,12 @@ impl ToolStream {
         let (Some(id), Some(name)) = (id, name) else {
             return Err(AIError::invalid_output(&self.route, missing_tool_message));
         };
-        if let Some(current) = &current {
-            if text.is_empty() && current.id == id && current.name == name {
-                return Ok(current.clone());
-            }
+        if let Some(current) = &current
+            && text.is_empty()
+            && current.id == id
+            && current.name == name
+        {
+            return Ok(current.clone());
         }
         let tool = PendingTool {
             id,

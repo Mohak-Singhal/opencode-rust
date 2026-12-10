@@ -140,10 +140,10 @@ pub async fn authorize_external(
 ) -> Result<(), PermissionError> {
     let mut external: Vec<&ExternalDirectory> = Vec::new();
     for target in targets {
-        if let Some(dir) = &target.external_directory {
-            if !external.iter().any(|e| e.resource == dir.resource) {
-                external.push(dir);
-            }
+        if let Some(dir) = &target.external_directory
+            && !external.iter().any(|e| e.resource == dir.resource)
+        {
+            external.push(dir);
         }
     }
     if external.is_empty() {

@@ -34,8 +34,8 @@ use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 
 use crate::ast::{
-    Expr, Function, FunctionBody, FunctionKind, Lit, LitValue, LogicalOp,
-    ObjectMember, Pat, PropKey as AstPropKey, Stmt, Template, UnaryOp, UpdateOp,
+    Expr, Function, FunctionBody, FunctionKind, Lit, LitValue, LogicalOp, ObjectMember, Pat,
+    PropKey as AstPropKey, Stmt, Template, UnaryOp, UpdateOp,
 };
 use crate::codemode::{CodeMode, ExecResult};
 use crate::interp::function::{FuncImpl, FuncKind};
@@ -73,6 +73,9 @@ impl MemorySessionStore {
     }
     pub fn len(&self) -> usize {
         self.map.lock().unwrap().len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.map.lock().unwrap().is_empty()
     }
 }
 
@@ -121,7 +124,10 @@ pub struct BindingInfo {
 /// The untouched seeded `globalThis` (upstream `isUntouchedGlobalThis`): exempt
 /// from cold-unload and from making a first cell count as user state.
 pub fn is_untouched_global_this(info: &BindingInfo) -> bool {
-    info.name == "globalThis" && info.cell_id == "cell-1" && info.last_cell == 1 && info.size_hint == 0
+    info.name == "globalThis"
+        && info.cell_id == "cell-1"
+        && info.last_cell == 1
+        && info.size_hint == 0
 }
 
 /// Shallow size estimate for spill decisions.
@@ -248,11 +254,7 @@ impl ReplSessionHandle {
         runtime: CodeMode,
         restore: Option<(Vec<u8>, Arc<dyn SessionStore>)>,
     ) -> Result<ReplSessionHandle, String> {
-        Self::spawn_with_cancel(
-            runtime,
-            restore,
-            Arc::new(AtomicBool::new(false)),
-        )
+        Self::spawn_with_cancel(runtime, restore, Arc::new(AtomicBool::new(false)))
     }
 
     /// Like [`spawn`](Self::spawn) but with a caller-owned cancellation flag:
@@ -405,7 +407,14 @@ fn actor_main(
     // persist and cold values unload cleanly (upstream `seedGlobalThis`).
     seed_global_this(&mut state);
     if let Some((bytes, store)) = restore {
-        match decode_snapshot(&runtime, &state.rt, &state.global, &state.builtins, &bytes, Some(store.as_ref())) {
+        match decode_snapshot(
+            &runtime,
+            &state.rt,
+            &state.global,
+            &state.builtins,
+            &bytes,
+            Some(store.as_ref()),
+        ) {
             Ok(restored) => {
                 state.cell_counter = restored.cell_counter;
                 state.last_cells = restored.last_cells;
@@ -428,7 +437,11 @@ fn actor_main(
             } => {
                 let _ = reply.send(actor_eval(&runtime, &mut state, &code, &bindings));
             }
-            Msg::Unload { names, store, reply } => {
+            Msg::Unload {
+                names,
+                store,
+                reply,
+            } => {
                 let _ = reply.send(actor_unload_inner(&mut state, &names, store));
             }
             Msg::Snapshot { reply } => {
@@ -680,7 +693,9 @@ fn dec_units(s: &str) -> Result<Vec<u16>, String> {
         return Err("odd repl string byte length".into());
     }
     Ok(bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .collect())
 }
@@ -736,13 +751,15 @@ fn builtin_protos(rt: &Rt) -> Vec<(String, Obj)> {
 fn builtin_fn_paths(rt: &Rt, global: &Env, include_globals: bool) -> HashMap<usize, String> {
     fn walk(path_prefix: &str, obj: &Obj, map: &mut HashMap<usize, String>) {
         for (key, slot) in obj.0.props.borrow().iter() {
-            let Slot::Data { value, .. } = slot else { continue };
+            let Slot::Data { value, .. } = slot else {
+                continue;
+            };
             let Value::Object(f) = value else { continue };
-            if matches!(f.kind(), ObjKind::Function(_)) {
-                if let Some(k) = key.as_str() {
-                    map.entry(f.addr())
-                        .or_insert_with(|| format!("{path_prefix}.{}", k.to_rust()));
-                }
+            if matches!(f.kind(), ObjKind::Function(_))
+                && let Some(k) = key.as_str()
+            {
+                map.entry(f.addr())
+                    .or_insert_with(|| format!("{path_prefix}.{}", k.to_rust()));
             }
         }
     }
@@ -753,11 +770,11 @@ fn builtin_fn_paths(rt: &Rt, global: &Env, include_globals: bool) -> HashMap<usi
     if include_globals {
         let vars = global.vars.borrow();
         for (name, binding) in vars.iter() {
-            if let Value::Object(f) = &binding.value {
-                if matches!(f.kind(), ObjKind::Function(_)) {
-                    map.entry(f.addr())
-                        .or_insert_with(|| format!("global.{name}"));
-                }
+            if let Value::Object(f) = &binding.value
+                && matches!(f.kind(), ObjKind::Function(_))
+            {
+                map.entry(f.addr())
+                    .or_insert_with(|| format!("global.{name}"));
             }
         }
     }
@@ -836,7 +853,9 @@ impl Encoder {
             Value::String(s) => json!({"s": enc_jsstr(s)}),
             Value::Symbol(s) => json!({"sym": s.description()}),
             Value::Tool(_) => {
-                return Err("tool namespace references cannot be persisted in a REPL snapshot".into());
+                return Err(
+                    "tool namespace references cannot be persisted in a REPL snapshot".into(),
+                );
             }
             Value::Object(o) => {
                 if let Some(path) = self.builtin_fns.get(&o.addr()) {
@@ -877,12 +896,11 @@ impl Encoder {
         let mut props = Vec::new();
         for (key, slot) in obj.0.props.borrow().iter() {
             // Array `length` is derived from items; index props live in items.
-            if is_array {
-                if let Some(k) = key.as_str() {
-                    if k.to_rust() == "length" {
-                        continue;
-                    }
-                }
+            if is_array
+                && let Some(k) = key.as_str()
+                && k.to_rust() == "length"
+            {
+                continue;
             }
             let key_enc = match key {
                 PropKey::Str(s) => json!({"s": enc_jsstr(s)}),
@@ -890,14 +908,21 @@ impl Encoder {
             };
             match slot {
                 Slot::Data { value, attrs } => {
-                    props.push(json!(["d", key_enc, self.value(value)?, [attrs.writable, attrs.enumerable, attrs.configurable]]));
+                    props.push(json!([
+                        "d",
+                        key_enc,
+                        self.value(value)?,
+                        [attrs.writable, attrs.enumerable, attrs.configurable]
+                    ]));
                 }
                 Slot::LazyData { .. } => {
                     // Error.stack-style lazy slots are dropped (documented).
                     continue;
                 }
                 Slot::Accessor { .. } => {
-                    return Err("native accessor properties cannot be persisted in a REPL snapshot".into());
+                    return Err(
+                        "native accessor properties cannot be persisted in a REPL snapshot".into(),
+                    );
                 }
                 Slot::JsAccessor {
                     get,
@@ -1028,15 +1053,20 @@ fn encode_snapshot(state: &ActorState) -> Result<Vec<u8>, String> {
         "scopes": enc.scopes,
         "objects": enc.objects,
     });
-    Ok(serde_json::to_vec(&doc).map_err(|e| e.to_string())?)
+    serde_json::to_vec(&doc).map_err(|e| e.to_string())
 }
 
 /// Encodes one binding value as a standalone graph document (for spill blobs).
-fn encode_value_alone(rt: &Rt, global: &Env, builtins: &Env, value: &Value) -> Result<Vec<u8>, String> {
+fn encode_value_alone(
+    rt: &Rt,
+    global: &Env,
+    builtins: &Env,
+    value: &Value,
+) -> Result<Vec<u8>, String> {
     let mut enc = Encoder::new(rt, global, builtins);
     let v = enc.value(value)?;
     let doc = json!({"format": 1, "value": v, "scopes": enc.scopes, "objects": enc.objects});
-    Ok(serde_json::to_vec(&doc).map_err(|e| e.to_string())?)
+    serde_json::to_vec(&doc).map_err(|e| e.to_string())
 }
 
 struct Restored {
@@ -1069,19 +1099,17 @@ impl<'a> Decoder<'a> {
         objects: Vec<Json>,
         scopes: Vec<Json>,
     ) -> Decoder<'a> {
-        fn walk(
-            prefix: &str,
-            obj: &Obj,
-            map: &mut HashMap<String, Obj>,
-        ) {
+        fn walk(prefix: &str, obj: &Obj, map: &mut HashMap<String, Obj>) {
             for (key, slot) in obj.0.props.borrow().iter() {
-                let Slot::Data { value, .. } = slot else { continue };
+                let Slot::Data { value, .. } = slot else {
+                    continue;
+                };
                 let Value::Object(f) = value else { continue };
-                if matches!(f.kind(), ObjKind::Function(_)) {
-                    if let Some(k) = key.as_str() {
-                        map.entry(format!("{prefix}.{}", k.to_rust()))
-                            .or_insert_with(|| f.clone());
-                    }
+                if matches!(f.kind(), ObjKind::Function(_))
+                    && let Some(k) = key.as_str()
+                {
+                    map.entry(format!("{prefix}.{}", k.to_rust()))
+                        .or_insert_with(|| f.clone());
                 }
             }
         }
@@ -1092,12 +1120,12 @@ impl<'a> Decoder<'a> {
         {
             let vars = builtins.vars.borrow();
             for (name, binding) in vars.iter() {
-                if let Value::Object(f) = &binding.value {
-                    if matches!(f.kind(), ObjKind::Function(_)) {
-                        builtin_fns
-                            .entry(format!("global.{name}"))
-                            .or_insert_with(|| f.clone());
-                    }
+                if let Value::Object(f) = &binding.value
+                    && matches!(f.kind(), ObjKind::Function(_))
+                {
+                    builtin_fns
+                        .entry(format!("global.{name}"))
+                        .or_insert_with(|| f.clone());
                 }
             }
         }
@@ -1151,7 +1179,8 @@ impl<'a> Decoder<'a> {
         let id = scope_ref
             .get("id")
             .and_then(|v| v.as_u64())
-            .ok_or_else(|| "bad scope reference in REPL snapshot".to_string())? as usize;
+            .ok_or_else(|| "bad scope reference in REPL snapshot".to_string())?
+            as usize;
         if let Some(env) = self.scope_cache.get(&id) {
             return Ok(env.clone());
         }
@@ -1184,7 +1213,9 @@ impl<'a> Decoder<'a> {
     }
 
     fn value(&mut self, vref: &Json) -> Result<Value, String> {
-        let obj = vref.as_object().ok_or("bad value reference in REPL snapshot")?;
+        let obj = vref
+            .as_object()
+            .ok_or("bad value reference in REPL snapshot")?;
         if obj.contains_key("u") {
             Ok(Value::Undefined)
         } else if obj.contains_key("null") {
@@ -1281,7 +1312,10 @@ impl<'a> Decoder<'a> {
                     .and_then(|v| v.as_str())
                     .ok_or("function node without source")?
                     .to_string();
-                let env_ref = node.get("env").cloned().ok_or("function node without env")?;
+                let env_ref = node
+                    .get("env")
+                    .cloned()
+                    .ok_or("function node without env")?;
                 let env = self.scope(&env_ref)?;
                 let code = format!("({src})");
                 let value = self
@@ -1310,10 +1344,7 @@ impl<'a> Decoder<'a> {
             .ok_or("object node without kind")?;
         Ok(match kind {
             "ordinary" => Obj::new(None, ObjKind::Ordinary),
-            "error" => Obj::new(
-                None,
-                ObjKind::Error(std::cell::RefCell::new(None)),
-            ),
+            "error" => Obj::new(None, ObjKind::Error(std::cell::RefCell::new(None))),
             "array" => {
                 let attrs = attrs_from(node.get("attrs"));
                 Obj::new(
@@ -1408,7 +1439,7 @@ impl<'a> Decoder<'a> {
             obj.0.extensible.set(x);
         }
         // Kind data.
-        match obj.kind().clone() {
+        match obj.kind() {
             ObjKind::Array(cell) => {
                 let mut items = Vec::new();
                 if let Some(arr) = node.get("items").and_then(|v| v.as_array()) {
@@ -1463,13 +1494,10 @@ impl<'a> Decoder<'a> {
                                 crate::object::define(obj, key, value, attrs);
                             }
                             _ => {
-                                obj.0.props.borrow_mut().insert(
-                                    key,
-                                    Slot::Data {
-                                        value,
-                                        attrs,
-                                    },
-                                );
+                                obj.0
+                                    .props
+                                    .borrow_mut()
+                                    .insert(key, Slot::Data { value, attrs });
                             }
                         }
                     }
@@ -1536,8 +1564,7 @@ fn decode_snapshot(
     bytes: &[u8],
     store: Option<&dyn SessionStore>,
 ) -> Result<Restored, String> {
-    let doc: Json =
-        serde_json::from_slice(bytes).map_err(|e| format!("bad REPL snapshot: {e}"))?;
+    let doc: Json = serde_json::from_slice(bytes).map_err(|e| format!("bad REPL snapshot: {e}"))?;
     if doc.get("format").and_then(|v| v.as_u64()) != Some(1) {
         return Err("unsupported REPL snapshot format".into());
     }
@@ -1617,7 +1644,8 @@ fn quote_units(units: &[u16]) -> String {
                     && i + 1 < units.len()
                     && (0xDC00..0xE000).contains(&units[i + 1])
                 {
-                    let pair = ((u as u32 - 0xD800) << 10) + (units[i + 1] as u32 - 0xDC00) + 0x10000;
+                    let pair =
+                        ((u as u32 - 0xD800) << 10) + (units[i + 1] as u32 - 0xDC00) + 0x10000;
                     if let Some(c) = char::from_u32(pair) {
                         out.push(c);
                         i += 2;
@@ -1669,7 +1697,10 @@ pub fn print_function(f: &Function) -> Result<String, String> {
         FunctionBody::Block(block) => print_block(block)?,
         FunctionBody::Expr(expr) => format!("({})", print_expr(expr)?),
     };
-    let name = f.id.as_ref().map(|i| i.name.to_string()).unwrap_or_default();
+    let name =
+        f.id.as_ref()
+            .map(|i| i.name.to_string())
+            .unwrap_or_default();
     let async_kw = if f.is_async { "async " } else { "" };
     let gen_kw = if f.is_generator { "*" } else { "" };
     Ok(match f.kind {
@@ -1683,7 +1714,10 @@ pub fn print_function(f: &Function) -> Result<String, String> {
                     params = params.join(", ")
                 )
             } else if name.is_empty() {
-                format!("{async_kw}function({params}) {body}", params = params.join(", "))
+                format!(
+                    "{async_kw}function({params}) {body}",
+                    params = params.join(", ")
+                )
             } else {
                 format!(
                     "{async_kw}function {name}({params}) {body}",
@@ -1746,7 +1780,11 @@ fn print_stmt(stmt: &Stmt) -> Result<String, String> {
             alternate,
             ..
         } => {
-            let head = format!("if ({}) {}", print_expr(test)?, print_stmt_as_block(consequent)?);
+            let head = format!(
+                "if ({}) {}",
+                print_expr(test)?,
+                print_stmt_as_block(consequent)?
+            );
             match alternate {
                 Some(alt) => format!("{head} else {}", print_stmt_as_block(alt)?),
                 None => head,
@@ -1780,7 +1818,11 @@ fn print_stmt(stmt: &Stmt) -> Result<String, String> {
             let mut out = format!("try {}", print_block(block)?);
             if let Some(h) = handler {
                 match &h.param {
-                    Some(p) => out.push_str(&format!(" catch ({}) {}", print_pat(p)?, print_block(&h.body)?)),
+                    Some(p) => out.push_str(&format!(
+                        " catch ({}) {}",
+                        print_pat(p)?,
+                        print_block(&h.body)?
+                    )),
                     None => out.push_str(&format!(" catch {}", print_block(&h.body)?)),
                 }
             }
@@ -1790,29 +1832,70 @@ fn print_stmt(stmt: &Stmt) -> Result<String, String> {
             out
         }
         Stmt::While { test, body, .. } => {
-            format!("while ({}) {}", print_expr(test)?, print_stmt_as_block(body)?)
+            format!(
+                "while ({}) {}",
+                print_expr(test)?,
+                print_stmt_as_block(body)?
+            )
         }
         Stmt::DoWhile { body, test, .. } => {
-            format!("do {} while ({});", print_stmt_as_block(body)?, print_expr(test)?)
+            format!(
+                "do {} while ({});",
+                print_stmt_as_block(body)?,
+                print_expr(test)?
+            )
         }
-        Stmt::For { init, test, update, body, .. } => {
+        Stmt::For {
+            init,
+            test,
+            update,
+            body,
+            ..
+        } => {
             let init_s = match init {
                 None => String::new(),
                 Some(crate::ast::ForInit::Var(d)) => print_var_decl(d)?,
                 Some(crate::ast::ForInit::Expr(e)) => print_expr(e)?,
             };
-            let test_s = test.as_ref().map(|t| print_expr(t)).transpose()?.unwrap_or_default();
-            let upd_s = update.as_ref().map(|u| print_expr(u)).transpose()?.unwrap_or_default();
-            format!("for ({init_s}; {test_s}; {upd_s}) {}", print_stmt_as_block(body)?)
+            let test_s = test
+                .as_ref()
+                .map(print_expr)
+                .transpose()?
+                .unwrap_or_default();
+            let upd_s = update
+                .as_ref()
+                .map(print_expr)
+                .transpose()?
+                .unwrap_or_default();
+            format!(
+                "for ({init_s}; {test_s}; {upd_s}) {}",
+                print_stmt_as_block(body)?
+            )
         }
-        Stmt::ForIn { left, right, body, .. } => {
+        Stmt::ForIn {
+            left, right, body, ..
+        } => {
             let l = print_head(left)?;
-            format!("for ({l} in {}) {}", print_expr(right)?, print_stmt_as_block(body)?)
+            format!(
+                "for ({l} in {}) {}",
+                print_expr(right)?,
+                print_stmt_as_block(body)?
+            )
         }
-        Stmt::ForOf { left, right, is_await, body, .. } => {
+        Stmt::ForOf {
+            left,
+            right,
+            is_await,
+            body,
+            ..
+        } => {
             let l = print_head(left)?;
             let kw = if *is_await { "for await" } else { "for" };
-            format!("{kw} ({l} of {}) {}", print_expr(right)?, print_stmt_as_block(body)?)
+            format!(
+                "{kw} ({l} of {}) {}",
+                print_expr(right)?,
+                print_stmt_as_block(body)?
+            )
         }
         Stmt::FunctionDecl(f) => print_function(f)?,
         Stmt::VarDecl(d) => format!("{};", print_var_decl(d)?),
@@ -1930,7 +2013,11 @@ fn print_member(m: &crate::ast::Member) -> Result<String, String> {
     let opt = if m.optional { "?." } else { "." };
     Ok(match &m.property {
         MemberProp::Ident(i) => format!("({obj}){opt}{}", i.name),
-        MemberProp::Computed(e) => format!("({obj}){}[{}]", if m.optional { "?." } else { "" }, print_expr(e)?),
+        MemberProp::Computed(e) => format!(
+            "({obj}){}[{}]",
+            if m.optional { "?." } else { "" },
+            print_expr(e)?
+        ),
         MemberProp::Private(_) => {
             return Err("private members cannot be persisted in a REPL snapshot".into());
         }
@@ -1984,21 +2071,23 @@ fn print_expr(expr: &Expr) -> Result<String, String> {
                             let Expr::Function(f) = &p.value else {
                                 return Err("method without function body in REPL printer".into());
                             };
-                            let params: Vec<String> = f
-                                .params
-                                .iter()
-                                .map(print_pat)
-                                .collect::<Result<_, _>>()?;
+                            let params: Vec<String> =
+                                f.params.iter().map(print_pat).collect::<Result<_, _>>()?;
                             let body = match &f.body {
                                 FunctionBody::Block(b) => print_block(b)?,
-                                FunctionBody::Expr(e) => format!("{{ return {}; }}", print_expr(e)?),
+                                FunctionBody::Expr(e) => {
+                                    format!("{{ return {}; }}", print_expr(e)?)
+                                }
                             };
                             let kw = match p.kind {
                                 PropKind::Get => "get ",
                                 PropKind::Set => "set ",
                                 PropKind::Init => "",
                             };
-                            parts.push(format!("{kw}{key}({params}) {body}", params = params.join(", ")));
+                            parts.push(format!(
+                                "{kw}{key}({params}) {body}",
+                                params = params.join(", ")
+                            ));
                         } else if p.shorthand {
                             parts.push(key);
                         } else {
@@ -2021,17 +2110,29 @@ fn print_expr(expr: &Expr) -> Result<String, String> {
         Expr::Super(_) => {
             return Err("super cannot be persisted in a REPL snapshot".into());
         }
-        Expr::New { callee, arguments, .. } => {
+        Expr::New {
+            callee, arguments, ..
+        } => {
             format!("(new {}({}))", print_expr(callee)?, print_args(arguments)?)
         }
-        Expr::Call { callee, arguments, optional, .. } => {
+        Expr::Call {
+            callee,
+            arguments,
+            optional,
+            ..
+        } => {
             if *optional {
                 format!("({})?.({})", print_expr(callee)?, print_args(arguments)?)
             } else {
                 format!("({})({})", print_expr(callee)?, print_args(arguments)?)
             }
         }
-        Expr::Update { op, prefix, argument, .. } => {
+        Expr::Update {
+            op,
+            prefix,
+            argument,
+            ..
+        } => {
             let sym = match op {
                 UpdateOp::Increment => "++",
                 UpdateOp::Decrement => "--",
@@ -2055,10 +2156,19 @@ fn print_expr(expr: &Expr) -> Result<String, String> {
             };
             format!("({sym}{})", print_expr(argument)?)
         }
-        Expr::Binary { op, left, right, .. } => {
-            format!("({} {} {})", print_expr(left)?, op.as_str(), print_expr(right)?)
+        Expr::Binary {
+            op, left, right, ..
+        } => {
+            format!(
+                "({} {} {})",
+                print_expr(left)?,
+                op.as_str(),
+                print_expr(right)?
+            )
         }
-        Expr::Logical { op, left, right, .. } => {
+        Expr::Logical {
+            op, left, right, ..
+        } => {
             let sym = match op {
                 LogicalOp::And => "&&",
                 LogicalOp::Or => "||",
@@ -2066,7 +2176,12 @@ fn print_expr(expr: &Expr) -> Result<String, String> {
             };
             format!("({} {} {})", print_expr(left)?, sym, print_expr(right)?)
         }
-        Expr::Conditional { test, consequent, alternate, .. } => {
+        Expr::Conditional {
+            test,
+            consequent,
+            alternate,
+            ..
+        } => {
             format!(
                 "({} ? {} : {})",
                 print_expr(test)?,
@@ -2074,14 +2189,18 @@ fn print_expr(expr: &Expr) -> Result<String, String> {
                 print_expr(alternate)?
             )
         }
-        Expr::Yield { argument, delegate, .. } => {
+        Expr::Yield {
+            argument, delegate, ..
+        } => {
             let star = if *delegate { "*" } else { "" };
             match argument {
                 Some(a) => format!("(yield{star} {})", print_expr(a)?),
                 None => format!("(yield{star})"),
             }
         }
-        Expr::Assign { op, left, right, .. } => {
+        Expr::Assign {
+            op, left, right, ..
+        } => {
             let sym = match op {
                 crate::ast::AssignOp::Assign => "=".to_string(),
                 crate::ast::AssignOp::Compound(b) => format!("{}=", b.as_str()),
@@ -2112,7 +2231,6 @@ fn print_expr(expr: &Expr) -> Result<String, String> {
         }
     })
 }
-
 
 // ---------------------------------------------------------------------------
 // Bun session handle (leaf-1.2.3): suspend/resume over the worker RPC seam.
@@ -2225,7 +2343,9 @@ pub fn snapshot_contains_run(bytes: &[u8], run_id: &str) -> bool {
         return false;
     };
     for item_ref in items {
-        let Some(item_ref) = item_ref.as_array() else { continue };
+        let Some(item_ref) = item_ref.as_array() else {
+            continue;
+        };
         if item_ref.first().and_then(|v| v.as_str()) != Some("r") {
             continue;
         }
@@ -2254,6 +2374,7 @@ pub fn snapshot_contains_run(bytes: &[u8], run_id: &str) -> bool {
     false
 }
 
+#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
 fn bun_bindings(value: &serde_json::Value) -> Vec<BindingInfo> {
     // Ops return the outcome in `value`; binding lists ride either directly or
     // under `bindings` depending on the op (worker.ts writes both shapes).
@@ -2274,7 +2395,10 @@ fn bun_bindings(value: &serde_json::Value) -> Vec<BindingInfo> {
                 last_cell: item.get("lastCell")?.as_u64().unwrap_or(0),
                 size_hint: item.get("sizeHint")?.as_u64().unwrap_or(0) as usize,
                 loaded: item.get("loaded")?.as_bool().unwrap_or(true),
-                store_key: item.get("storeKey").and_then(|v| v.as_str()).map(String::from),
+                store_key: item
+                    .get("storeKey")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
             })
         })
         .collect()
@@ -2333,14 +2457,17 @@ impl BunReplSession {
         );
         match result {
             ExecResult::Success { value, .. } => Ok(value),
-            ExecResult::Failure { error, .. } => {
-                Err(error.message)
-            }
+            ExecResult::Failure { error, .. } => Err(error.message),
         }
     }
 
     /// Runs one cell on the worker session.
-    pub fn eval_cell(&self, run_id: &str, code: &str, cancelled: Arc<AtomicBool>) -> Result<ExecResult, String> {
+    pub fn eval_cell(
+        &self,
+        run_id: &str,
+        code: &str,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<ExecResult, String> {
         self.eval_cell_with_bindings(run_id, code, cancelled, &[])
     }
 
@@ -2416,7 +2543,11 @@ impl BunReplSession {
     }
 
     /// Spills named bindings to the store; returns (name, hash) pairs.
-    pub fn unload(&self, names: &[String], cancelled: Arc<AtomicBool>) -> Result<Vec<(String, String)>, String> {
+    pub fn unload(
+        &self,
+        names: &[String],
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<Vec<(String, String)>, String> {
         let value = self.run_op("unload", None, "", cancelled, None, Some(names.to_vec()))?;
         let Some(keys) = value.get("keys").and_then(|v| v.as_array()) else {
             return Err("Bun unload returned no keys".into());
@@ -2424,7 +2555,11 @@ impl BunReplSession {
         let names_out: Vec<String> = value
             .get("unloaded")
             .and_then(|v| v.as_array())
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
         Ok(names_out
             .into_iter()
@@ -2438,7 +2573,11 @@ impl BunReplSession {
         let bytes: Vec<u8> = value
             .get("snapshot")
             .and_then(|v| v.as_array())
-            .map(|a| a.iter().filter_map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok())).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+                    .collect()
+            })
             .unwrap_or_default();
         if bytes.is_empty() {
             return Err("Bun save returned no snapshot".into());
@@ -2447,7 +2586,11 @@ impl BunReplSession {
     }
 
     /// Restores an idle snapshot into the worker session.
-    pub fn restore(&self, bytes: &[u8], cancelled: Arc<AtomicBool>) -> Result<Vec<BindingInfo>, String> {
+    pub fn restore(
+        &self,
+        bytes: &[u8],
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<Vec<BindingInfo>, String> {
         let value = self.run_op("restore", None, "", cancelled, Some(bytes.to_vec()), None)?;
         Ok(bun_bindings(
             value.get("bindings").unwrap_or(&serde_json::Value::Null),
@@ -2456,7 +2599,11 @@ impl BunReplSession {
 
     /// Suspends the running cell `run_id` (and every co-active sibling):
     /// returns one snapshot shared by all runs it contains.
-    pub fn suspend(&self, run_id: &str, cancelled: Arc<AtomicBool>) -> Result<SuspendOutcome, String> {
+    pub fn suspend(
+        &self,
+        run_id: &str,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<SuspendOutcome, String> {
         let value = self.run_op("suspend", Some(run_id), "", cancelled, None, None)?;
         if value.get("ok").and_then(|v| v.as_bool()) != Some(true) {
             return Err(value
@@ -2468,12 +2615,20 @@ impl BunReplSession {
         let snapshot: Vec<u8> = value
             .get("snapshot")
             .and_then(|v| v.as_array())
-            .map(|a| a.iter().filter_map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok())).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+                    .collect()
+            })
             .unwrap_or_default();
         let runs: Vec<String> = value
             .get("runs")
             .and_then(|v| v.as_array())
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
         Ok(SuspendOutcome {
             snapshot,
@@ -2485,14 +2640,26 @@ impl BunReplSession {
     /// Resumes one run from a suspended snapshot. Dedupes by snapshot hash:
     /// a second resume of the same bytes fails (upstream `consumedHashes`),
     /// and runs pre-discarded via [`drop_resumed`] are honored.
-    pub fn resume(&self, run_id: &str, snapshot: &[u8], cancelled: Arc<AtomicBool>) -> Result<ExecResult, String> {
+    pub fn resume(
+        &self,
+        run_id: &str,
+        snapshot: &[u8],
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<ExecResult, String> {
         let hash = repl_hash(snapshot);
         if self.consumed.lock().unwrap().contains(&hash) {
             return Err(format!(
                 "Suspended session snapshot for run {run_id} was already consumed."
             ));
         }
-        let result = self.run_op_outcome("resume", Some(run_id), "", cancelled, Some(snapshot.to_vec()), None);
+        let result = self.run_op_outcome(
+            "resume",
+            Some(run_id),
+            "",
+            cancelled,
+            Some(snapshot.to_vec()),
+            None,
+        );
         self.consumed.lock().unwrap().insert(hash);
         match result {
             Ok(v) => Ok(v),
@@ -2501,7 +2668,12 @@ impl BunReplSession {
     }
 
     /// Cancels exactly one resumed/live sibling program (upstream `dropResumed`).
-    pub fn drop_resumed(&self, run_id: &str, snapshot: Option<&[u8]>, cancelled: Arc<AtomicBool>) -> Result<(), String> {
+    pub fn drop_resumed(
+        &self,
+        run_id: &str,
+        snapshot: Option<&[u8]>,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<(), String> {
         if let Some(bytes) = snapshot {
             if is_suspended_session(bytes) {
                 let hash = repl_hash(bytes);
@@ -2515,7 +2687,14 @@ impl BunReplSession {
                 }
             }
         }
-        self.run_op("drop", Some(run_id), "", cancelled, snapshot.map(|b| b.to_vec()), None)?;
+        self.run_op(
+            "drop",
+            Some(run_id),
+            "",
+            cancelled,
+            snapshot.map(|b| b.to_vec()),
+            None,
+        )?;
         Ok(())
     }
 
@@ -2565,21 +2744,29 @@ mod tests {
     }
 
     fn runtime(with_pong: bool) -> CodeMode {
-        let mut tools = vec![ToolEntry::Tool(
+        let mut tools = vec![ToolEntry::Tool(Box::new(
             ToolDef::new(
                 "ping",
                 "ping",
                 json!({"type": "object", "properties": {"n": {"type": "number"}}, "required": ["n"]}),
             )
             .with_output(json!({"type": "object", "properties": {"out": {"type": "number"}}})),
-        )];
+        ))];
         if with_pong {
-            tools.push(ToolEntry::Tool(
+            tools.push(ToolEntry::Tool(Box::new(
                 ToolDef::new("pong", "pong", json!({"type": "object", "properties": {}}))
-                    .with_output(json!({"type": "object", "properties": {"ok": {"type": "boolean"}}})),
-            ));
+                    .with_output(
+                        json!({"type": "object", "properties": {"ok": {"type": "boolean"}}}),
+                    ),
+            )));
         }
-        CodeMode::new(tools, Arc::new(PingHost), vec![], ExecutionLimits::default()).unwrap()
+        CodeMode::new(
+            tools,
+            Arc::new(PingHost),
+            vec![],
+            ExecutionLimits::default(),
+        )
+        .unwrap()
     }
 
     fn eval_ok(handle: &ReplSessionHandle, code: &str) -> CellOutcome {
@@ -2625,7 +2812,8 @@ mod tests {
                 &self,
                 path: &str,
                 _input: Option<serde_json::Value>,
-            ) -> futures::future::BoxFuture<'static, Result<Option<serde_json::Value>, ToolCallError>> {
+            ) -> futures::future::BoxFuture<'static, Result<Option<serde_json::Value>, ToolCallError>>
+            {
                 let path = path.to_string();
                 Box::pin(async move {
                     if path == "ping" {
@@ -2640,19 +2828,33 @@ mod tests {
             ToolDef::new("ping", "ping", json!({"type": "object", "properties": {}}))
                 .with_output(json!({"type": "object", "properties": {"out": {"type": "number"}}})),
         )];
-        let cm = CodeMode::new(tools, Arc::new(Ping), vec![], crate::codemode::ExecutionLimits::default())
-            .unwrap()
-            .with_execution_backend(ExecutionBackend::BunCodeMode)
-            .with_session_store(store.clone());
+        let cm = CodeMode::new(
+            tools,
+            Arc::new(Ping),
+            vec![],
+            crate::codemode::ExecutionLimits::default(),
+        )
+        .unwrap()
+        .with_execution_backend(ExecutionBackend::BunCodeMode)
+        .with_session_store(store.clone());
         let cancel = Arc::new(AtomicBool::new(false));
         let s1 = BunReplSession::new(cm.clone(), "ses_bun_seq");
         let seed = s1
-            .eval_cell("r1", "const big = 'y'.repeat(5000); big.length", cancel.clone())
+            .eval_cell(
+                "r1",
+                "const big = 'y'.repeat(5000); big.length",
+                cancel.clone(),
+            )
             .expect("seed cell");
         assert_eq!(exec_value(&seed), json!(5000));
         let bindings = s1.bindings(cancel.clone()).expect("bindings");
-        assert!(bindings.iter().any(|b| b.name == "big" && b.loaded), "bindings: {bindings:?}");
-        let unloaded = s1.unload(&["big".to_string()], cancel.clone()).expect("unload");
+        assert!(
+            bindings.iter().any(|b| b.name == "big" && b.loaded),
+            "bindings: {bindings:?}"
+        );
+        let unloaded = s1
+            .unload(&["big".to_string()], cancel.clone())
+            .expect("unload");
         assert_eq!(unloaded.len(), 1);
         let snap = s1.save(cancel.clone()).expect("save");
         assert!(!snap.is_empty());
@@ -2660,7 +2862,11 @@ mod tests {
         let restored = s2.restore(&snap, cancel.clone()).expect("restore");
         assert!(restored.iter().any(|b| b.name == "big"));
         let check = s2
-            .eval_cell("r2", "[big.length, (await tools.ping({})).out]", cancel.clone())
+            .eval_cell(
+                "r2",
+                "[big.length, (await tools.ping({})).out]",
+                cancel.clone(),
+            )
             .expect("check cell");
         assert_eq!(exec_value(&check), json!([5000, 5]));
         // Teardown: forget releases both pinned workers (bounded terminate).
@@ -2689,9 +2895,7 @@ mod tests {
             eprintln!("skipping Bun suspend test: no bun binary");
             return;
         }
-        let probe = std::process::Command::new("bun")
-            .arg("--version")
-            .output();
+        let probe = std::process::Command::new("bun").arg("--version").output();
         if probe.map(|o| !o.status.success()).unwrap_or(true) {
             eprintln!("skipping Bun suspend test: bun unavailable");
             return;
@@ -2716,7 +2920,8 @@ mod tests {
                 &self,
                 path: &str,
                 input: Option<serde_json::Value>,
-            ) -> futures::future::BoxFuture<'static, Result<Option<serde_json::Value>, ToolCallError>> {
+            ) -> futures::future::BoxFuture<'static, Result<Option<serde_json::Value>, ToolCallError>>
+            {
                 let path = path.to_string();
                 let entered = self.entered.clone();
                 Box::pin(async move {
@@ -2749,7 +2954,11 @@ mod tests {
         let session = BunReplSession::new(code_mode, "ses_bun_probe");
         let cancel = Arc::new(AtomicBool::new(false));
         let seed = session
-            .eval_cell("r-seed", "const seed = 'z'.repeat(4096); seed.length", cancel.clone())
+            .eval_cell(
+                "r-seed",
+                "const seed = 'z'.repeat(4096); seed.length",
+                cancel.clone(),
+            )
             .expect("seed cell");
         assert_eq!(exec_value(&seed), json!(4096));
         // Start the suspendable cell on a thread; suspend from this thread.
@@ -2773,12 +2982,22 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(cell_started.load(std::sync::atomic::Ordering::Relaxed), "cell reached host tool before suspend");
+        assert!(
+            cell_started.load(std::sync::atomic::Ordering::Relaxed),
+            "cell reached host tool before suspend"
+        );
         let susp = session
             .suspend("r-mid", cancel.clone())
             .expect("suspend returns snapshot");
-        assert!(is_suspended_session(&susp.snapshot), "snapshot is a suspended session");
-        assert!(susp.runs.iter().any(|r| r == "r-mid"), "runs: {:?}", susp.runs);
+        assert!(
+            is_suspended_session(&susp.snapshot),
+            "snapshot is a suspended session"
+        );
+        assert!(
+            susp.runs.iter().any(|r| r == "r-mid"),
+            "runs: {:?}",
+            susp.runs
+        );
         let _ = cell_thread.join();
         let done = session
             .resume("r-mid", &susp.snapshot, cancel.clone())
@@ -2847,14 +3066,23 @@ mod tests {
         let store = Arc::new(MemorySessionStore::new()) as Arc<dyn SessionStore>;
         let snap = {
             let h = ReplSessionHandle::spawn(runtime(false), None).unwrap();
-            eval_ok(&h, "const old = 'x'.repeat(20000); const fn = async () => old.length + (await tools.ping({n: 4})).out; old.length");
-            eval_ok(&h, "globalThis.x = 42; globalThis.fn = (n) => n * 2; globalThis.x");
+            eval_ok(
+                &h,
+                "const old = 'x'.repeat(20000); const fn = async () => old.length + (await tools.ping({n: 4})).out; old.length",
+            );
+            eval_ok(
+                &h,
+                "globalThis.x = 42; globalThis.fn = (n) => n * 2; globalThis.x",
+            );
             h.snapshot().expect("snapshot")
         };
         let h2 = ReplSessionHandle::spawn(runtime(true), Some((snap, store))).unwrap();
         let o = eval_ok(&h2, "await fn()");
         assert_eq!(value_of(&o), json!(20005));
-        let o = eval_ok(&h2, "[old.length, (await tools.pong({})).ok, globalThis.x, globalThis.fn(21)]");
+        let o = eval_ok(
+            &h2,
+            "[old.length, (await tools.pong({})).ok, globalThis.x, globalThis.fn(21)]",
+        );
         assert_eq!(value_of(&o), json!([20000, true, 42, 42]));
     }
 
@@ -2930,7 +3158,16 @@ mod tests {
         );
         assert_eq!(
             value_of(&o),
-            json!([true, true, true, 123456, "ab+c", "gi", "9007199254740993", "object"])
+            json!([
+                true,
+                true,
+                true,
+                123456,
+                "ab+c",
+                "gi",
+                "9007199254740993",
+                "object"
+            ])
         );
     }
 
@@ -2939,9 +3176,17 @@ mod tests {
         let h = ReplSessionHandle::spawn(runtime(false), None).unwrap();
         // A bound function is a native wrapper with no builtin path: unpersistable.
         // (Builtin natives like Array.prototype.map persist by path instead.)
-        eval_ok(&h, "const bound = (function () { return 1; }).bind(null); 1");
-        let err = h.snapshot().expect_err("native fn value must fail snapshot");
-        assert!(err.contains("native functions cannot be persisted"), "{err}");
+        eval_ok(
+            &h,
+            "const bound = (function () { return 1; }).bind(null); 1",
+        );
+        let err = h
+            .snapshot()
+            .expect_err("native fn value must fail snapshot");
+        assert!(
+            err.contains("native functions cannot be persisted"),
+            "{err}"
+        );
     }
 
     #[test]

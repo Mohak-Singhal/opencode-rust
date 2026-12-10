@@ -120,23 +120,23 @@ fn draw_transition_row(
         );
     }
     let lane = lane_of[&commit.branch];
-    if let Some(pid) = commit.parents.first() {
-        if let Some(parent) = by_id.get(pid)
-            && parent.branch != commit.branch
-        {
-            let plane = lane_of[&parent.branch];
-            connect_horizontal(
-                &mut cells,
-                plane,
-                lane,
-                (true, true, false, true),
-                branch_style(lane),
-            );
-        }
+    if let Some(pid) = commit.parents.first()
+        && let Some(parent) = by_id.get(pid)
+        && parent.branch != commit.branch
+    {
+        let plane = lane_of[&parent.branch];
+        connect_horizontal(
+            &mut cells,
+            plane,
+            lane,
+            (true, true, false, true),
+            branch_style(lane),
+        );
     }
     paint(grid, &cells, y);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_commit_row(
     grid: &mut GitGraphGrid,
     diagram: &GitGraphDiagram,
@@ -167,17 +167,17 @@ fn draw_commit_row(
         );
     }
     let lane = lane_of[&commit.branch];
-    if let Some(pid) = commit.parents.get(1) {
-        if let Some(parent) = by_id.get(pid) {
-            let plane = lane_of[&parent.branch];
-            connect_horizontal(
-                &mut cells,
-                lane,
-                plane,
-                (true, false, true, false),
-                branch_style(plane),
-            );
-        }
+    if let Some(pid) = commit.parents.get(1)
+        && let Some(parent) = by_id.get(pid)
+    {
+        let plane = lane_of[&parent.branch];
+        connect_horizontal(
+            &mut cells,
+            lane,
+            plane,
+            (true, false, true, false),
+            branch_style(plane),
+        );
     }
     paint(grid, &cells, y);
     grid.set_cell(
@@ -288,12 +288,10 @@ fn branch_spans(
         for pid in &commit.parents {
             if let Some(parent) = by_id.get(pid)
                 && parent.branch != commit.branch
+                && let Some(s) = spans.get_mut(&parent.branch)
+                && i > s.last
             {
-                if let Some(s) = spans.get_mut(&parent.branch) {
-                    if i > s.last {
-                        s.last = i;
-                    }
-                }
+                s.last = i;
             }
         }
     }

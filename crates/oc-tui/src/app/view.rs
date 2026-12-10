@@ -1563,9 +1563,7 @@ impl App {
 
     /// Draw the toast; returns its box (side borders included).
     pub(super) fn draw_toast(&mut self, buf: &mut Buffer, area: Rect, t: &Theme) -> Option<Rect> {
-        let Some(toast) = self.toast.clone() else {
-            return None;
-        };
+        let toast = self.toast.clone()?;
         let max_w = 60.min(area.width.saturating_sub(6)) as usize;
         let border = match toast.variant.as_str() {
             "error" => t.text.feedback.error.base,

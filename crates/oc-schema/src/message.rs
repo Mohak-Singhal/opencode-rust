@@ -138,8 +138,8 @@ pub enum AssistantContent {
         executed: Option<bool>,
         /// Provider-owned replay data. A tool's result data is merged into its call data.
         #[serde(skip_serializing_if = "Option::is_none")]
-        native: Option<Metadata>,
-        state: ToolState,
+        native: Option<Box<Metadata>>,
+        state: Box<ToolState>,
         time: ToolTime,
     },
 }

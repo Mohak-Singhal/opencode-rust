@@ -77,17 +77,18 @@ enum WarmHandle {
 impl WarmHandle {
     fn eval_cell(
         &self,
-        run_id: &str,
+        _run_id: &str,
         code: &str,
         bindings: &[(String, Json)],
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
+        _cancelled: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<CellOutcome, String> {
         match self {
             WarmHandle::Rust(handle) => handle.eval_cell(code, bindings),
             #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
             WarmHandle::Bun(session) => {
-                let result = session.eval_cell_with_bindings(run_id, code, cancelled.clone(), bindings)?;
-                let bindings_now = session.bindings(cancelled)?;
+                let result =
+                    session.eval_cell_with_bindings(_run_id, code, _cancelled.clone(), bindings)?;
+                let bindings_now = session.bindings(_cancelled)?;
                 let cell_counter = bindings_now.iter().map(|b| b.last_cell).max().unwrap_or(0);
                 Ok(CellOutcome {
                     result,
@@ -102,47 +103,31 @@ impl WarmHandle {
         &self,
         names: &[String],
         _store: Arc<dyn SessionStore>,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
+        _cancelled: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<Vec<(String, String)>, String> {
         match self {
             WarmHandle::Rust(handle) => handle.unload(names, _store),
             #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-            WarmHandle::Bun(session) => session.unload(names, cancelled),
+            WarmHandle::Bun(session) => session.unload(names, _cancelled),
         }
     }
 
     fn bindings(
         &self,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
+        _cancelled: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<Vec<BindingInfo>, String> {
         match self {
             WarmHandle::Rust(handle) => handle.bindings(),
             #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-            WarmHandle::Bun(session) => session.bindings(cancelled),
+            WarmHandle::Bun(session) => session.bindings(_cancelled),
         }
     }
 
-    fn snapshot(
-        &self,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<Vec<u8>, String> {
+    fn snapshot(&self, _cancelled: Arc<std::sync::atomic::AtomicBool>) -> Result<Vec<u8>, String> {
         match self {
             WarmHandle::Rust(handle) => handle.snapshot(),
             #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-            WarmHandle::Bun(session) => session.save(cancelled),
-        }
-    }
-
-    fn forget(&mut self, cancelled: Arc<std::sync::atomic::AtomicBool>) {
-        match self {
-            WarmHandle::Rust(_) => {
-                // ReplSessionHandle::forget consumes self; call sites take the
-                // enum out first (see forget_handle helpers in the service).
-            }
-            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-            WarmHandle::Bun(session) => {
-                let _ = session.forget(cancelled);
-            }
+            WarmHandle::Bun(session) => session.save(_cancelled),
         }
     }
 }
@@ -321,10 +306,16 @@ fn load_row(conn: &Connection, session_id: &str) -> Result<Option<SessionRow>, S
 }
 
 fn load_row_db(db: &Database, session_id: &str) -> Option<SessionRow> {
-    db.with(|c| load_row(c, session_id).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(std::io::ErrorKind::Other, e)))).map(Some))
-        .ok()
-        .flatten()
-        .flatten()
+    db.with(|c| {
+        load_row(c, session_id)
+            .map_err(|e| {
+                rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(e)))
+            })
+            .map(Some)
+    })
+    .ok()
+    .flatten()
+    .flatten()
 }
 
 fn delete_orphan_blobs(conn: &Connection, hashes: &[String]) -> Result<(), String> {
@@ -366,6 +357,7 @@ pub fn delete_persisted_in_tx(conn: &Connection, session_id: &str) -> Result<(),
     delete_orphan_blobs(conn, &released)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn save_row_in_tx(
     conn: &Connection,
     session_id: &str,
@@ -436,14 +428,13 @@ fn save_row_in_tx(
     delete_orphan_blobs(conn, &removed)
 }
 
-
 /// Tears down a warm handle of either backend, given the entry cancel flag.
-fn forget_handle(handle: WarmHandle, cancelled: Arc<std::sync::atomic::AtomicBool>) {
+fn forget_handle(handle: WarmHandle, _cancelled: Arc<std::sync::atomic::AtomicBool>) {
     match handle {
         WarmHandle::Rust(handle) => handle.forget(),
         #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
         WarmHandle::Bun(session) => {
-            let _ = session.forget(cancelled);
+            let _ = session.forget(_cancelled);
         }
     }
 }
@@ -462,7 +453,9 @@ fn spawn_warm_handle(
         let store = restore
             .as_ref()
             .map(|(_, store)| store.clone())
-            .unwrap_or_else(|| Arc::new(oc_codemode::repl::MemorySessionStore::new()) as Arc<dyn SessionStore>);
+            .unwrap_or_else(|| {
+                Arc::new(oc_codemode::repl::MemorySessionStore::new()) as Arc<dyn SessionStore>
+            });
         let runtime = runtime.with_session_store(store);
         let session = Box::new(BunReplSession::new(runtime, session_id));
         if let Some((bytes, _)) = &restore {
@@ -472,9 +465,7 @@ fn spawn_warm_handle(
     }
     let _ = session_id;
     Ok(WarmHandle::Rust(ReplSessionHandle::spawn_with_cancel(
-        runtime,
-        restore,
-        cancelled,
+        runtime, restore, cancelled,
     )?))
 }
 
@@ -580,10 +571,10 @@ impl ReplService {
 
     /// Drops the warm in-memory interpreter without touching persisted state.
     pub fn forget(&self, session_id: &str) {
-        if let Some(entry) = self.entries.lock().unwrap().remove(session_id) {
-            if let Some(handle) = entry.state.lock().unwrap().handle.take() {
-                forget_handle(handle, entry.cancel.clone());
-            }
+        if let Some(entry) = self.entries.lock().unwrap().remove(session_id)
+            && let Some(handle) = entry.state.lock().unwrap().handle.take()
+        {
+            forget_handle(handle, entry.cancel.clone());
         }
         self.background.lock().unwrap().remove(session_id);
     }
@@ -661,7 +652,10 @@ impl ReplService {
                 .insert(run_id.to_string());
             self.pending_background.lock().unwrap().remove(run_id);
         } else {
-            self.pending_background.lock().unwrap().insert(run_id.to_string());
+            self.pending_background
+                .lock()
+                .unwrap()
+                .insert(run_id.to_string());
         }
     }
 
@@ -691,10 +685,10 @@ impl ReplService {
             return Vec::new();
         };
         let st = entry.state.lock().unwrap();
-        if let Some(run) = run_id {
-            if !st.active_runs.contains(run) {
-                return Vec::new();
-            }
+        if let Some(run) = run_id
+            && !st.active_runs.contains(run)
+        {
+            return Vec::new();
         }
         st.active_runs.iter().cloned().collect()
     }
@@ -703,9 +697,9 @@ impl ReplService {
     pub fn release_session(&self, session_id: &str) {
         self.forget(session_id);
         let session_id = session_id.to_string();
-        let _ = self.db.immediate(|c| {
-            delete_persisted_in_tx(c, &session_id).map_err(|e| anyhow::anyhow!(e))
-        });
+        let _ = self
+            .db
+            .immediate(|c| delete_persisted_in_tx(c, &session_id).map_err(|e| anyhow::anyhow!(e)));
     }
 
     pub fn release_session_in_tx(&self, conn: &Connection, session_id: &str) -> Result<(), String> {
@@ -718,10 +712,10 @@ impl ReplService {
         let session_id = session_id.to_string();
         let _ = self.db.immediate(|c| {
             let row = load_row(c, &session_id).map_err(|e| anyhow::anyhow!(e))?;
-            if let Some(row) = row {
-                if row.visible_seq >= seq {
-                    delete_persisted_in_tx(c, &session_id).map_err(|e| anyhow::anyhow!(e))?;
-                }
+            if let Some(row) = row
+                && row.visible_seq >= seq
+            {
+                delete_persisted_in_tx(c, &session_id).map_err(|e| anyhow::anyhow!(e))?;
             }
             Ok(())
         });
@@ -733,10 +727,10 @@ impl ReplService {
         session_id: &str,
         seq: i64,
     ) -> Result<(), String> {
-        if let Some(row) = load_row(conn, session_id)? {
-            if row.visible_seq >= seq {
-                delete_persisted_in_tx(conn, session_id)?;
-            }
+        if let Some(row) = load_row(conn, session_id)?
+            && row.visible_seq >= seq
+        {
+            delete_persisted_in_tx(conn, session_id)?;
         }
         Ok(())
     }
@@ -763,6 +757,7 @@ impl ReplService {
     }
 
     /// Spawns (or restores) the warm handle for `st` using `runtime`.
+    #[allow(clippy::too_many_arguments)]
     fn spawn_locked(
         &self,
         entry: &Entry,
@@ -780,16 +775,18 @@ impl ReplService {
                 match connected {
                     Some(row)
                         if row.mode.as_deref() == Some(mode_key)
-                            && row.build.as_deref() == Some(build_id_for(runtime.backend()).as_str()) =>
+                            && row.build.as_deref()
+                                == Some(build_id_for(runtime.backend()).as_str()) =>
                     {
                         match decompress(&row.root_blob) {
                             Ok(raw) => (
                                 Some(raw),
                                 Arc::new(TrackedStore::new(self.db.clone(), None)),
                             ),
-                            Err(_) => {
-                                (None, Arc::new(TrackedStore::new(self.db.clone(), Some(HashSet::new()))))
-                            }
+                            Err(_) => (
+                                None,
+                                Arc::new(TrackedStore::new(self.db.clone(), Some(HashSet::new()))),
+                            ),
                         }
                     }
                     Some(_) => {
@@ -798,9 +795,15 @@ impl ReplService {
                         let _ = self.db.immediate(|c| {
                             delete_persisted_in_tx(c, &sid).map_err(|e| anyhow::anyhow!(e))
                         });
-                        (None, Arc::new(TrackedStore::new(self.db.clone(), Some(HashSet::new()))))
+                        (
+                            None,
+                            Arc::new(TrackedStore::new(self.db.clone(), Some(HashSet::new()))),
+                        )
                     }
-                    None => (None, Arc::new(TrackedStore::new(self.db.clone(), Some(HashSet::new())))),
+                    None => (
+                        None,
+                        Arc::new(TrackedStore::new(self.db.clone(), Some(HashSet::new()))),
+                    ),
                 }
             }
         };
@@ -901,9 +904,12 @@ impl ReplService {
             st.location = location_key;
         }
         st.subagent = subagent;
-        let acquired = self.acquire_handle(entry, &mut st, session_id, runtime, runtime_id, mode_key);
+        let acquired =
+            self.acquire_handle(entry, &mut st, session_id, runtime, runtime_id, mode_key);
         let result = match acquired {
-            Ok(()) => self.eval_and_commit(entry, &mut st, session_id, message_id, run_id, code, bindings, cancel),
+            Ok(()) => self.eval_and_commit(
+                entry, &mut st, session_id, message_id, run_id, code, bindings, cancel,
+            ),
             Err(e) => ExecResult::Failure {
                 error: oc_codemode::interp::errors::Diagnostic::new(
                     oc_codemode::interp::errors::DiagnosticKind::ExecutionFailure,
@@ -971,9 +977,18 @@ impl ReplService {
             st.store = None;
             st.persisted = false;
         }
-        self.spawn_locked(entry, st, session_id, (*runtime).clone(), runtime_id, mode_key, None)
+        self.spawn_locked(
+            entry,
+            st,
+            session_id,
+            (*runtime).clone(),
+            runtime_id,
+            mode_key,
+            None,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn eval_and_commit(
         &self,
         entry: &Entry,
@@ -1041,18 +1056,28 @@ impl ReplService {
         let Some(store) = st.store.clone() else {
             return result;
         };
-        if !cold.is_empty() {
-            if let Some(handle) = st.handle.as_ref() {
-                if let Err(e) = handle.unload(&cold, store.clone() as Arc<dyn SessionStore>, entry.cancel.clone()) {
-                    tracing::warn!(sessionID = session_id, "REPL unload failed: {e}");
-                    return result;
-                }
-            }
+        if !cold.is_empty()
+            && let Some(handle) = st.handle.as_ref()
+            && let Err(e) = handle.unload(
+                &cold,
+                store.clone() as Arc<dyn SessionStore>,
+                entry.cancel.clone(),
+            )
+        {
+            tracing::warn!(sessionID = session_id, "REPL unload failed: {e}");
+            return result;
         }
-        let raw = match st.handle.as_ref().and_then(|h| h.snapshot(entry.cancel.clone()).ok()) {
+        let raw = match st
+            .handle
+            .as_ref()
+            .and_then(|h| h.snapshot(entry.cancel.clone()).ok())
+        {
             Some(raw) => raw,
             None => {
-                tracing::warn!(sessionID = session_id, "failed to capture Code Mode REPL snapshot");
+                tracing::warn!(
+                    sessionID = session_id,
+                    "failed to capture Code Mode REPL snapshot"
+                );
                 return result;
             }
         };
@@ -1066,17 +1091,17 @@ impl ReplService {
             .filter_map(|b| b.store_key.clone())
             .collect();
         let mut visible_seq = st.max_visible_seq;
-        if let Some(mid) = message_id {
-            if let Ok(Some(seq)) = self.db.with(|c| {
+        if let Some(mid) = message_id
+            && let Ok(Some(seq)) = self.db.with(|c| {
                 c.query_row(
                     "SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2",
                     params![session_id, mid],
                     |r| r.get::<_, i64>(0),
                 )
                 .optional()
-            }) {
-                visible_seq = visible_seq.max(seq);
-            }
+            })
+        {
+            visible_seq = visible_seq.max(seq);
         }
         let db = self.db.clone();
         let sid = session_id.to_string();
@@ -1084,8 +1109,18 @@ impl ReplService {
         let build = build_id_for(st.backend);
         let now = now_ms();
         let saved = db.immediate(|c| {
-            save_row_in_tx(c, &sid, visible_seq, &raw, &next_keys, &store, &mk, &build, now)
-                .map_err(|e| anyhow::anyhow!(e))
+            save_row_in_tx(
+                c,
+                &sid,
+                visible_seq,
+                &raw,
+                &next_keys,
+                &store,
+                &mk,
+                &build,
+                now,
+            )
+            .map_err(|e| anyhow::anyhow!(e))
         });
         match saved {
             Ok(()) => {
@@ -1094,7 +1129,10 @@ impl ReplService {
                 st.max_visible_seq = visible_seq;
             }
             Err(e) => {
-                tracing::warn!(sessionID = session_id, "failed to persist Code Mode REPL snapshot: {e}");
+                tracing::warn!(
+                    sessionID = session_id,
+                    "failed to persist Code Mode REPL snapshot: {e}"
+                );
                 store.discard_pending();
             }
         }
@@ -1146,7 +1184,6 @@ fn fork_in_tx(
     .map_err(|e| e.to_string())?;
     Ok(())
 }
-
 
 // ---------------------------------------------------------------------------
 // Suspend bookkeeping (leaf-1.2.3): pure state mirroring upstream repl.ts
@@ -1222,10 +1259,10 @@ pub fn needs_empty_notice(messages: &[Message]) -> bool {
     for message in messages.iter().rev() {
         match message {
             Message::Synthetic { metadata, .. } => {
-                if let Some(meta) = metadata {
-                    if meta.get("notice").and_then(|v| v.as_str()) == Some(NOTICE_KIND) {
-                        return false;
-                    }
+                if let Some(meta) = metadata
+                    && meta.get("notice").and_then(|v| v.as_str()) == Some(NOTICE_KIND)
+                {
+                    return false;
                 }
             }
             Message::Compaction(c) => {
@@ -1233,13 +1270,13 @@ pub fn needs_empty_notice(messages: &[Message]) -> bool {
                     return true;
                 }
             }
-            Message::Assistant(a) => {
+            Message::Assistant(a)
                 if a.content.iter().any(|part| {
                     matches!(part, AssistantContent::Tool { name, state, .. }
-                        if name == "execute" && matches!(state, ToolState::Completed { .. }))
-                }) {
-                    return true;
-                }
+                        if name == "execute" && matches!(&**state, ToolState::Completed { .. }))
+                }) =>
+            {
+                return true;
             }
             _ => {}
         }
@@ -1282,22 +1319,30 @@ mod tests {
     }
 
     fn runtime(with_pong: bool) -> Arc<CodeMode> {
-        let mut tools = vec![ToolEntry::Tool(
+        let mut tools = vec![ToolEntry::Tool(Box::new(
             ToolDef::new(
                 "ping",
                 "ping",
                 json!({"type": "object", "properties": {"n": {"type": "number"}}, "required": ["n"]}),
             )
             .with_output(json!({"type": "object", "properties": {"out": {"type": "number"}}})),
-        )];
+        ))];
         if with_pong {
-            tools.push(ToolEntry::Tool(
+            tools.push(ToolEntry::Tool(Box::new(
                 ToolDef::new("pong", "pong", json!({"type": "object", "properties": {}}))
-                    .with_output(json!({"type": "object", "properties": {"ok": {"type": "boolean"}}})),
-            ));
+                    .with_output(
+                        json!({"type": "object", "properties": {"ok": {"type": "boolean"}}}),
+                    ),
+            )));
         }
         Arc::new(
-            CodeMode::new(tools, Arc::new(PingHost), vec![], ExecutionLimits::default()).unwrap(),
+            CodeMode::new(
+                tools,
+                Arc::new(PingHost),
+                vec![],
+                ExecutionLimits::default(),
+            )
+            .unwrap(),
         )
     }
 
@@ -1315,9 +1360,17 @@ mod tests {
         let t = test_db();
         let svc = ReplService::new(t.db.clone());
         let rt = Arc::new(
-            (*runtime(false)).clone().with_execution_backend(ExecutionBackend::BunCodeMode),
+            (*runtime(false))
+                .clone()
+                .with_execution_backend(ExecutionBackend::BunCodeMode),
         );
-        let r1 = cell(&svc, "ses_repl_1", "b1", &rt, "const marker = 'psy'.repeat(6000); const fn = async () => marker.length; marker.length");
+        let r1 = cell(
+            &svc,
+            "ses_repl_1",
+            "b1",
+            &rt,
+            "const marker = 'psy'.repeat(6000); const fn = async () => marker.length; marker.length",
+        );
         assert_eq!(value(&r1), json!(18000));
         // Persisted root snapshot must be a psychoscript snapshot (header
         // module tag), not the Rust graph format.
@@ -1346,9 +1399,17 @@ mod tests {
         drop(svc);
         let svc2 = ReplService::new(t.db.clone());
         let rt2 = Arc::new(
-            (*runtime(true)).clone().with_execution_backend(ExecutionBackend::BunCodeMode),
+            (*runtime(true))
+                .clone()
+                .with_execution_backend(ExecutionBackend::BunCodeMode),
         );
-        let r2 = cell(&svc2, "ses_repl_1", "b2", &rt2, "[await fn(), (await tools.pong({})).ok, typeof marker]");
+        let r2 = cell(
+            &svc2,
+            "ses_repl_1",
+            "b2",
+            &rt2,
+            "[await fn(), (await tools.pong({})).ok, typeof marker]",
+        );
         assert_eq!(value(&r2), json!([18000, true, "string"]));
     }
 
@@ -1448,7 +1509,10 @@ mod tests {
     fn codemode_repl_suspend_gate_consumed_and_predropped() {
         let mut gate = SuspendGate::default();
         assert!(gate.consume("hash-a"));
-        assert!(!gate.consume("hash-a"), "second resume of same snapshot must fail");
+        assert!(
+            !gate.consume("hash-a"),
+            "second resume of same snapshot must fail"
+        );
         assert!(gate.is_consumed("hash-a"));
         gate.pre_drop("hash-b", "run_b");
         gate.pre_drop("hash-b", "run_c");
@@ -1467,9 +1531,8 @@ mod tests {
             ("h1".to_string(), 3usize, vec![1u8, 2, 3]),
             ("h2".to_string(), 2usize, vec![4u8, 5]),
         ];
-        let flushed = t
-            .db
-            .immediate(|c| {
+        let flushed =
+            t.db.immediate(|c| {
                 flush_suspended_blobs_in_tx(c, "ses_repl_1", &staged)
                     .map_err(|e| anyhow::anyhow!(e))
             })
@@ -1512,7 +1575,13 @@ mod tests {
         );
         assert_eq!(value(&r), json!(20000));
         for i in 2..=(UNLOAD_AFTER_CELLS + 2) {
-            let r = cell(&svc, "ses_repl_1", &format!("r{i}"), &rt, &format!("const v{i} = {i}; v{i}"));
+            let r = cell(
+                &svc,
+                "ses_repl_1",
+                &format!("r{i}"),
+                &rt,
+                &format!("const v{i} = {i}; v{i}"),
+            );
             assert_eq!(value(&r), json!(i));
         }
         assert!(blob_count(&t.db) > 0, "cold bindings spilled to blobs");
@@ -1546,7 +1615,13 @@ mod tests {
             );
             assert_eq!(value(&r), json!(20000));
             for i in 2..=(UNLOAD_AFTER_CELLS + 1) {
-                let _ = cell(&svc, "ses_repl_1", &format!("r{i}"), &rt, &format!("const v{i} = {i}; v{i}"));
+                let _ = cell(
+                    &svc,
+                    "ses_repl_1",
+                    &format!("r{i}"),
+                    &rt,
+                    &format!("const v{i} = {i}; v{i}"),
+                );
             }
             assert!(blob_count(&t.db) > 0);
             // svc dropped here: warm actors torn down, no flush beyond commits.
@@ -1554,9 +1629,16 @@ mod tests {
         let db_b = Database::open(&path, &dir).expect("reopen db");
         let svc_b = ReplService::new(db_b.clone());
         let rt2 = runtime(true);
-        assert!(!svc_b.is_empty("ses_repl_1", "full:plain"), "row survives kill");
+        assert!(
+            !svc_b.is_empty("ses_repl_1", "full:plain"),
+            "row survives kill"
+        );
         let r = cell(&svc_b, "ses_repl_1", "rb1", &rt2, "await fn()");
-        assert_eq!(value(&r), json!(20005), "closure + spilled binding restored");
+        assert_eq!(
+            value(&r),
+            json!(20005),
+            "closure + spilled binding restored"
+        );
         let r = cell(
             &svc_b,
             "ses_repl_1",
@@ -1564,7 +1646,11 @@ mod tests {
             &rt2,
             "[old.length, (await tools.pong({})).ok, globalThis.x]",
         );
-        assert_eq!(value(&r), json!([20000, true, 42]), "new-inventory runtime works");
+        assert_eq!(
+            value(&r),
+            json!([20000, true, 42]),
+            "new-inventory runtime works"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1584,7 +1670,13 @@ mod tests {
         );
         assert_eq!(value(&r), json!(20000));
         for i in 2..=(UNLOAD_AFTER_CELLS + 1) {
-            let _ = cell(&svc, "ses_repl_1", &format!("r{i}"), &rt, &format!("const v{i} = {i}; v{i}"));
+            let _ = cell(
+                &svc,
+                "ses_repl_1",
+                &format!("r{i}"),
+                &rt,
+                &format!("const v{i} = {i}; v{i}"),
+            );
         }
         let blobs_before = blob_count(&t.db);
         assert!(blobs_before > 0);
@@ -1592,7 +1684,11 @@ mod tests {
         svc.fork("ses_repl_1", "ses_fork", Some(1));
         svc.release_session("ses_repl_1");
         let r = cell(&svc, "ses_fork", "rf1", &rt, "old.length");
-        assert_eq!(value(&r), json!(20000), "fork owns shared blobs after parent release");
+        assert_eq!(
+            value(&r),
+            json!(20000),
+            "fork owns shared blobs after parent release"
+        );
         assert!(blob_count(&t.db) >= 1, "shared blobs not collected");
         // Early fork (before latest visible_seq) starts empty.
         seed_session(&t.db, "ses_early");
@@ -1615,13 +1711,23 @@ mod tests {
         let svc = ReplService::new(t.db.clone());
         let rt = runtime(false);
         insert_message(&t.db, "ses_repl_1", "msg_1", 12);
-        let r = cell_msg(&svc, "ses_repl_1", Some("msg_1"), "seed", &rt, "const base = 7; base", &[]);
+        let r = cell_msg(
+            &svc,
+            "ses_repl_1",
+            Some("msg_1"),
+            "seed",
+            &rt,
+            "const base = 7; base",
+            &[],
+        );
         assert_eq!(value(&r), json!(7));
         svc.forget("ses_repl_1");
-        assert!(svc.is_empty("ses_repl_1", "full:agents"), "mode mismatch reads empty");
-        let seq: i64 = t
-            .db
-            .with(|c| {
+        assert!(
+            svc.is_empty("ses_repl_1", "full:agents"),
+            "mode mismatch reads empty"
+        );
+        let seq: i64 =
+            t.db.with(|c| {
                 c.query_row(
                     "SELECT visible_seq FROM codemode_repl_session WHERE session_id = 'ses_repl_1'",
                     [],
@@ -1643,7 +1749,11 @@ mod tests {
             None,
         );
         let r = futures::executor::block_on(fut);
-        assert_eq!(value(&r), json!(["undefined", 7]), "mode change resets bindings");
+        assert_eq!(
+            value(&r),
+            json!(["undefined", 7]),
+            "mode change resets bindings"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1685,17 +1795,13 @@ mod tests {
         use serde_json::json as j;
         let notice = Message::Synthetic {
             id: "m1".into(),
-            metadata: Some(
-                [("notice".into(), j!("repl-reset"))]
-                    .into_iter()
-                    .collect(),
-            ),
+            metadata: Some([("notice".into(), j!("repl-reset"))].into_iter().collect()),
             time: Default::default(),
             text: EMPTY_NOTICE.into(),
             description: None,
         };
         assert!(!needs_empty_notice(&[]));
-        assert!(!needs_empty_notice(&[notice.clone()]));
+        assert!(!needs_empty_notice(std::slice::from_ref(&notice)));
         // Assistant with completed execute triggers.
         let exec_done = Message::Assistant(Box::new(oc_schema::message::Assistant {
             id: "m2".into(),
@@ -1712,11 +1818,11 @@ mod tests {
                 name: "execute".into(),
                 executed: None,
                 native: None,
-                state: ToolState::Completed {
+                state: Box::new(ToolState::Completed {
                     input: Default::default(),
                     content: vec![],
                     metadata: None,
-                },
+                }),
                 time: Default::default(),
             }],
             snapshot: None,
@@ -1728,16 +1834,15 @@ mod tests {
             error: None,
             retry: None,
         }));
-        assert!(needs_empty_notice(&[exec_done.clone()]));
+        assert!(needs_empty_notice(std::slice::from_ref(&exec_done)));
         assert!(!needs_empty_notice(&[exec_done, notice]));
     }
 
     #[test]
     fn codemode_repl_final_schema_has_no_mode_key_or_binding_names() {
         let t = test_db();
-        let cols: Vec<String> = t
-            .db
-            .with(|c| {
+        let cols: Vec<String> =
+            t.db.with(|c| {
                 let mut stmt = c.prepare("PRAGMA table_info(codemode_repl_session)")?;
                 let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
                 let mut out = Vec::new();
@@ -1747,8 +1852,14 @@ mod tests {
                 Ok(out)
             })
             .unwrap();
-        assert!(cols.iter().any(|c| c == "metadata"), "metadata column: {cols:?}");
-        assert!(!cols.iter().any(|c| c == "mode_key"), "mode_key dropped: {cols:?}");
+        assert!(
+            cols.iter().any(|c| c == "metadata"),
+            "metadata column: {cols:?}"
+        );
+        assert!(
+            !cols.iter().any(|c| c == "mode_key"),
+            "mode_key dropped: {cols:?}"
+        );
         assert!(
             !cols.iter().any(|c| c == "binding_names"),
             "binding_names dropped: {cols:?}"
@@ -1756,9 +1867,7 @@ mod tests {
         for table in ["codemode_repl_blob", "codemode_repl_blob_ref"] {
             let n: i64 = t
                 .db
-                .with(|c| {
-                    c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
-                })
+                .with(|c| c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)))
                 .unwrap_or(-1);
             assert_eq!(n, 0, "{table} exists and is empty");
         }
@@ -1789,9 +1898,17 @@ mod tests {
         assert_eq!(svc.background_runs("ses_child"), Vec::<String>::new());
         svc.unmark_background("non_repl_run");
         let now = now_ms();
-        assert_eq!(svc.sweep_idle(now + SUBAGENT_IDLE_TTL_MS + 1), 1, "subagent evicted at 5m");
+        assert_eq!(
+            svc.sweep_idle(now + SUBAGENT_IDLE_TTL_MS + 1),
+            1,
+            "subagent evicted at 5m"
+        );
         assert!(!svc.is_warm("ses_child"));
         let r = cell(&svc, "ses_child", "c2", &rt, "val");
-        assert_eq!(value(&r), json!("child"), "evicted subagent restores from SQLite");
+        assert_eq!(
+            value(&r),
+            json!("child"),
+            "evicted subagent restores from SQLite"
+        );
     }
 }

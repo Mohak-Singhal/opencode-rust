@@ -63,7 +63,6 @@ thread_local! {
 
 /// Write to the host clipboard (if a tool exists) and the terminal (OSC 52).
 /// Success means either the host write succeeded or the terminal write was attempted.
-
 pub fn write(text: &str) -> bool {
     let text: String = text.chars().filter(|c| *c != '\0').collect();
     #[cfg(test)]

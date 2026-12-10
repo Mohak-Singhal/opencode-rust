@@ -122,8 +122,8 @@ impl Coordinator {
 
     pub fn interruption(&self, key: &str) -> Option<Reason> {
         let exec = self.inner.executions.lock().get(key).cloned()?;
-        let reason = exec.lock().reason;
-        reason
+
+        exec.lock().reason
     }
 
     fn start(&self, key: &str, force: bool, scope: Scope) -> Exec {

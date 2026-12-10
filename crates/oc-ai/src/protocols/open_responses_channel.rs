@@ -25,6 +25,13 @@ const VERSION: i64 = 1;
 /// full (`OpenResponsesContinuation.Shape`).
 pub type ShapeFn = Arc<dyn Fn(&Object) -> Option<Object> + Send + Sync>;
 
+/// Whether an endpoint offers the WebSocket.
+pub type ChannelEnabledFn = dyn Fn(&str) -> bool + Send + Sync;
+/// HTTP URL → URL the socket connects to (before `https:` → `wss:`).
+pub type ChannelUrlFn = dyn Fn(&str) -> String + Send + Sync;
+/// Handshake headers from the request headers.
+pub type ChannelHeadersFn = dyn Fn(Headers) -> Headers + Send + Sync;
+
 /// `OpenResponsesChannel.Options`.
 #[derive(Clone)]
 pub struct ChannelOptions {
@@ -32,11 +39,11 @@ pub struct ChannelOptions {
     pub name: String,
     pub rotate_after_ms: Option<u64>,
     /// Whether the endpoint (HTTP URL) offers the WebSocket; default yes.
-    pub enabled: Option<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
+    pub enabled: Option<Arc<ChannelEnabledFn>>,
     /// HTTP URL → URL the socket connects to (before `https:` → `wss:`).
-    pub url: Option<Arc<dyn Fn(&str) -> String + Send + Sync>>,
+    pub url: Option<Arc<ChannelUrlFn>>,
     /// Handshake headers from the request headers.
-    pub headers: Option<Arc<dyn Fn(Headers) -> Headers + Send + Sync>>,
+    pub headers: Option<Arc<ChannelHeadersFn>>,
     pub continuation: Option<ShapeFn>,
 }
 
@@ -597,7 +604,7 @@ fn rejected(error: AIError, recovery: &str) -> ChannelObservation {
             ..Default::default()
         },
     );
-    if let ErrorKind::Transport { recovery: r, .. } = &mut out.kind {
+    if let ErrorKind::Transport { recovery: r, .. } = &mut *out.kind {
         *r = Some(recovery.into());
     }
     out.body = error.body;
@@ -716,7 +723,7 @@ impl ChannelDriver for ContinuationDriver {
             // no code. Classified failures such as context overflow keep their runner-owned recovery.
             if create.mode == ChannelMode::Incremental
                 && matches!(
-                    error.kind,
+                    &*error.kind,
                     ErrorKind::InvalidRequest {
                         classification: None,
                         ..
@@ -994,7 +1001,7 @@ mod tests {
                 assert_eq!(error.message, "previous_response_not_found: gone");
                 assert_eq!(error.body.as_deref(), Some(frame.as_str()));
                 assert!(
-                    matches!(&error.kind, ErrorKind::Transport { delivery: Some(d), recovery: Some(r), .. } if d == "rejected" && r == "retry-full")
+                    matches!(&*error.kind, ErrorKind::Transport { delivery: Some(d), recovery: Some(r), .. } if d == "rejected" && r == "retry-full")
                 );
             }
             other => panic!("{other:?}"),

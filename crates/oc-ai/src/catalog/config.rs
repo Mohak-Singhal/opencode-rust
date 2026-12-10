@@ -591,22 +591,19 @@ impl CatalogPlugin for ConfigProviders {
                 let inherit = source.map(|s| s.inherit).unwrap_or(false) || existing.is_none();
                 let base = source.and_then(|s| s.base.as_ref());
                 editor.update(provider_id, mid, |model| {
-                    if inherit {
-                        if let Some(base) = base {
-                            assign_model(model, base);
-                            if item.package.is_some() {
-                                model.package = None;
-                            }
-                            if item
-                                .settings
-                                .as_ref()
-                                .map(|s| s.contains_key("baseURL"))
-                                .unwrap_or(false)
-                            {
-                                if let Some(settings) = model.settings.as_mut() {
-                                    settings.shift_remove("baseURL");
-                                }
-                            }
+                    if inherit && let Some(base) = base {
+                        assign_model(model, base);
+                        if item.package.is_some() {
+                            model.package = None;
+                        }
+                        if item
+                            .settings
+                            .as_ref()
+                            .map(|s| s.contains_key("baseURL"))
+                            .unwrap_or(false)
+                            && let Some(settings) = model.settings.as_mut()
+                        {
+                            settings.shift_remove("baseURL");
                         }
                     }
                     apply_model_config(model, config);
@@ -800,10 +797,10 @@ fn obj(v: Option<&Value>) -> Option<&Object> {
 }
 
 fn put(out: &mut Object, key: &str, value: Option<Value>) {
-    if let Some(v) = value {
-        if !v.is_null() {
-            out.insert(key.into(), v);
-        }
+    if let Some(v) = value
+        && !v.is_null()
+    {
+        out.insert(key.into(), v);
     }
 }
 
@@ -1179,11 +1176,11 @@ pub fn migrate_provider(source_id: &str, info: &Object) -> Object {
                 .unwrap_or_else(|| json!(aisdk("@ai-sdk/google-vertex/anthropic")));
             if let Some(Value::Object(models)) = migrated.get_mut("models") {
                 for model in models.values_mut() {
-                    if let Value::Object(m) = model {
-                        if !m.contains_key("package") {
-                            m.insert("package".into(), package.clone());
-                            *m = reorder_model(std::mem::take(m));
-                        }
+                    if let Value::Object(m) = model
+                        && !m.contains_key("package")
+                    {
+                        m.insert("package".into(), package.clone());
+                        *m = reorder_model(std::mem::take(m));
                     }
                 }
             }
@@ -1244,10 +1241,10 @@ fn valid_v1_provider(info: &Object) -> bool {
                 _ => return false,
             }
         }
-        if let Some(body) = options.get("body") {
-            if !body.is_object() {
-                return false;
-            }
+        if let Some(body) = options.get("body")
+            && !body.is_object()
+        {
+            return false;
         }
     }
     match info.get("models") {

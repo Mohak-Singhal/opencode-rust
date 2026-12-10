@@ -380,7 +380,10 @@ mod tests {
 
     fn image(bytes: usize) -> ContentPart {
         ContentPart::Media(oc_ai::types::MediaPart {
-            media: oc_ai::MediaAsset::base64("a".repeat(bytes), "image/png".to_string()),
+            media: Box::new(oc_ai::MediaAsset::base64(
+                "a".repeat(bytes),
+                "image/png".to_string(),
+            )),
             filename: None,
             cache: None,
             metadata: None,
@@ -499,7 +502,10 @@ mod tests {
         // xAI: a supported modality with an unsupported image type names the type.
         let mut gif = vec![Message::user(vec![ContentPart::Media(
             oc_ai::types::MediaPart {
-                media: oc_ai::MediaAsset::base64("aa".to_string(), "image/gif".to_string()),
+                media: Box::new(oc_ai::MediaAsset::base64(
+                    "aa".to_string(),
+                    "image/gif".to_string(),
+                )),
                 filename: Some("a.gif".into()),
                 cache: None,
                 metadata: None,

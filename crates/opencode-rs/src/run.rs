@@ -799,9 +799,9 @@ async fn execute(
         .filter(|p| !p.is_empty())
         .map(std::path::PathBuf::from)
         .filter(|p| {
-            std::fs::canonicalize(p).ok().is_some_and(|cp| {
-                std::fs::canonicalize(&cwd).ok().is_some_and(|cc| cp == cc)
-            })
+            std::fs::canonicalize(p)
+                .ok()
+                .is_some_and(|cp| std::fs::canonicalize(&cwd).ok().is_some_and(|cc| cp == cc))
         })
         .unwrap_or(cwd);
     if std::env::set_current_dir(&root).is_err() {
@@ -2186,6 +2186,7 @@ impl Shared {
     }
 
     /// `text(part, start, end)`: prints the part's text beyond what was printed for it, once.
+    #[allow(clippy::too_many_arguments)]
     fn text(
         &self,
         r: &mut Render,

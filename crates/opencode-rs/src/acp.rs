@@ -2292,12 +2292,12 @@ enum Out {
     Child(Value),
     Permission {
         event: Value,
-        tool: Option<Tracked>,
-        child: Option<Child>,
+        tool: Option<Box<Tracked>>,
+        child: Option<Box<Child>>,
     },
     Form {
         form: Value,
-        child: Option<Child>,
+        child: Option<Box<Child>>,
     },
     Settled(String),
 }
@@ -2489,8 +2489,8 @@ fn fold(st: &mut TurnState, event: &Value, ctx: &Ctx) -> (Vec<Out>, Option<&'sta
         return (
             vec![Out::Permission {
                 event: event.clone(),
-                tool,
-                child: open_child,
+                tool: tool.map(Box::new),
+                child: open_child.map(Box::new),
             }],
             None,
         );
@@ -2503,7 +2503,7 @@ fn fold(st: &mut TurnState, event: &Value, ctx: &Ctx) -> (Vec<Out>, Option<&'sta
         return (
             vec![Out::Form {
                 form,
-                child: open_child,
+                child: open_child.map(Box::new),
             }],
             None,
         );
@@ -2911,12 +2911,12 @@ fn abandon(st: &mut TurnState, ctx: &Ctx) -> Vec<Out> {
 enum Ask {
     Permission {
         event: Value,
-        tool: Option<Tracked>,
-        child: Option<Child>,
+        tool: Option<Box<Tracked>>,
+        child: Option<Box<Child>>,
     },
     Form {
         form: Value,
-        child: Option<Child>,
+        child: Option<Box<Child>>,
         schema: Value,
     },
     Barrier(oneshot::Sender<()>),
@@ -3409,7 +3409,7 @@ impl Agent {
                         s(&data, "id").to_string(),
                         "reject",
                         "session/request_permission",
-                        permission_params(&root, &cwd, &data, tool.as_ref(), child.as_ref()),
+                        permission_params(&root, &cwd, &data, tool.as_deref(), child.as_deref()),
                     )
                 }
                 Ask::Form {
@@ -3776,10 +3776,10 @@ fn form_schema(form: &Value, caps: Caps) -> Option<Value> {
         };
         let other = |desc: &str| {
             let mut o = json!({"type": "string", "title": format!("{} (other)", f.get("title").and_then(Value::as_str).unwrap_or(&key)), "description": desc});
-            if s(f, "type") == "string" {
-                if let Value::Object(c) = string_constraints() {
-                    o.as_object_mut().unwrap().extend(c);
-                }
+            if s(f, "type") == "string"
+                && let Value::Object(c) = string_constraints()
+            {
+                o.as_object_mut().unwrap().extend(c);
             }
             clean(o)
         };

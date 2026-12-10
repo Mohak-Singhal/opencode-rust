@@ -98,7 +98,7 @@ pub fn linear_node(node: &MathNode) -> MathNode {
             rows, environment, ..
         } => linear_matrix(rows, *environment),
         MathNode::Brace { body, .. } => linear_node(body),
-        MathNode::Accent { accent, body } => match marked_node(body, &mark(*accent, body)) {
+        MathNode::Accent { accent, body } => match marked_node(body, mark(*accent, body)) {
             Some(m) => m,
             None => MathNode::Row(vec![group_node(linear_node(body)), sym(spacing(*accent))]),
         },

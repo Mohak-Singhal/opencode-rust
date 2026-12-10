@@ -2237,7 +2237,7 @@ pub enum Entry {
     Document {
         #[serde(skip_serializing_if = "Option::is_none")]
         path: Option<PathBuf>,
-        info: Info,
+        info: Box<Info>,
         /// Set on a document an integration connection contributes (`ConfigIntegration.Document`).
         #[serde(flatten)]
         integration: Option<IntegrationSource>,
@@ -2254,7 +2254,7 @@ impl Entry {
     pub fn document(path: Option<PathBuf>, info: Info) -> Entry {
         Entry::Document {
             path,
-            info,
+            info: Box::new(info),
             integration: None,
             wellknown: None,
         }
@@ -2336,7 +2336,7 @@ impl<'de> Deserialize<'de> for Entry {
                 };
                 Ok(Entry::Document {
                     path,
-                    info,
+                    info: Box::new(info),
                     integration,
                     wellknown,
                 })

@@ -437,7 +437,9 @@ impl Permissions {
         }
         match evaluated.map(|(e, _)| e) {
             Some(Evaluated::Ask(_)) => {
-                let _ = self.create(request, input.agent.clone());
+                // Registration is the side effect; `ask` returns `Ask` now and the
+                // reply arrives later through `reply`, so the receiver is dropped.
+                drop(self.create(request, input.agent.clone()));
                 (id, Effect::Ask)
             }
             Some(Evaluated::Allow(_)) => (id, Effect::Allow),

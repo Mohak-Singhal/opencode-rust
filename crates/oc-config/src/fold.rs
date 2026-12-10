@@ -10,14 +10,14 @@ use serde_json::{Map, Value};
 
 use crate::schema::Entry;
 use crate::schema::{
-    Agent, AgentMode, Capabilities, Compatibility, Cost, CostCache, Experimental, FormatterEntry,
-    Info, McpServer, McpTimeout, ModelSelection, Provider, ProviderModel, Reference, Ruleset,
-    ToolOutput, Variant, Warming, WebSearch,
+    Agent, AgentMode, Capabilities, Cost, CostCache, Experimental, FormatterEntry, Info, McpServer,
+    McpTimeout, ModelSelection, Provider, ProviderModel, Reference, Ruleset, ToolOutput, Variant,
+    Warming, WebSearch,
 };
 
 fn documents(entries: &[Entry]) -> impl Iterator<Item = (&Option<PathBuf>, &Info)> {
     entries.iter().filter_map(|e| match e {
-        Entry::Document { path, info, .. } => Some((path, info)),
+        Entry::Document { path, info, .. } => Some((path, info.as_ref())),
         Entry::Directory { .. } => None,
     })
 }
@@ -749,10 +749,7 @@ pub fn overlay_model(model: &mut ProviderModel, config: &ProviderModel) {
         model.release_date = config.release_date.clone();
     }
     if let Some(c) = &config.compatibility {
-        let mut merged = model
-            .compatibility
-            .clone()
-            .unwrap_or_else(Compatibility::default);
+        let mut merged = model.compatibility.clone().unwrap_or_default();
         merged.overlay(c);
         model.compatibility = Some(merged);
     }

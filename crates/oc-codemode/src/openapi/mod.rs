@@ -67,10 +67,10 @@ impl OpenApi {
         self.tools
             .iter()
             .map(|entry| match entry {
-                ToolEntry::Tool(def) => ToolEntry::Tool(ToolDef {
+                ToolEntry::Tool(def) => ToolEntry::Tool(Box::new(ToolDef {
                     path: format!("{prefix}.{}", def.path),
-                    ..def.clone()
-                }),
+                    ..(**def).clone()
+                })),
                 ToolEntry::Namespace { path, description } => ToolEntry::Namespace {
                     path: format!("{prefix}.{path}"),
                     description: description.clone(),
@@ -316,14 +316,14 @@ fn from_spec_impl(options: Options) -> Result<OpenApi, OpenApiError> {
                 namespaces.insert(segments[..=index].join("."));
             }
             let schema = input_schema(&input.fields, &request_definitions);
-            tools.push(ToolEntry::Tool(ToolDef {
+            tools.push(ToolEntry::Tool(Box::new(ToolDef {
                 path: tool_path.clone(),
                 description,
                 input: ToolSchema::Json(schema),
                 freeform: false,
                 output: output.map(ToolSchema::Json),
                 idempotent: false,
-            }));
+            })));
             let plan = Plan {
                 url: format!("{}{path}", base_url.trim_end_matches('/')),
                 operation,

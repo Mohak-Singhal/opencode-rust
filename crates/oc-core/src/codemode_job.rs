@@ -262,10 +262,10 @@ pub async fn run(
     }
     let job = app.jobs.background(&id);
     cancel_job.armed = false;
-    if let Some(repl) = &options.repl {
-        if ctx.config.codemode_repl {
-            repl.mark_background(&session_id, &id);
-        }
+    if let Some(repl) = &options.repl
+        && ctx.config.codemode_repl
+    {
+        repl.mark_background(&session_id, &id);
     }
     let Some(notification_id) = job.and_then(|job| job.notification_id) else {
         return Err(ToolError::interrupted());

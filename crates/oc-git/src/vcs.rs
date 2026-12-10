@@ -695,19 +695,17 @@ impl GitVcs {
         };
         if let Some((commit, message)) = creation {
             let origin = &message["branch: Created from ".len()..];
-            if !origin.is_empty() {
-                if let Some((name, reference)) = self.named_ref(origin).await {
-                    if name != current
-                        && self.ancestor(commit, "HEAD").await
-                        && self.ancestor(commit, &reference).await
-                    {
-                        return Ok(Some(Base {
-                            name,
-                            reference,
-                            source: BaseSource::Reflog,
-                        }));
-                    }
-                }
+            if !origin.is_empty()
+                && let Some((name, reference)) = self.named_ref(origin).await
+                && name != current
+                && self.ancestor(commit, "HEAD").await
+                && self.ancestor(commit, &reference).await
+            {
+                return Ok(Some(Base {
+                    name,
+                    reference,
+                    source: BaseSource::Reflog,
+                }));
             }
         }
         let root = self.default_branch().await;
@@ -1308,10 +1306,10 @@ impl GitVcs {
         if item.code != "??" && batch.capped {
             return patch::empty_patch(&item.file);
         }
-        if item.code == "??" || reference.is_none() {
-            if let Some(prefetched) = untracked.get(&item.file) {
-                return prefetched.clone();
-            }
+        if (item.code == "??" || reference.is_none())
+            && let Some(prefetched) = untracked.get(&item.file)
+        {
+            return prefetched.clone();
         }
         self.native_patch(reference, item, options).await
     }

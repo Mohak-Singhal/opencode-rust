@@ -273,12 +273,11 @@ pub async fn exchange(
         .get("metadata")
         .and_then(|m| m.get("issuer"))
         .and_then(Value::as_str)
+        && trim(&found) != trim(issuer)
     {
-        if trim(&found) != trim(issuer) {
-            return Err(RefreshError::IssuerChanged(format!(
-                "issued by {issuer}, but discovery names {found}"
-            )));
-        }
+        return Err(RefreshError::IssuerChanged(format!(
+            "issued by {issuer}, but discovery names {found}"
+        )));
     }
     let resource = match &saved {
         Some(saved) => saved.resource.clone(),
@@ -311,7 +310,7 @@ pub async fn exchange(
         tokens.refresh_token = Some(refresh);
     }
     tokens.issuer = Some(found);
-    let discovery = configured.is_none().then(|| Discovery {
+    let discovery = configured.is_none().then_some(Discovery {
         authorization_server: authorization_server_url,
         resource,
     });

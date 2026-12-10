@@ -132,14 +132,12 @@ impl Tool for CodeModeTool {
             }
         }
         let mut result = self.inner.execute(input, ctx).await?;
-        if self.inner.name() == "read" {
-            if let Some(output) = result.output.as_mut() {
-                if output.get("type").and_then(Value::as_str) == Some("text") {
-                    if let Some(fields) = output.as_object_mut() {
-                        fields.shift_remove("lineCount");
-                    }
-                }
-            }
+        if self.inner.name() == "read"
+            && let Some(output) = result.output.as_mut()
+            && output.get("type").and_then(Value::as_str) == Some("text")
+            && let Some(fields) = output.as_object_mut()
+        {
+            fields.shift_remove("lineCount");
         }
         Ok(result)
     }

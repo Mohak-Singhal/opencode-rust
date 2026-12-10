@@ -86,7 +86,12 @@ fn point_at_system_bun() {
     unsafe { std::env::set_var("OPENCODE_RS_BUN_PATH", path) };
 }
 
-fn fixture() -> (tempfile::TempDir, Arc<oc_core::app::App>, String, std::path::PathBuf) {
+fn fixture() -> (
+    tempfile::TempDir,
+    Arc<oc_core::app::App>,
+    String,
+    std::path::PathBuf,
+) {
     point_at_system_bun();
     let root = tempfile::tempdir().unwrap();
     let path = |name: &str| {
@@ -104,11 +109,12 @@ fn fixture() -> (tempfile::TempDir, Arc<oc_core::app::App>, String, std::path::P
     )
     .unwrap();
     std::fs::write(plugin_dir.join("index.js"), plugin_js).unwrap();
+    let plugin_dir_debug = format!("{plugin_dir:?}");
     std::fs::write(
         enabled.join("opencode.json"),
         format!(
             r#"{{"plugins":[{{"package":{}}}] ,"experimental":{{"artifacts":true}}}}"#,
-            format!("{plugin_dir:?}")
+            plugin_dir_debug
         ),
     )
     .unwrap();
@@ -153,8 +159,7 @@ async fn call(
     let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
         .await
         .unwrap();
-    let json: serde_json::Value =
-        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
     (status, json)
 }
 
@@ -174,7 +179,7 @@ async fn fake_s3_provider_round_trips_through_the_sidecar_with_receipt_threading
 
     // Poll the providers list until the sidecar has loaded the plugin and registered `s3`.
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
-    let mut providers = serde_json::Value::Null;
+    let mut providers: serde_json::Value;
     loop {
         let (status, body) = call(
             &router,
@@ -252,7 +257,10 @@ async fn fake_s3_provider_round_trips_through_the_sidecar_with_receipt_threading
     .await;
     assert_eq!(status, StatusCode::OK, "update failed: {updated}");
     let updated = data_of(&updated);
-    assert_eq!(updated["url"], format!("https://artifacts.example.test/{id}/"));
+    assert_eq!(
+        updated["url"],
+        format!("https://artifacts.example.test/{id}/")
+    );
 
     // Delete: the plugin must receive the updated receipt; afterwards the row is gone.
     let (status, _) = call(

@@ -307,7 +307,7 @@ impl ResponseState {
                 provider_metadata,
             } => {
                 self.message.content.push(ContentPart::Media(MediaPart {
-                    media: media.clone(),
+                    media: Box::new(media.clone()),
                     filename: None,
                     cache: None,
                     metadata: None,

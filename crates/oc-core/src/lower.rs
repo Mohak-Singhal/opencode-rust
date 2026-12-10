@@ -107,7 +107,7 @@ fn attachment_content(f: &FileAttachment) -> Vec<ContentPart> {
             out.push(ContentPart::text(format!("Attached file: {loc}")));
         }
         out.push(ContentPart::Media(MediaPart {
-            media: MediaAsset::base64(f.data.clone(), f.mime.clone()),
+            media: Box::new(MediaAsset::base64(f.data.clone(), f.mime.clone())),
             filename: f.name.clone(),
             cache: None,
             metadata: f.description.as_ref().map(|d| {
@@ -155,8 +155,8 @@ fn user_attachment_content(files: &[FileAttachment]) -> Vec<ContentPart> {
         .collect()
 }
 
-fn provider_metadata(key: &str, state: &Option<Metadata>) -> Option<Map<String, Value>> {
-    state.as_ref().map(|s| {
+fn provider_metadata(key: &str, state: Option<&Metadata>) -> Option<Map<String, Value>> {
+    state.map(|s| {
         let mut m = Map::new();
         m.insert(key.into(), Value::Object(s.clone()));
         m
@@ -225,7 +225,7 @@ fn tool_result(t: &ToolItem, pm: Option<Map<String, Value>>) -> Option<ToolResul
 /// `ranTool`: a local or hosted call that ran. Sessions migrated from V1 never recorded `time.ran`, so a completed
 /// call also counts as run.
 fn ran_tool(item: &AssistantContent) -> bool {
-    matches!(item, AssistantContent::Tool { time, state, .. } if time.ran.is_some() || matches!(state, ToolState::Completed { .. }))
+    matches!(item, AssistantContent::Tool { time, state, .. } if time.ran.is_some() || matches!(&**state, ToolState::Completed { .. }))
 }
 
 fn assistant(m: &Assistant, model: &ModelRef, key: &str) -> Vec<Message> {
@@ -260,7 +260,7 @@ fn assistant(m: &Assistant, model: &ModelRef, key: &str) -> Vec<Message> {
         .filter(|(_, item)| {
             !cut || match item {
                 AssistantContent::Tool { state, .. } => {
-                    ran_tool(item) || matches!(state, ToolState::Error { error, .. } if error.kind.starts_with("tool.input"))
+                    ran_tool(item) || matches!(&**state, ToolState::Error { error, .. } if error.kind.starts_with("tool.input"))
                 }
                 _ => true,
             }
@@ -274,7 +274,7 @@ fn assistant(m: &Assistant, model: &ModelRef, key: &str) -> Vec<Message> {
                 cache: None,
                 metadata: None,
                 provider_metadata: if same_model && Some(*index) != tail {
-                    provider_metadata(key, native)
+                    provider_metadata(key, native.as_ref())
                 } else {
                     None
                 },
@@ -296,7 +296,7 @@ fn assistant(m: &Assistant, model: &ModelRef, key: &str) -> Vec<Message> {
                         encrypted: None,
                         cache: None,
                         metadata: None,
-                        provider_metadata: provider_metadata(key, native),
+                        provider_metadata: provider_metadata(key, native.as_ref()),
                     }));
                 } else if !text.is_empty() {
                     content.push(ContentPart::Reasoning(ReasoningPart {
@@ -327,7 +327,7 @@ fn assistant(m: &Assistant, model: &ModelRef, key: &str) -> Vec<Message> {
                 content.push(tool_call(
                     &t,
                     if same_model {
-                        provider_metadata(key, native)
+                        provider_metadata(key, native.as_deref())
                     } else {
                         None
                     },
@@ -339,7 +339,7 @@ fn assistant(m: &Assistant, model: &ModelRef, key: &str) -> Vec<Message> {
                 // provider-format result data rather than model-scoped proof: it stays replayable across
                 // models of the same provider.
                 let pm = if same_provider {
-                    provider_metadata(key, native)
+                    provider_metadata(key, native.as_deref())
                 } else {
                     None
                 };
@@ -385,7 +385,7 @@ fn assistant(m: &Assistant, model: &ModelRef, key: &str) -> Vec<Message> {
                 tool_result(
                     &t,
                     if same_model {
-                        provider_metadata(key, native)
+                        provider_metadata(key, native.as_deref())
                     } else {
                         None
                     },

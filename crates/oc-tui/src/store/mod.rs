@@ -1212,7 +1212,7 @@ impl Store {
     }
 
     fn apply_inbox_event(&mut self, ev: &Event) -> Vec<Effect> {
-        let mut fx = Vec::new();
+        let fx = Vec::new();
         let sid = ev.session_id().unwrap_or("").to_string();
         let d = &ev.data;
         let s = |k: &str| d.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1407,7 +1407,7 @@ impl Store {
     }
 
     fn apply_stream_event(&mut self, ev: &Event) -> Vec<Effect> {
-        let mut fx = Vec::new();
+        let fx = Vec::new();
         let sid = ev.session_id().unwrap_or("").to_string();
         let d = &ev.data;
         let s = |k: &str| d.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1435,11 +1435,11 @@ impl Store {
                         id,
                         name,
                         executed: None,
-                        state: ToolState {
+                        state: Box::new(ToolState {
                             status: "streaming".into(),
                             input: Value::String(String::new()),
                             ..Default::default()
-                        },
+                        }),
                         time: ToolTime {
                             created: c,
                             ..Default::default()
@@ -1473,7 +1473,7 @@ impl Store {
                 self.edit_tool(&sid, &s("assistantMessageID"), &s("id"), move |t| {
                     t.time.ran = Some(c);
                     t.executed = executed;
-                    t.state = ToolState {
+                    *t.state = ToolState {
                         status: "running".into(),
                         input,
                         metadata: Some(json!({})),
@@ -1496,7 +1496,7 @@ impl Store {
                     if t.state.status != "running" {
                         return;
                     }
-                    t.state = ToolState {
+                    *t.state = ToolState {
                         status: "completed".into(),
                         input: t.state.input.clone(),
                         metadata: d2.get("metadata").cloned(),
@@ -1523,7 +1523,7 @@ impl Store {
                     } else {
                         t.state.input.clone()
                     };
-                    t.state = ToolState {
+                    *t.state = ToolState {
                         status: "error".into(),
                         input,
                         metadata: d2.get("metadata").cloned(),
@@ -1577,7 +1577,7 @@ impl Store {
     }
 
     fn apply_prompt_event(&mut self, ev: &Event) -> Vec<Effect> {
-        let mut fx = Vec::new();
+        let fx = Vec::new();
         let sid = ev.session_id().unwrap_or("").to_string();
         let d = &ev.data;
         let s = |k: &str| d.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1620,7 +1620,7 @@ impl Store {
 
     fn apply_catalog_event(&mut self, ev: &Event) -> Vec<Effect> {
         let mut fx = Vec::new();
-        let sid = ev.session_id().unwrap_or("").to_string();
+        let _sid = ev.session_id().unwrap_or("").to_string();
         let d = &ev.data;
         let s = |k: &str| d.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
         // Location-scoped catalog invalidations.
@@ -2129,7 +2129,7 @@ mod tests {
         );
         let started = s.deletion_epoch;
         s.apply(&ev("session.deleted", json!({"sessionID":"ses_a"})));
-        assert!(s.sessions.get("ses_a").is_none() && s.messages("ses_a").is_empty());
+        assert!(!s.sessions.contains_key("ses_a") && s.messages("ses_a").is_empty());
         assert!(s.is_missing("ses_a"));
         // A sync that started before the deletion drops its answer; one that started after keeps it.
         assert!(s.deleted_since("ses_a", started));

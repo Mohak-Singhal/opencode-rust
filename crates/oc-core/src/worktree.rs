@@ -203,6 +203,7 @@ pub fn parent_directory(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn create(
     bus: &Bus,
     global: &oc_util::Global,
@@ -436,7 +437,8 @@ pub async fn refresh(
 pub fn list(bus: &Bus, project_id: &str) -> anyhow::Result<Vec<Value>> {
     bus.db().with(|c| {
         let mut s = c.prepare("SELECT directory, strategy FROM worktree WHERE project_id = ? ORDER BY time_created DESC, directory ASC")?;
-        let r = s
+
+        s
             .query_map([project_id], |r| {
                 let dir: String = r.get(0)?;
                 let strategy: Option<String> = r.get(1)?;
@@ -446,8 +448,7 @@ pub fn list(bus: &Bus, project_id: &str) -> anyhow::Result<Vec<Value>> {
                 }
                 Ok(v)
             })?
-            .collect();
-        r
+            .collect()
     })
 }
 

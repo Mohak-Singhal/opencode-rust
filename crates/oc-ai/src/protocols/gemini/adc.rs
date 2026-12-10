@@ -509,20 +509,37 @@ pub fn service_account_assertion(
     audience: &str,
     now: u64,
 ) -> Result<String, String> {
-    use rsa::pkcs1::DecodeRsaPrivateKey;
-    use rsa::pkcs1v15::SigningKey;
-    use rsa::pkcs8::DecodePrivateKey;
-    use rsa::signature::{SignatureEncoding, Signer};
+    use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
     let header = b64url(br#"{"alg":"RS256"}"#);
     let claims = json!({"iss": client_email, "scope": SCOPE, "aud": audience, "exp": now + 3600, "iat": now});
     let payload = b64url(claims.to_string().as_bytes());
     let input = format!("{header}.{payload}");
-    let key = rsa::PrivateKey::from_pkcs8_pem(private_key_pem)
-        .or_else(|_| rsa::PrivateKey::from_pkcs1_pem(private_key_pem))
-        .map_err(|e| e.to_string())?;
-    let signer = SigningKey::<rsa::sha2::Sha256>::new(key);
-    let signature = signer.sign(input.as_bytes()).to_bytes();
+    let der = pem_to_der(private_key_pem)?;
+    let key = RsaKeyPair::from_pkcs8(&der)
+        .or_else(|_| RsaKeyPair::from_der(&der))
+        .map_err(|_| "invalid RSA private key".to_string())?;
+    let mut signature = vec![0u8; key.public().modulus_len()];
+    key.sign(
+        &RSA_PKCS1_SHA256,
+        &ring::rand::SystemRandom::new(),
+        input.as_bytes(),
+        &mut signature,
+    )
+    .map_err(|_| "RSA signing failed".to_string())?;
     Ok(format!("{input}.{}", b64url(&signature)))
+}
+
+fn pem_to_der(pem: &str) -> Result<Vec<u8>, String> {
+    let cleaned: String = pem
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect::<String>()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    base64::engine::general_purpose::STANDARD
+        .decode(cleaned)
+        .map_err(|e| format!("invalid PEM: {e}"))
 }
 
 /// `Compute`: the metadata server's default service account token.
@@ -1061,4 +1078,98 @@ pub fn google_adc_auth(_project: Option<String>) -> Arc<dyn Auth> {
             })
         })
     }))
+}
+
+#[cfg(test)]
+mod rsa_ring_tests {
+    use super::*;
+    use base64::Engine;
+
+    // Throwaway test keys generated for these tests only (not production credentials).
+    const TEST_PKCS8_PEM: &str = r#"-----BEGIN PRIVATE KEY-----
+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDYt48jDVfZFILR
+6OSYTa4JmeS3Kcsa2PK0AsmENKHPg4nuoeAaUb8LBnTqzmvPYc2PtKJUm+6U6AVw
+ogjKA6RSKqKuQPDf7TdXycMTceqWQ2NIdpPV6AjUp+Djr2dvkxs6stfomiSBKbm3
+aCeStTpd0QwJby38+H8+FUEBJ3tS8vP9KOIrlVlidVW5voA59lGYI2Da+ATRx72d
+QOZLtAXNb9+NBADbwE3RJaWx3/4OB0hpEhgnEC5a+BpeZYM57sN4svUVg+aqe5SV
+aBkkHRpmA8z3MZ8pvWnymRNWV/YLEucyoJhGpfcm5Ff6R5hkdLOu/eWZruhAsORp
+A463ZvIDAgMBAAECggEAFDe7sMdz5JqXQcH6YYMNs3OZ9MR/YDfRHJ4N8rl+Rv+8
+hHixkYMC0aJ+kdFEGYrERJ3TbxVFArtKlqFnNIF2ePvlRWBlmF5nBVebTVsZSX9r
+6by2OgR1nnEy98rLWYtdxPIeVmLa+PnNi6C54GPr2AjCmLa4kZsVM9ODxvnJ9Yjs
+6X/UOLAsxyLCC6LXck4KaS4LgxudoC2E3ZxsNvj2H6CbXZ9asz7Xwev/R13s9YGc
+RrLLyH7XiS9HLePACW43EA5XaZo/fMUxo5i5qp0jX9AXEqL/zS8bUT4TIQrMXS27
+3elf/chjnN7xNhpAH7byCDw7nolR/9B6BX5WOsI98QKBgQDv+MMFqmhpElaxWFV3
+cryhX1mqz5kmJPSeJL2cFi4FdfQZPMHJgnIb/DaEJ+AsMs2mlZxi+XxBNOZd4w5p
+FwdMZZJaoBJsgSswUBx9ZqCBSkXT31OZI1Zyc13AK9QboDmNczWWqY/X4i3IQceA
+cfGvF911AOtY2DnFebhM05IktQKBgQDnMStA486q1fWPF+5j7O5KVxVilsERmVk7
++sMGZzeSnWCvMOiuqArS63iV4jaS0n35ky9CpfkV7hhrnySbzbpOsxmXXNZXSC+3
+DwPfQ5uqvPfitCCUi+7cA9I2er4/E5Xk8TFP3TePg5SPAcwfO/4hLkU1cUgvecew
+D6/tWSJm1wKBgDRQR7uhdZeKTunkduVOVv7a+YI6NYnSPp2HJuqzDx9Ton4p95kF
+Xfjp17yhsMYR4TEypmARQVw5uwq2p/qS8Z1e+zPUd4+97PtgS4Wu7Miit2xD4Eaf
+JIZYzhRJubi4CjPi7MjGeDw464Afju1aabShAD80jxnUMWvyaBIfgVmNAoGBALOq
+x3V3VJ35Bwu8SlxHvevx/0GN7N7zcKCnQTbRsiNzwLaFaN6K41aE/kJk+YpioNn6
+40iFWa0MStggZj/awoX0s9eooz5TcBlwRs8UaH5ouq/o0kT+9pLvOUdzXjQA0YWJ
+V4w8W7hhRmtYtzwy0E0S+2AL+FBE8MXHey4WDiEjAoGBAK3pSKfBskxzytYga61e
+AOsXwOhv42cK54R1DOTIVbzvABGa9wRGAGZHgGBJE7qPXW/Fai5zcZJaKpcBHmJl
+wp+WNroNQ+YxSYNMZ0u7nL8qZwcjYcey1+fQ5RQ+nHovfcJR3+j/pfDMgaNRkVDU
+zK1ENBOicIdMUXrqcA5JdSVv
+-----END PRIVATE KEY-----"#;
+    const TEST_PKCS1_PEM: &str = r#"-----BEGIN RSA PRIVATE KEY-----
+MIIEpAIBAAKCAQEAlPJ9Pi4jKuV/CwnNoyFOLgH5YqH62ulYvirKP4fQOz6gbAnJ
+BgU0+wzzAwFV6XfnPkk0Ekb7CTw9K5cSQgJqvIGpzLRInl8DjL+RGaWbQW7czgav
+XtaWDVm38/dmqvDJ1FfQDM5KA1ktS7GPUXvIfb7IZpQNuHfKIwIN5lCO9P6r9T30
+NogYcxJXgQY8IyqhzA+1c+21s6IhRlgPxOQzIwEr0OUgpzUh/77pvr2P1j/o/YQl
+LWYcpoOnIuWGThbVoAEoc/12tsSweM5vSqEPkMraJSGAMv1ycGII0w2bu+gSfFID
+WvYRq0RbnyGdFx7k1JIrelZP/0lf+qWgBtjBmwIDAQABAoIBABc9Eh9OcXwy3DRr
+riLCgoEZG8CwxwO6nnblFDL/TJTBu6O/jxaaX16/8XZJkg7f/zsvjqk/W9FgDacs
+ZdPYrrCEhmqCwkW7S0F9bfUTanq2Aks+rcPdNQIWOmYc9m67LLItlS86TD/jfPav
+WE39QxWjW37toIpkXixCGMsTTIqaqF+eJGvfmVPdQWV6UObS4vb6w9I7rIua7VQg
+Oj1NBO5gaDPKND4gc13ZCYHZxMg0HOMmy0WRsG1Y3w8UEODmjNZbUEjGX4FEzbTx
+ag+gscebJx+gaMYf53FcYg9ibBXfvGHrMFcpfmB4pkajoiSRVU9f1P8oTaHRHatU
+wwl4wWECgYEAyhp0HFYTOKC3DQH4vXZpWBUxc7+NADQlx7p04fiefDGH+mfEzfAg
+xr9hVnHd7pTGRDRZNkA0j5m90ns2lkSEKx8y7dJjL9KlalbSd8qFLOJBFsYkN3zz
+y7COJRqiJjt/0VOUIaNUK3a5YDutIguIkdaTsigs8b9j8G3Ydg0qpEsCgYEAvKsU
+puEuncnUXKEo7O7OnN1OZqI9Iy06et5xx1WqyCiYf9h6rf2XKSVEB3K/REUu6C2M
+NxkiR1jNOztFe/fcew+caj+xWo3JuWhvNeQJUragbZnWV4tiHeRpH2N7uJeruNFs
+rmiLtAhaPe3ChoHMaA4qB0d2ovjmBkJ07O4X5fECgYADunMz5p6aJ9TYp5WoIRwW
+ZOWxpfH68/tScO0hEg4SanOAuhNWXTytjfBEwPsAILx7m5+dsZeGoqZu0JkUMpVh
+mkS9QGlWA4PLr2hYj2Lfjhj3S5Z1c5enxU0KADDHlcdo3CraaAHwf1MyJEewXhgZ
+4KR+3+DcYNR+JfidTObhewKBgQCY6GL9eUVptpj5VdgwZr9nXOlcvyKjrtVVnZFD
+R8f5HwWxn8aV2xA21bAUBUjE0PlaTQf149XnUy5KUhhXh6PWzOktJ1/bD00tilmP
+qLhxo/fTvDl+jEXCCku0l9E+4xXW3Uyi8bJAAAD7bgYZM3tx3gDsE1wwa18qNZRE
+LheKUQKBgQDDw8BUWJEHO7kzXMnpTnsRmk0RpVwqrjT58BSMY82dI587avf0N/PM
+M/55yDJqqL0DezT1b6zGYyrz6MdWLdsrT4rhLebBADauhRKMty/RZlw14OZbRKVP
+EqcDPBlaBtuzBRn2WdUrI7hcDBa3WmsXI1E2hAC3HZcLWfsEUrQ4pA==
+-----END RSA PRIVATE KEY-----"#;
+    const TEST_PKCS8_PUB_DER_B64: &str = "MIIBCgKCAQEA2LePIw1X2RSC0ejkmE2uCZnktynLGtjytALJhDShz4OJ7qHgGlG/CwZ06s5rz2HNj7SiVJvulOgFcKIIygOkUiqirkDw3+03V8nDE3HqlkNjSHaT1egI1Kfg469nb5MbOrLX6JokgSm5t2gnkrU6XdEMCW8t/Ph/PhVBASd7UvLz/SjiK5VZYnVVub6AOfZRmCNg2vgE0ce9nUDmS7QFzW/fjQQA28BN0SWlsd/+DgdIaRIYJxAuWvgaXmWDOe7DeLL1FYPmqnuUlWgZJB0aZgPM9zGfKb1p8pkTVlf2CxLnMqCYRqX3JuRX+keYZHSzrv3lma7oQLDkaQOOt2byAwIDAQAB";
+    const TEST_PKCS1_PUB_DER_B64: &str = "MIIBCgKCAQEAlPJ9Pi4jKuV/CwnNoyFOLgH5YqH62ulYvirKP4fQOz6gbAnJBgU0+wzzAwFV6XfnPkk0Ekb7CTw9K5cSQgJqvIGpzLRInl8DjL+RGaWbQW7czgavXtaWDVm38/dmqvDJ1FfQDM5KA1ktS7GPUXvIfb7IZpQNuHfKIwIN5lCO9P6r9T30NogYcxJXgQY8IyqhzA+1c+21s6IhRlgPxOQzIwEr0OUgpzUh/77pvr2P1j/o/YQlLWYcpoOnIuWGThbVoAEoc/12tsSweM5vSqEPkMraJSGAMv1ycGII0w2bu+gSfFIDWvYRq0RbnyGdFx7k1JIrelZP/0lf+qWgBtjBmwIDAQAB";
+
+    fn verify(pem: &str, pub_der_b64: &str) {
+        let assertion =
+            service_account_assertion("ci@test.example", pem, OAUTH2_TOKEN_URL, 1700000000)
+                .expect("signing should succeed");
+        let (input, signature) = assertion.rsplit_once(".").expect("assertion has signature");
+        let sig = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(signature)
+            .expect("signature is base64url");
+        let pub_der = base64::engine::general_purpose::STANDARD
+            .decode(pub_der_b64)
+            .expect("pubkey fixture");
+        ring::signature::UnparsedPublicKey::new(
+            &ring::signature::RSA_PKCS1_2048_8192_SHA256,
+            &pub_der,
+        )
+        .verify(input.as_bytes(), &sig)
+        .expect("signature must verify with RS256");
+    }
+
+    #[test]
+    fn sa_assertion_pkcs8_verifies() {
+        verify(TEST_PKCS8_PEM, TEST_PKCS8_PUB_DER_B64);
+    }
+
+    #[test]
+    fn sa_assertion_pkcs1_verifies() {
+        verify(TEST_PKCS1_PEM, TEST_PKCS1_PUB_DER_B64);
+    }
 }

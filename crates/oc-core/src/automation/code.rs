@@ -122,7 +122,9 @@ pub struct Scanned {
 
 /// Script text is immutable. Only the static scan is cached (16 programs), never tool registrations or permission
 /// decisions.
-static SCANS: std::sync::LazyLock<parking_lot::Mutex<Vec<(String, Result<Scanned, String>)>>> =
+type ScanCache = Vec<(String, Result<Scanned, String>)>;
+
+static SCANS: std::sync::LazyLock<parking_lot::Mutex<ScanCache>> =
     std::sync::LazyLock::new(|| parking_lot::Mutex::new(Vec::new()));
 
 /// `scan(code)`: what the program reaches, or why it cannot be an automation: it does not parse, or reaches a

@@ -31,7 +31,7 @@ pub fn base_delay_ms(n: u32) -> f64 {
 
 /// `retryAfterMs` bounded to 15 min, for RateLimit / ProviderInternal reasons only.
 pub fn retry_after(error: &AIError) -> Option<f64> {
-    match &error.kind {
+    match &*error.kind {
         ErrorKind::RateLimit { retry_after_ms, .. }
         | ErrorKind::ProviderInternal { retry_after_ms } => {
             retry_after_ms.map(|ms| ms.min(RETRY_AFTER_MAX_MS))
@@ -42,7 +42,7 @@ pub fn retry_after(error: &AIError) -> Option<f64> {
 
 /// Transport failure with code `"Timeout"`.
 pub fn is_timeout(error: &AIError) -> bool {
-    matches!(&error.kind, ErrorKind::Transport { code: Some(code), .. } if code == "Timeout")
+    matches!(&*error.kind, ErrorKind::Transport { code: Some(code), .. } if code == "Timeout")
 }
 
 /// Retry eligibility: `isRetryable(error) || (outputStarted && interrupted stream)`; context overflow never.
@@ -188,7 +188,7 @@ impl RetryPolicy {
 
 /// `toSessionError` type for an AI error (§7.4 mapping).
 pub fn session_error_type(error: &AIError) -> &'static str {
-    match &error.kind {
+    match &*error.kind {
         ErrorKind::RateLimit { .. } => "provider.rate-limit",
         ErrorKind::Authentication => "provider.auth",
         ErrorKind::QuotaExceeded { .. } => "provider.quota",

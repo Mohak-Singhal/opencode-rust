@@ -66,7 +66,7 @@ pub struct ArrayCursor {
 }
 
 impl ArrayCursor {
-    pub fn new(rt: &Rt, array: Obj, mode: Mode) -> Rc<dyn Cursor> {
+    pub fn cursor(rt: &Rt, array: Obj, mode: Mode) -> Rc<dyn Cursor> {
         Rc::new(ArrayCursor {
             array: RefCell::new(Some(array)),
             index: Cell::new(0),
@@ -126,7 +126,7 @@ pub struct MapCursor {
 }
 
 impl MapCursor {
-    pub fn new(rt: &Rt, target: Obj, mode: Mode) -> Rc<dyn Cursor> {
+    pub fn cursor(rt: &Rt, target: Obj, mode: Mode) -> Rc<dyn Cursor> {
         Rc::new(MapCursor {
             target: RefCell::new(Some(target)),
             index: Cell::new(0),
@@ -194,7 +194,7 @@ pub struct ListCursor {
 }
 
 impl ListCursor {
-    pub fn new(items: Vec<Value>) -> Rc<dyn Cursor> {
+    pub fn cursor(items: Vec<Value>) -> Rc<dyn Cursor> {
         Rc::new(ListCursor {
             items: RefCell::new(items.into()),
         })
@@ -218,13 +218,17 @@ impl Cursor for ListCursor {
 }
 
 /// A cursor whose steps are produced by closures (helpers, generated sequences).
+pub type StepFn = dyn Fn() -> LocalBoxFuture<'static, JsResult<Step>>;
+/// Close hook of an [`FnCursor`].
+pub type CloseFn = dyn Fn() -> LocalBoxFuture<'static, JsResult<()>>;
+
 pub struct FnCursor {
-    pub next: RefCell<Option<Rc<dyn Fn() -> LocalBoxFuture<'static, JsResult<Step>>>>>,
-    pub close: RefCell<Option<Rc<dyn Fn() -> LocalBoxFuture<'static, JsResult<()>>>>>,
+    pub next: RefCell<Option<Rc<StepFn>>>,
+    pub close: RefCell<Option<Rc<CloseFn>>>,
 }
 
 impl FnCursor {
-    pub fn new(
+    pub fn cursor(
         next: impl Fn() -> LocalBoxFuture<'static, JsResult<Step>> + 'static,
         close: impl Fn() -> LocalBoxFuture<'static, JsResult<()>> + 'static,
     ) -> Rc<dyn Cursor> {
@@ -278,11 +282,11 @@ pub fn string_code_points(s: &JsStr) -> Vec<Value> {
 /// The built-in iteration `for...of` and spread use, when this kind of value has one.
 pub fn builtin_cursor(rt: &Rt, value: &Value) -> Option<Rc<dyn Cursor>> {
     match value {
-        Value::String(s) => Some(ListCursor::new(string_code_points(s))),
+        Value::String(s) => Some(ListCursor::cursor(string_code_points(s))),
         Value::Object(o) => match o.kind() {
             ObjKind::Iterator(c) => Some(c.clone()),
             ObjKind::Array(_) | ObjKind::Bytes(_) => {
-                Some(ArrayCursor::new(rt, o.clone(), Mode::Values))
+                Some(ArrayCursor::cursor(rt, o.clone(), Mode::Values))
             }
             ObjKind::Arguments => {
                 let keys = crate::object::keys(o);
@@ -290,10 +294,10 @@ pub fn builtin_cursor(rt: &Rt, value: &Value) -> Option<Rc<dyn Cursor>> {
                     .into_iter()
                     .map(|k| get(o, &PropKey::Str(k)).unwrap_or_default())
                     .collect();
-                Some(ListCursor::new(values))
+                Some(ListCursor::cursor(values))
             }
-            ObjKind::Map(_) => Some(MapCursor::new(rt, o.clone(), Mode::Entries)),
-            ObjKind::Set(_) => Some(MapCursor::new(rt, o.clone(), Mode::Values)),
+            ObjKind::Map(_) => Some(MapCursor::cursor(rt, o.clone(), Mode::Entries)),
+            ObjKind::Set(_) => Some(MapCursor::cursor(rt, o.clone(), Mode::Values)),
             ObjKind::URLSearchParams(p) => Some(crate::stdlib::url::params_cursor(
                 rt,
                 p.clone(),
@@ -647,7 +651,7 @@ pub fn custom_cursor(
     let it = Rc::new(iterator);
     let (rt1, it1) = (rt.clone(), it.clone());
     let (rt2, it2) = (rt.clone(), it);
-    FnCursor::new(
+    FnCursor::cursor(
         move || {
             let (rt, it) = (rt1.clone(), it1.clone());
             Box::pin(async move { next_iterator_result(&rt, &it, node, site).await })

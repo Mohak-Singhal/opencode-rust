@@ -124,6 +124,9 @@ pub struct Context {
     pub directory: String,
 }
 
+/// Event sink of a claude-agent session request.
+pub type EmitFn = dyn FnMut(&Value) + Send + Sync;
+
 /// `ClaudeSessions.Request`.
 #[derive(Clone)]
 pub struct Request {
@@ -141,7 +144,7 @@ pub struct Request {
     pub native_tools: Vec<String>,
     pub max_turns: Option<u8>,
     pub thinking_disabled: bool,
-    pub emit: Arc<Mutex<Box<dyn FnMut(&Value) + Send + Sync>>>,
+    pub emit: Arc<Mutex<Box<EmitFn>>>,
 }
 
 impl Request {

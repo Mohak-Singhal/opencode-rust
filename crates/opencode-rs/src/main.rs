@@ -118,6 +118,7 @@ fn main() {
             if other.fails() {
                 tracing::error!(cause = cli::SHOW_HELP_CAUSE, args = %logged, "cli process failed");
             }
+            oc_util::log::flush();
             std::process::exit(code)
         }
     };
@@ -185,5 +186,6 @@ fn main() {
         let _ = std::io::stdout().flush();
         let _ = std::io::stderr().flush();
     }
+    oc_util::log::flush();
     std::process::exit(code);
 }

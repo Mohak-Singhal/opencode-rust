@@ -480,8 +480,8 @@ mod tests {
         end_only.end = Some(crate::media::parse_data_url("data:image/png;base64,AQID").unwrap());
         let err = GoogleInteractionsVideo.start_body(&end_only).unwrap_err();
         assert!(matches!(
-            err.kind,
-            ErrorKind::UnsupportedOperation { ref operation, .. } if operation == "video.end"
+            &*err.kind,
+            ErrorKind::UnsupportedOperation { operation, .. } if operation == "video.end"
         ));
     }
 
@@ -584,7 +584,7 @@ mod tests {
                 "v1_abc",
             )
             .unwrap_err();
-        assert!(matches!(rate_err.kind, ErrorKind::RateLimit { .. }));
+        assert!(matches!(&*rate_err.kind, ErrorKind::RateLimit { .. }));
         assert_eq!(
             rate_err.message,
             "Google Interactions Video generation failed (RESOURCE_EXHAUSTED): Slow down."
@@ -601,7 +601,7 @@ mod tests {
                 "v1_abc",
             )
             .unwrap_err();
-        assert!(matches!(withheld_err.kind, ErrorKind::ContentPolicy));
+        assert!(matches!(&*withheld_err.kind, ErrorKind::ContentPolicy));
         assert_eq!(
             withheld_err.message,
             "Google Interactions Video withheld the video: No."
@@ -614,7 +614,7 @@ mod tests {
             )
             .unwrap_err();
         assert!(matches!(
-            incomplete_err.kind,
+            &*incomplete_err.kind,
             ErrorKind::InvalidProviderOutput { .. }
         ));
         assert_eq!(

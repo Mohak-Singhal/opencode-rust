@@ -2,8 +2,7 @@
 use super::layout::StateDiagramBoxBounds as BoxBounds;
 use super::note::state_diagram_note_connector;
 use super::search::{
-    StateSearchBudget, StateSearchSpace, create_state_search_budget, create_state_search_space,
-    find_state_manhattan_path,
+    StateSearchBudget, StateSearchSpace, create_state_search_space, find_state_manhattan_path,
 };
 use super::types::*;
 use super::visible_model::{StateVisibleDiagram, is_hidden_composite_marker};
@@ -347,9 +346,9 @@ fn vertical_corridor_crosses(
 }
 fn has_vertical_corridor(from: &BoxBounds, to: &BoxBounds) -> bool {
     if from.center_y < to.center_y {
-        from.top + from.height <= to.top - 1
+        from.top + from.height < to.top
     } else {
-        from.top - 1 >= to.top + to.height
+        from.top > to.top + to.height
     }
 }
 
@@ -640,24 +639,24 @@ pub fn create_state_transition_route_plans(
             .unwrap_or(i32::MIN / 2),
     ) + ell_gap;
 
-    let mut allocate_side_rail = |t: &StateTransition,
-                                  side_rail_lanes: &mut HashMap<String, i32>,
-                                  next_side_rail: &mut i32|
+    let allocate_side_rail = |t: &StateTransition,
+                              side_rail_lanes: &mut HashMap<String, i32>,
+                              next_side_rail: &mut i32|
      -> i32 {
-        if let Some(cid) = innermost_common_composite(diagram, t) {
-            if let Some(comp) = bounds.get(&cid) {
-                let lane = *side_rail_lanes.get(&cid).unwrap_or(&0);
-                side_rail_lanes.insert(cid.clone(), lane + 1);
-                let descendant_right = diagram
-                    .states
-                    .iter()
-                    .filter(|s| containing_composites(diagram, &s.id).contains(&cid))
-                    .filter_map(|s| bounds.get(&s.id).map(|b| b.left + b.width))
-                    .max()
-                    .unwrap_or(comp.left + 1)
-                    .max(comp.left + 1);
-                return (descendant_right + 2 + lane * 3).min(comp.left + comp.width - 2);
-            }
+        if let Some(cid) = innermost_common_composite(diagram, t)
+            && let Some(comp) = bounds.get(&cid)
+        {
+            let lane = *side_rail_lanes.get(&cid).unwrap_or(&0);
+            side_rail_lanes.insert(cid.clone(), lane + 1);
+            let descendant_right = diagram
+                .states
+                .iter()
+                .filter(|s| containing_composites(diagram, &s.id).contains(&cid))
+                .filter_map(|s| bounds.get(&s.id).map(|b| b.left + b.width))
+                .max()
+                .unwrap_or(comp.left + 1)
+                .max(comp.left + 1);
+            return (descendant_right + 2 + lane * 3).min(comp.left + comp.width - 2);
         }
         let rail = *next_side_rail;
         *next_side_rail += 3;
@@ -1093,7 +1092,7 @@ fn add_bottom_lane(b: &mut Builder, rail_y: i32, approach_x: i32) {
     } else {
         to.center_x
     };
-    let cuts = target_x >= from.left && target_x <= from.left + from.width - 1;
+    let cuts = target_x >= from.left && target_x < from.left + from.width;
     let rail_target_x = if cuts {
         (from.left + from.width).max(to.left + to.width) + 2
     } else {
@@ -2032,13 +2031,13 @@ fn label_distance_to_path(x: i32, y: i32, w: i32, h: i32, path: &[DiagramPoint])
 
 fn label_candidates(plan: &RenderPlan, w: i32, h: i32) -> Vec<(i32, i32)> {
     let mut map: HashMap<String, (i32, i32)> = HashMap::new();
-    let mut add = |x: i32, y: i32, map: &mut HashMap<String, (i32, i32)>| {
+    let add = |x: i32, y: i32, map: &mut HashMap<String, (i32, i32)>| {
         map.insert(format!("{x}:{y}"), (x, y));
     };
-    if let Some(l) = &plan.label {
-        if !plan.path_repaired || label_distance_to_path(l.x, l.y, w, h, &plan.path) <= 4 {
-            add(l.x, l.y, &mut map);
-        }
+    if let Some(l) = &plan.label
+        && (!plan.path_repaired || label_distance_to_path(l.x, l.y, w, h, &plan.path) <= 4)
+    {
+        add(l.x, l.y, &mut map);
     }
     for p in &plan.path {
         add(p.x + 2, p.y - h / 2, &mut map);
@@ -2152,7 +2151,7 @@ pub fn create_state_transition_render_plans(
             })
             .cloned()
             .collect();
-        let mut obstacle_claims: Vec<crate::merman::core::spatial::SpatialClaim> = route_obstacles
+        let obstacle_claims: Vec<crate::merman::core::spatial::SpatialClaim> = route_obstacles
             .iter()
             .enumerate()
             .map(|(pi, p)| {
@@ -2164,7 +2163,7 @@ pub fn create_state_transition_render_plans(
                 )
             })
             .collect();
-        let space_index = base_obstacles.add(&obstacle_claims).map_err(|e| e)?;
+        let space_index = base_obstacles.add(&obstacle_claims)?;
         let route_space = create_state_search_space(&space_index, |_| 0);
         let needs = disjoint
             .iter()
@@ -2265,7 +2264,7 @@ fn place_state_transition_labels(
             ));
         }
     }
-    let mut space = SpatialIndex::empty().add(&claims).map_err(|e| e)?;
+    let mut space = SpatialIndex::empty().add(&claims)?;
     let mut endpoint_counts: HashMap<String, i32> = HashMap::new();
     for p in plans {
         let k = format!(
@@ -2395,7 +2394,7 @@ fn place_state_transition_labels(
                     for cand_y in ys {
                         let cand_x = x + dx;
                         let pd = label_distance_to_path(cand_x, cand_y, w, h, &plan.path);
-                        if pd < 2 || pd > 8 {
+                        if !(2..=8).contains(&pd) {
                             continue;
                         }
                         if !is_clear(&space, cand_x, cand_y) {
@@ -2446,9 +2445,8 @@ fn place_state_transition_labels(
                 center_x: 0,
                 center_y: 0,
             },
-        )
-        .map_err(|e| e)?;
-        space = space.add(&[claim]).map_err(|e| e)?;
+        )?;
+        space = space.add(&[claim])?;
         let mut np = plan.clone();
         np.label = Some(RenderLabel {
             x,
@@ -2494,16 +2492,16 @@ pub fn create_state_transition_junction_plans(
                 connected = true;
             }
             if t.from == state.id {
-                if let Some(p) = plan {
-                    if let Some(n) = p.path.first() {
-                        connections.insert(connection_direction(
-                            DiagramPoint {
-                                x: state_bounds.left,
-                                y: state_bounds.top,
-                            },
-                            *n,
-                        ));
-                    }
+                if let Some(p) = plan
+                    && let Some(n) = p.path.first()
+                {
+                    connections.insert(connection_direction(
+                        DiagramPoint {
+                            x: state_bounds.left,
+                            y: state_bounds.top,
+                        },
+                        *n,
+                    ));
                 }
                 connected = true;
             }

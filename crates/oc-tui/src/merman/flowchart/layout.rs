@@ -154,8 +154,8 @@ fn horizontal_rank_gaps(
             }
             let lg =
                 flowchart_horizontal_label_rank_gap(flowchart_label_width(&e.label, visual_length));
-            for i in fi.min(ti)..fi.max(ti) {
-                gaps[i] = gaps[i].max(lg);
+            for gap in &mut gaps[fi.min(ti)..fi.max(ti)] {
+                *gap = (*gap).max(lg);
             }
             continue;
         }
@@ -206,8 +206,8 @@ fn vertical_rank_gaps(
                 continue;
             }
             let lh = split_diagram_lines(&e.label).len() as i32;
-            for i in fi.min(ti)..fi.max(ti) {
-                gaps[i] = gaps[i].max(lh + 2);
+            for gap in &mut gaps[fi.min(ti)..fi.max(ti)] {
+                *gap = (*gap).max(lh + 2);
             }
             continue;
         }
@@ -559,17 +559,17 @@ fn route_overlaps_slot(
     slot: &DiagramBounds,
     node_ids: &HashSet<String>,
 ) -> bool {
-    if route.edge.from == b.id && !node_ids.contains(&b.id) {
-        if let Some(first) = route.points.first() {
-            let c =
-                flowchart_source_connector(&FlowchartEndpointBounds::Subgraph(b.clone()), *first);
-            if c.x >= slot.left
-                && c.x < slot.left + slot.width
-                && c.y >= slot.top
-                && c.y < slot.top + slot.height
-            {
-                return true;
-            }
+    if route.edge.from == b.id
+        && !node_ids.contains(&b.id)
+        && let Some(first) = route.points.first()
+    {
+        let c = flowchart_source_connector(&FlowchartEndpointBounds::Subgraph(b.clone()), *first);
+        if c.x >= slot.left
+            && c.x < slot.left + slot.width
+            && c.y >= slot.top
+            && c.y < slot.top + slot.height
+        {
+            return true;
         }
     }
     for i in 1..route.points.len() {
@@ -876,8 +876,11 @@ fn layout_ranked_nodes(
             .unwrap_or(1)
             .max(1);
         let mut y = 0i32;
-        for ri in 0..keys.len() {
-            let (bands, node_gap) = &rank_bands[ri];
+        for ((bands, node_gap), vgap) in rank_bands
+            .iter()
+            .take(keys.len())
+            .zip(vgaps.iter().chain(std::iter::repeat(&0)))
+        {
             for (bi, band) in bands.iter().enumerate() {
                 let mut x = (canvas_w - band.width) / 2;
                 for n in &band.nodes {
@@ -905,7 +908,7 @@ fn layout_ranked_nodes(
                         0
                     };
             }
-            y += vgaps.get(ri).copied().unwrap_or(0);
+            y += *vgap;
         }
     }
     (bounds, wrapped)
@@ -1518,6 +1521,7 @@ fn top_level_of(sg_by_id: &HashMap<String, FlowchartSubgraph>, id: &str) -> Stri
     }
     cur.map(|s| s.id.clone()).unwrap_or_else(|| id.to_string())
 }
+#[allow(clippy::too_many_arguments)]
 fn move_top_item(
     item: &TopItem,
     dx: i32,
@@ -1654,14 +1658,14 @@ fn ensure_sg_clearance(
         adjusted = true;
         let to_start = pstart(&top_bounds(&items[tidx], nb, sb));
         let offset = if reversed { -deficit } else { deficit };
-        for ci in 0..items.len() {
-            if ci != tidx && pstart(&top_bounds(&items[ci], nb, sb)) < to_start {
+        for (ci, item) in items.iter().enumerate() {
+            if ci != tidx && pstart(&top_bounds(item, nb, sb)) < to_start {
                 continue;
             }
             if ci == fidx {
                 continue;
             }
-            let it = items[ci].clone();
+            let it = item.clone();
             move_top_item(
                 &it,
                 if horizontal { offset } else { 0 },
@@ -1786,28 +1790,28 @@ fn separate_top_level_items(
         let mut cursor: Option<i32> = None;
         let mut prev_id: Option<String> = None;
         let mut moved = false;
-        for ii in 0..items.len() {
-            let ib = top_bounds(&items[ii], nb, sb);
+        for item in &items {
+            let ib = top_bounds(item, nb, sb);
             let (start, size) = (
                 if horizontal { ib.left } else { ib.top },
                 if horizontal { ib.width } else { ib.height },
             );
             let Some(cur) = cursor else {
                 cursor = Some(start + size);
-                prev_id = Some(items[ii].id.clone());
+                prev_id = Some(item.id.clone());
                 continue;
             };
             let pair = prev_id
                 .as_deref()
                 .map(|p| {
-                    min_sg_edge_gap(diagram, p, &items[ii].id, &by_ep, gap, horizontal).max(
-                        min_sg_edge_gap(diagram, &items[ii].id, p, &by_ep, gap, horizontal),
+                    min_sg_edge_gap(diagram, p, &item.id, &by_ep, gap, horizontal).max(
+                        min_sg_edge_gap(diagram, &item.id, p, &by_ep, gap, horizontal),
                     )
                 })
                 .unwrap_or(gap);
             let shift = cur + pair - start;
             moved = moved || shift != 0;
-            let it = items[ii].clone();
+            let it = item.clone();
             move_top_item(
                 &it,
                 if horizontal { shift } else { 0 },
@@ -1819,7 +1823,7 @@ fn separate_top_level_items(
                 &sg_by_id,
             );
             cursor = Some(start + shift + size);
-            prev_id = Some(items[ii].id.clone());
+            prev_id = Some(item.id.clone());
         }
         return moved;
     }
@@ -1971,10 +1975,10 @@ fn separate_top_level_items(
                     let lb = nb.get(lid).unwrap().rect();
                     items[ri].node_ids.iter().any(|rid| {
                         let rb = nb.get(rid).unwrap().rect();
-                        lb.left <= rb.left + rb.width - 1
-                            && lb.left + lb.width - 1 >= rb.left
-                            && lb.top <= rb.top + rb.height - 1
-                            && lb.top + lb.height - 1 >= rb.top
+                        lb.left < rb.left + rb.width
+                            && lb.left + lb.width > rb.left
+                            && lb.top < rb.top + rb.height
+                            && lb.top + lb.height > rb.top
                     })
                 });
                 if !intersects {
@@ -2217,10 +2221,9 @@ fn layout_flowchart_with_direction(
                     if !routes
                         .iter()
                         .any(|r| route_overlaps_slot(r, &sf, &bot, &node_ids))
+                        && let Some(f) = sb.get_mut(&e.from)
                     {
-                        if let Some(f) = sb.get_mut(&e.from) {
-                            f.label_side = LabelSide::Bottom;
-                        }
+                        f.label_side = LabelSide::Bottom;
                     }
                 }
             }

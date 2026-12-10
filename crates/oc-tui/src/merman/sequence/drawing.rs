@@ -239,6 +239,7 @@ fn render_fragment(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_self_message(
     grid: &mut SequenceGrid,
     center_x: i32,

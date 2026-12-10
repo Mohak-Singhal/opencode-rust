@@ -1343,7 +1343,7 @@ fn paste_redirect(
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         },
-        |message| ui::log::error(message),
+        ui::log::error,
     )
 }
 
@@ -1372,20 +1372,13 @@ struct CancelAttempt {
 }
 
 impl CancelAttempt {
-    fn request(
-        client: Client,
-        integration: String,
-        attempt: String,
-        directory: String,
-    ) -> impl std::future::Future<Output = ()> + Send + 'static {
-        async move {
-            let req = Req::new()
-                .path("integrationID", &integration)
-                .path("attemptID", &attempt)
-                .location(&directory)
-                .timeout(Duration::from_secs(5));
-            let _ = client.call("integration.oauth.cancel", req).await;
-        }
+    async fn request(client: Client, integration: String, attempt: String, directory: String) {
+        let req = Req::new()
+            .path("integrationID", &integration)
+            .path("attemptID", &attempt)
+            .location(&directory)
+            .timeout(Duration::from_secs(5));
+        let _ = client.call("integration.oauth.cancel", req).await;
     }
 
     async fn run(mut self) {

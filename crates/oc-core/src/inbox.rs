@@ -122,11 +122,12 @@ pub fn list(bus: &Bus, session: &str) -> anyhow::Result<Vec<InboxRow>> {
 /// Steers with a leading compaction pulled to the front (never across a move).
 pub fn pending_steers(bus: &Bus, session: &str) -> anyhow::Result<Vec<InboxRow>> {
     let mut r = rows(bus, session, "AND delivery = 'steer'")?;
-    if let Some(control) = r.iter().position(InboxRow::is_control) {
-        if control > 0 && r[control].kind == "compaction" {
-            let item = r.remove(control);
-            r.insert(0, item);
-        }
+    if let Some(control) = r.iter().position(InboxRow::is_control)
+        && control > 0
+        && r[control].kind == "compaction"
+    {
+        let item = r.remove(control);
+        r.insert(0, item);
     }
     Ok(r)
 }

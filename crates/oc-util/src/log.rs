@@ -20,6 +20,12 @@ pub fn iso_now() -> String {
         .to_string()
 }
 
+/// OPENCODE_PRINT_LOGS flag, read once (the CLI sets it before init).
+fn print_logs_cached() -> bool {
+    static PRINT_LOGS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PRINT_LOGS.get_or_init(|| std::env::var("OPENCODE_PRINT_LOGS").as_deref() == Ok("1"))
+}
+
 fn level_name(l: &Level) -> &'static str {
     match *l {
         Level::TRACE => "TRACE",
@@ -60,8 +66,20 @@ impl Visit for Fields {
     }
 }
 
+static SINK: std::sync::OnceLock<Arc<Mutex<Sink>>> = std::sync::OnceLock::new();
+
+/// Flush buffered log lines to disk. Call before process exit.
+pub fn flush() {
+    if let Some(sink) = SINK.get()
+        && let Ok(mut sink) = sink.lock()
+        && let Some(f) = sink.file.as_mut()
+    {
+        let _ = f.flush();
+    }
+}
+
 struct Sink {
-    file: Option<std::fs::File>,
+    file: Option<std::io::BufWriter<std::fs::File>>,
 }
 
 pub struct LogfmtLayer {
@@ -90,12 +108,15 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for LogfmtLayer {
         }
         line.push_str(&self.annotations);
         line.push('\n');
-        if std::env::var("OPENCODE_PRINT_LOGS").as_deref() == Ok("1") {
+        if print_logs_cached() {
             let _ = std::io::stderr().write_all(line.as_bytes());
         }
-        if let Ok(mut sink) = self.sink.lock() {
-            if let Some(f) = sink.file.as_mut() {
-                let _ = f.write_all(line.as_bytes());
+        if let Ok(mut sink) = self.sink.lock()
+            && let Some(f) = sink.file.as_mut()
+        {
+            let _ = f.write_all(line.as_bytes());
+            if matches!(*event.metadata().level(), Level::ERROR | Level::WARN) {
+                let _ = f.flush();
             }
         }
     }
@@ -147,9 +168,13 @@ pub fn init(file: &Path, role: &str, level: Option<&str>) {
                 .and_then(parse_level)
         })
         .unwrap_or(tracing::level_filters::LevelFilter::INFO);
+    let sink = Arc::new(Mutex::new(Sink {
+        file: handle.map(std::io::BufWriter::new),
+    }));
+    let _ = SINK.set(sink.clone());
     let layer = LogfmtLayer {
         run,
-        sink: Arc::new(Mutex::new(Sink { file: handle })),
+        sink,
         annotations: format!(" role={}", encode(role)),
     };
     let _ = tracing_subscriber::registry()
@@ -160,6 +185,7 @@ pub fn init(file: &Path, role: &str, level: Option<&str>) {
         .name("log-trim".into())
         .spawn(move || {
             loop {
+                flush();
                 let _ = trim(&target);
                 std::thread::sleep(Duration::from_secs(3600));
             }
@@ -174,10 +200,10 @@ const KEEP: u64 = 25 * 1024 * 1024;
 pub fn trim(target: &Path) -> std::io::Result<()> {
     let lock = PathBuf::from(format!("{}.trim", target.display()));
     if std::fs::create_dir(&lock).is_err() {
-        if let Ok(m) = std::fs::metadata(&lock).and_then(|m| m.modified()) {
-            if m.elapsed().unwrap_or_default() > Duration::from_secs(300) {
-                let _ = std::fs::remove_dir_all(&lock);
-            }
+        if let Ok(m) = std::fs::metadata(&lock).and_then(|m| m.modified())
+            && m.elapsed().unwrap_or_default() > Duration::from_secs(300)
+        {
+            let _ = std::fs::remove_dir_all(&lock);
         }
         return Ok(());
     }

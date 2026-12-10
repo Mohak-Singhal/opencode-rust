@@ -96,13 +96,13 @@ pub fn make(
     });
     Entry::Document {
         path: None,
-        info: Info {
+        info: Box::new(Info {
             providers,
             mcp,
             policies: remote.policies,
             websearch: remote.websearch,
             ..Default::default()
-        },
+        }),
         integration: Some(IntegrationSource {
             integration_id: integration_id.into(),
             connection,

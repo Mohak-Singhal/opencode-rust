@@ -101,7 +101,7 @@ pub enum EventStreamError {
         server: String,
         code: i64,
         message: String,
-        data: Option<Value>,
+        data: Option<Box<Value>>,
     },
     /// The stream broke, fell silent for a minute or failed to open; it can be opened again from the last cursor.
     #[error("{0}")]
@@ -297,7 +297,7 @@ impl Events {
                                     server: server.clone(),
                                     code: error.get("code").and_then(Value::as_i64).unwrap_or_default(),
                                     message: error.get("message").and_then(Value::as_str).unwrap_or_default().to_string(),
-                                    data: error.get("data").cloned(),
+                                    data: error.get("data").cloned().map(Box::new),
                                 }));
                             }
                         };

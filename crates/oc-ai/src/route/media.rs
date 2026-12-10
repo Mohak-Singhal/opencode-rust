@@ -327,7 +327,7 @@ impl Identity {
     pub fn invalid(&self, response: &MediaResponse, message: impl Into<String>) -> AIError {
         let mut e = AIError::invalid_output(&self.id, message);
         e.body = Some(response.text());
-        e.http = Some(response.http.clone());
+        e.http = Some(Box::new(response.http.clone()));
         e
     }
 
@@ -361,7 +361,7 @@ impl Identity {
         };
         let mut e = AIError::new(kind, message);
         e.body = Some(response.text());
-        e.http = Some(response.http.clone());
+        e.http = Some(Box::new(response.http.clone()));
         e
     }
 
@@ -369,7 +369,7 @@ impl Identity {
     pub fn content_policy(&self, response: &MediaResponse, message: impl Into<String>) -> AIError {
         let mut e = AIError::new(ErrorKind::ContentPolicy, message);
         e.body = Some(response.text());
-        e.http = Some(response.http.clone());
+        e.http = Some(Box::new(response.http.clone()));
         e
     }
 
@@ -380,7 +380,7 @@ impl Identity {
             self.name, id
         ));
         e.body = Some(response.text());
-        e.http = Some(response.http.clone());
+        e.http = Some(Box::new(response.http.clone()));
         e
     }
 
@@ -388,7 +388,7 @@ impl Identity {
     pub fn ended_invalid(&self, response: &MediaResponse, message: impl Into<String>) -> AIError {
         let mut e = AIError::invalid_request(message);
         e.body = Some(response.text());
-        e.http = Some(response.http.clone());
+        e.http = Some(Box::new(response.http.clone()));
         e
     }
 
@@ -401,7 +401,7 @@ impl Identity {
             message,
         );
         e.body = Some(response.text());
-        e.http = Some(response.http.clone());
+        e.http = Some(Box::new(response.http.clone()));
         e
     }
 
@@ -727,7 +727,7 @@ pub async fn execute_stream(
         ));
     }
     let mut chunks = response.bytes_stream();
-    let timeouts = call.timeouts.clone();
+    let timeouts = call.timeouts;
     let started = tokio::time::Instant::now();
     let stream_http = http.clone();
     let body = async_stream::try_stream! {

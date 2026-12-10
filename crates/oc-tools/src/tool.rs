@@ -420,7 +420,7 @@ pub struct ToolError {
     pub message: String,
     pub cause: Option<ErrorCause>,
     pub content: Option<Vec<ToolContent>>,
-    pub metadata: Option<Metadata>,
+    pub metadata: Option<Box<Metadata>>,
     pub kind: ToolErrorKind,
 }
 
@@ -483,7 +483,7 @@ impl ToolError {
     }
 
     pub fn with_metadata(mut self, metadata: Metadata) -> Self {
-        self.metadata = Some(metadata);
+        self.metadata = Some(Box::new(metadata));
         self
     }
 

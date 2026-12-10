@@ -849,7 +849,7 @@ mod tests {
     };
     use crate::generated::{
         ExperimentalBlobContentRequest, ExperimentalMachineFileReadRequest,
-        ExperimentalMediaGetRequest, ExperimentalPersistentPtyGetRequest, LitUser, Op, OPS,
+        ExperimentalMediaGetRequest, ExperimentalPersistentPtyGetRequest, LitUser, OPS, Op,
         PersistentPtyInfo, PersistentPtyInfoOutput, PersistentPtyInfoSize, Pty, PtyGetRequest,
         PtyStatus, SessionInfo, SessionInfoTime, SessionMessageInfo, SessionMessageUser,
         SessionMessageUserTime,
@@ -892,7 +892,10 @@ mod tests {
             .iter()
             .map(|op| format!("{op:?}"))
             .collect();
-        assert_eq!(expected, covered, "the special-route test table drifted from OPS");
+        assert_eq!(
+            expected, covered,
+            "the special-route test table drifted from OPS"
+        );
     }
 
     struct FakeBackend {
@@ -932,7 +935,7 @@ mod tests {
                 files: None,
                 agents: None,
                 skills: None,
-                r#type: LitUser::default(),
+                r#type: LitUser,
             })])
         }
 
@@ -1103,8 +1106,8 @@ mod tests {
             ready: true,
             ..Default::default()
         };
-        let (router, _handle) = router(fake.clone() as Arc<dyn crate::backend::Backend>, &opts)
-            .unwrap();
+        let (router, _handle) =
+            router(fake.clone() as Arc<dyn crate::backend::Backend>, &opts).unwrap();
         (router, fake, dir)
     }
 
@@ -1200,7 +1203,11 @@ mod tests {
                 &[("accept", "application/json")],
             )
             .await;
-            assert_eq!(res.status(), HttpStatus::UNAUTHORIZED, "codes are single-use");
+            assert_eq!(
+                res.status(),
+                HttpStatus::UNAUTHORIZED,
+                "codes are single-use"
+            );
         }
 
         // session.list / session.message.list: data + cursor envelopes.
@@ -1251,7 +1258,10 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), HttpStatus::OK);
-        assert_eq!(header_str(&res, "etag"), Some(format!("\"{hash}\"").as_str()));
+        assert_eq!(
+            header_str(&res, "etag"),
+            Some(format!("\"{hash}\"").as_str())
+        );
         let media_bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -1365,7 +1375,9 @@ mod tests {
         let token = body_json(res).await;
         // Envelope::Location: `{location, data: {ticket, expires_in}}`.
         assert!(
-            token["data"]["ticket"].as_str().is_some_and(|t| !t.is_empty()),
+            token["data"]["ticket"]
+                .as_str()
+                .is_some_and(|t| !t.is_empty()),
             "{token}"
         );
 
@@ -1379,7 +1391,9 @@ mod tests {
         assert_eq!(res.status(), HttpStatus::OK);
         let token = body_json(res).await;
         assert!(
-            token["data"]["ticket"].as_str().is_some_and(|t| !t.is_empty()),
+            token["data"]["ticket"]
+                .as_str()
+                .is_some_and(|t| !t.is_empty()),
             "{token}"
         );
 

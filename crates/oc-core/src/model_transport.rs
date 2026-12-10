@@ -142,21 +142,21 @@ fn accepted(delivery: u8) -> bool {
 }
 
 fn error_code(error: &AIError) -> Option<&str> {
-    match &error.kind {
+    match &*error.kind {
         ErrorKind::Transport { code, .. } => code.as_deref(),
         _ => None,
     }
 }
 
 fn error_phase(error: &AIError) -> Option<&str> {
-    match &error.kind {
+    match &*error.kind {
         ErrorKind::Transport { phase, .. } => phase.as_deref(),
         _ => None,
     }
 }
 
 fn error_delivery(error: &AIError) -> Option<&str> {
-    match &error.kind {
+    match &*error.kind {
         ErrorKind::Transport { delivery, .. } => delivery.as_deref(),
         _ => None,
     }
@@ -903,12 +903,15 @@ struct Bound {
     idle: IdleTimeout,
 }
 
+/// Completion callback slot shared with the frame stream.
+type CompletionSlot = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
 impl ChannelExecutor for Bound {
     fn execute(&self, exchange: ChannelExchange) -> ChannelExecution {
         let owner = self.transport.state(&self.session_id);
         let transport = self.transport.clone();
         let (interceptor, idle) = (self.interceptor.clone(), self.idle);
-        let completion: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>> = Arc::default();
+        let completion: CompletionSlot = Arc::default();
         let slot = completion.clone();
         let frames = async_stream::stream! {
             // Exchanges of one session run one at a time; the lock is held until the frames end.

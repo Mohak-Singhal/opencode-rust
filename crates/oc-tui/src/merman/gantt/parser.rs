@@ -220,7 +220,7 @@ fn parse_start(
         return parse_date(value, format, line, src);
     }
     let deps = after_re.replace(value, "");
-    let ids: Vec<&str> = deps.trim().split_whitespace().collect();
+    let ids: Vec<&str> = deps.split_whitespace().collect();
     for id in &ids {
         if !by_id.contains_key(*id) {
             return Err(err_r(line, src, &format!("Unknown Gantt task id \"{id}\"")));

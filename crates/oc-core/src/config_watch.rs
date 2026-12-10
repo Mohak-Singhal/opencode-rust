@@ -10,13 +10,16 @@ use notify::{RecursiveMode, Watcher};
 use oc_config::discovery::{DEBOUNCE_MS, Inputs, WatchTarget};
 use tokio::sync::mpsc;
 
+/// Planned targets with real paths, and the paths whose changes feed the config.
+type WatchFilter = (Vec<(WatchTarget, PathBuf)>, Inputs);
+
 /// A set of filesystem watches reconciled against `ConfigWatch.plan`.
 pub struct ConfigWatch {
     watcher: notify::RecommendedWatcher,
     /// key → target
     active: HashMap<String, WatchTarget>,
     /// Each planned target with its real path, and the paths whose changes feed the config.
-    filter: Arc<parking_lot::RwLock<(Vec<(WatchTarget, PathBuf)>, Inputs)>>,
+    filter: Arc<parking_lot::RwLock<WatchFilter>>,
 }
 
 /// `FSUtil.ignoreGlobs`: a path inside an ignored directory (`node_modules`, `.git`, `.venv`, `venv`,
@@ -78,8 +81,7 @@ pub fn reloads(targets: &[(WatchTarget, PathBuf)], inputs: &Inputs, path: &Path)
 impl ConfigWatch {
     /// Start watching; every change to a config input sends `()` on `changes`.
     pub fn new(changes: mpsc::UnboundedSender<()>) -> notify::Result<Self> {
-        let filter: Arc<parking_lot::RwLock<(Vec<(WatchTarget, PathBuf)>, Inputs)>> =
-            Arc::default();
+        let filter: Arc<parking_lot::RwLock<WatchFilter>> = Arc::default();
         let reading = filter.clone();
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             let Ok(event) = event else { return };

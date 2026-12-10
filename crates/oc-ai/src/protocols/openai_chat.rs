@@ -437,19 +437,15 @@ fn lower_assistant(
         if configured.is_some() && (require_reasoning || !reasoning.is_empty()) {
             configured.map(String::from)
         } else if reasoning.is_empty() {
-            if require_reasoning {
-                Some("reasoning_content".into())
-            } else {
-                None
-            }
+            require_reasoning.then(|| "reasoning_content".into())
         } else if observed_field.is_some() {
             observed_field
-        } else if !fully_structured || require_reasoning {
-            Some("reasoning_content".into())
-        } else if details
-            .as_ref()
-            .map(|d| d.iter().any(is_kimi_detail))
-            .unwrap_or(false)
+        } else if !fully_structured
+            || require_reasoning
+            || details
+                .as_ref()
+                .map(|d| d.iter().any(is_kimi_detail))
+                .unwrap_or(false)
         {
             Some("reasoning_content".into())
         } else {
@@ -466,7 +462,7 @@ fn lower_assistant(
                 .and_then(|m| m.get("reasoningOpaque"))
                 .and_then(Value::as_str)
         })
-        .last()
+        .next_back()
         .map(String::from);
     let reasoning_text: Option<String> =
         if reasoning.is_empty() || (opaque.is_some() && text.is_empty()) {
@@ -695,12 +691,12 @@ pub fn body_fields(request: &LLMRequest, opts: &ChatOptions) -> Result<Fields, A
     let flat_request = shared::flatten_request(request);
     let request = &flat_request;
     let compat = request.compat();
-    if let Some(field) = &compat.reasoning_field {
-        if RESERVED_REASONING_FIELDS.contains(&field.as_str()) {
-            return Err(AIError::invalid_request(format!(
-                "OpenAI Chat reasoning field conflicts with reserved field {field}"
-            )));
-        }
+    if let Some(field) = &compat.reasoning_field
+        && RESERVED_REASONING_FIELDS.contains(&field.as_str())
+    {
+        return Err(AIError::invalid_request(format!(
+            "OpenAI Chat reasoning field conflicts with reserved field {field}"
+        )));
     }
     let generation = request.generation_options();
     let (tools_flat, flattened) = flatten_tool_request(request);
@@ -825,10 +821,10 @@ pub fn body_fields(request: &LLMRequest, opts: &ChatOptions) -> Result<Fields, A
     if supports_store {
         f.insert("store".into(), Some(json!(po.store.unwrap_or(false))));
     }
-    if compat.supports_prompt_cache_key.unwrap_or(false) {
-        if let Some(key) = prompt_cache_key(request).filter(|k| !k.is_empty()) {
-            f.insert("prompt_cache_key".into(), Some(json!(key)));
-        }
+    if compat.supports_prompt_cache_key.unwrap_or(false)
+        && let Some(key) = prompt_cache_key(request).filter(|k| !k.is_empty())
+    {
+        f.insert("prompt_cache_key".into(), Some(json!(key)));
     }
     // Inline markers carry the lifetime when the policy places them.
     if !crate::compile::places_markers(request)
@@ -1606,11 +1602,11 @@ impl ChatParser {
             },
             self.reasoning_opaque.clone().as_deref(),
         );
-        if let Some(extra) = self.hooks.reasoning_end_metadata() {
-            if let Some(inner) = metadata.get_mut(&self.key).and_then(Value::as_object_mut) {
-                for (k, v) in extra {
-                    inner.insert(k, v);
-                }
+        if let Some(extra) = self.hooks.reasoning_end_metadata()
+            && let Some(inner) = metadata.get_mut(&self.key).and_then(Value::as_object_mut)
+        {
+            for (k, v) in extra {
+                inner.insert(k, v);
             }
         }
         if (self.details_observed || self.reasoning_opaque.is_some()) && !self.reasoning_emitted {
@@ -1632,10 +1628,10 @@ impl ChatParser {
 
 impl StreamParser for ChatParser {
     fn step(&mut self, frame: &Frame) -> Result<Step, AIError> {
-        if let Frame::Text(t) = frame {
-            if t == "[DONE]" {
-                return Ok(Step::terminal(vec![]));
-            }
+        if let Frame::Text(t) = frame
+            && t == "[DONE]"
+        {
+            return Ok(Step::terminal(vec![]));
         }
         let event = decode_json_frame(ADAPTER, &self.label, frame)?;
         if !event.is_object() {

@@ -130,7 +130,7 @@ fn hex_digit(u: u16) -> Option<u8> {
 /// Hex pairs up to the first that is not one (or `limit` bytes); an odd last digit is dropped.
 fn hex_decode(units: &[u16], limit: usize) -> Vec<u8> {
     let mut out = Vec::new();
-    for pair in units.chunks_exact(2) {
+    for pair in units.as_chunks::<2>().0 {
         if out.len() >= limit {
             break;
         }
@@ -220,7 +220,9 @@ pub fn decode(bytes: &[u8], enc: Encoding) -> JsStr {
         Encoding::Ascii => JsStr::from_units(bytes.iter().map(|&b| (b & 0x7f) as u16).collect()),
         Encoding::Utf16le => JsStr::from_units(
             bytes
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|p| u16::from_le_bytes([p[0], p[1]]))
                 .collect(),
         ),
@@ -962,10 +964,10 @@ fn fill(buf: &BytesData, args: &[Arg]) -> JsResult<()> {
         let units = s.units();
         if units.is_empty() {
             value = Arg::Number(0.0);
-        } else if units.len() == 1 {
-            if (normalized == Encoding::Utf8 && units[0] < 128) || normalized == Encoding::Latin1 {
-                value = Arg::Number(units[0] as f64);
-            }
+        } else if units.len() == 1
+            && ((normalized == Encoding::Utf8 && units[0] < 128) || normalized == Encoding::Latin1)
+        {
+            value = Arg::Number(units[0] as f64);
         }
         enc = Some(normalized);
     }

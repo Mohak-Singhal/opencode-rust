@@ -21,7 +21,7 @@ use crate::interp::function::{
 use crate::interp::iteration::{Cursor, Mode, Step, iterator_object};
 use crate::interp::references::is_runtime_reference;
 use crate::interp::{Rt, Site};
-use crate::object::{self, HIDDEN, Obj, ObjKind, define, get};
+use crate::object::{HIDDEN, Obj, ObjKind, define, get};
 use crate::value::{JsStr, PropKey, Sym, Value};
 
 /// A header list: combined values by lowercase name (kept sorted), plus the `set-cookie` values in order.

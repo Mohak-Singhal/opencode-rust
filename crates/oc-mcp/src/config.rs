@@ -92,20 +92,15 @@ fn positive<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D
 /// to legacy when the server does not support it. "legacy" opens with the initialize handshake
 /// and speaks protocol revisions up to 2025-11-25. "2026-07-28" requires that revision and fails
 /// otherwise.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Protocol {
     #[serde(rename = "legacy")]
     Legacy,
     #[serde(rename = "auto")]
+    #[default]
     Auto,
     #[serde(rename = "2026-07-28")]
     V2026_07_28,
-}
-
-impl Default for Protocol {
-    fn default() -> Self {
-        Self::Auto
-    }
 }
 
 impl Protocol {

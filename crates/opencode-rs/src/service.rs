@@ -1048,6 +1048,28 @@ pub async fn shutdown_persistent_pty(file: &Path) {
     }
 }
 
+/// `fs.rename(...).pipe(Effect.retry({ times: 20, schedule: Schedule.spaced("10 millis") }))`.
+pub fn retry_rename(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) if attempt >= 20 => return Err(e),
+            Err(_) => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+/// `ServiceConfig.processEnv`: the saved environment minus `XDG_STATE_HOME`. Clients find the service at its
+/// registration under the state directory, so the service keeps the one it was launched with.
+pub fn process_env<V>(mut env: indexmap::IndexMap<String, V>) -> indexmap::IndexMap<String, V> {
+    env.shift_remove("XDG_STATE_HOME");
+    env
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1096,26 +1118,4 @@ mod tests {
         );
         assert!(decode_info(r#"{"remoteAccepted":false}"#).is_none());
     }
-}
-
-/// `fs.rename(...).pipe(Effect.retry({ times: 20, schedule: Schedule.spaced("10 millis") }))`.
-pub fn retry_rename(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    let mut attempt = 0;
-    loop {
-        match std::fs::rename(from, to) {
-            Ok(()) => return Ok(()),
-            Err(e) if attempt >= 20 => return Err(e),
-            Err(_) => {
-                attempt += 1;
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-        }
-    }
-}
-
-/// `ServiceConfig.processEnv`: the saved environment minus `XDG_STATE_HOME`. Clients find the service at its
-/// registration under the state directory, so the service keeps the one it was launched with.
-pub fn process_env<V>(mut env: indexmap::IndexMap<String, V>) -> indexmap::IndexMap<String, V> {
-    env.shift_remove("XDG_STATE_HOME");
-    env
 }

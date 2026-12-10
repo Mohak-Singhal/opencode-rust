@@ -48,10 +48,10 @@ fn namespace_error(name: &str) -> Option<RegistrationError> {
 /// Validate a registration (`registrationError`).
 pub fn registration_error(tool: &dyn Tool) -> Option<RegistrationError> {
     let options = tool.options();
-    if let Some(namespace) = &options.namespace {
-        if let Some(error) = namespace_error(namespace) {
-            return Some(error);
-        }
+    if let Some(namespace) = &options.namespace
+        && let Some(error) = namespace_error(namespace)
+    {
+        return Some(error);
     }
     let name = normalized_name(tool.name());
     if !segment_ok(&name) {
@@ -386,10 +386,10 @@ impl Snapshot {
                 definition
             })
             .collect();
-        if self.execute_enabled {
-            if let Some(execute) = execute {
-                out.push(execute);
-            }
+        if self.execute_enabled
+            && let Some(execute) = execute
+        {
+            out.push(execute);
         }
         out
     }
@@ -469,12 +469,13 @@ impl Snapshot {
             input = tool.prepare_input(input);
         }
         hooks.before(&mut tool_name, &mut input, &ctx).await?;
-        if let Some(advertised) = advertised {
-            if !advertised.contains(&tool_name) && self.direct_tool(&tool_name).is_some() {
-                return Err(ToolError::new(format!(
-                    "Tool is not available for this request: {tool_name}"
-                )));
-            }
+        if let Some(advertised) = advertised
+            && !advertised.contains(&tool_name)
+            && self.direct_tool(&tool_name).is_some()
+        {
+            return Err(ToolError::new(format!(
+                "Tool is not available for this request: {tool_name}"
+            )));
         }
         let Some(tool) = self.direct_tool(&tool_name) else {
             return Err(ToolError::new(format!(

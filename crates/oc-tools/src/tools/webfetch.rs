@@ -153,6 +153,12 @@ pub(crate) fn permission_site(url: &str) -> Vec<String> {
 type RedirectCheck<'a> =
     &'a (dyn Fn(String) -> BoxFuture<'static, Result<(), PermissionError>> + Send + Sync);
 
+impl Default for WebFetchTool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl WebFetchTool {
     /// Redirects are followed by the tool, never by the client, so each new URL is checked
     /// against the permission rules first.
@@ -280,10 +286,9 @@ impl WebFetchTool {
             .get("content-length")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<u64>().ok())
+            && length > MAX_RESPONSE_BYTES as u64
         {
-            if length > MAX_RESPONSE_BYTES as u64 {
-                return Err(too_large().into());
-            }
+            return Err(too_large().into());
         }
         let mut body = Vec::new();
         let mut stream = response.bytes_stream();

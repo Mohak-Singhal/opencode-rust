@@ -92,8 +92,10 @@ impl Streams {
 
 fn call_error(error: CallError) -> AisdkError {
     match error {
-        CallError::Remote(error) if error.kind.as_deref() == Some("aisdk.error") => {
-            let data = error.data.unwrap_or(Value::Null);
+        CallError::Remote(error)
+            if error.kind.as_ref().map(|s| s.as_str()) == Some("aisdk.error") =>
+        {
+            let data = error.data.map(|d| *d).unwrap_or(Value::Null);
             AisdkError::Provider {
                 operation: data
                     .get("operation")
@@ -106,7 +108,9 @@ fn call_error(error: CallError) -> AisdkError {
                     .unwrap_or_else(|| json!({ "kind": "unknown", "message": error.message })),
             }
         }
-        CallError::Remote(error) if error.kind.as_deref() == Some("aisdk.init") => {
+        CallError::Remote(error)
+            if error.kind.as_ref().map(|s| s.as_str()) == Some("aisdk.init") =>
+        {
             AisdkError::Init {
                 detail: error
                     .data

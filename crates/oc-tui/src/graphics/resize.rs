@@ -56,7 +56,9 @@ pub fn area(src: &Picture, width: u32, height: u32) -> Picture {
     // Premultiplied linear floats.
     let pre: Vec<[f32; 4]> = src
         .rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             let a = p[3] as f32 / 255.0;
             [

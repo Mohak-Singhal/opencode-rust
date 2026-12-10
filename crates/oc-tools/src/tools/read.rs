@@ -1949,17 +1949,16 @@ mod tests {
         )
         .unwrap();
         for offset in [2, -3] {
-            match read(&file, "late-nul.txt", page(Some(offset), Some(1))).unwrap() {
-                other => assert_eq!(
-                    other,
-                    ReadOutput::Text {
-                        content: "selected".into(),
-                        offset: 2,
-                        line_count: 1,
-                        next: Some(3)
-                    }
-                ),
-            }
+            let other = read(&file, "late-nul.txt", page(Some(offset), Some(1))).unwrap();
+            assert_eq!(
+                other,
+                ReadOutput::Text {
+                    content: "selected".into(),
+                    offset: 2,
+                    line_count: 1,
+                    next: Some(3)
+                }
+            );
         }
         assert!(matches!(
             read(&file, "late-nul.txt", page(Some(5), Some(1))),

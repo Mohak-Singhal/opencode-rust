@@ -390,10 +390,9 @@ pub fn from_catalog_model(
     let mut resolved = model.clone();
     if resolved.settings.as_ref().and_then(|s| s.get("apiKey"))
         == Some(&Value::String(String::new()))
+        && let Some(settings) = resolved.settings.as_mut()
     {
-        if let Some(settings) = resolved.settings.as_mut() {
-            settings.shift_remove("apiKey");
-        }
+        settings.shift_remove("apiKey");
     }
     let package = resolved.package.clone().unwrap_or_default();
     let unsupported = || ResolveError::UnsupportedPackage {
@@ -512,10 +511,10 @@ pub fn from_catalog_model(
     let http = HttpOptions::merge(&[defaults.http.as_ref(), Some(&transport)]);
     let runtime = runtime.with_defaults(ModelDefaults { http, ..defaults });
 
-    if let Some(base_url) = runtime.route.endpoint.base_url.as_deref() {
-        if let Some(failure) = unresolved(&resolved, base_url) {
-            return Err(failure);
-        }
+    if let Some(base_url) = runtime.route.endpoint.base_url.as_deref()
+        && let Some(failure) = unresolved(&resolved, base_url)
+    {
+        return Err(failure);
     }
     let native = resolved
         .settings
@@ -718,10 +717,9 @@ pub fn from_catalog_media(
     let mut resolved = model.clone();
     if resolved.settings.as_ref().and_then(|s| s.get("apiKey"))
         == Some(&Value::String(String::new()))
+        && let Some(settings) = resolved.settings.as_mut()
     {
-        if let Some(settings) = resolved.settings.as_mut() {
-            settings.shift_remove("apiKey");
-        }
+        settings.shift_remove("apiKey");
     }
     let package = resolved.package.clone().unwrap_or_default();
     let unsupported = || ResolveError::UnsupportedPackage {

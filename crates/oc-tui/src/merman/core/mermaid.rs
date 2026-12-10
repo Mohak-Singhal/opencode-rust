@@ -239,14 +239,13 @@ pub fn decode_html_strict(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i] == b'&' {
-            if let Some(semi) = value[i..].find(';') {
-                if let Some(d) = decode_entity_body(&value[i + 1..i + semi]) {
-                    out.push_str(&d);
-                    i += semi + 1;
-                    continue;
-                }
-            }
+        if bytes[i] == b'&'
+            && let Some(semi) = value[i..].find(';')
+            && let Some(d) = decode_entity_body(&value[i + 1..i + semi])
+        {
+            out.push_str(&d);
+            i += semi + 1;
+            continue;
         }
         let l = value[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
         out.push_str(&value[i..i + l]);

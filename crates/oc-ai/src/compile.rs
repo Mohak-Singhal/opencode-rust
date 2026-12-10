@@ -82,10 +82,10 @@ pub fn normalize_tool_history(messages: &[Message]) -> Vec<Message> {
             continue;
         }
         for part in &message.content {
-            if let ContentPart::ToolCall(call) = part {
-                if call.provider_executed != Some(true) {
-                    pending.insert(call.id.clone(), call.clone());
-                }
+            if let ContentPart::ToolCall(call) = part
+                && call.provider_executed != Some(true)
+            {
+                pending.insert(call.id.clone(), call.clone());
             }
         }
     }
@@ -550,18 +550,18 @@ fn moonshot_node(schema: &Value) -> Value {
                     out.insert(key.clone(), value.clone());
                     continue;
                 }
-                if SCHEMA_MAPS.contains(&key.as_str()) {
-                    if let Value::Object(map) = value {
-                        out.insert(
-                            key.clone(),
-                            Value::Object(
-                                map.iter()
-                                    .map(|(k, v)| (k.clone(), moonshot_node(v)))
-                                    .collect(),
-                            ),
-                        );
-                        continue;
-                    }
+                if SCHEMA_MAPS.contains(&key.as_str())
+                    && let Value::Object(map) = value
+                {
+                    out.insert(
+                        key.clone(),
+                        Value::Object(
+                            map.iter()
+                                .map(|(k, v)| (k.clone(), moonshot_node(v)))
+                                .collect(),
+                        ),
+                    );
+                    continue;
                 }
                 if key == "items" {
                     if obj.get("prefixItems").is_some_and(Value::is_array) {
@@ -629,55 +629,51 @@ fn gemini_normalize_node(schema: &Value) -> Value {
                     out.insert(key.clone(), value.clone());
                     continue;
                 }
-                if SCHEMA_MAPS.contains(&k) {
-                    if let Value::Object(map) = value {
-                        out.insert(
-                            key.clone(),
-                            Value::Object(
-                                map.iter()
-                                    .map(|(n, v)| (n.clone(), gemini_normalize_node(v)))
-                                    .collect(),
-                            ),
-                        );
-                        continue;
-                    }
+                if SCHEMA_MAPS.contains(&k)
+                    && let Value::Object(map) = value
+                {
+                    out.insert(
+                        key.clone(),
+                        Value::Object(
+                            map.iter()
+                                .map(|(n, v)| (n.clone(), gemini_normalize_node(v)))
+                                .collect(),
+                        ),
+                    );
+                    continue;
                 }
-                if k == "required" {
-                    if let (Some(props), Value::Array(names)) = (properties, value) {
-                        out.insert(
-                            key.clone(),
-                            Value::Array(
-                                names
-                                    .iter()
-                                    .filter(|n| {
-                                        n.as_str().map(|s| props.contains_key(s)).unwrap_or(false)
-                                    })
-                                    .cloned()
-                                    .collect(),
-                            ),
-                        );
-                        continue;
-                    }
+                if k == "required"
+                    && let (Some(props), Value::Array(names)) = (properties, value)
+                {
+                    out.insert(
+                        key.clone(),
+                        Value::Array(
+                            names
+                                .iter()
+                                .filter(|n| {
+                                    n.as_str().map(|s| props.contains_key(s)).unwrap_or(false)
+                                })
+                                .cloned()
+                                .collect(),
+                        ),
+                    );
+                    continue;
                 }
-                if k == "exclusiveMinimum" {
-                    if let Value::Bool(b) = value {
-                        if *b {
-                            if let Some(min) = obj.get("minimum").filter(|m| m.is_number()) {
-                                out.insert(key.clone(), min.clone());
-                            }
-                        }
-                        continue;
+                if k == "exclusiveMinimum"
+                    && let Value::Bool(b) = value
+                {
+                    if *b && let Some(min) = obj.get("minimum").filter(|m| m.is_number()) {
+                        out.insert(key.clone(), min.clone());
                     }
+                    continue;
                 }
-                if k == "exclusiveMaximum" {
-                    if let Value::Bool(b) = value {
-                        if *b {
-                            if let Some(max) = obj.get("maximum").filter(|m| m.is_number()) {
-                                out.insert(key.clone(), max.clone());
-                            }
-                        }
-                        continue;
+                if k == "exclusiveMaximum"
+                    && let Value::Bool(b) = value
+                {
+                    if *b && let Some(max) = obj.get("maximum").filter(|m| m.is_number()) {
+                        out.insert(key.clone(), max.clone());
                     }
+                    continue;
                 }
                 if k == "minimum" && obj.get("exclusiveMinimum") == Some(&Value::Bool(true)) {
                     continue;
@@ -685,14 +681,14 @@ fn gemini_normalize_node(schema: &Value) -> Value {
                 if k == "maximum" && obj.get("exclusiveMaximum") == Some(&Value::Bool(true)) {
                     continue;
                 }
-                if k == "items" {
-                    if let Value::Array(items) = value {
-                        out.insert(
-                            "prefixItems".into(),
-                            Value::Array(items.iter().map(gemini_normalize_node).collect()),
-                        );
-                        continue;
-                    }
+                if k == "items"
+                    && let Value::Array(items) = value
+                {
+                    out.insert(
+                        "prefixItems".into(),
+                        Value::Array(items.iter().map(gemini_normalize_node).collect()),
+                    );
+                    continue;
                 }
                 if k == "additionalItems" && obj.get("items").map(Value::is_array).unwrap_or(false)
                 {

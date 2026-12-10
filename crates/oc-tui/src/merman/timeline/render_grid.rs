@@ -23,7 +23,7 @@ pub fn render_timeline_styled(
     grid: &TimelineGrid,
     colors: &ResolvedTimelineStyleColors,
 ) -> Vec<Vec<TimelineStyledRun>> {
-    let mut lines = std::cell::RefCell::new(vec![Vec::new()]);
+    let lines = std::cell::RefCell::new(vec![Vec::new()]);
     grid.for_each_run_keyed(
         |c| Some(format!("{:?}", c.style)),
         &mut |run| {

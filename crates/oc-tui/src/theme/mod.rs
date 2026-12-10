@@ -160,7 +160,7 @@ pub fn generate_system(colors: &TerminalColors, mode: Mode) -> v1::V1Resolved {
         .and_then(Rgba::from_hex)
         .or_else(|| pal(7))
         .unwrap_or_default();
-    let transparent = Rgba::rgba(bg.r, bg.g, bg.b, 0);
+    let transparent = Rgba::from_channels(bg.r, bg.g, bg.b, 0);
     let dark = mode == Mode::Dark;
     let col = |i: usize| pal(i).unwrap_or_else(|| color::ansi(i as i64));
     let grays = gray_scale(bg, dark);

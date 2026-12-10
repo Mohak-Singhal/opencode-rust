@@ -85,6 +85,7 @@ fn model_json(model: &ModelRef) -> Value {
 
 /// Runs the flow's shaping hook on `req` (system, messages, options and, except for titles, the
 /// tool definitions) and then `session.model.request`.
+#[allow(clippy::too_many_arguments)]
 pub async fn shape(
     plugins: &Arc<Plugins>,
     key: &str,
@@ -153,7 +154,7 @@ pub async fn shape(
             .tools
             .iter()
             .filter_map(|t| match t {
-                ToolEntry::Tool(d) => Some(d.clone()),
+                ToolEntry::Tool(d) => Some((**d).clone()),
                 _ => None,
             })
             .collect();
@@ -238,7 +239,7 @@ pub async fn shape(
                 definition.name = name;
                 definition.description = description;
                 definition.input_schema = input.as_object().cloned().unwrap_or_default();
-                tools.push(ToolEntry::Tool(definition));
+                tools.push(ToolEntry::Tool(Box::new(definition)));
             }
             // Keep provider-native entries (namespaces) as they were.
             tools.extend(
@@ -834,6 +835,7 @@ pub async fn model_request(
 }
 
 /// `session.retry`: may override the retry decision (`{retry: false}` stops retrying).
+#[allow(clippy::too_many_arguments)]
 pub async fn retry(
     plugins: &Arc<Plugins>,
     key: &str,

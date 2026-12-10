@@ -217,11 +217,11 @@ impl Agents {
     pub fn list(&self) -> Vec<&Agent> {
         let d = self.default_id();
         let mut out: Vec<&Agent> = self.items.values().collect();
-        if let Some(d) = d {
-            if let Some(pos) = out.iter().position(|a| a.id == d) {
-                let item = out.remove(pos);
-                out.insert(0, item);
-            }
+        if let Some(d) = d
+            && let Some(pos) = out.iter().position(|a| a.id == d)
+        {
+            let item = out.remove(pos);
+            out.insert(0, item);
         }
         out
     }

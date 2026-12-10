@@ -23,7 +23,7 @@ impl Rgba {
             src: None,
         }
     }
-    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+    pub const fn from_channels(r: u8, g: u8, b: u8, a: u8) -> Self {
         Rgba {
             r,
             g,
@@ -32,7 +32,7 @@ impl Rgba {
             src: None,
         }
     }
-    pub const TRANSPARENT: Rgba = Rgba::rgba(0, 0, 0, 0);
+    pub const TRANSPARENT: Rgba = Rgba::from_channels(0, 0, 0, 0);
 
     /// `RGBA.fromHex`: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`.
     pub fn from_hex(s: &str) -> Option<Rgba> {
@@ -49,9 +49,14 @@ impl Rgba {
         let cs: Vec<char> = h.chars().collect();
         match cs.len() {
             3 => Some(Rgba::rgb(d(cs[0])?, d(cs[1])?, d(cs[2])?)),
-            4 => Some(Rgba::rgba(d(cs[0])?, d(cs[1])?, d(cs[2])?, d(cs[3])?)),
+            4 => Some(Rgba::from_channels(
+                d(cs[0])?,
+                d(cs[1])?,
+                d(cs[2])?,
+                d(cs[3])?,
+            )),
             6 => Some(Rgba::rgb(p(&h[0..2])?, p(&h[2..4])?, p(&h[4..6])?)),
-            8 => Some(Rgba::rgba(
+            8 => Some(Rgba::from_channels(
                 p(&h[0..2])?,
                 p(&h[2..4])?,
                 p(&h[4..6])?,

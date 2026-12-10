@@ -149,7 +149,11 @@ mod tests {
     use crate::types::*;
     use serde_json::json;
     fn tool(name: &str) -> ToolEntry {
-        ToolEntry::Tool(ToolDefinition::new(name, name, json!({"type":"object"})))
+        ToolEntry::Tool(Box::new(ToolDefinition::new(
+            name,
+            name,
+            json!({"type":"object"}),
+        )))
     }
     fn base() -> LLMRequest {
         let model = openai_responses::route().model("gpt-6").unwrap();

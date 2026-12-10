@@ -113,10 +113,11 @@ pub enum EventNotification {
 }
 
 type Callback = Arc<dyn Fn() + Send + Sync>;
+type ErrorCallback = dyn Fn(&McpError) + Send + Sync;
 
 #[derive(Default)]
 struct Callbacks {
-    on_error: Option<Arc<dyn Fn(&McpError) + Send + Sync>>,
+    on_error: Option<Arc<ErrorCallback>>,
     on_close: Option<Callback>,
     tools: Option<Callback>,
     prompts: Option<Callback>,
@@ -305,11 +306,11 @@ impl Client {
     fn on_message(self: &Arc<Self>, message: Value) {
         if jsonrpc::is_response(&message) {
             let id = message.get("id").cloned().unwrap_or(Value::Null);
-            if let Some((listen_id, _)) = self.listen.lock().as_ref() {
-                if id.as_str() == Some(listen_id.as_str()) {
-                    // The server ended the subscription.
-                    return;
-                }
+            if let Some((listen_id, _)) = self.listen.lock().as_ref()
+                && id.as_str() == Some(listen_id.as_str())
+            {
+                // The server ended the subscription.
+                return;
             }
             let key = jsonrpc::id_key(&id);
             if let Some(n) = id.as_i64() {
@@ -344,10 +345,10 @@ impl Client {
         let params = message.get("params").cloned().unwrap_or(Value::Null);
         match method.as_str() {
             "notifications/cancelled" => {
-                if let Some(id) = params.get("requestId") {
-                    if let Some(token) = self.handlers.lock().get(&jsonrpc::id_key(id)) {
-                        token.cancel();
-                    }
+                if let Some(id) = params.get("requestId")
+                    && let Some(token) = self.handlers.lock().get(&jsonrpc::id_key(id))
+                {
+                    token.cancel();
                 }
             }
             "notifications/progress" => {
@@ -367,33 +368,32 @@ impl Client {
                     .and_then(|m| m.get(SUBSCRIPTION_ID_META_KEY))
                     .and_then(Value::as_str);
                 let mut listen = self.listen.lock();
-                if let Some((listen_id, ack)) = listen.as_mut() {
-                    if Some(listen_id.as_str()) == id {
-                        if let Some(ack) = ack.take() {
-                            let _ = ack.send(());
-                        }
-                    }
+                if let Some((listen_id, ack)) = listen.as_mut()
+                    && Some(listen_id.as_str()) == id
+                    && let Some(ack) = ack.take()
+                {
+                    let _ = ack.send(());
                 }
             }
             "notifications/tools/list_changed" => {
-                if self.list_changed.read().0 {
-                    if let Some(cb) = self.callbacks.read().tools.clone() {
-                        cb();
-                    }
+                if self.list_changed.read().0
+                    && let Some(cb) = self.callbacks.read().tools.clone()
+                {
+                    cb();
                 }
             }
             "notifications/prompts/list_changed" => {
-                if self.list_changed.read().1 {
-                    if let Some(cb) = self.callbacks.read().prompts.clone() {
-                        cb();
-                    }
+                if self.list_changed.read().1
+                    && let Some(cb) = self.callbacks.read().prompts.clone()
+                {
+                    cb();
                 }
             }
             "notifications/resources/list_changed" => {
-                if self.list_changed.read().2 {
-                    if let Some(cb) = self.callbacks.read().resources.clone() {
-                        cb();
-                    }
+                if self.list_changed.read().2
+                    && let Some(cb) = self.callbacks.read().resources.clone()
+                {
+                    cb();
                 }
             }
             "notifications/events/list_changed" => {
@@ -813,13 +813,13 @@ impl Client {
         if !self.connected.load(Ordering::SeqCst) {
             return Err(McpError::other("Not connected"));
         }
-        if let Some(cancel) = &options.cancel {
-            if cancel.is_cancelled() {
-                return Err(McpError::sdk(
-                    SdkErrorCode::RequestTimeout,
-                    "AbortError: This operation was aborted",
-                ));
-            }
+        if let Some(cancel) = &options.cancel
+            && cancel.is_cancelled()
+        {
+            return Err(McpError::sdk(
+                SdkErrorCode::RequestTimeout,
+                "AbortError: This operation was aborted",
+            ));
         }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let mut message = json!({"method": method});

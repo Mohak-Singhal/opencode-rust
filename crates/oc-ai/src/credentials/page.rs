@@ -132,7 +132,7 @@ fn render_document(title: &str, body: &str, script: Option<String>) -> String {
   </body>
 </html>"#,
         title = escape_html(title),
-        styles = &*STYLES,
+        styles = *STYLES,
     )
 }
 

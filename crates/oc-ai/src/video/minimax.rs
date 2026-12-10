@@ -30,14 +30,6 @@ fn item(asset: &MediaAsset, role: &str) -> Result<Value, AIError> {
     };
     Ok(json!({"type":key,key:{"url":ref_url(asset,"MiniMax Video")?},"role":role}))
 }
-fn options_overlay(body: &mut Value, req: &VideoRequest) {
-    if let Some(po) = &req.provider_options {
-        for (k, v) in po {
-            body.as_object_mut().unwrap().insert(k.clone(), v.clone());
-        }
-    }
-}
-
 pub struct H3Video;
 impl VideoProtocol for H3Video {
     fn identity(&self) -> &Identity {

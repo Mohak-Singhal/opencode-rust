@@ -104,7 +104,7 @@ pub fn truncate_middle(s: &str, max: usize) -> String {
     if count <= max {
         return s.to_string();
     }
-    let keep_start = (max.saturating_sub(1) + 1) / 2;
+    let keep_start = max.saturating_sub(1).div_ceil(2);
     let keep_end = max.saturating_sub(1) / 2;
     let start: String = s.chars().take(keep_start).collect();
     if keep_end == 0 {
@@ -196,7 +196,7 @@ pub fn grouped(n: i64) -> String {
     let digits = n.unsigned_abs().to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);

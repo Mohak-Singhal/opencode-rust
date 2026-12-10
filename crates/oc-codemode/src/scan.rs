@@ -138,12 +138,15 @@ pub fn scan_program(
     })
 }
 
+/// A referenced tool: (name, its member uses).
+type ReferencedTool = (String, Vec<(Option<String>, Members)>);
+
 struct Scanner<'a, 'g> {
     globals: &'g [&'g str],
     forwarding: &'g [&'g str],
     tools: Vec<String>,
     seen: HashSet<String>,
-    referenced: Vec<(String, Vec<(Option<String>, Members)>)>,
+    referenced: Vec<ReferencedTool>,
     /// The result members each local binding is used with, by `(scope, name)`: a binding may be referenced in a
     /// closure before its initializer appears in the walk.
     local_uses: std::collections::HashMap<(usize, String), Vec<Option<String>>>,
@@ -306,8 +309,7 @@ impl<'a> Scanner<'a, '_> {
         if let Some(loaded) = loaded_module(node) {
             let name = loaded.map(crate::interp::modules::module_name);
             match name {
-                None => return Some(fail(node, LOADED)),
-                Some(name) if name == "tools" => return Some(fail(node, LOADED)),
+                None | Some("tools") => return Some(fail(node, LOADED)),
                 Some(name) => {
                     if !self.modules.iter().any(|m| *m == name) {
                         self.modules.push(name.to_string());

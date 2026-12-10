@@ -390,7 +390,7 @@ mod tests {
         let mut req = VideoRequest::new(test_model(None), "x");
         req.references = vec![MediaAsset::bytes(vec![0, 0, 0], Some("video/mp4"))];
         let err = OpenRouterVideo.start_body(&req).unwrap_err();
-        assert!(matches!(err.kind, ErrorKind::UnsupportedOperation { .. }));
+        assert!(matches!(&*err.kind, ErrorKind::UnsupportedOperation { .. }));
         assert!(
             err.message
                 .contains("only takes reference video as http(s) URLs")
@@ -401,7 +401,7 @@ mod tests {
             Some("audio/mpeg"),
         )];
         let err = OpenRouterVideo.start_body(&req).unwrap_err();
-        assert!(matches!(err.kind, ErrorKind::UnsupportedOperation { .. }));
+        assert!(matches!(&*err.kind, ErrorKind::UnsupportedOperation { .. }));
         assert!(
             err.message
                 .contains("only takes reference audio as http(s) URLs")
@@ -450,7 +450,10 @@ mod tests {
                 "gen-vid-1-abc",
             )
             .unwrap_err();
-        assert!(matches!(pending_err.kind, ErrorKind::InvalidRequest { .. }));
+        assert!(matches!(
+            &*pending_err.kind,
+            ErrorKind::InvalidRequest { .. }
+        ));
         assert!(pending_err.message.contains("has not finished"));
 
         let policy_err = OpenRouterVideo
@@ -459,7 +462,7 @@ mod tests {
                 "gen-vid-1-abc",
             )
             .unwrap_err();
-        assert!(matches!(policy_err.kind, ErrorKind::ContentPolicy));
+        assert!(matches!(&*policy_err.kind, ErrorKind::ContentPolicy));
         assert_eq!(
             policy_err.message,
             "OpenRouter Video generation failed: Content policy violation"
@@ -471,7 +474,10 @@ mod tests {
                 "gen-vid-1-abc",
             )
             .unwrap_err();
-        assert!(matches!(expired_err.kind, ErrorKind::InvalidRequest { .. }));
+        assert!(matches!(
+            &*expired_err.kind,
+            ErrorKind::InvalidRequest { .. }
+        ));
         assert_eq!(
             expired_err.message,
             "OpenRouter Video job gen-vid-1-abc expired: Job exceeded maximum time to live"
@@ -566,7 +572,7 @@ mod tests {
 
         let cancel_err = cancel(&http, &m, &started.id).await.unwrap_err();
         assert!(matches!(
-            cancel_err.kind,
+            &*cancel_err.kind,
             ErrorKind::UnsupportedOperation { .. }
         ));
 

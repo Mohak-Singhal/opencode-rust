@@ -93,16 +93,16 @@ pub fn resolve_object(po: Option<&Object>) -> ResponsesOptions {
             }
             _ => None,
         };
-        if let (Some(names), Some(mode)) = (names, mode) {
-            if !names.is_empty() {
-                out.allowed_tools = Some(AllowedTools {
-                    tool_names: names
-                        .iter()
-                        .filter_map(|n| n.as_str().map(String::from))
-                        .collect(),
-                    mode,
-                });
-            }
+        if let (Some(names), Some(mode)) = (names, mode)
+            && !names.is_empty()
+        {
+            out.allowed_tools = Some(AllowedTools {
+                tool_names: names
+                    .iter()
+                    .filter_map(|n| n.as_str().map(String::from))
+                    .collect(),
+                mode,
+            });
         }
     }
     out.max_tool_calls = get("maxToolCalls").and_then(int);

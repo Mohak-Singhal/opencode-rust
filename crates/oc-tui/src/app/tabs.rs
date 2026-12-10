@@ -81,11 +81,7 @@ pub fn tab_layout(n: usize, active: usize, avail: usize) -> (usize, Vec<usize>) 
     let mut start = 0;
     let mut content = avail;
     for _ in 0..3 {
-        start = if active + 1 > visible {
-            active + 1 - visible
-        } else {
-            0
-        };
+        start = (active + 1).saturating_sub(visible);
         start = start.min(n - visible);
         let before = start;
         let after = n - start - visible;

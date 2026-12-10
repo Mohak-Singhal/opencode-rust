@@ -128,22 +128,22 @@ impl SubagentTool {
                 ),
             }));
         };
-        if let Some(variant) = &reference.variant {
-            if !model.variants.iter().any(|v| v == variant) {
-                return Err(ToolError::new(if model.variants.is_empty() {
-                    format!(
-                        "Model \"{}/{}\" has no variants. Omit the variant.",
-                        reference.provider_id, reference.id
-                    )
-                } else {
-                    format!(
-                        "Variant \"{variant}\" is not available for \"{}/{}\". Available: {}.",
-                        reference.provider_id,
-                        reference.id,
-                        model.variants.join(", ")
-                    )
-                }));
-            }
+        if let Some(variant) = &reference.variant
+            && !model.variants.iter().any(|v| v == variant)
+        {
+            return Err(ToolError::new(if model.variants.is_empty() {
+                format!(
+                    "Model \"{}/{}\" has no variants. Omit the variant.",
+                    reference.provider_id, reference.id
+                )
+            } else {
+                format!(
+                    "Variant \"{variant}\" is not available for \"{}/{}\". Available: {}.",
+                    reference.provider_id,
+                    reference.id,
+                    model.variants.join(", ")
+                )
+            }));
         }
         Ok(reference)
     }
@@ -241,13 +241,13 @@ impl Tool for SubagentTool {
                 )
             })?),
         };
-        if let Some(existing) = &existing {
-            if existing.parent_id.as_deref() != Some(ctx.session_id.as_str()) {
-                return Err(ToolError::new(format!(
-                    "Session {} is not a child of the current session",
-                    existing.id
-                )));
-            }
+        if let Some(existing) = &existing
+            && existing.parent_id.as_deref() != Some(ctx.session_id.as_str())
+        {
+            return Err(ToolError::new(format!(
+                "Session {} is not a child of the current session",
+                existing.id
+            )));
         }
         let override_model = match &input.model {
             Some(m) => Some(self.resolve_model(&ctx, m).await?),

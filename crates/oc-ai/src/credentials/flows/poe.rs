@@ -14,6 +14,7 @@ use crate::credentials::redirect::{self, Params};
 use crate::credentials::{OAuthValue, now_ms};
 use async_trait::async_trait;
 use serde_json::Value;
+use std::cmp::Ordering;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -136,7 +137,11 @@ pub async fn exchange_code(
             now_ms() as f64 + n * 1000.0
         }
     };
-    if !(expires <= 9_007_199_254_740_991.0) || expires > MAX_EXPIRY as f64 {
+    if matches!(
+        expires.partial_cmp(&9_007_199_254_740_991.0),
+        None | Some(Ordering::Greater)
+    ) || expires > MAX_EXPIRY as f64
+    {
         return Err(FlowError::new("Invalid Poe API key expiry"));
     }
     Ok(OAuthValue {

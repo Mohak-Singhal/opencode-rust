@@ -42,7 +42,7 @@ pub(crate) fn strip_ansi(s: &str) -> String {
 fn visual_len(s: &str) -> usize {
     strip_ansi(s)
         .graphemes(true)
-        .map(|g| UnicodeWidthStr::width(g))
+        .map(UnicodeWidthStr::width)
         .sum()
 }
 

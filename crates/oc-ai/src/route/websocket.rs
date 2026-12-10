@@ -179,7 +179,7 @@ pub fn annotate(mut error: AIError, phase: &str, delivery: &str) -> AIError {
         phase: p,
         delivery: d,
         ..
-    } = &mut error.kind
+    } = &mut *error.kind
     {
         *p = Some(phase.into());
         *d = Some(delivery.into());
@@ -583,7 +583,7 @@ mod tests {
         let err = to_websocket_url("ftp://example.com/x").unwrap_err();
         assert_eq!(err.message, "Unsupported WebSocket URL protocol ftp:");
         assert!(
-            matches!(&err.kind, ErrorKind::Transport { code: Some(c), phase: Some(p), .. } if c == "invalid-url" && p == "prepare")
+            matches!(&*err.kind, ErrorKind::Transport { code: Some(c), phase: Some(p), .. } if c == "invalid-url" && p == "prepare")
         );
     }
 
@@ -595,7 +595,7 @@ mod tests {
             "accepted",
         );
         assert!(
-            matches!(&e.kind, ErrorKind::Transport { phase: Some(p), delivery: Some(d), .. } if p == "receive" && d == "accepted")
+            matches!(&*e.kind, ErrorKind::Transport { phase: Some(p), delivery: Some(d), .. } if p == "receive" && d == "accepted")
         );
         let other = annotate(AIError::provider_internal("y"), "receive", "accepted");
         assert_eq!(other.tag(), "ProviderInternal");

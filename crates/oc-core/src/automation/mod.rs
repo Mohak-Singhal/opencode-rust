@@ -1265,6 +1265,7 @@ impl Automations {
 
     /// `complete(values, done)`: commits the action result and advances the timer together, only after any
     /// handoff is durable.
+    #[allow(clippy::too_many_arguments)]
     fn complete(
         &self,
         row: &Row,
@@ -2729,9 +2730,11 @@ mod tests {
 
     /// Records admitted prompts instead of running a session; can be told to refuse admission.
     struct RecordingPrompter {
-        calls: Mutex<Vec<(String, String, String, Map<String, Value>)>>,
+        calls: Mutex<Vec<PromptCall>>,
         fail: AtomicBool,
     }
+
+    type PromptCall = (String, String, String, Map<String, Value>);
 
     impl Prompter for RecordingPrompter {
         fn prompt(

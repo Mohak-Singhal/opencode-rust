@@ -90,10 +90,11 @@ pub fn last_assistant_after(
         oc_storage::stored::restore(c, &mut rows)?;
         for (_, id, kind, data) in &rows {
             let message = Message::from_row(id, kind, data).map_err(|e| anyhow::anyhow!("{e}"))?;
-            if let Message::Assistant(a) = &message {
-                if a.time.completed.is_some() && a.error.is_none() {
-                    return Ok(Some(message));
-                }
+            if let Message::Assistant(a) = &message
+                && a.time.completed.is_some()
+                && a.error.is_none()
+            {
+                return Ok(Some(message));
             }
         }
         if rows.len() < 20 {
@@ -303,12 +304,11 @@ async fn deliver_report(app: &Arc<App>, report: SubagentOutboxReport) -> anyhow:
             return Err(e.into());
         }
     }
-    if let Ok(parent) = app.sessions.get(parent_session_id) {
-        if parent.revert.is_none() {
-            if let Some(c) = app.coordinator.get() {
-                c.wake(parent_session_id, crate::inbox::Scope::Input);
-            }
-        }
+    if let Ok(parent) = app.sessions.get(parent_session_id)
+        && parent.revert.is_none()
+        && let Some(c) = app.coordinator.get()
+    {
+        c.wake(parent_session_id, crate::inbox::Scope::Input);
     }
     Ok(())
 }

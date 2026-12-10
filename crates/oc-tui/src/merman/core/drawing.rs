@@ -85,9 +85,10 @@ pub const BORDER_HEAVY: BorderCharacters = BorderCharacters {
     bottom_t: "┻",
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum BorderStyle {
     Single,
+    #[default]
     Rounded,
     Heavy,
     Double,
@@ -107,11 +108,6 @@ impl BorderStyle {
             "heavy" | "bold" => Self::Heavy,
             _ => Self::Rounded,
         }
-    }
-}
-impl Default for BorderStyle {
-    fn default() -> Self {
-        Self::Rounded
     }
 }
 

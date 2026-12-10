@@ -137,7 +137,7 @@ fn is_truthy(v: Option<&Json>) -> bool {
     }
 }
 
-fn type_str<'a>(schema: &'a Map<String, Json>) -> Option<&'a str> {
+fn type_str(schema: &Map<String, Json>) -> Option<&str> {
     schema.get("type").and_then(|t| t.as_str())
 }
 

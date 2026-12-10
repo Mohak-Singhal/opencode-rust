@@ -134,12 +134,12 @@ impl PermissionContext for PermCtx {
         self.db
             .with(|c| {
                 let mut s = c.prepare("SELECT action, resource FROM permission WHERE project_id = ? ORDER BY time_created, id")?;
-                let r = s
+
+                s
                     .query_map([project], |r| {
                         Ok(PermissionRule { action: r.get(0)?, resource: r.get(1)?, effect: Effect::Allow })
                     })?
-                    .collect();
-                r
+                    .collect()
             })
             .unwrap_or_default()
     }

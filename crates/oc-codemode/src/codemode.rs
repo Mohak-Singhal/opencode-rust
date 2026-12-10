@@ -306,22 +306,27 @@ impl CodeMode {
     }
 
     /// The execution backend this runtime runs on (REPL persistence is Rust-only).
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
     pub(crate) fn prepared_clone(&self) -> Arc<Prepared> {
         self.prepared.clone()
     }
 
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
     pub(crate) fn host_clone(&self) -> Arc<dyn Host> {
         self.host.clone()
     }
 
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
     pub(crate) fn extensions_clone(&self) -> Arc<Vec<Arc<dyn Extension>>> {
         self.run_extensions.clone()
     }
 
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
     pub(crate) fn bindings_clone(&self) -> Arc<Vec<(String, Json)>> {
         self.bindings.clone()
     }
 
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
     pub(crate) fn limits_clone(&self) -> ResolvedLimits {
         self.limits
     }
@@ -333,53 +338,9 @@ impl CodeMode {
         self.bun_worker_pool.clone()
     }
 
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
     pub(crate) fn session_store_clone(&self) -> Arc<dyn crate::repl::SessionStore> {
         self.session_store.clone()
-    }
-
-    /// Interprets a Bun worker outcome JSON as an ExecResult (shared by the
-    /// Bun session handle; mirrors `bun_backend::decode_result` field mapping).
-    pub(crate) fn from_json_value_for_repl(value: &Json) -> ExecResult {
-        let logs = value.get("logs").and_then(Json::as_array).map(|items| {
-            items.iter().filter_map(Json::as_str).map(str::to_owned).collect()
-        });
-        let truncated = value
-            .get("truncated")
-            .and_then(Json::as_bool)
-            .unwrap_or(false);
-        let tool_calls: Vec<ToolCall> = value
-            .get("toolCalls")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default();
-        if value.get("ok") == Some(&Json::Bool(true)) {
-            ExecResult::Success {
-                value: value.get("value").cloned().unwrap_or(Json::Null),
-                warnings: value
-                    .get("warnings")
-                    .cloned()
-                    .and_then(|v| serde_json::from_value(v).ok()),
-                logs,
-                truncated,
-                tool_calls,
-            }
-        } else {
-            let error = value
-                .get("error")
-                .cloned()
-                .and_then(|v| serde_json::from_value(v).ok())
-                .unwrap_or_else(|| {
-                    Diagnostic::new(
-                        DiagnosticKind::ExecutionFailure,
-                        "Bun Code Mode returned an invalid failure.",
-                    )
-                });
-            ExecResult::Failure {
-                error,
-                logs,
-                truncated,
-                tool_calls,
-            }
-        }
     }
 
     pub fn backend(&self) -> ExecutionBackend {
@@ -392,7 +353,6 @@ impl CodeMode {
         self
     }
 
-    
     pub fn with_execution_backend(mut self, backend: ExecutionBackend) -> CodeMode {
         self.backend = backend;
         self
@@ -704,12 +664,13 @@ impl CodeMode {
         Ok(globals)
     }
 
-
     /// REPL session support (leaf-1.2.2): builds a fresh interpreter + global scope
     /// on the current thread, without running anything. The caller (a dedicated actor
     /// thread in `crate::repl`) owns the returned pair across cells; `Rc` state is
     /// thread-affine (thread-local `CURRENT`/`ENVS`/object registry), so a session
     /// must never migrate threads. Mirrors the one-shot setup in `run_program`.
+    // `ExecResult` is the crate's public outcome type; boxing its failure payload would ripple every construction.
+    #[allow(clippy::result_large_err)]
     pub(crate) fn repl_create(
         &self,
         cancelled: Arc<AtomicBool>,

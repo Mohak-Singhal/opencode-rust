@@ -102,44 +102,6 @@ fn report_content(
     .join("\n")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{codemode_agents, terminal_with};
-
-    #[test]
-    fn codemode_agents_skill_matches_the_v246_builtin_metadata() {
-        let skill = codemode_agents();
-        assert_eq!(skill.id, "codemode-agents");
-        assert_eq!(skill.name, "Code Mode agents");
-        assert_eq!(
-            skill.path,
-            std::path::PathBuf::from("skill://codemode-agents/SKILL.md")
-        );
-        assert!(skill.content.contains("agent.start()"));
-        assert!(skill.content.contains("llm()"));
-        assert!(skill.content.contains("Schemas"));
-    }
-
-    #[test]
-    fn report_terminal_omits_empty_environment_values() {
-        let terminal = terminal_with(|key| match key {
-            "TERM" => Some("dumb".into()),
-            "COLORTERM" => Some(String::new()),
-            _ => None,
-        });
-        assert_eq!(terminal, "TERM=dumb");
-    }
-
-    #[test]
-    fn report_terminal_uses_unavailable_when_all_values_are_empty() {
-        let terminal = terminal_with(|_| Some(String::new()));
-        assert_eq!(
-            terminal,
-            "Unavailable: terminal environment variables are not set"
-        );
-    }
-}
-
 /// All skills for a location, later sources replacing earlier ones by id (without plugins; see
 /// `Plugins::skills`).
 pub async fn list(location: &Location, global: &oc_util::Global, version: &str) -> Vec<Skill> {
@@ -300,4 +262,42 @@ fn emulated_on_arm64() -> bool {
     cfg!(windows)
         && arch() == "x64"
         && std::env::var("PROCESSOR_IDENTIFIER").is_ok_and(|p| p.starts_with("ARM"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{codemode_agents, terminal_with};
+
+    #[test]
+    fn codemode_agents_skill_matches_the_v246_builtin_metadata() {
+        let skill = codemode_agents();
+        assert_eq!(skill.id, "codemode-agents");
+        assert_eq!(skill.name, "Code Mode agents");
+        assert_eq!(
+            skill.path,
+            std::path::PathBuf::from("skill://codemode-agents/SKILL.md")
+        );
+        assert!(skill.content.contains("agent.start()"));
+        assert!(skill.content.contains("llm()"));
+        assert!(skill.content.contains("Schemas"));
+    }
+
+    #[test]
+    fn report_terminal_omits_empty_environment_values() {
+        let terminal = terminal_with(|key| match key {
+            "TERM" => Some("dumb".into()),
+            "COLORTERM" => Some(String::new()),
+            _ => None,
+        });
+        assert_eq!(terminal, "TERM=dumb");
+    }
+
+    #[test]
+    fn report_terminal_uses_unavailable_when_all_values_are_empty() {
+        let terminal = terminal_with(|_| Some(String::new()));
+        assert_eq!(
+            terminal,
+            "Unavailable: terminal environment variables are not set"
+        );
+    }
 }

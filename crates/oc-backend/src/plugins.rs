@@ -182,7 +182,7 @@ impl BackendApi {
             .clone()
             .oneshot(request)
             .await
-            .map_err(|e| ApiError::new(e.to_string()))?;
+            .expect("router oneshot is infallible");
         let status = response.status();
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
@@ -434,7 +434,6 @@ pub fn install(engine: &Arc<Engine>, opts: &oc_server::ServerOptions) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oc_plugin::PluginApi as _;
 
     /// The `session.form.*` tags a promise plugin's context calls (`ctx.session.form.*`) reach the
     /// core Forms service through the same HTTP handlers a client uses: create → list → get →
@@ -490,9 +489,7 @@ mod tests {
             method: method.to_string(),
             input,
         };
-        let fields = || {
-            json!([{ "key": "ok", "type": "string", "title": "Proceed?" }])
-        };
+        let fields = || json!([{ "key": "ok", "type": "string", "title": "Proceed?" }]);
 
         // create
         let created = api

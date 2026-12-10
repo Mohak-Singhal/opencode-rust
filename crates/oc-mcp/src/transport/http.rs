@@ -193,10 +193,10 @@ impl HttpTransport {
 
     async fn common_headers(&self) -> Result<Headers, McpError> {
         let mut headers: Headers = Vec::new();
-        if let Some(provider) = &self.provider {
-            if let Some(token) = provider.token().await? {
-                headers.push(("Authorization".into(), format!("Bearer {token}")));
-            }
+        if let Some(provider) = &self.provider
+            && let Some(token) = provider.token().await?
+        {
+            headers.push(("Authorization".into(), format!("Bearer {token}")));
         }
         if let Some(session) = self.session_id.lock().clone() {
             headers.push(("mcp-session-id".into(), session));
@@ -247,15 +247,14 @@ impl HttpTransport {
                 .clone()
                 .send_attempt(message, options.clone(), is_auth_retry)
                 .await;
-            if let Err(error) = &result {
-                if !options
+            if let Err(error) = &result
+                && !options
                     .request_cancel
                     .as_ref()
                     .is_some_and(|t| t.is_cancelled())
-                    && !matches!(error, McpError::Aborted(_))
-                {
-                    self.emit(TransportEvent::Error(error.clone()));
-                }
+                && !matches!(error, McpError::Aborted(_))
+            {
+                self.emit(TransportEvent::Error(error.clone()));
             }
             result
         })
@@ -269,25 +268,24 @@ impl HttpTransport {
     ) -> Result<(), McpError> {
         let mut headers = self.common_headers().await?;
         // Body-derived headers for modern enveloped requests.
-        if jsonrpc::is_request(&message) {
-            if let Some(version) = message
+        if jsonrpc::is_request(&message)
+            && let Some(version) = message
                 .get("params")
                 .and_then(|p| p.get("_meta"))
                 .and_then(|m| m.get(PROTOCOL_VERSION_META_KEY))
                 .and_then(Value::as_str)
-            {
-                header_set(&mut headers, "mcp-protocol-version", version);
-                let method = message["method"].as_str().unwrap_or("");
-                header_set(&mut headers, "mcp-method", method);
-                let params = message.get("params");
-                let name = if method == "resources/read" {
-                    params.and_then(|p| p.get("uri")).and_then(Value::as_str)
-                } else {
-                    params.and_then(|p| p.get("name")).and_then(Value::as_str)
-                };
-                if let Some(name) = name {
-                    header_set(&mut headers, "mcp-name", &encode_param_value(name));
-                }
+        {
+            header_set(&mut headers, "mcp-protocol-version", version);
+            let method = message["method"].as_str().unwrap_or("");
+            header_set(&mut headers, "mcp-method", method);
+            let params = message.get("params");
+            let name = if method == "resources/read" {
+                params.and_then(|p| p.get("uri")).and_then(Value::as_str)
+            } else {
+                params.and_then(|p| p.get("name")).and_then(Value::as_str)
+            };
+            if let Some(name) = name {
+                header_set(&mut headers, "mcp-name", &encode_param_value(name));
             }
         }
         let is_handshake = jsonrpc::is_initialize_request(&message);
@@ -338,16 +336,15 @@ impl HttpTransport {
             if status == 403 {
                 insufficient_scope(&response_headers)?;
             }
-            if status == 400 && is_modern_enveloped(&message) {
-                if let Ok(parsed) = serde_json::from_str::<Value>(&text) {
-                    if jsonrpc::validate_message(&parsed).is_ok()
-                        && jsonrpc::is_error_response(&parsed)
-                        && parsed.get("id") == message.get("id")
-                    {
-                        self.emit(TransportEvent::Message(parsed));
-                        return Ok(());
-                    }
-                }
+            if status == 400
+                && is_modern_enveloped(&message)
+                && let Ok(parsed) = serde_json::from_str::<Value>(&text)
+                && jsonrpc::validate_message(&parsed).is_ok()
+                && jsonrpc::is_error_response(&parsed)
+                && parsed.get("id") == message.get("id")
+            {
+                self.emit(TransportEvent::Message(parsed));
+                return Ok(());
             }
             return Err(McpError::Http {
                 code: SdkErrorCode::ClientHttpNotImplemented,
@@ -439,12 +436,11 @@ impl HttpTransport {
                 .clone()
                 .sse_attempt(options.clone(), is_auth_retry)
                 .await;
-            if let Err(error) = &result {
-                if !self.intentional_abort(options.request_cancel.as_ref())
-                    && !matches!(error, McpError::Aborted(_))
-                {
-                    self.emit(TransportEvent::Error(error.clone()));
-                }
+            if let Err(error) = &result
+                && !self.intentional_abort(options.request_cancel.as_ref())
+                && !matches!(error, McpError::Aborted(_))
+            {
+                self.emit(TransportEvent::Error(error.clone()));
             }
             result
         })
@@ -750,10 +746,7 @@ impl SseParser {
         self.pending.drain(..valid);
         self.buffer.push_str(&text);
         let mut events = Vec::new();
-        loop {
-            let Some(pos) = self.buffer.find(['\n', '\r']) else {
-                break;
-            };
+        while let Some(pos) = self.buffer.find(['\n', '\r']) {
             let mut line: String = self.buffer[..pos].to_string();
             let mut consumed = pos + 1;
             if self.buffer.as_bytes()[pos] == b'\r' {

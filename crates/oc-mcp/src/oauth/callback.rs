@@ -306,10 +306,9 @@ async fn authorize_inner(
             .pop();
         if let Some(previous) =
             previous.filter(|p| p.value.get("type").and_then(Value::as_str) == Some("oauth"))
+            && let Some(client) = client_from_credential(&previous.value)
         {
-            if let Some(client) = client_from_credential(&previous.value) {
-                store.save_client_information(client).await?;
-            }
+            store.save_client_information(client).await?;
         }
     }
     let mut bytes = [0u8; 32];

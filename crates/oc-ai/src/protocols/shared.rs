@@ -268,10 +268,9 @@ pub fn media_reference(
             provider: rp, id, ..
         },
     ) = (provider, &asset.source)
+        && p == rp
     {
-        if p == rp {
-            return Ok(MediaReference::Ref(id.clone()));
-        }
+        return Ok(MediaReference::Ref(id.clone()));
     }
     let accepted = provider
         .map(|p| format!(", and {p} references"))
@@ -297,7 +296,7 @@ pub fn tool_file_media(uri: &str, mime: &str, name: Option<&str>) -> MediaPart {
         None => MediaAsset::base64(uri, mime),
     };
     MediaPart {
-        media: asset,
+        media: Box::new(asset),
         filename: name.map(String::from),
         cache: None,
         metadata: None,
@@ -324,10 +323,11 @@ pub fn tool_result_part_text(part: &ToolResultPart) -> String {
     tool_result_text(&part.result)
 }
 
+/// `(texts, files)` of a content tool result (see [`content_text_and_files`]).
+pub type ContentTextFiles<'a> = (Vec<&'a str>, Vec<(&'a str, &'a str, Option<&'a str>)>);
+
 /// Text items of a content tool result joined with `sep`, and file items.
-pub fn content_text_and_files(
-    items: &[ToolContent],
-) -> (Vec<&str>, Vec<(&str, &str, Option<&str>)>) {
+pub fn content_text_and_files(items: &[ToolContent]) -> ContentTextFiles<'_> {
     let mut texts = vec![];
     let mut files = vec![];
     for item in items {
@@ -353,9 +353,9 @@ pub fn flatten_tools(tools: &[ToolEntry]) -> Vec<ToolDefinition> {
                 }
                 ToolEntry::Tool(def) => {
                     if path.is_empty() {
-                        out.push(def.clone());
+                        out.push((**def).clone());
                     } else {
-                        let mut renamed = def.clone();
+                        let mut renamed = (**def).clone();
                         renamed.name = path
                             .iter()
                             .cloned()
@@ -416,7 +416,7 @@ pub fn flatten_request(request: &LLMRequest) -> LLMRequest {
     let unflattened_tools = req.tools.clone();
     req.tools = flatten_tools(&unflattened_tools)
         .into_iter()
-        .map(ToolEntry::Tool)
+        .map(|d| ToolEntry::Tool(Box::new(d)))
         .collect();
     req.tool_choice = flatten_tool_choice(req.tool_choice.as_ref(), &all_tools, &declared);
     req

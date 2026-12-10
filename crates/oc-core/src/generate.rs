@@ -124,7 +124,7 @@ fn resolution_error(
 
 /// `failureReason`.
 fn failure_reason(error: &AIError, status: Option<u16>) -> &'static str {
-    match &error.kind {
+    match &*error.kind {
         ErrorKind::Authentication => "authentication",
         ErrorKind::RateLimit { .. } | ErrorKind::QuotaExceeded { .. } => "rate_limit",
         ErrorKind::ContentPolicy => "content_filter",
@@ -136,7 +136,7 @@ fn failure_reason(error: &AIError, status: Option<u16>) -> &'static str {
 
 /// `providerError`: a provider failure as the generate API reports it.
 pub fn provider_error(model: &ModelRef, error: &AIError) -> GenerateError {
-    match &error.kind {
+    match &*error.kind {
         ErrorKind::InvalidRequest { .. } if error.http.is_none() => {
             return GenerateError::InvalidRequest {
                 message: error.message.clone(),
@@ -152,7 +152,7 @@ pub fn provider_error(model: &ModelRef, error: &AIError) -> GenerateError {
         _ => {}
     }
     let status = error.http.as_ref().map(|h| h.status);
-    let retry_after_ms = match &error.kind {
+    let retry_after_ms = match &*error.kind {
         ErrorKind::RateLimit { retry_after_ms, .. }
         | ErrorKind::QuotaExceeded { retry_after_ms }
         | ErrorKind::ProviderInternal { retry_after_ms } => {
@@ -226,7 +226,7 @@ impl Engine {
                 session_id: session_id.to_string(),
                 source: "generate".into(),
                 cost,
-                tokens: tokens.clone(),
+                tokens,
             })?;
         Ok(SessionGenerated {
             text: response.text(),
@@ -458,10 +458,10 @@ impl Engine {
                 }
                 Some("json") => DecisionPart::Json(part["value"].clone()),
                 _ => DecisionPart::Media {
-                    media: oc_ai::MediaAsset::base64(
+                    media: Box::new(oc_ai::MediaAsset::base64(
                         part["data"].as_str().unwrap_or_default(),
                         part["mime"].as_str().unwrap_or_default(),
-                    ),
+                    )),
                     filename: part.get("name").and_then(Value::as_str).map(String::from),
                 },
             })

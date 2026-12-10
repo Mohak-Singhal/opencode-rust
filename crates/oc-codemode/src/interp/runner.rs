@@ -484,7 +484,11 @@ impl Runner {
         // diagnostics (e.g. a 10,000-element array). Check the actual deadline
         // before that work: a timed-out program must stop promptly instead of
         // spending seconds formatting warnings it will never return.
-        if rt.interrupt.deadline.get().is_some_and(|d| Instant::now() >= d)
+        if rt
+            .interrupt
+            .deadline
+            .get()
+            .is_some_and(|d| Instant::now() >= d)
             || rt.interrupt.cancelled.load(Ordering::Relaxed)
         {
             rt.interrupt.fired.set(true);
@@ -691,7 +695,11 @@ impl Runner {
 
 fn stop_requested(rt: &Rt) -> bool {
     rt.interrupt.cancelled.load(Ordering::Relaxed)
-        || rt.interrupt.deadline.get().is_some_and(|d| Instant::now() >= d)
+        || rt
+            .interrupt
+            .deadline
+            .get()
+            .is_some_and(|d| Instant::now() >= d)
 }
 
 // NewPromiseResolveThenableJob. Adopting a native promise through the intrinsic `then` takes the same jobs as calling

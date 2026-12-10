@@ -686,7 +686,7 @@ impl Place {
         // Timed from now: starting the daemon may have taken a while.
         self.attach(&run, (input.timeout > 0).then_some(input.timeout));
         self.emit(ShellEvent::Created {
-            info: info.clone(),
+            info: Box::new(info.clone()),
             location: Some(self.location()),
         });
         Ok(info)

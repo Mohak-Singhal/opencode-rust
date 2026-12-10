@@ -348,6 +348,9 @@ pub enum ModelError {
 /// One location's integration registry (upstream `Integration` is a location node): methods and
 /// OAuth implementations, including plugin-registered ones, attempts and statuses. Credentials are
 /// global (one store shared by every instance).
+/// Built catalog with its fingerprint and source snapshots.
+type CatalogCacheEntry = (u64, Arc<Vec<catalog::models_dev::Snapshot>>, Catalog);
+
 struct LocationIntegrations {
     integrations: Arc<Integrations>,
     /// The provider plugins' OAuth implementations are registered once per instance.
@@ -355,7 +358,7 @@ struct LocationIntegrations {
     /// The last built catalog and the fingerprint of its inputs (upstream keeps the `Provider` and
     /// `Model` states and rebuilds them only when they are invalidated).
     /// The models.dev data it was built from is held so its identity cannot be reused.
-    catalog: parking_lot::Mutex<Option<(u64, Arc<Vec<catalog::models_dev::Snapshot>>, Catalog)>>,
+    catalog: parking_lot::Mutex<Option<CatalogCacheEntry>>,
     /// Serializes catalog builds of the location: concurrent requests wait for the build in flight
     /// and reuse its result instead of building their own copy.
     building: tokio::sync::Mutex<()>,

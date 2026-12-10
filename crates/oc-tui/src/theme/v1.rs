@@ -478,7 +478,7 @@ fn new_neutral_scale(
         colors
             .iter()
             .find(|color| opaque(**color))
-            .map(|color| to_oklch(color))
+            .map(to_oklch)
             .unwrap_or(page_anchor)
     };
     let tints = [
@@ -799,7 +799,7 @@ fn neutral_scale(t: &V1Resolved) -> anyhow::Result<Map<String, Value>> {
         } else if step > last.0 {
             (anchors[anchors.len() - 2], last)
         } else {
-            let lower = *anchors.iter().filter(|(s, _)| *s < step).last().unwrap();
+            let lower = *anchors.iter().rfind(|(s, _)| *s < step).unwrap();
             let upper = *anchors.iter().find(|(s, _)| *s > step).unwrap();
             (lower, upper)
         };

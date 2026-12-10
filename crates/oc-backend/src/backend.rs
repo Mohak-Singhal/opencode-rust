@@ -119,7 +119,7 @@ impl Backend for Engine {
             .await
             .list()
             .into_iter()
-            .map(|a| crate::util::agent_info(&a))
+            .map(crate::util::agent_info)
             .collect()
     }
 
@@ -261,7 +261,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: SessionCreateRequest,
     ) -> Result<SessionInfo, ApiError> {
-        self.create_session(&ctx.server.cwd, req.body).await
+        self.create_session(&ctx.location.directory, req.body).await
     }
 
     async fn session_active(
@@ -1154,7 +1154,8 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalSessionContextUsageRequest,
     ) -> Result<SessionContextUsageInfo, ApiError> {
-        self.experimental_session_context_usage_inherent(ctx, req).await
+        self.experimental_session_context_usage_inherent(ctx, req)
+            .await
     }
 
     async fn experimental_session_context_raw(
@@ -1162,7 +1163,8 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalSessionContextRawRequest,
     ) -> Result<SessionContextUsageRawInfo, ApiError> {
-        self.experimental_session_context_raw_inherent(ctx, req).await
+        self.experimental_session_context_raw_inherent(ctx, req)
+            .await
     }
 
     // ---- automations (`automation.*`, the top-level `automations` setting) ----
@@ -1557,7 +1559,7 @@ impl Backend for Engine {
             directory: b
                 .location
                 .map(|l| l.directory)
-                .unwrap_or_else(|| ctx.server.cwd.clone()),
+                .unwrap_or_else(|| ctx.location.directory.clone()),
             workspace_id: None,
         };
         // Transcripts exported before v2.1 carry older names for native data: the wire stays plain JSON, and
@@ -4510,7 +4512,10 @@ mod artifact_tests {
         assert_eq!(file.tag(), Some("FileNotFoundError"));
         assert_eq!(file.body()["path"], "missing.js");
 
-        assert!(matches!(artifact_error(E::Defect("boom".into())), ApiError::Defect(_)));
+        assert!(matches!(
+            artifact_error(E::Defect("boom".into())),
+            ApiError::Defect(_)
+        ));
     }
 
     // The providers op encodes through the generated `ArtifactProvider` type: audiences and

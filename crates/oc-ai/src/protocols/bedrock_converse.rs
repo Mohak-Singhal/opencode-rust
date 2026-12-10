@@ -189,13 +189,13 @@ fn lower_media(part: &MediaPart, names: &mut HashSet<String>) -> Result<Vec<Valu
     if let Some(format) = document_format(&mime) {
         let name = document_name(part.filename.as_deref(), names);
         let block = json!({"document": {"format": format, "name": name, "source": {"bytes": media_base64(part)?}}});
-        if let Some(filename) = &part.filename {
-            if filename != &name {
-                return Ok(vec![
-                    json!({"text": format!("Attached file {} has document label {}.", encode(&json!(filename)), encode(&json!(name)))}),
-                    block,
-                ]);
-            }
+        if let Some(filename) = &part.filename
+            && filename != &name
+        {
+            return Ok(vec![
+                json!({"text": format!("Attached file {} has document label {}.", encode(&json!(filename)), encode(&json!(name)))}),
+                block,
+            ]);
         }
         return Ok(vec![block]);
     }
@@ -233,11 +233,11 @@ fn meta_str(pm: Option<&ProviderMetadata>, key: &str, field: &str) -> Option<Str
 }
 
 fn append_user(messages: &mut Vec<Value>, content: Vec<Value>) {
-    if let Some(last) = messages.last_mut() {
-        if last.get("role").and_then(Value::as_str) == Some("user") {
-            last["content"].as_array_mut().unwrap().extend(content);
-            return;
-        }
+    if let Some(last) = messages.last_mut()
+        && last.get("role").and_then(Value::as_str) == Some("user")
+    {
+        last["content"].as_array_mut().unwrap().extend(content);
+        return;
     }
     messages.push(json!({"role": "user", "content": content}));
 }
@@ -261,13 +261,13 @@ fn lower_messages(request: &LLMRequest, cache: &mut CacheBudget) -> Result<Vec<V
 
     for message in &request.messages {
         if message.role != Role::Tool && !pending_images.is_empty() {
-            if let Some(last) = messages.last_mut() {
-                if last.get("role").and_then(Value::as_str) == Some("user") {
-                    last["content"]
-                        .as_array_mut()
-                        .unwrap()
-                        .extend(pending_images.drain(..));
-                }
+            if let Some(last) = messages.last_mut()
+                && last.get("role").and_then(Value::as_str) == Some("user")
+            {
+                last["content"]
+                    .as_array_mut()
+                    .unwrap()
+                    .append(&mut pending_images);
             }
             pending_images.clear();
         }
@@ -303,13 +303,12 @@ fn lower_messages(request: &LLMRequest, cache: &mut CacheBudget) -> Result<Vec<V
                             });
                             let redacted =
                                 meta_str(r.provider_metadata.as_ref(), &key, "redactedData");
-                            if signature.is_none() {
-                                if let Some(data) = redacted {
-                                    content.push(
-                                        json!({"reasoningContent": {"redactedContent": data}}),
-                                    );
-                                    continue;
-                                }
+                            if signature.is_none()
+                                && let Some(data) = redacted
+                            {
+                                content
+                                    .push(json!({"reasoningContent": {"redactedContent": data}}));
+                                continue;
                             }
                             match signature.filter(|s| !s.trim().is_empty()) {
                                 // Unsigned reasoning cannot be replayed as reasoningContent.
@@ -397,15 +396,14 @@ fn lower_messages(request: &LLMRequest, cache: &mut CacheBudget) -> Result<Vec<V
             }
         }
     }
-    if !pending_images.is_empty() {
-        if let Some(last) = messages.last_mut() {
-            if last.get("role").and_then(Value::as_str) == Some("user") {
-                last["content"]
-                    .as_array_mut()
-                    .unwrap()
-                    .extend(pending_images.drain(..));
-            }
-        }
+    if !pending_images.is_empty()
+        && let Some(last) = messages.last_mut()
+        && last.get("role").and_then(Value::as_str) == Some("user")
+    {
+        last["content"]
+            .as_array_mut()
+            .unwrap()
+            .append(&mut pending_images);
     }
     Ok(messages)
 }
@@ -906,33 +904,33 @@ impl Parser {
                 .map(String::from)
                 .unwrap_or_else(|| encode(e))
         };
-        if let Some(start) = event.get("contentBlockStart") {
-            if let Some(tool) = start.get("start").and_then(|s| s.get("toolUse")) {
-                let index = start
-                    .get("contentBlockIndex")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                let id = tool
-                    .get("toolUseId")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let name = tool
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                self.lifecycle.step_start(&mut events);
-                events.push(LLMEvent::ToolInputStart {
-                    id: id.clone(),
-                    name: name.clone(),
-                    namespace: None,
-                    provider_executed: None,
-                    provider_metadata: None,
-                });
-                self.tools.start(index, PendingTool::new(id, name));
-                return Ok(events);
-            }
+        if let Some(start) = event.get("contentBlockStart")
+            && let Some(tool) = start.get("start").and_then(|s| s.get("toolUse"))
+        {
+            let index = start
+                .get("contentBlockIndex")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let id = tool
+                .get("toolUseId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let name = tool
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            self.lifecycle.step_start(&mut events);
+            events.push(LLMEvent::ToolInputStart {
+                id: id.clone(),
+                name: name.clone(),
+                namespace: None,
+                provider_executed: None,
+                provider_metadata: None,
+            });
+            self.tools.start(index, PendingTool::new(id, name));
+            return Ok(events);
         }
         if let Some(delta_event) = event.get("contentBlockDelta") {
             let index = delta_event
@@ -966,8 +964,10 @@ impl Parser {
                 let data = reasoning.get("data").and_then(Value::as_str);
                 let metadata = if let Some(sig) = signature {
                     Some(self.pm(json!({"signature": sig})))
-                } else if chunk.is_none() && data.is_some() {
-                    Some(self.pm(json!({"redactedData": data.unwrap()})))
+                } else if chunk.is_none()
+                    && let Some(data) = data
+                {
+                    Some(self.pm(json!({"redactedData": data})))
                 } else {
                     None
                 };

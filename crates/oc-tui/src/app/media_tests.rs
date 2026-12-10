@@ -15,8 +15,10 @@ type Reply = (u16, &'static str, Vec<u8>);
 type Handler = Arc<dyn Fn(&str, &str) -> Reply + Send + Sync>;
 
 /// Requests as `METHOD path status`, and the capability header of each.
+type LogEntries = Vec<(String, Option<String>)>;
+
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<(String, Option<String>)>>>);
+struct Log(Arc<Mutex<LogEntries>>);
 
 impl Log {
     fn calls(&self) -> Vec<String> {

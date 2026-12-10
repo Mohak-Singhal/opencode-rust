@@ -23,7 +23,7 @@ pub fn render_gitgraph_styled(
     grid: &GitGraphGrid,
     colors: &ResolvedGitGraphStyleColors,
 ) -> Vec<Vec<GitGraphStyledRun>> {
-    let mut lines = std::cell::RefCell::new(vec![Vec::new()]);
+    let lines = std::cell::RefCell::new(vec![Vec::new()]);
     grid.for_each_run_keyed(
         |c| Some(format!("{:?}", c.style)),
         &mut |run| {

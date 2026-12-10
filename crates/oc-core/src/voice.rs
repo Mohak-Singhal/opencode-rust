@@ -407,7 +407,7 @@ mod tests {
     async fn a_provider_with_a_key_offers_its_model_and_becomes_the_default() {
         let catalog = catalog(&[("openai", "gpt-realtime", Some("OPENAI_API_KEY"))]);
         let list = models(&catalog, &integrations(Some("sk-test"))).await;
-        assert_eq!(list.models[0].available, true);
+        assert!(list.models[0].available);
         assert_eq!(list.default.as_deref(), Some("gpt-realtime"));
     }
 

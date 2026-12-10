@@ -344,7 +344,11 @@ impl Ptys {
             }
             session.directory.clone()
         };
-        self.publish("pty.exited", json!({"id": id, "exitCode": code}), &directory);
+        self.publish(
+            "pty.exited",
+            json!({"id": id, "exitCode": code}),
+            &directory,
+        );
         let mut exited = self.exited.lock();
         exited.push(id.to_string());
         while exited.len() > EXITED_LIMIT {
@@ -359,25 +363,24 @@ impl Ptys {
         title: Option<String>,
         size: Option<(u16, u16)>,
     ) -> Result<PtyInfo, PtyError> {
-        let mut directory = String::new();
-        let info = {
+        let (info, directory) = {
             let mut s = self.sessions.lock();
             let session = s.get_mut(id).ok_or_else(|| PtyError::NotFound(id.into()))?;
-            directory = session.directory.clone();
+            let directory = session.directory.clone();
             if let Some(t) = title.filter(|t| !t.is_empty()) {
                 session.info.title = t;
             }
-            if let (Some((rows, cols)), "running") = (size, session.info.status.as_str()) {
-                if let Some(m) = &session.master {
-                    let _ = m.resize(PtySize {
-                        rows,
-                        cols,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    });
-                }
+            if let (Some((rows, cols)), "running") = (size, session.info.status.as_str())
+                && let Some(m) = &session.master
+            {
+                let _ = m.resize(PtySize {
+                    rows,
+                    cols,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                });
             }
-            session.info.clone()
+            (session.info.clone(), directory)
         };
         self.publish("pty.updated", json!({"info": info}), &directory);
         Ok(info)
@@ -385,13 +388,12 @@ impl Ptys {
 
     pub fn write(&self, id: &str, data: &str) {
         let mut s = self.sessions.lock();
-        if let Some(session) = s.get_mut(id) {
-            if session.info.status == "running" {
-                if let Some(w) = &mut session.writer {
-                    let _ = w.write_all(data.as_bytes());
-                    let _ = w.flush();
-                }
-            }
+        if let Some(session) = s.get_mut(id)
+            && session.info.status == "running"
+            && let Some(w) = &mut session.writer
+        {
+            let _ = w.write_all(data.as_bytes());
+            let _ = w.flush();
         }
     }
 
@@ -401,10 +403,10 @@ impl Ptys {
             .lock()
             .shift_remove(id)
             .ok_or_else(|| PtyError::NotFound(id.into()))?;
-        if session.info.status == "running" {
-            if let Some(mut k) = session.killer {
-                let _ = k.kill();
-            }
+        if session.info.status == "running"
+            && let Some(mut k) = session.killer
+        {
+            let _ = k.kill();
         }
         for (_, sub) in session.subscribers {
             let _ = sub.tx.send(Chunk::End(None));

@@ -208,7 +208,7 @@ pub fn footer_lines(
         }
         let last_w = left.last().unwrap().iter().map(Seg::width).sum::<usize>();
         let first_w = right[0].iter().map(Seg::width).sum::<usize>();
-        if last_w + first_w + 1 <= w {
+        if last_w + first_w < w {
             let right_row = right.remove(0);
             let row = left.last_mut().unwrap();
             let used = row.iter().map(Seg::width).sum::<usize>();
@@ -1222,6 +1222,9 @@ pub enum DialogHit {
 }
 
 /// Render the dialog host (backdrop + panel). Returns panel rect, hits and cursor position.
+/// `(panel, hits, toast anchor)` of [`render`].
+pub type DialogRender = (Rect, Vec<(Rect, DialogHit)>, Option<(u16, u16)>);
+
 pub fn render(
     buf: &mut Buffer,
     area: Rect,
@@ -1229,7 +1232,7 @@ pub fn render(
     base: &Theme,
     kb: &Keybinds,
     new_designs: bool,
-) -> (Rect, Vec<(Rect, DialogHit)>, Option<(u16, u16)>) {
+) -> DialogRender {
     let t = base.dialog();
     dim(buf, area, 150, base.background.base);
     if let Body::GoUpsell(g) = &d.body {
@@ -1807,16 +1810,14 @@ fn select_lines(
         title_segs.push(pad(w.saturating_sub(used + 3 + li)));
         title_segs.push(seg("esc", fg(t.text.muted)));
         out.push(SLine::new(title_segs).on_click(Some(Click::Custom("esc".into()))));
-        if new_designs {
-            if let Some(description) = &sel.description {
-                out.push(SLine::new(vec![
-                    pad(li),
-                    seg(
-                        locale::take_width(description, w.saturating_sub(li * 2)),
-                        fg(t.text.muted),
-                    ),
-                ]));
-            }
+        if new_designs && let Some(description) = &sel.description {
+            out.push(SLine::new(vec![
+                pad(li),
+                seg(
+                    locale::take_width(description, w.saturating_sub(li * 2)),
+                    fg(t.text.muted),
+                ),
+            ]));
         }
     }
     if sel.render_filter && !search_in_title {

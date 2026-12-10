@@ -3,8 +3,9 @@
 # after a burst go back to the system: lower peak and idle memory, and faster runs (measured in README's setup).
 # It only adds a define to C code built with the cc crate; a CFLAGS already set in the environment wins.
 CFLAGS = "-DMI_DEFAULT_ARENA_EAGER_COMMIT=0"
-TMPDIR = { value = "/Volumes/WD-SN770/codex-cache/opencode-rust/tmp", force = true }
+# NOTE: no forced TMPDIR here — `run.sh` exports one into the cache dir when needed.
+# Forcing an absolute path broke `tempfile` (and thus the test suites) on any other machine.
 CARGO_INCREMENTAL = "0"
 
-[build]
-target-dir = "/Volumes/WD-SN770/codex-cache/opencode-rust/build-target"
+# No committed target-dir: `run.sh` exports CARGO_TARGET_DIR into the cache dir when
+# present. An absolute path here broke builds on any other machine (permission denied).

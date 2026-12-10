@@ -250,21 +250,19 @@ impl McpError {
     }
 
     pub fn from_rpc_error(code: i64, message: String, data: Option<Value>) -> Self {
-        if code == codes::UNSUPPORTED_PROTOCOL_VERSION {
-            if let Some(Value::Object(obj)) = &data {
-                if let (Some(Value::Array(supported)), Some(Value::String(requested))) =
-                    (obj.get("supported"), obj.get("requested"))
-                {
-                    return Self::UnsupportedProtocolVersion {
-                        message,
-                        supported: supported
-                            .iter()
-                            .filter_map(|v| v.as_str().map(String::from))
-                            .collect(),
-                        requested: requested.clone(),
-                    };
-                }
-            }
+        if code == codes::UNSUPPORTED_PROTOCOL_VERSION
+            && let Some(Value::Object(obj)) = &data
+            && let (Some(Value::Array(supported)), Some(Value::String(requested))) =
+                (obj.get("supported"), obj.get("requested"))
+        {
+            return Self::UnsupportedProtocolVersion {
+                message,
+                supported: supported
+                    .iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect(),
+                requested: requested.clone(),
+            };
         }
         Self::Protocol {
             code,

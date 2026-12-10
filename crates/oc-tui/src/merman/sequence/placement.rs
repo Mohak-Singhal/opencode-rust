@@ -244,10 +244,10 @@ fn get_step_height(
             } else {
                 None
             };
-            if let (Some(fx), Some(tx)) = (from_x, to_x) {
-                if inline_message_label(m, &lines, fx, tx, compact).is_some() {
-                    return 2;
-                }
+            if let (Some(fx), Some(tx)) = (from_x, to_x)
+                && inline_message_label(m, &lines, fx, tx, compact).is_some()
+            {
+                return 2;
             }
             lines.len() as i32 + if m.from == m.to { 3 } else { 2 }
         }
@@ -474,7 +474,7 @@ fn fragment_bounds_by_step(
             continue;
         }
         let (start_idx, fb) = active.pop().unwrap();
-        by_step.insert(start_idx, fb.clone());
+        by_step.insert(start_idx, fb);
         if let Some(parent) = active.last_mut() {
             expand_bounds(&mut parent.1, fb.left_x - 1, fb.right_x + 1);
         }
@@ -730,6 +730,7 @@ pub fn create_sequence_placement_plan(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn create_sequence_placement_plan_impl(
     diagram: &SequenceDiagram,
     options: &SequenceDiagramRenderOptions,
@@ -762,16 +763,16 @@ fn create_sequence_placement_plan_impl(
                 let a = active_by.entry(act.participant.clone()).or_default();
                 let depth = a.len() as i32;
                 a.push((event_y, depth));
-            } else if let Some(a) = active_by.get_mut(&act.participant) {
-                if let Some((sy, depth)) = a.pop() {
-                    activations.push(SequenceActivationPlacement {
-                        participant: act.participant.clone(),
-                        center_x: centers[idx[&act.participant] as usize],
-                        start_y: sy,
-                        end_y: event_y,
-                        depth,
-                    });
-                }
+            } else if let Some(a) = active_by.get_mut(&act.participant)
+                && let Some((sy, depth)) = a.pop()
+            {
+                activations.push(SequenceActivationPlacement {
+                    participant: act.participant.clone(),
+                    center_x: centers[idx[&act.participant] as usize],
+                    start_y: sy,
+                    end_y: event_y,
+                    depth,
+                });
             }
             continue;
         }
@@ -858,18 +859,17 @@ fn create_sequence_placement_plan_impl(
                         let d = a.len() as i32;
                         a.push((bottom_y, d));
                     }
-                    if let Some(dp) = &m.deactivate {
-                        if let Some(a) = active_by.get_mut(dp) {
-                            if let Some((sy, depth)) = a.pop() {
-                                activations.push(SequenceActivationPlacement {
-                                    participant: dp.clone(),
-                                    center_x: centers[idx[dp] as usize],
-                                    start_y: sy,
-                                    end_y: bottom_y,
-                                    depth,
-                                });
-                            }
-                        }
+                    if let Some(dp) = &m.deactivate
+                        && let Some(a) = active_by.get_mut(dp)
+                        && let Some((sy, depth)) = a.pop()
+                    {
+                        activations.push(SequenceActivationPlacement {
+                            participant: dp.clone(),
+                            center_x: centers[idx[dp] as usize],
+                            start_y: sy,
+                            end_y: bottom_y,
+                            depth,
+                        });
                     }
                     last_event_y.insert(m.from.clone(), bottom_y);
                 } else {
@@ -910,18 +910,17 @@ fn create_sequence_placement_plan_impl(
                         let d = a.len() as i32;
                         a.push((arrow_y, d));
                     }
-                    if let Some(dp) = &m.deactivate {
-                        if let Some(a) = active_by.get_mut(dp) {
-                            if let Some((sy, depth)) = a.pop() {
-                                activations.push(SequenceActivationPlacement {
-                                    participant: dp.clone(),
-                                    center_x: centers[idx[dp] as usize],
-                                    start_y: sy,
-                                    end_y: arrow_y,
-                                    depth,
-                                });
-                            }
-                        }
+                    if let Some(dp) = &m.deactivate
+                        && let Some(a) = active_by.get_mut(dp)
+                        && let Some((sy, depth)) = a.pop()
+                    {
+                        activations.push(SequenceActivationPlacement {
+                            participant: dp.clone(),
+                            center_x: centers[idx[dp] as usize],
+                            start_y: sy,
+                            end_y: arrow_y,
+                            depth,
+                        });
                     }
                     last_event_y.insert(m.from.clone(), arrow_y);
                     last_event_y.insert(m.to.clone(), arrow_y);

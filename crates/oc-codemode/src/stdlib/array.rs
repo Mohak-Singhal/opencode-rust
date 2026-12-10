@@ -816,21 +816,21 @@ pub fn array_global(rt: &Rt) -> Value {
             let target = tri!(this_array(&this, "keys"));
             NResult::ok(iterator_object(
                 rt,
-                ArrayCursor::new(rt, target, Mode::Keys),
+                ArrayCursor::cursor(rt, target, Mode::Keys),
             ))
         }),
         method("values", 0, |rt, _, this, _| {
             let target = tri!(this_array(&this, "values"));
             NResult::ok(iterator_object(
                 rt,
-                ArrayCursor::new(rt, target, Mode::Values),
+                ArrayCursor::cursor(rt, target, Mode::Values),
             ))
         }),
         method("entries", 0, |rt, _, this, _| {
             let target = tri!(this_array(&this, "entries"));
             NResult::ok(iterator_object(
                 rt,
-                ArrayCursor::new(rt, target, Mode::Entries),
+                ArrayCursor::cursor(rt, target, Mode::Entries),
             ))
         }),
         method("flatMap", 1, |rt, site, this, args| {
@@ -871,7 +871,7 @@ pub fn array_global(rt: &Rt) -> Value {
     table.extend(callback_methods(
         "Array",
         Elements {
-            receiver: Rc::new(|this, name| this_array(this, name)),
+            receiver: Rc::new(this_array),
             length: Rc::new(|o| o.array_len()),
             get: Rc::new(array_element),
             wrap: Rc::new(|rt, target, items| {
@@ -894,12 +894,20 @@ pub fn array_element(target: &Obj, index: usize) -> Option<Value> {
 }
 
 /// How [`callback_methods`] reads its receiver; see the module docs.
+pub type ReceiverFn = dyn Fn(&Value, &str) -> JsResult<Obj>;
+/// Length accessor of [`Elements`].
+pub type LengthFn = dyn Fn(&Obj) -> usize;
+/// Index accessor of [`Elements`].
+pub type GetFn = dyn Fn(&Obj, usize) -> Option<Value>;
+/// Wrap-to-result accessor of [`Elements`].
+pub type WrapFn = dyn Fn(&Rt, &Obj, Vec<Option<Value>>) -> JsResult<Value>;
+
 #[derive(Clone)]
 pub struct Elements {
-    pub receiver: Rc<dyn Fn(&Value, &str) -> JsResult<Obj>>,
-    pub length: Rc<dyn Fn(&Obj) -> usize>,
-    pub get: Rc<dyn Fn(&Obj, usize) -> Option<Value>>,
-    pub wrap: Rc<dyn Fn(&Rt, &Obj, Vec<Option<Value>>) -> JsResult<Value>>,
+    pub receiver: Rc<ReceiverFn>,
+    pub length: Rc<LengthFn>,
+    pub get: Rc<GetFn>,
+    pub wrap: Rc<WrapFn>,
 }
 
 /// One callback-method call: the receiver, its accessors, and the admitted callback.

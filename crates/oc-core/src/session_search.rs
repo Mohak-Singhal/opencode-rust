@@ -464,11 +464,11 @@ fn format_read(message: &Message, full: bool) -> Value {
         "shell" => {
             let command = value["command"].as_str().unwrap_or("");
             let mut text = format!("$ {command}");
-            if full {
-                if let Some(output) = value["output"]["output"].as_str().filter(|x| !x.is_empty()) {
-                    text.push('\n');
-                    text.push_str(output);
-                }
+            if full
+                && let Some(output) = value["output"]["output"].as_str().filter(|x| !x.is_empty())
+            {
+                text.push('\n');
+                text.push_str(output);
             }
             nonempty_field(&mut out, "text", &text);
         }
@@ -659,7 +659,7 @@ mod tests {
     #[test]
     fn source_and_triggers_from_the_pinned_v2_4_2_projection() {
         assert!(SOURCE.contains("CREATE VIEW session_search_source AS"));
-        assert!(SOURCE.contains("porter") == false); // tokenizer belongs to the FTS table, not projection
+        assert!(!SOURCE.contains("porter")); // tokenizer belongs to the FTS table, not projection
         assert!(INIT.contains("porter unicode61 remove_diacritics 2"));
         assert_eq!(
             TRIGGERS.matches("CREATE TRIGGER session_search_").count(),

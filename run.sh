@@ -11,4 +11,5 @@ export CARGO_INCREMENTAL=0
 mkdir -p "$CARGO_TARGET_DIR" "$TMPDIR"
 worker="$CARGO_TARGET_DIR/release/opencode-rs-codemode-bun-worker"
 "$root/scripts/build-codemode-bun-worker.sh" "$worker"
+"$root/scripts/build-bun-fetch-worker.sh" "$CARGO_TARGET_DIR/release/opencode-rs-bun-fetch-worker"
 cargo run --release --locked -p opencode-rs --features opencode-rs/bun-prototype --config "env.TMPDIR.value=\"$TMPDIR\"" -- "$@"

@@ -6,6 +6,7 @@ pub mod defs;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// One stroke of a key sequence.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -50,9 +51,8 @@ impl Stroke {
         }
         // Symbols typed with shift (e.g. `?`) arrive with or without the modifier depending on the
         // terminal protocol; treat them as equivalent.
-        let single = self.name.chars().count() == 1
-            && !self.name.chars().next().unwrap().is_ascii_alphanumeric();
-        single
+
+        self.name.chars().count() == 1 && !self.name.chars().next().unwrap().is_ascii_alphanumeric()
     }
 
     pub fn is_char(&self) -> Option<char> {
@@ -167,6 +167,11 @@ fn expand_aliases(s: &str) -> String {
 }
 
 /// Parse a single (comma-free) key string into a sequence.
+fn f_key_regex() -> &'static regex::Regex {
+    static RX: OnceLock<regex::Regex> = OnceLock::new();
+    RX.get_or_init(|| regex::Regex::new(r"^f([1-9][0-9]?)").unwrap())
+}
+
 pub fn parse_sequence(input: &str) -> Result<Sequence, String> {
     let s = expand_aliases(input.trim());
     if s.is_empty() {
@@ -179,19 +184,19 @@ pub fn parse_sequence(input: &str) -> Result<Sequence, String> {
     let mut i = 0;
     let mut out = Vec::new();
     while i < chars.len() {
-        if chars[i] == '<' {
-            if let Some(end) = chars[i..].iter().position(|c| *c == '>') {
-                let token: String = chars[i + 1..i + end].iter().collect();
-                if token.eq_ignore_ascii_case("leader") {
-                    out.push(Stroke {
-                        leader: true,
-                        ..Default::default()
-                    });
-                    i += end + 1;
-                    continue;
-                }
-                return Err(format!("Unknown token <{token}>"));
+        if chars[i] == '<'
+            && let Some(end) = chars[i..].iter().position(|c| *c == '>')
+        {
+            let token: String = chars[i + 1..i + end].iter().collect();
+            if token.eq_ignore_ascii_case("leader") {
+                out.push(Stroke {
+                    leader: true,
+                    ..Default::default()
+                });
+                i += end + 1;
+                continue;
             }
+            return Err(format!("Unknown token <{token}>"));
         }
         if chars[i] == ' ' {
             out.push(Stroke::key("space"));
@@ -234,10 +239,7 @@ pub fn parse_sequence(input: &str) -> Result<Sequence, String> {
         let rest: String = chars[i..].iter().collect::<String>();
         let lower = rest.to_lowercase();
         let mut name: Option<(String, usize)> = None;
-        if let Some(caps) = regex::Regex::new(r"^f([1-9][0-9]?)")
-            .unwrap()
-            .captures(&lower)
-        {
+        if let Some(caps) = f_key_regex().captures(&lower) {
             let len = caps[0].len();
             // Only treat as function key when it is not followed by more letters.
             if !lower[len..]
@@ -625,7 +627,7 @@ mod tests {
         let kb = Keybinds::new(None, 2000, true);
         let leader = Stroke::ctrl("x");
         assert_eq!(
-            kb.match_command("session.new", &[leader.clone()]),
+            kb.match_command("session.new", std::slice::from_ref(&leader)),
             Match::Prefix
         );
         assert_eq!(

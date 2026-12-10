@@ -343,7 +343,7 @@ impl CatalogPlugin for OpenAi {
         for (pid, mid) in editor.list(Some(PROVIDER_ID)) {
             editor.update(&pid, &mid, |model| {
                 if let Some(plan) = &self.plan {
-                    if plan.iter().any(|id| *id == model.id) {
+                    if plan.contains(&model.id) {
                         model.cost = vec![];
                     } else {
                         model.enabled = false;

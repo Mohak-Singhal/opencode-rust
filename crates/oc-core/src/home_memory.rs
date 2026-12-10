@@ -262,13 +262,13 @@ async fn maintenance_session(
     location: &Location,
     existing: Option<&str>,
 ) -> anyhow::Result<String> {
-    if let Some(id) = existing {
-        if let Ok(session) = app.sessions.get(id) {
-            if session.time.archived.is_none() {
-                app.sessions.archive(id)?;
-            }
-            return Ok(session.id);
+    if let Some(id) = existing
+        && let Ok(session) = app.sessions.get(id)
+    {
+        if session.time.archived.is_none() {
+            app.sessions.archive(id)?;
         }
+        return Ok(session.id);
     }
     let created = app
         .sessions
@@ -295,7 +295,7 @@ pub async fn tick(app: &Arc<App>, location: &Arc<Location>, now: u64) -> anyhow:
     let state = app
         .db
         .kv_get(&key)
-        .and_then(|v| Ok(v.and_then(|v| serde_json::from_value::<State>(v).ok())))?;
+        .map(|v| v.and_then(|v| serde_json::from_value::<State>(v).ok()))?;
     let Some(state) = state else {
         app.db.kv_set(&key, &json!({ "last": now }))?;
         return Ok(());

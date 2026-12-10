@@ -263,7 +263,7 @@ mod tests {
             &CallbackPageOptions::provider("srv"),
         );
         assert!(html.contains("<title>Authorization failed · OpenCode</title>"));
-        assert!(html.contains("OpenCode couldn&#39;t finish connecting to srv.") == false);
+        assert!(!html.contains("OpenCode couldn&#39;t finish connecting to srv."));
         assert!(html.contains("OpenCode couldn't finish connecting to srv."));
         assert!(html.contains("<pre class=\"detail\" id=\"oc-detail\">OAuth state mismatch</pre>"));
         assert!(html.contains("Close this window and try again from OpenCode."));

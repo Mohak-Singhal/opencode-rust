@@ -284,8 +284,12 @@ impl Interrupt {
         }
         let n = self.counter.get().wrapping_add(1);
         self.counter.set(n);
-        if n % 256 == 0 {
-            let expired = self.deadline.get().map(|d| Instant::now() >= d).unwrap_or(false);
+        if n.is_multiple_of(256) {
+            let expired = self
+                .deadline
+                .get()
+                .map(|d| Instant::now() >= d)
+                .unwrap_or(false);
             if expired || self.cancelled.load(Ordering::Relaxed) {
                 self.fired.set(true);
                 return Err(Thrown::Interrupt);
@@ -296,6 +300,9 @@ impl Interrupt {
 }
 
 /// One program execution: the tool bridge, promise registry, captured logs, and the global scope built once.
+/// Host functions by program-function address (held so the address stays its own).
+type HostedFnMap = HashMap<usize, (Obj, Arc<dyn crate::host::HostFunction>)>;
+
 pub struct Interp {
     pub builtins: Builtins,
     pub compatibility: crate::codemode::CompatibilityProfile,
@@ -317,7 +324,7 @@ pub struct Interp {
     pub namespaces: RefCell<HashMap<String, Obj>>,
     /// The host function behind each program function made for a function inside a host result, by the program
     /// function's address (held, so the address stays its own), so passing it back hands the host its own function.
-    pub hosted: RefCell<HashMap<usize, (Obj, Arc<dyn crate::host::HostFunction>)>>,
+    pub hosted: RefCell<HostedFnMap>,
     /// Immutable snapshots of program activations used when materializing JavaScript Error stacks.
     pub error_stacks: RefCell<Vec<Vec<ErrorFrame>>>,
 }

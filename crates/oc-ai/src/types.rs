@@ -496,10 +496,10 @@ impl ToolOutput {
         if self.content.is_empty() {
             return ToolResultValue::Json(self.structured.clone());
         }
-        if self.content.len() == 1 {
-            if let ToolContent::Text { text } = &self.content[0] {
-                return ToolResultValue::Text(Value::String(text.clone()));
-            }
+        if self.content.len() == 1
+            && let ToolContent::Text { text } = &self.content[0]
+        {
+            return ToolResultValue::Text(Value::String(text.clone()));
         }
         ToolResultValue::Content(self.content.clone())
     }
@@ -554,7 +554,7 @@ pub struct TextPart {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaPart {
-    pub media: MediaAsset,
+    pub media: Box<MediaAsset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filename: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -914,7 +914,7 @@ pub struct ToolNamespace {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ToolEntry {
-    Tool(ToolDefinition),
+    Tool(Box<ToolDefinition>),
     Namespace(ToolNamespace),
 }
 
@@ -956,7 +956,7 @@ pub struct ToolChoice {
 
 impl ToolChoice {
     /// String input: `auto|none|required` → mode, anything else → named tool.
-    pub fn from_str(value: &str) -> Self {
+    pub fn parse(value: &str) -> Self {
         let kind = match value {
             "auto" => ToolChoiceType::Auto,
             "none" => ToolChoiceType::None,
@@ -1028,7 +1028,7 @@ impl LLMRequest {
         self.message(Message::user_text(text))
     }
     pub fn tool(mut self, tool: ToolDefinition) -> Self {
-        self.tools.push(ToolEntry::Tool(tool));
+        self.tools.push(ToolEntry::Tool(Box::new(tool)));
         self
     }
     pub fn generation(mut self, generation: GenerationOptions) -> Self {

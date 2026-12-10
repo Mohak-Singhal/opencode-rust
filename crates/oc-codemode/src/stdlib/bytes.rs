@@ -804,19 +804,19 @@ pub fn uint8_array_global(rt: &Rt) -> Value {
         method("keys", 0, |rt, _, this, _| {
             NResult::from(
                 bytes_receiver(&this, "keys")
-                    .map(|o| iterator_object(rt, ArrayCursor::new(rt, o, Mode::Keys))),
+                    .map(|o| iterator_object(rt, ArrayCursor::cursor(rt, o, Mode::Keys))),
             )
         }),
         method("values", 0, |rt, _, this, _| {
             NResult::from(
                 bytes_receiver(&this, "values")
-                    .map(|o| iterator_object(rt, ArrayCursor::new(rt, o, Mode::Values))),
+                    .map(|o| iterator_object(rt, ArrayCursor::cursor(rt, o, Mode::Values))),
             )
         }),
         method("entries", 0, |rt, _, this, _| {
             NResult::from(
                 bytes_receiver(&this, "entries")
-                    .map(|o| iterator_object(rt, ArrayCursor::new(rt, o, Mode::Entries))),
+                    .map(|o| iterator_object(rt, ArrayCursor::cursor(rt, o, Mode::Entries))),
             )
         }),
     ];
@@ -1040,10 +1040,13 @@ impl Decoder {
     }
 }
 
+/// TextDecoder state by object address.
+type DecoderMap = HashMap<usize, (Weak<ObjData>, Rc<RefCell<Decoder>>)>;
+
 thread_local! {
     /// TextDecoder state by object. A TextDecoder is an ordinary object upstream (`TextDecoderObj extends Obj`), so
     /// it has no `ObjKind`; the weak handle keeps the address from being reused while the entry exists.
-    static DECODERS: RefCell<HashMap<usize, (Weak<ObjData>, Rc<RefCell<Decoder>>)>> = RefCell::new(HashMap::new());
+    static DECODERS: RefCell<DecoderMap> = RefCell::new(HashMap::new());
 }
 
 fn register_decoder(o: &Obj, decoder: Decoder) {

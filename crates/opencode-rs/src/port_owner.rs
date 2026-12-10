@@ -161,14 +161,13 @@ mod tests {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let me = std::process::id().to_string();
-        match describe(port, Some("127.0.0.1")) {
-            Some(text) => assert!(text.starts_with(&format!("PID {me}")), "{text}"),
-            None => {} // lsof may be unable to see sockets in a sandbox
+        // lsof may be unable to see sockets in a sandbox.
+        if let Some(text) = describe(port, Some("127.0.0.1")) {
+            assert!(text.starts_with(&format!("PID {me}")), "{text}")
         }
-        assert_eq!(
+        assert!(
             in_use_message(1, "127.0.0.1").contains("in use by another process")
-                || in_use_message(1, "127.0.0.1").contains("in use by PID"),
-            true
+                || in_use_message(1, "127.0.0.1").contains("in use by PID")
         );
     }
 }

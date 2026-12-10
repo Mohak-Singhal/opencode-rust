@@ -8,6 +8,9 @@ use oc_schema::types::*;
 
 use crate::db::Database;
 
+/// Inbox row: `(id, type, payload, delivery, enqueued_seq, time_created)`.
+type InboxRow = (String, String, Value, String, i64, i64);
+
 const ADJECTIVES: &[&str] = &[
     "brave", "calm", "clever", "cosmic", "crisp", "curious", "eager", "gentle", "glowing", "happy",
     "hidden", "jolly", "kind", "lucky", "mighty", "misty", "neon", "nimble", "playful", "proud",
@@ -78,12 +81,11 @@ fn decode_revert(raw: Option<String>) -> Option<Revert> {
     let mut v: Value = serde_json::from_str(&raw?).ok()?;
     if let Some(files) = v.get_mut("files").and_then(Value::as_array_mut) {
         for f in files {
-            if let Some(o) = f.as_object_mut() {
-                if !o.contains_key("file") {
-                    if let Some(p) = o.remove("path") {
-                        o.insert("file".into(), p);
-                    }
-                }
+            if let Some(o) = f.as_object_mut()
+                && !o.contains_key("file")
+                && let Some(p) = o.remove("path")
+            {
+                o.insert("file".into(), p);
             }
         }
     }
@@ -227,15 +229,12 @@ impl Database {
     }
 
     /// Inbox rows `(id, type, payload, delivery, enqueued_seq, time_created)` ordered by `enqueued_seq`.
-    pub fn session_inbox(
-        &self,
-        session: &str,
-    ) -> anyhow::Result<Vec<(String, String, Value, String, i64, i64)>> {
+    pub fn session_inbox(&self, session: &str) -> anyhow::Result<Vec<InboxRow>> {
         self.with(|c| {
             let mut s = c.prepare(
                 "SELECT id, type, payload, delivery, enqueued_seq, time_created FROM session_inbox WHERE session_id = ? ORDER BY enqueued_seq ASC",
             )?;
-            let mut rows: Vec<(String, String, Value, String, i64, i64)> = s
+            let mut rows: Vec<InboxRow> = s
                 .query_map(params![session], |r| {
                     let payload: String = r.get(2)?;
                     Ok((r.get(0)?, r.get(1)?, serde_json::from_str(&payload).unwrap_or(Value::Null), r.get(3)?, r.get(4)?, r.get(5)?))

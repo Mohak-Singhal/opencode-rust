@@ -790,12 +790,12 @@ impl Frame {
         // Imports load before any code runs, as in a module.
         for statement in &program.body {
             if let Stmt::Import(node) = statement {
-                self.bind_import(&env, node)?;
+                self.bind_import(env, node)?;
             }
         }
-        self.predeclare_lexical(&env, &program.body)?;
-        self.hoist_functions(&env, &program.body);
-        self.hoist_vars(&env, &program.body, None);
+        self.predeclare_lexical(env, &program.body)?;
+        self.hoist_functions(env, &program.body);
+        self.hoist_vars(env, &program.body, None);
         let mut value = Value::Undefined;
         let count = program.body.len();
         for (index, statement) in program.body.iter().enumerate() {
@@ -805,10 +805,10 @@ impl Frame {
             if index == count - 1
                 && let Stmt::Expr { expr, .. } = statement
             {
-                value = self.eval(&env, expr).await?;
+                value = self.eval(env, expr).await?;
                 break;
             }
-            match self.exec(&env, statement).await? {
+            match self.exec(env, statement).await? {
                 Completion::Return(v) => {
                     value = v;
                     break;
@@ -1987,10 +1987,10 @@ impl Frame {
             loc: class.loc,
         });
         let explicit_constructor = class.elements.iter().find_map(|element| {
-            if element.is_constructor {
-                if let Some(Expr::Function(f)) = &element.value {
-                    return Some(f.clone());
-                }
+            if element.is_constructor
+                && let Some(Expr::Function(f)) = &element.value
+            {
+                return Some(f.clone());
             }
             None
         });
@@ -2088,7 +2088,7 @@ impl Frame {
                 continue;
             }
             let key = match key_ast {
-                crate::ast::PropKey::Ident(i) => PropKey::str(&*i.name),
+                crate::ast::PropKey::Ident(i) => PropKey::str(&i.name),
                 crate::ast::PropKey::Lit(l) => literal_key(l)?.prop(),
                 crate::ast::PropKey::Computed(expr) => self
                     .to_property_key(self.eval(env, expr).await?, expr.loc())
@@ -3250,10 +3250,10 @@ impl Frame {
                     )
                     .await;
             };
-            if let Some(scope) = env.lookup("this") {
-                if let Some(binding) = scope.vars.borrow_mut().get_mut("this") {
-                    binding.value = result.clone();
-                }
+            if let Some(scope) = env.lookup("this")
+                && let Some(binding) = scope.vars.borrow_mut().get_mut("this")
+            {
+                binding.value = result.clone();
             }
             if let Value::Object(new_target) = self.lookup(env, "[[newTarget]]", *loc)? {
                 self.initialize_class_fields(&new_target, result.clone(), node)
@@ -3840,10 +3840,10 @@ pub fn apply_binary_operator(op: BinaryOp, lhs: &Value, rhs: &Value, node: Loc) 
             node,
         ));
     }
-    if matches!(lhs, Value::BigInt(_)) || matches!(rhs, Value::BigInt(_)) {
-        if let Some(result) = crate::stdlib::bigint::binary(op, lhs, rhs) {
-            return result.map_err(|e| locate(e, Some(node)));
-        }
+    if (matches!(lhs, Value::BigInt(_)) || matches!(rhs, Value::BigInt(_)))
+        && let Some(result) = crate::stdlib::bigint::binary(op, lhs, rhs)
+    {
+        return result.map_err(|e| locate(e, Some(node)));
     }
     let num = |v: &Value| coerce_to_number(v);
     Ok(match op {

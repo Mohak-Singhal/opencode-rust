@@ -316,8 +316,7 @@ impl<Style: Clone + PartialEq, Metadata: Clone + Default + PartialEq>
             let mut current: Option<DiagramCanvasCell<Style, Metadata>> = None;
             let mut current_key: Option<K> = None;
             let mut text = String::new();
-            for x in 0..row_end {
-                let cell = &row[x];
+            for cell in &row[..row_end] {
                 let nk = key_fn(cell);
                 let same = match &current {
                     None => false,
@@ -327,28 +326,28 @@ impl<Style: Clone + PartialEq, Metadata: Clone + Default + PartialEq>
                     },
                 };
                 if !same {
-                    if !text.is_empty() {
-                        if let Some(c) = &current {
-                            on_run(DiagramCanvasRun {
-                                text: std::mem::take(&mut text),
-                                style: c.style.clone(),
-                                cell: c.clone(),
-                            });
-                        }
+                    if !text.is_empty()
+                        && let Some(c) = &current
+                    {
+                        on_run(DiagramCanvasRun {
+                            text: std::mem::take(&mut text),
+                            style: c.style.clone(),
+                            cell: c.clone(),
+                        });
                     }
                     current = Some(cell.clone());
                     current_key = nk;
                 }
                 text.push_str(&cell.char);
             }
-            if !text.is_empty() {
-                if let Some(c) = &current {
-                    on_run(DiagramCanvasRun {
-                        text,
-                        style: c.style.clone(),
-                        cell: c.clone(),
-                    });
-                }
+            if !text.is_empty()
+                && let Some(c) = &current
+            {
+                on_run(DiagramCanvasRun {
+                    text,
+                    style: c.style.clone(),
+                    cell: c.clone(),
+                });
             }
             if row_index + 1 < end {
                 on_end();

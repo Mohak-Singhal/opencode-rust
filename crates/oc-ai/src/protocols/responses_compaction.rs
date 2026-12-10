@@ -231,7 +231,7 @@ fn message(item: &Value, request: &LLMRequest) -> std::result::Result<Option<Mes
                                 "application/octet-stream"
                             };
                         content.push(ContentPart::Media(MediaPart {
-                            media: media(value, mime),
+                            media: Box::new(media(value, mime)),
                             filename: part
                                 .get("filename")
                                 .and_then(Value::as_str)

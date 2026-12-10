@@ -733,21 +733,23 @@ mod tests {
             error.cause,
             Some(oc_tools::tool::ErrorCause::PermissionRejected(_))
         ));
-        let copy_requests = copy_host.requests.lock().unwrap();
-        assert_eq!(
-            copy_requests
+        let copy_requests: Vec<(String, Vec<String>)> = {
+            let requests = copy_host.requests.lock().unwrap();
+            requests
                 .iter()
-                .map(|request| (request.action.as_str(), request.resources.as_slice()))
-                .collect::<Vec<_>>(),
+                .map(|request| (request.action.clone(), request.resources.clone()))
+                .collect()
+        };
+        assert_eq!(
+            copy_requests,
             [
                 (
-                    "external_directory",
-                    &["gpu:/data/*".to_string(), "pro:/srv/*".to_string()][..]
+                    "external_directory".to_string(),
+                    vec!["gpu:/data/*".to_string(), "pro:/srv/*".to_string()]
                 ),
-                ("read", &["gpu:/data/a.bin".to_string()][..]),
+                ("read".to_string(), vec!["gpu:/data/a.bin".to_string()]),
             ]
         );
-        drop(copy_requests);
 
         let move_host = Arc::new(RecordingPermissionHost {
             requests: std::sync::Mutex::new(Vec::new()),

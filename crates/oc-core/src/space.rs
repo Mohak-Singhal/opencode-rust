@@ -303,8 +303,6 @@ impl SpaceStore {
             .collect())
     }
 
-    /// Purges a space's oldest tombstones once `count` deletes have been made since the last check.
-
     /// The event one committed row becomes.
     fn change_row(&self, space: &str, row: &Row) -> Envelope {
         self.change(&Written {
@@ -315,6 +313,7 @@ impl SpaceStore {
         })
     }
 
+    /// Purges a space's oldest tombstones once `count` deletes have been made since the last check.
     fn check_tombstones(&self, space: &str, count: i64) {
         let stored: i64 = self
             .db
@@ -327,10 +326,10 @@ impl SpaceStore {
             })
             .unwrap_or(0);
         // `SpaceRows.purge` keeps `TOMBSTONE_LIMIT` of them, so this only runs once the space is past that.
-        if stored > rows::TOMBSTONE_LIMIT + count {
-            if let Err(error) = rows::purge(&self.db, space, rows::TOMBSTONE_LIMIT) {
-                tracing::warn!(%error, space, "could not purge space tombstones");
-            }
+        if stored > rows::TOMBSTONE_LIMIT + count
+            && let Err(error) = rows::purge(&self.db, space, rows::TOMBSTONE_LIMIT)
+        {
+            tracing::warn!(%error, space, "could not purge space tombstones");
         }
     }
 
@@ -818,9 +817,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_cursor_from_another_epoch_reads_a_snapshot_and_a_reset_epoch_invalidates_cursors() {
-        let mut store = store();
+        let store = store();
         store.write(&[set("a", "k", "1")]).await.unwrap();
-        let stale = format!("other-epoch.1");
+        let stale = "other-epoch.1".to_string();
         let pages = store.sync(&[("a".into(), Some(stale))]).unwrap();
         assert!(matches!(&pages[0], Page::Snapshot { .. }));
         let cursor = format!("{}.1", store.epoch());

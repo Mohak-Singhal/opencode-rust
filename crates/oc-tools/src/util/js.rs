@@ -98,10 +98,10 @@ pub fn number(value: f64) -> String {
     let text = format!("{value}");
     if text.contains('e') {
         // Rust prints `1e21`, JS prints `1e+21`.
-        if let Some((m, e)) = text.split_once('e') {
-            if !e.starts_with('-') {
-                return format!("{m}e+{e}");
-            }
+        if let Some((m, e)) = text.split_once('e')
+            && !e.starts_with('-')
+        {
+            return format!("{m}e+{e}");
         }
     }
     text

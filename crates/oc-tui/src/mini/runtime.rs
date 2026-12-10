@@ -2570,7 +2570,7 @@ pub async fn run_mini(opts: TuiOptions, mini: MiniOptions) -> anyhow::Result<i32
     let (w, h) = crossterm::terminal::size().unwrap_or((80, 24));
     let (theme, _, _) = resolve_theme(&config, &directory, colors.as_ref(), settings.mono);
     let mut split = Split::new(w as u32, h as u32, FOOTER_HEIGHT as u32, cursor_row);
-    caps.measured = (w as u16, h as u16);
+    caps.measured = (w, h);
     split.caps = caps;
     let animations = config.animations();
     let label = {

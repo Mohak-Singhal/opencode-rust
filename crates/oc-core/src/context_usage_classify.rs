@@ -487,7 +487,15 @@ mod tests {
 
     #[test]
     fn context_usage_classify_tool_call_table() {
-        let cases: Vec<(&str, Option<Value>, Option<Value>, BucketID, &str, bool)> = vec![
+        type ClassifyCase<'a> = (
+            &'a str,
+            Option<Value>,
+            Option<Value>,
+            BucketID,
+            &'a str,
+            bool,
+        );
+        let cases: Vec<ClassifyCase<'_>> = vec![
             (
                 "execute",
                 Some(json!({"code": "return await tools.custom.ping()"})),

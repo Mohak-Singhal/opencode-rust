@@ -56,15 +56,17 @@ impl Cmd {
     }
 }
 
-/// Settings rows (`dialog-config.tsx`): (category, title, path, values, labels, default).
-pub fn settings() -> Vec<(
+/// One settings row (`dialog-config.tsx`): (category, title, path, values, labels, default).
+pub type SettingsRow = (
     &'static str,
     &'static str,
     &'static str,
     Vec<Value>,
     Vec<&'static str>,
     Value,
-)> {
+);
+
+pub fn settings() -> Vec<SettingsRow> {
     let onoff = || (vec![json!(false), json!(true)], vec!["off", "on"]);
     let mut v = Vec::new();
     v.push((
@@ -618,7 +620,7 @@ impl App {
                 "Toggle subagent picker",
                 "Session",
             ));
-            if self.queued_prompts().len() > 0 {
+            if !self.queued_prompts().is_empty() {
                 v.push(cmd(
                     "session.queued_prompts",
                     "View queued prompts",
@@ -815,7 +817,7 @@ impl App {
                 })
             })
             .collect();
-        speeds.sort_by(|(a, _), (b, _)| a.faster.cmp(&b.faster));
+        speeds.sort_by_key(|(a, _)| a.faster);
         speeds
     }
 
@@ -1258,10 +1260,10 @@ impl App {
                     "session.first" | "session.last" => usize::MAX / 4,
                     _ => 1,
                 };
-                if id == "session.first" {
-                    if let Some(s) = sid.clone() {
-                        self.fetch_older(&s);
-                    }
+                if id == "session.first"
+                    && let Some(s) = sid.clone()
+                {
+                    self.fetch_older(&s);
                 }
                 let up = id.ends_with("up") || id == "session.first";
                 self.scroll(up, amount.max(1));
@@ -2028,9 +2030,7 @@ impl App {
             .collect();
         let models: Vec<ModelInfo> = all_models
             .iter()
-            .cloned()
-            .into_iter()
-            .filter(|m| {
+            .filter(|&m| {
                 m.status != "deprecated"
                     && !m
                         .experimental
@@ -2045,6 +2045,7 @@ impl App {
                         .as_ref()
                         .is_none_or(|_| integration_providers.contains(&m.provider_id))
             })
+            .cloned()
             .collect();
         let pname = |id: &str| {
             providers

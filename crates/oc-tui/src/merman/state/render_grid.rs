@@ -25,7 +25,7 @@ pub fn render_state_styled(
     colors: &ResolvedStateStyleColors,
     backgrounds: &[(StateCellStyle, DiagramRgba)],
 ) -> Vec<Vec<StateStyledRun>> {
-    let mut lines = std::cell::RefCell::new(vec![Vec::new()]);
+    let lines = std::cell::RefCell::new(vec![Vec::new()]);
     grid.for_each_run_keyed(
         |c| Some(format!("{:?}", c.style)),
         &mut |run| {

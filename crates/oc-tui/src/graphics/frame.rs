@@ -92,6 +92,9 @@ struct Committed {
 }
 
 /// Terminal graphics state for one screen.
+/// Sixel placement key.
+type SixelKey = (u32, (u32, u32, u32, u32), u32, u32);
+
 pub struct Graphics {
     pub caps: Caps,
     /// Terminal size in cells (the resolution's denominator).
@@ -103,7 +106,7 @@ pub struct Graphics {
     pub salt: u32,
     invalidated: bool,
     area: Rect,
-    sixels: HashMap<(u32, (u32, u32, u32, u32), u32, u32), Option<String>>,
+    sixels: HashMap<SixelKey, Option<String>>,
     /// Bytes of the last finished frame (tests).
     pub last: String,
 }
@@ -307,18 +310,18 @@ impl Graphics {
         let (w, h) = (width as u64, height as u64);
         let csx = source_x + (left * source_width as u64 / w) as u32;
         let csy = source_y + (top * source_height as u64 / h) as u32;
-        let esx = source_x + ((right * source_width as u64 + w - 1) / w) as u32;
-        let esy = source_y + ((bottom * source_height as u64 + h - 1) / h) as u32;
+        let esx = source_x + (right * source_width as u64).div_ceil(w) as u32;
+        let esy = source_y + (bottom * source_height as u64).div_ceil(h) as u32;
         let (cw, ch) = ((cx1 - cx0) as u32, (cy1 - cy0) as u32);
         let cpw = if pw == 0 {
             0
         } else {
-            ((cw as u64 * pw as u64 + w - 1) / w) as u32
+            (cw as u64 * pw as u64).div_ceil(w) as u32
         };
         let cph = if ph == 0 {
             0
         } else {
-            ((ch as u64 * ph as u64 + h - 1) / h) as u32
+            (ch as u64 * ph as u64).div_ceil(h) as u32
         };
         let id = self.placements.len() as u32 + 1;
         self.placements.push(Placement {
@@ -669,8 +672,7 @@ fn source_span(origin: u32, length: u32, offset: u32, count: u32, span: u32) -> 
         return None;
     }
     let start = origin as u64 + (offset as u64 * length as u64) / span as u64;
-    let end = (origin as u64
-        + ((offset + count) as u64 * length as u64 + span as u64 - 1) / span as u64)
+    let end = (origin as u64 + ((offset + count) as u64 * length as u64).div_ceil(span as u64))
         .min(origin as u64 + length as u64);
     (end > start).then_some((start as u32, (end - start) as u32))
 }

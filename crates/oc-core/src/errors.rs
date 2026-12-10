@@ -72,7 +72,7 @@ fn go_refusal(body: &str) -> bool {
 }
 
 pub fn from_ai(e: &AIError) -> SessionError {
-    let kind = match &e.kind {
+    let kind = match &*e.kind {
         ErrorKind::RateLimit { .. } => "provider.rate-limit",
         ErrorKind::Authentication => "provider.auth",
         ErrorKind::QuotaExceeded { .. } => "provider.quota",
@@ -96,7 +96,7 @@ pub fn from_ai(e: &AIError) -> SessionError {
                 .map(|(_, m)| m.to_string())
         })
         .unwrap_or_else(|| e.message.clone());
-    let retry_after_ms = match &e.kind {
+    let retry_after_ms = match &*e.kind {
         ErrorKind::RateLimit { retry_after_ms, .. }
         | ErrorKind::QuotaExceeded { retry_after_ms }
         | ErrorKind::ProviderInternal { retry_after_ms } => retry_after_ms
@@ -126,7 +126,7 @@ pub fn from_ai(e: &AIError) -> SessionError {
         };
     }
     // Names the network as the problem, so a DNS outage doesn't read like a broken model or provider.
-    if let ErrorKind::Transport { url, .. } = &e.kind
+    if let ErrorKind::Transport { url, .. } = &*e.kind
         && crate::retry::is_unreachable(e)
     {
         let host = url
@@ -144,7 +144,7 @@ pub fn from_ai(e: &AIError) -> SessionError {
         };
     }
     // A Go refusal is an access/subscription state, not a generic provider-auth failure.
-    if matches!(e.kind, ErrorKind::Authentication)
+    if matches!(&*e.kind, ErrorKind::Authentication)
         && e.http.as_ref().is_some_and(|http| http.status == 403)
         && go_refusal(body)
     {
@@ -153,7 +153,7 @@ pub fn from_ai(e: &AIError) -> SessionError {
             ..error
         };
     }
-    if !matches!(e.kind, ErrorKind::QuotaExceeded { .. }) {
+    if !matches!(&*e.kind, ErrorKind::QuotaExceeded { .. }) {
         return error;
     }
     // The OpenCode free tier's quota error asks the user to connect a provider or subscribe.

@@ -6,6 +6,7 @@
 //! offset. `Date.parse` follows the host engine (Bun ships V8's date parser): ES5 ISO strings first, then the legacy
 //! heuristics for RFC 2822, `toString`, `M/D/Y`, and month-name forms.
 
+use std::cmp::Ordering;
 use std::rc::Rc;
 
 use chrono::{
@@ -729,7 +730,7 @@ fn normalize_intl_date(text: String, strip_era: bool, strip_leading_zero_dates: 
     } else {
         text
     };
-    let text = text.replace('\u{202f}', " ").replace('\u{00a0}', " ");
+    let text = text.replace(['\u{202f}', '\u{00a0}'], " ");
     if !strip_leading_zero_dates {
         return text;
     }
@@ -1152,11 +1153,11 @@ fn locale_string(name: &str, t: f64, args: &[Value]) -> JsResult<String> {
         )
     };
     let formatted = if let Some(zoned) = &zoned_input {
-        DateTimeFormatter::try_new(locale_prefs.clone(), field_set)
+        DateTimeFormatter::try_new(locale_prefs, field_set)
             .map(|f| f.format(zoned).write_to_string().into_owned())
             .map_err(|_| range_error("Unsupported locale"))?
     } else {
-        DateTimeFormatter::try_new(locale_prefs.clone(), field_set)
+        DateTimeFormatter::try_new(locale_prefs, field_set)
             .map(|f| f.format(&local).write_to_string().into_owned())
             .map_err(|_| range_error("Unsupported locale"))?
     };
@@ -1217,8 +1218,8 @@ fn locale_string(name: &str, t: f64, args: &[Value]) -> JsResult<String> {
         formatted
     };
     let formatted = if requested_h24 && local.hour() == 0 {
-        if formatted.starts_with("00:") {
-            format!("24:{}", &formatted[3..])
+        if let Some(rest) = formatted.strip_prefix("00:") {
+            format!("24:{rest}")
         } else {
             formatted.replace(" 00:", " 24:")
         }
@@ -1230,7 +1231,7 @@ fn locale_string(name: &str, t: f64, args: &[Value]) -> JsResult<String> {
         symbol.date_fields = Some(DateFields::M);
         symbol.length = Some(Length::Long);
         let month_name = DateTimeFormatter::try_new(
-            locale_prefs.clone(),
+            locale_prefs,
             symbol
                 .build_composite()
                 .map_err(|_| range_error("Unsupported date options"))?,
@@ -1271,7 +1272,7 @@ fn locale_string(name: &str, t: f64, args: &[Value]) -> JsResult<String> {
             long_sym
                 .build_composite()
                 .ok()
-                .map(|fs| DateTimeFormatter::try_new(locale_prefs.clone(), fs))
+                .map(|fs| DateTimeFormatter::try_new(locale_prefs, fs))
                 .transpose(),
             short_sym
                 .build_composite()
@@ -1329,6 +1330,7 @@ enum ComponentWidth {
     TwoDigit,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pad_us_two_digit_components(
     text: String,
     month: &Option<String>,
@@ -1640,7 +1642,7 @@ impl<'a> Scanner<'a> {
                 len: input.index - start,
             };
         }
-        for c in [b':', b'-', b'+', b'.', b')'] {
+        for c in *b":-+.)" {
             if input.skip(c) {
                 return Tok::Symbol(c);
             }
@@ -2101,11 +2103,11 @@ fn parse_fields(units: &[u16]) -> Option<Parsed> {
                 tz.set_sign(t.sign());
                 let mut n = 0;
                 let mut length = 0;
-                if scanner.peek().is_number() {
-                    if let Tok::Number { value, len } = scanner.next() {
-                        n = value;
-                        length = len;
-                    }
+                if scanner.peek().is_number()
+                    && let Tok::Number { value, len } = scanner.next()
+                {
+                    n = value;
+                    length = len;
                 }
                 has_read_number = true;
                 if scanner.peek().is_symbol(b':') {
@@ -2148,14 +2150,20 @@ pub fn parse(units: &[u16]) -> f64 {
     let mut tv = make_date(day, time);
     match offset {
         None => {
-            if !(tv.abs() <= MAX_TIME + 10.0 * MS_PER_DAY) {
+            if matches!(
+                tv.abs().partial_cmp(&(MAX_TIME + 10.0 * MS_PER_DAY)),
+                None | Some(Ordering::Greater)
+            ) {
                 return f64::NAN;
             }
             tv = utc(tv);
         }
         Some(seconds) => {
             tv -= seconds as f64 * MS_PER_SECOND;
-            if !(tv.abs() <= MAX_TIME) {
+            if matches!(
+                tv.abs().partial_cmp(&MAX_TIME),
+                None | Some(Ordering::Greater)
+            ) {
                 return f64::NAN;
             }
         }

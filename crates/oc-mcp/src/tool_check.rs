@@ -40,10 +40,10 @@ pub fn check_tool(tool: &Value) -> Result<Map<String, Value>, &'static str> {
     if let Some(properties) = record(input.get("properties")) {
         schema.insert("properties".into(), Value::Object(properties.clone()));
     }
-    if let Some(Value::Array(required)) = input.get("required") {
-        if required.iter().all(Value::is_string) {
-            schema.insert("required".into(), Value::Array(required.clone()));
-        }
+    if let Some(Value::Array(required)) = input.get("required")
+        && required.iter().all(Value::is_string)
+    {
+        schema.insert("required".into(), Value::Array(required.clone()));
     }
     let mut out = Map::new();
     out.insert("name".into(), Value::String(name));

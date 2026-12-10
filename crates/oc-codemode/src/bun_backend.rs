@@ -38,7 +38,8 @@ pub(crate) struct PinnedWorker {
     /// (leaf-1.2.4 demux): run_id -> reply channel. The cell op's loop, running
     /// on the pinned worker, forwards the request line to the worker and
     /// routes its result back here.
-    suspend_waiters: std::collections::HashMap<String, std::sync::mpsc::Sender<Result<Json, String>>>,
+    suspend_waiters:
+        std::collections::HashMap<String, std::sync::mpsc::Sender<Result<Json, String>>>,
 }
 
 impl PinnedWorker {
@@ -318,8 +319,17 @@ pub(crate) fn execute_op(
     sop: SessionOp,
 ) -> ExecResult {
     execute_op_inner(
-        code, prepared, host, extensions, bindings, limits, custom_globals,
-        cancelled, pool, session_store, sop,
+        code,
+        prepared,
+        host,
+        extensions,
+        bindings,
+        limits,
+        custom_globals,
+        cancelled,
+        pool,
+        session_store,
+        sop,
     )
 }
 
@@ -397,7 +407,10 @@ pub(crate) fn execute_op_inner(
     let deadline = limits
         .timeout_ms
         .map(|_| Instant::now() + timeout)
-        .or_else(|| (sop.op.is_some() && sop.session_id.is_some()).then(|| Instant::now() + Duration::from_secs(30)));
+        .or_else(|| {
+            (sop.op.is_some() && sop.session_id.is_some())
+                .then(|| Instant::now() + Duration::from_secs(30))
+        });
     let functions = Arc::new(Mutex::new(
         crate::bun_host_values::FunctionRegistry::default(),
     ));
@@ -439,7 +452,10 @@ pub(crate) fn execute_op_inner(
     if pinned {
         if let Some(skey) = &session_key {
             let mut sessions = pool_sessions().lock().unwrap();
-            let alive = sessions.get(skey).map(|pin| pin.is_alive()).unwrap_or(false);
+            let alive = sessions
+                .get(skey)
+                .map(|pin| pin.is_alive())
+                .unwrap_or(false);
             if alive {
                 if let Some(pin) = sessions.get_mut(skey) {
                     pinned_taken = pin.take();
@@ -499,8 +515,10 @@ pub(crate) fn execute_op_inner(
     let (completed_tx, completed_rx) = mpsc::channel::<CompletedMessage>();
     let mut pending_results: std::collections::HashMap<u64, Vec<Json>> =
         std::collections::HashMap::new();
-    let mut suspend_forwarded: std::collections::HashMap<u64, std::sync::mpsc::Sender<Result<Json, String>>> =
-        std::collections::HashMap::new();
+    let mut suspend_forwarded: std::collections::HashMap<
+        u64,
+        std::sync::mpsc::Sender<Result<Json, String>>,
+    > = std::collections::HashMap::new();
     let mut own_result: Option<Json> = None;
     let mut tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let handle = Handle::current();
@@ -578,7 +596,9 @@ pub(crate) fn execute_op_inner(
                         "max_output_bytes": limits.max_output_bytes,
                     });
                     let sent = match worker.stdin.as_mut() {
-                        Some(stdin) => write_json_line(stdin, &line).is_ok() && stdin.flush().is_ok(),
+                        Some(stdin) => {
+                            write_json_line(stdin, &line).is_ok() && stdin.flush().is_ok()
+                        }
                         None => false,
                     };
                     if sent {
@@ -792,7 +812,10 @@ pub(crate) fn execute_op_inner(
                             "Unknown Bun Code Mode worker RPC method '{method}'."
                         ));
                     }
-                    WorkerMessage::Result { result, req_id: rid } => {
+                    WorkerMessage::Result {
+                        result,
+                        req_id: rid,
+                    } => {
                         if let Some(got) = rid {
                             if let Some(sender) = suspend_forwarded.remove(&got) {
                                 let _ = sender.send(Ok(result));
@@ -809,7 +832,8 @@ pub(crate) fn execute_op_inner(
                                                 .entry(skey.clone())
                                                 .or_insert_with(|| PinnedWorker {
                                                     inner: None,
-                                                    suspend_waiters: std::collections::HashMap::new(),
+                                                    suspend_waiters: std::collections::HashMap::new(
+                                                    ),
                                                 })
                                                 .put(worker);
                                         } else {
@@ -825,9 +849,7 @@ pub(crate) fn execute_op_inner(
                             if want != got {
                                 // Out-of-order session completion (a sibling cell
                                 // finished first): buffer and keep waiting for ours.
-                                let slot = pending_results
-                                    .entry(got)
-                                    .or_insert_with(Vec::new);
+                                let slot = pending_results.entry(got).or_insert_with(Vec::new);
                                 slot.push(result);
                                 continue;
                             }

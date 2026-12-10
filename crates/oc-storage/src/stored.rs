@@ -138,10 +138,9 @@ pub fn part_rows(c: &Connection, message: &str) -> rusqlite::Result<Vec<(i64, St
     let mut s = c.prepare(
         "SELECT ordinal, data FROM session_part WHERE message_id = ? ORDER BY ordinal ASC",
     )?;
-    let rows = s
-        .query_map([message], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect();
-    rows
+
+    s.query_map([message], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
 }
 
 /// `writeParts`: writes `content` over a message's existing part rows, touching only the rows that
@@ -173,7 +172,7 @@ pub fn write_parts(
             }
             Some((ordinal, current)) => {
                 let same = serde_json::from_str::<Value>(current)
-                    .map(|v| v.to_string() == encoded)
+                    .map(|v| v == encoded)
                     .unwrap_or(false);
                 if !same {
                     c.execute(
@@ -476,10 +475,9 @@ fn record_hashes(
             "SELECT hash FROM blob WHERE hash IN ({})",
             placeholders(list.len())
         ))?;
-        let rows = s
-            .query_map(params_from_iter(list.iter()), |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        rows
+
+        s.query_map(params_from_iter(list.iter()), |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
     };
     for hash in found {
         c.execute(
@@ -526,10 +524,9 @@ fn release(
         let mut s = c.prepare(&format!(
             "DELETE FROM blob_ref WHERE {filter} RETURNING hash"
         ))?;
-        let rows = s
-            .query_map(params_from_iter(args), |r| r.get(0))?
-            .collect::<rusqlite::Result<Vec<String>>>()?;
-        rows
+
+        s.query_map(params_from_iter(args), |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?
     };
     let mut seen = HashSet::new();
     let hashes: Vec<String> = released

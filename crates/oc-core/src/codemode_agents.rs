@@ -104,7 +104,7 @@ pub fn structured_result(messages: &[(i64, oc_schema::Message)], schema: &Value)
             if name != OUTPUT_TOOL {
                 continue;
             }
-            if let oc_schema::message::ToolState::Completed { input, .. } = state {
+            if let oc_schema::message::ToolState::Completed { input, .. } = &**state {
                 let value = Value::Object(input.clone());
                 if structured(value.clone(), &output_schema(schema).0).is_ok() {
                     return Some(if wrapped {
@@ -631,7 +631,7 @@ mod tests {
         let tool = structured_output_tool(root_schema);
         let definition = tool.definition(&DefinitionContext::default());
         assert_eq!(definition.name, OUTPUT_TOOL);
-        assert_eq!(tool.options().codemode, false);
+        assert!(!tool.options().codemode);
         let valid = tool
             .execute(json!({"value":[1,2]}), ctx.clone())
             .await

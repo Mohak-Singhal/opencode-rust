@@ -469,11 +469,11 @@ pub fn body_fields(request: &LLMRequest) -> Result<base::Fields, AIError> {
     let mut lower_changes = change_lowering(!head.is_empty(), &custom);
     let mut f =
         base::lower_conversation_with_updates(&updated, &adapter, Some(&mut lower_changes))?;
-    if !head.is_empty() {
-        if let Some(Some(Value::Array(items))) = f.get_mut("input") {
-            let insert = if !request.system.is_empty() { 1 } else { 0 };
-            items.splice(insert..insert, head);
-        }
+    if !head.is_empty()
+        && let Some(Some(Value::Array(items))) = f.get_mut("input")
+    {
+        let insert = if !request.system.is_empty() { 1 } else { 0 };
+        items.splice(insert..insert, head);
     }
     options.reasoning_effort = effort;
     base::lower_generation(request, &options, &mut f);

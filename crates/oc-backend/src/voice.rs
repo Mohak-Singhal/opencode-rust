@@ -2,7 +2,7 @@
 
 use oc_ai::realtime::TransportInput;
 use oc_server::generated as api;
-use oc_server::{ApiError, Backend, RequestContext};
+use oc_server::{ApiError, RequestContext};
 
 /// The voice models this location may start.
 pub async fn models(

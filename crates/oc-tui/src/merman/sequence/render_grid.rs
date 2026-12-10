@@ -21,7 +21,7 @@ pub fn render_sequence_styled(
     grid: &SequenceGrid,
     colors: &ResolvedSequenceStyleColors,
 ) -> Vec<Vec<SequenceStyledRun>> {
-    let mut lines = std::cell::RefCell::new(vec![Vec::new()]);
+    let lines = std::cell::RefCell::new(vec![Vec::new()]);
     grid.for_each_run_keyed(
         |c| Some(format!("{:?}", c.style)),
         &mut |run| {

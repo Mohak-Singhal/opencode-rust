@@ -335,9 +335,7 @@ impl Formatter {
                     "oxfmt"
                 };
                 for file in up("package.json") {
-                    let Some(json) = read_json(&file) else {
-                        return None;
-                    };
+                    let json = read_json(&file)?;
                     if !has_dependency(&json, package) {
                         continue;
                     }

@@ -54,10 +54,11 @@ pub fn derive_output(structured: Option<Value>, text: &str, has_output_schema: b
     if text.is_empty() {
         return Value::Null;
     }
-    if !has_output_schema && (text.starts_with('{') || text.starts_with('[')) {
-        if let Ok(value) = serde_json::from_str(text) {
-            return value;
-        }
+    if !has_output_schema
+        && (text.starts_with('{') || text.starts_with('['))
+        && let Ok(value) = serde_json::from_str(text)
+    {
+        return value;
     }
     Value::String(text.to_string())
 }

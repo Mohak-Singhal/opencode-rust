@@ -36,7 +36,7 @@ fn tables(conn: &Connection) -> rusqlite::Result<Vec<String>> {
 }
 
 pub fn apply(db: &Database, data_dir: Option<&Path>) -> anyhow::Result<()> {
-    let existing = db.with(|c| tables(c))?;
+    let existing = db.with(tables)?;
     if existing.iter().any(|t| t == "session" || t == "session_v2") {
         return apply_only(db, data_dir);
     }

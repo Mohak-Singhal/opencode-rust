@@ -333,7 +333,7 @@ pub struct ToolPart {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executed: Option<bool>,
-    pub state: ToolState,
+    pub state: Box<ToolState>,
     #[serde(default)]
     pub time: ToolTime,
 }

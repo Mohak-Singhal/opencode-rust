@@ -1036,7 +1036,7 @@ fn string_match_all(rt: &Rt, value: &JsStr, pattern: &Value) -> JsResult<Value> 
     })?;
     // `String.prototype.matchAll` returns a RegExp String Iterator, not an array. Iterator helpers such as
     // `.map()` therefore produce another iterator object, as in the host runtime.
-    Ok(iterator_object(rt, ListCursor::new(matches)))
+    Ok(iterator_object(rt, ListCursor::cursor(matches)))
 }
 
 /// One match a replacer function is called for.
@@ -1684,7 +1684,7 @@ pub fn string_global(rt: &Rt) -> Value {
         };
         NResult::ok(iterator_object(
             rt,
-            ListCursor::new(string_code_points(&value)),
+            ListCursor::cursor(string_code_points(&value)),
         ))
     });
     define(

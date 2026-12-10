@@ -36,6 +36,9 @@ pub enum Entry {
     TurnUsage(Vec<String>),
 }
 
+/// A transcript node grouped with its entries' (closes-previous, reasoning-done) marks.
+type TranscriptNode = (Node, Vec<(bool, Option<bool>)>);
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Node {
     Entry(Entry),
@@ -312,7 +315,7 @@ pub fn build_rows_with(
         }
     }
     // Group adjacent entries.
-    let mut nodes: Vec<(Node, Vec<(bool, Option<bool>)>)> = Vec::new();
+    let mut nodes: Vec<TranscriptNode> = Vec::new();
     for p in entries {
         let meta = (p.closes_previous, p.reasoning_done);
         match (nodes.last_mut(), p.path.first()) {
@@ -800,6 +803,7 @@ fn is_denied(e: &str) -> bool {
 }
 
 /// Render an inline tool with the shared InlineTool color/error rules.
+#[allow(clippy::too_many_arguments)]
 fn inline_tool(
     ctx: &RCtx,
     t: &ToolPart,
@@ -3596,7 +3600,8 @@ mod tests {
             {"file": "x.ts", "status": "renamed"},
             "junk",
         ]});
-        let parsed: Vec<(String, String, String, Option<i64>, Option<i64>)> = script_changes(&meta)
+        type ParsedChange = (String, String, String, Option<i64>, Option<i64>);
+        let parsed: Vec<ParsedChange> = script_changes(&meta)
             .into_iter()
             .map(|f| (f.kind, f.path, f.patch, f.additions, f.deletions))
             .collect();

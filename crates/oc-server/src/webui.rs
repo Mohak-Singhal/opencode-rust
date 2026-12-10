@@ -168,7 +168,7 @@ impl WebUi {
         match self.assets.get(key)? {
             Source::Brotli(b) => {
                 let mut out = Vec::new();
-                brotli_decompressor::Decompressor::new(&b[..], 4096)
+                brotli::Decompressor::new(&b[..], 4096)
                     .read_to_end(&mut out)
                     .ok()?;
                 Some(Bytes::from(out))

@@ -341,13 +341,13 @@ pub fn resolve_with_formats(
     if !formats.contains(&result.format.format()) {
         return None;
     }
-    if let Some(options) = &mut result.options {
-        if !formats.contains(&crate::types::FreeformFormat::Lark) {
-            if !matches!(result.format, Freeform::Text { .. }) {
-                return None;
-            }
-            options.grammar = None;
+    if let Some(options) = &mut result.options
+        && !formats.contains(&crate::types::FreeformFormat::Lark)
+    {
+        if !matches!(result.format, Freeform::Text { .. }) {
+            return None;
         }
+        options.grammar = None;
     }
     Some(result)
 }

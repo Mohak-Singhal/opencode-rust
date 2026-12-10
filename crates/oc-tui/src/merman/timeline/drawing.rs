@@ -2,7 +2,7 @@
 use super::render_grid::TimelineGrid;
 use super::types::{
     TIMELINE_PERIOD_FADE_STYLES, TIMELINE_SECTION_FADE_STYLES, TimelineCellStyle, TimelineDiagram,
-    TimelineDiagramRenderOptions, TimelinePeriod,
+    TimelineDiagramRenderOptions,
 };
 use crate::merman::core::canvas::DiagramCanvas;
 use crate::merman::core::text::diagram_text_width;

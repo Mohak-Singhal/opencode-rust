@@ -619,10 +619,10 @@ pub fn verify_id_token_with_jwks(
     if exp <= now as f64 {
         return Err("expired".into());
     }
-    if let Some(nbf) = claims.get("nbf") {
-        if nbf.as_f64().is_none_or(|nbf| nbf > now as f64) {
-            return Err("not yet valid".into());
-        }
+    if let Some(nbf) = claims.get("nbf")
+        && nbf.as_f64().is_none_or(|nbf| nbf > now as f64)
+    {
+        return Err("not yet valid".into());
     }
     let sub = claims
         .get("sub")

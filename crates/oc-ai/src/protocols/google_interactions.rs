@@ -61,10 +61,10 @@ pub(crate) fn media_content(asset: &MediaAsset) -> Result<Value, AIError> {
     if let Some(url) = super::gemini::http_video_url(asset) {
         return Ok(json!({"type": kind_name, "uri": url, "mime_type": media_type}));
     }
-    if let MediaSource::Ref { provider, id, .. } = &asset.source {
-        if provider == "google" {
-            return Ok(json!({"type": kind_name, "uri": id, "mime_type": media_type}));
-        }
+    if let MediaSource::Ref { provider, id, .. } = &asset.source
+        && provider == "google"
+    {
+        return Ok(json!({"type": kind_name, "uri": id, "mime_type": media_type}));
     }
     let inline = shared::require_inline_media("Google Interactions", asset)?;
     Ok(json!({"type": kind_name, "data": inline.base64, "mime_type": inline.mime}))
@@ -395,10 +395,8 @@ impl Checkpoint {
                 }
             }
             Some("step.delta") => self.content_since_token = true,
-            Some("step.stop") => {
-                if index.is_some_and(|i| self.pending_tools.remove(&i)) {
-                    self.content_since_token = true;
-                }
+            Some("step.stop") if index.is_some_and(|i| self.pending_tools.remove(&i)) => {
+                self.content_since_token = true;
             }
             _ => {}
         }

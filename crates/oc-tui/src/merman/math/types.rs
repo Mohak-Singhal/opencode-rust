@@ -192,9 +192,10 @@ pub struct MathLayoutData {
     pub baseline: i32,
     pub cells: Vec<Vec<Option<MathCell>>>,
 }
-impl MathLayoutData {
-    pub fn to_string(&self) -> String {
-        self.cells
+impl std::fmt::Display for MathLayoutData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = self
+            .cells
             .iter()
             .map(|row| {
                 let mut out = String::new();
@@ -214,7 +215,8 @@ impl MathLayoutData {
                 out.trim_end().to_string()
             })
             .collect::<Vec<_>>()
-            .join("\n")
+            .join("\n");
+        f.write_str(&text)
     }
 }
 

@@ -310,21 +310,20 @@ impl Engine {
                 &selected,
             )
             .await;
-        if title.is_none() {
-            if let (Some(p), true) = (&primary, preferred.is_some()) {
-                if p.model_ref() != selected.model_ref() {
-                    title = self
-                        .title_attempt(
-                            &session,
-                            &location.key,
-                            agent.system.as_deref(),
-                            agent_model,
-                            &text,
-                            p,
-                        )
-                        .await;
-                }
-            }
+        if title.is_none()
+            && let (Some(p), true) = (&primary, preferred.is_some())
+            && p.model_ref() != selected.model_ref()
+        {
+            title = self
+                .title_attempt(
+                    &session,
+                    &location.key,
+                    agent.system.as_deref(),
+                    agent_model,
+                    &text,
+                    p,
+                )
+                .await;
         }
         let Some(title) = title.filter(|t| !t.is_empty()) else {
             return Ok(());

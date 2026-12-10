@@ -130,10 +130,7 @@ fn permission_failure(error: oc_tools::host::PermissionError) -> ToolError {
 }
 
 /// The given files, or a folder's, which are the whole artifact.
-async fn source(
-    input: &Value,
-    ctx: &ToolContext,
-) -> Result<(super::Files, bool), ToolError> {
+async fn source(input: &Value, ctx: &ToolContext) -> Result<(super::Files, bool), ToolError> {
     let has_files = input.get("files").is_some_and(|v| !v.is_null());
     let directory = opt_string(input, "directory");
     if has_files && directory.is_none() {
@@ -165,7 +162,10 @@ async fn read_folder(directory: &str, ctx: &ToolContext) -> Result<super::Files,
     let cwd = canonical(&ctx.directory);
     let worktree = canonical(&ctx.worktree);
     let inside = |base: &Path| root.starts_with(base);
-    if !inside(&cwd) && (worktree == Path::new("/") || !inside(&worktree)) && root != folder.absolute {
+    if !inside(&cwd)
+        && (worktree == Path::new("/") || !inside(&worktree))
+        && root != folder.absolute
+    {
         oc_tools::file_access::authorize_read(ctx, &root.to_string_lossy(), None)
             .await
             .map_err(permission_failure)?;
@@ -182,7 +182,10 @@ async fn read_folder(directory: &str, ctx: &ToolContext) -> Result<super::Files,
     match std::fs::metadata(&root) {
         Ok(m) if m.is_dir() => {}
         Ok(_) => {
-            return Err(ToolError::new(format!("{} is not a folder", folder.resource)));
+            return Err(ToolError::new(format!(
+                "{} is not a folder",
+                folder.resource
+            )));
         }
         Err(_) => return Err(unable()),
     }
@@ -277,12 +280,7 @@ async fn read_folder(directory: &str, ctx: &ToolContext) -> Result<super::Files,
     if !found.is_empty() {
         let resources: Vec<String> = found.iter().map(|(rel, _)| resource_of(rel)).collect();
         ctx.host
-            .ask_permission(ctx.permission(
-                "read",
-                resources,
-                Some(vec!["*".into()]),
-                None,
-            ))
+            .ask_permission(ctx.permission("read", resources, Some(vec!["*".into()]), None))
             .await
             .map_err(permission_failure)?;
     }
@@ -338,9 +336,7 @@ fn publish_authorize(ctx: &ToolContext, title: &str) -> Option<super::AuthorizeF
                     oc_tools::host::PermissionError::Declined => {
                         "The user declined this tool call".into()
                     }
-                    oc_tools::host::PermissionError::LocationClosed => {
-                        "Location is closed".into()
-                    }
+                    oc_tools::host::PermissionError::LocationClosed => "Location is closed".into(),
                 })
         })
     }))
@@ -427,8 +423,14 @@ impl Tool for ArtifactTool {
                     .unwrap_or_default();
                 let text = format!(
                     "{} ({} · {count} files){}",
-                    content.pointer("/info/title").and_then(Value::as_str).unwrap_or_default(),
-                    content.pointer("/info/id").and_then(Value::as_str).unwrap_or_default(),
+                    content
+                        .pointer("/info/title")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                    content
+                        .pointer("/info/id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
                     if omitted.is_empty() {
                         String::new()
                     } else {
@@ -479,7 +481,6 @@ mod tests {
     struct Recording {
         requests: StdMutex<Vec<PermissionRequest>>,
         deny_read: Option<String>,
-        extend: bool,
     }
 
     #[async_trait]
@@ -528,7 +529,6 @@ mod tests {
         Arc::new(Recording {
             requests: StdMutex::new(Vec::new()),
             deny_read: None,
-            extend: true,
         })
     }
 
@@ -566,11 +566,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("app/dist")).unwrap();
         std::fs::create_dir_all(dir.path().join("app/src")).unwrap();
-        std::fs::write(
-            dir.path().join("app/artifact.json"),
-            r#"{"assets":"dist"}"#,
-        )
-        .unwrap();
+        std::fs::write(dir.path().join("app/artifact.json"), r#"{"assets":"dist"}"#).unwrap();
         std::fs::write(dir.path().join("app/dist/index.html"), "<h1>App</h1>").unwrap();
         std::fs::write(dir.path().join("app/src/main.ts"), "").unwrap();
         let recording = host();
@@ -612,20 +608,23 @@ mod tests {
         )
         .unwrap();
         let ctx = ctx_for(dir.path(), host() as Arc<dyn oc_tools::ToolHost>);
-        let error = source(&json!({ "directory": "site" }), &ctx).await.unwrap_err();
+        let error = source(&json!({ "directory": "site" }), &ctx)
+            .await
+            .unwrap_err();
         #[cfg(unix)]
         assert!(error.message.contains("symlinks"), "got: {}", error.message);
         // Denied per-file read refuses the whole publish.
         let recording = Arc::new(Recording {
             requests: StdMutex::new(Vec::new()),
             deny_read: Some("keys/credentials.json".into()),
-            extend: true,
         });
         std::fs::create_dir_all(dir.path().join("keys")).unwrap();
         std::fs::write(dir.path().join("keys/index.html"), "x").unwrap();
         std::fs::write(dir.path().join("keys/credentials.json"), "{}").unwrap();
         let ctx = ctx_for(dir.path(), recording as Arc<dyn oc_tools::ToolHost>);
-        let error = source(&json!({ "directory": "keys" }), &ctx).await.unwrap_err();
+        let error = source(&json!({ "directory": "keys" }), &ctx)
+            .await
+            .unwrap_err();
         assert!(
             error.message.contains("Permission denied: read"),
             "{}",

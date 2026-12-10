@@ -22,8 +22,8 @@ use crate::merman::core::canvas::{
     DiagramCanvas, DiagramCanvasCell, DiagramCanvasSizeError, DiagramCanvasTextOptions,
 };
 use crate::merman::core::drawing::{
-    BORDER_DOUBLE, BorderCharacters, BorderStyle, CornerStyle, LineStyle, diagram_arrow_head,
-    diagram_line_glyph, draw_diagram_frame, fill_diagram_frame_interior, merge_diagram_line_glyph,
+    BORDER_DOUBLE, BorderCharacters, BorderStyle, CornerStyle, LineStyle, diagram_line_glyph,
+    draw_diagram_frame, fill_diagram_frame_interior, merge_diagram_line_glyph,
 };
 use crate::merman::core::geometry::{
     DiagramPoint, Direction, direction_between, orthogonal_path_points,
@@ -106,20 +106,6 @@ fn draw_box(
     }
 }
 
-fn draw_container_frame(
-    grid: &mut StateGrid,
-    bounds: &BoxBounds,
-    label: &str,
-    style: StateCellStyle,
-) {
-    draw_container_frame_with(
-        grid,
-        bounds,
-        label,
-        style,
-        crate::merman::core::drawing::BORDER_ROUNDED,
-    );
-}
 fn draw_container_frame_with(
     grid: &mut StateGrid,
     bounds: &BoxBounds,
@@ -207,15 +193,15 @@ fn draw_note(
     let points = orthogonal_path_points(&conn.points);
     for (index, point) in points.iter().enumerate() {
         let mut dirs = std::collections::HashSet::new();
-        if let Some(prev) = points.get(index.wrapping_sub(1)).filter(|_| index > 0) {
-            if let Some(d) = direction_between(*point, *prev) {
-                dirs.insert(d);
-            }
+        if let Some(prev) = points.get(index.wrapping_sub(1)).filter(|_| index > 0)
+            && let Some(d) = direction_between(*point, *prev)
+        {
+            dirs.insert(d);
         }
-        if let Some(next) = points.get(index + 1) {
-            if let Some(d) = direction_between(*point, *next) {
-                dirs.insert(d);
-            }
+        if let Some(next) = points.get(index + 1)
+            && let Some(d) = direction_between(*point, *next)
+        {
+            dirs.insert(d);
         }
         let dist_from_note = points.len() as i32 - index as i32 - 1;
         let style = if dist_from_note < 3 {
@@ -227,7 +213,7 @@ fn draw_note(
     }
     draw_container_frame_with(
         grid,
-        &bounds.rect().into_bounds(&bounds.id),
+        &bounds.rect().to_bounds(&bounds.id),
         "",
         StateCellStyle::NoteBorder,
         BORDER_DOUBLE,
@@ -255,11 +241,11 @@ fn draw_note(
     }
 }
 
-trait IntoBounds {
-    fn into_bounds(&self, id: &str) -> BoxBounds;
+trait ToBounds {
+    fn to_bounds(&self, id: &str) -> BoxBounds;
 }
-impl IntoBounds for crate::merman::core::geometry::DiagramBounds {
-    fn into_bounds(&self, id: &str) -> BoxBounds {
+impl ToBounds for crate::merman::core::geometry::DiagramBounds {
+    fn to_bounds(&self, id: &str) -> BoxBounds {
         BoxBounds {
             id: id.to_string(),
             left: self.left,
@@ -452,7 +438,8 @@ fn create_with_direction(
         .unwrap_or(DEFAULT_STATE_ARROW_HEAD_STYLE);
     let min_gap = normalize_state_min_state_gap(options.min_state_gap);
     let mut budget = create_state_search_budget();
-    let mut layout = super::layout::create_state_diagram_layout(
+    // The source-diagram layout's result is discarded; only its error propagates.
+    let _ = super::layout::create_state_diagram_layout(
         &diagram_src,
         &super::layout::StateDiagramLayoutOptions {
             min_state_gap: min_gap,
@@ -468,7 +455,7 @@ fn create_with_direction(
         composites: diagram.composites.clone(),
         notes: diagram.notes.clone(),
     };
-    layout = super::layout::create_state_diagram_layout(
+    let mut layout = super::layout::create_state_diagram_layout(
         &visible_as_source,
         &super::layout::StateDiagramLayoutOptions {
             min_state_gap: min_gap,
@@ -477,12 +464,7 @@ fn create_with_direction(
     )?;
     let bounds = &layout.bounds;
     let mut all_bounds: Vec<BoxBounds> = bounds.values().cloned().collect();
-    all_bounds.extend(
-        layout
-            .note_bounds
-            .iter()
-            .map(|n| n.rect().into_bounds(&n.id)),
-    );
+    all_bounds.extend(layout.note_bounds.iter().map(|n| n.rect().to_bounds(&n.id)));
     let max_y0 = all_bounds
         .iter()
         .map(|b| b.top + b.height)

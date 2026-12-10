@@ -970,7 +970,7 @@ impl McpManager {
                             mcp_skills,
                         });
                         let auth_provider: AuthProvider = Arc::new(move || {
-                            let result = credential.clone().map(|c| provider(c));
+                            let result = credential.clone().map(&provider);
                             Box::pin(async move { result })
                         });
                         Selection { key, auth_provider }

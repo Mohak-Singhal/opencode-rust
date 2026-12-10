@@ -65,11 +65,7 @@ pub fn merge_records(items: &[Option<&Object>]) -> Option<Object> {
         return None;
     }
     if defined.len() == 1 {
-        return if defined[0].is_empty() {
-            Some(defined[0].clone())
-        } else {
-            Some(defined[0].clone())
-        };
+        return Some(defined[0].clone());
     }
     let mut result = Object::new();
     for item in defined {

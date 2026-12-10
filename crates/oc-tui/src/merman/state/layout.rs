@@ -1,7 +1,7 @@
 //! Port of upstream `state/layout.ts`.
 use super::routing::{
-    RenderPlan, create_state_transition_render_plans, has_reverse_transition,
-    is_state_horizontal_feedback, measure_state_transition_label,
+    RenderPlan, has_reverse_transition, is_state_horizontal_feedback,
+    measure_state_transition_label,
 };
 use super::search::{
     StateSearchBudget, StateSearchSpace, create_state_search_budget, create_state_search_space,
@@ -394,13 +394,13 @@ fn add_composite_bounds(diagram: &StateDiagram, layout: &mut StateDiagramLayout)
         comp: &StateComposite,
         states_by_parent: &HashMap<String, Vec<String>>,
         comps_by_parent: &HashMap<String, Vec<StateComposite>>,
-        diagram: &StateDiagram,
+        _diagram: &StateDiagram,
     ) {
         if layout.composite_bounds.contains_key(&comp.id) {
             return;
         }
         for child in comps_by_parent.get(&comp.id).cloned().unwrap_or_default() {
-            add(layout, &child, states_by_parent, comps_by_parent, diagram);
+            add(layout, &child, states_by_parent, comps_by_parent, _diagram);
         }
         let mut child_ids: Vec<String> =
             states_by_parent.get(&comp.id).cloned().unwrap_or_default();
@@ -632,17 +632,17 @@ fn expand_composite_for_internal_routing(diagram: &StateDiagram, layout: &mut St
         }
         let mut rights: Vec<i32> = Vec::new();
         for s in &diagram.states {
-            if belongs_to_composite(&s.id, &composite.id, &states_by_id, &comps_by_id) {
-                if let Some(b) = layout.bounds.get(&s.id) {
-                    rights.push(b.left + b.width);
-                }
+            if belongs_to_composite(&s.id, &composite.id, &states_by_id, &comps_by_id)
+                && let Some(b) = layout.bounds.get(&s.id)
+            {
+                rights.push(b.left + b.width);
             }
         }
         for c in &diagram.composites {
-            if c.parent_id.as_deref() == Some(composite.id.as_str()) {
-                if let Some(b) = layout.composite_bounds.get(&c.id) {
-                    rights.push(b.left + b.width);
-                }
+            if c.parent_id.as_deref() == Some(composite.id.as_str())
+                && let Some(b) = layout.composite_bounds.get(&c.id)
+            {
+                rights.push(b.left + b.width);
             }
         }
         let child_right = rights.iter().max().copied().unwrap_or(bound.left);
@@ -1279,7 +1279,7 @@ fn place_notes(
             b,
         ));
     }
-    let mut note_space = SpatialIndex::empty().add(&note_claims).map_err(|e| e)?;
+    let mut note_space = SpatialIndex::empty().add(&note_claims)?;
     let mut reserved_claims: Vec<crate::merman::core::spatial::SpatialClaim> = Vec::new();
     for (i, plan) in plans.iter().enumerate() {
         let src: Vec<DiagramPoint> = plan.path.iter().take(2).cloned().collect();
@@ -1302,7 +1302,7 @@ fn place_notes(
             &tgt,
         ));
     }
-    let mut reserved = note_space.add(&reserved_claims).map_err(|e| e)?;
+    let mut reserved = note_space.add(&reserved_claims)?;
     let mut space_claims: Vec<crate::merman::core::spatial::SpatialClaim> = Vec::new();
     for (i, plan) in plans.iter().enumerate() {
         space_claims.push(path_claim(
@@ -1333,7 +1333,7 @@ fn place_notes(
             ));
         }
     }
-    let mut space = reserved.add(&space_claims).map_err(|e| e)?;
+    let mut space = reserved.add(&space_claims)?;
     let mut placed: Vec<StateDiagramNoteBounds> = Vec::new();
     for (index, note) in diagram.notes.iter().enumerate() {
         let Some(target) = layout.bounds.get(&note.target).cloned() else {
@@ -1453,9 +1453,9 @@ fn place_notes(
             ),
         ];
         placed.push(bound);
-        note_space = note_space.add(&claims).map_err(|e| e)?;
-        reserved = reserved.add(&claims).map_err(|e| e)?;
-        space = space.add(&claims).map_err(|e| e)?;
+        note_space = note_space.add(&claims)?;
+        reserved = reserved.add(&claims)?;
+        space = space.add(&claims)?;
     }
     layout.note_bounds = placed;
     Ok(())

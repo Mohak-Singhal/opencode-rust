@@ -101,17 +101,17 @@ fn strip_heredoc(input: &str) -> String {
     while let Some(pos) = rest[search..].find(&format!("\n{tag}")) {
         let at = search + pos;
         let after = &rest[at + 1 + tag.len()..];
-        if after.chars().all(|c| js::is_space(c)) {
+        if after.chars().all(js::is_space) {
             return rest[..at].to_string();
         }
         search = at + 1;
     }
     // Body may be empty: "<<EOF\nEOF"
-    if let Some(after) = rest.strip_prefix(tag) {
-        if after.chars().all(js::is_space) {
-            // `\n([\s\S]*?)\n\2` requires a newline before the tag; an empty body needs "\n\nEOF".
-            return input.to_string();
-        }
+    if let Some(after) = rest.strip_prefix(tag)
+        && after.chars().all(js::is_space)
+    {
+        // `\n([\s\S]*?)\n\2` requires a newline before the tag; an empty body needs "\n\nEOF".
+        return input.to_string();
     }
     input.to_string()
 }
@@ -174,26 +174,25 @@ pub fn parse(patch_text: &str) -> Result<Vec<Hunk>, ParseError> {
         if let Some(rest) = header.strip_prefix("*** Delete File: ") {
             let path = js::trim(rest).to_string();
             let next = lines.get(index + 1).map(|l| js::trim(l).to_string());
-            if index + 1 < end {
-                if let Some(next) = next {
-                    if !is_boundary(&next) {
-                        if next.starts_with("*** ") {
-                            return Err(ParseError::InvalidHunk {
-                                line: next,
-                                line_number: index + 2,
-                                reason: None,
-                            });
-                        }
-                        let reason = format!(
-                            "Unexpected line after Delete File '{path}': '{next}'. Delete hunks do not contain body lines"
-                        );
-                        return Err(ParseError::InvalidHunk {
-                            line: next,
-                            line_number: index + 2,
-                            reason: Some(reason),
-                        });
-                    }
+            if index + 1 < end
+                && let Some(next) = next
+                && !is_boundary(&next)
+            {
+                if next.starts_with("*** ") {
+                    return Err(ParseError::InvalidHunk {
+                        line: next,
+                        line_number: index + 2,
+                        reason: None,
+                    });
                 }
+                let reason = format!(
+                    "Unexpected line after Delete File '{path}': '{next}'. Delete hunks do not contain body lines"
+                );
+                return Err(ParseError::InvalidHunk {
+                    line: next,
+                    line_number: index + 2,
+                    reason: Some(reason),
+                });
             }
             hunks.push(Hunk::Delete { path });
             index += 1;
@@ -206,21 +205,19 @@ pub fn parse(patch_text: &str) -> Result<Vec<Hunk>, ParseError> {
             while lines.get(next).map(|l| js::trim_end(l)) == Some("*** End of File") {
                 next += 1;
             }
-            if let Some(mv) = lines.get(next).map(|l| js::trim_end(l)) {
-                if mv == "*** Move to:" || mv.starts_with("*** Move to: ") {
-                    let dest = js::trim(mv.get("*** Move to: ".len()..).unwrap_or("")).to_string();
-                    if dest.is_empty() {
-                        return Err(ParseError::InvalidHunk {
-                            line: js::trim(&lines[next]).to_string(),
-                            line_number: next + 1,
-                            reason: Some(format!(
-                                "Move destination for '{path}' must not be empty"
-                            )),
-                        });
-                    }
-                    move_path = Some(dest);
-                    next += 1;
+            if let Some(mv) = lines.get(next).map(|l| js::trim_end(l))
+                && (mv == "*** Move to:" || mv.starts_with("*** Move to: "))
+            {
+                let dest = js::trim(mv.get("*** Move to: ".len()..).unwrap_or("")).to_string();
+                if dest.is_empty() {
+                    return Err(ParseError::InvalidHunk {
+                        line: js::trim(&lines[next]).to_string(),
+                        line_number: next + 1,
+                        reason: Some(format!("Move destination for '{path}' must not be empty")),
+                    });
                 }
+                move_path = Some(dest);
+                next += 1;
             }
             let (chunks, next) = parse_update(&lines, next, end, &path, index)?;
             hunks.push(Hunk::Update {
@@ -323,14 +320,15 @@ fn parse_update(
             break;
         }
         if update_line == "@@" || update_line.starts_with("@@ ") {
-            if let Some(previous) = chunks.last() {
-                if previous.old_lines.is_empty() && previous.new_lines.is_empty() {
-                    return Err(ParseError::InvalidHunk {
-                        line: line.clone(),
-                        line_number: index + 1,
-                        reason: Some(unexpected(line)),
-                    });
-                }
+            if let Some(previous) = chunks.last()
+                && previous.old_lines.is_empty()
+                && previous.new_lines.is_empty()
+            {
+                return Err(ParseError::InvalidHunk {
+                    line: line.clone(),
+                    line_number: index + 1,
+                    reason: Some(unexpected(line)),
+                });
             }
             chunks.push(UpdateFileChunk {
                 change_context: if update_line == "@@" {

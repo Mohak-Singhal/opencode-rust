@@ -75,12 +75,12 @@ pub fn body(request: &LLMRequest) -> Result<Value, AIError> {
                     let ContentPart::ToolResult(r) = part else {
                         return Err(unsupported_content(NAME, Role::Tool, &["tool-result"]));
                     };
-                    if let ToolResultValue::Content(items) = &r.result {
-                        if items.iter().any(|i| matches!(i, ToolContent::File { .. })) {
-                            return Err(AIError::invalid_request(
-                                "Cohere Chat does not support file content in tool results",
-                            ));
-                        }
+                    if let ToolResultValue::Content(items) = &r.result
+                        && items.iter().any(|i| matches!(i, ToolContent::File { .. }))
+                    {
+                        return Err(AIError::invalid_request(
+                            "Cohere Chat does not support file content in tool results",
+                        ));
                     }
                     messages.push(json!({"role": "tool", "tool_call_id": r.id, "content": tool_result_text(&r.result)}));
                 }

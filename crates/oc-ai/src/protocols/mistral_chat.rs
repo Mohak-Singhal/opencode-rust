@@ -217,12 +217,11 @@ fn lower_messages(request: &LLMRequest) -> Result<Vec<Value>, AIError> {
             }
         }
     }
-    if let Some(Value::Object(trailing)) = messages.last_mut() {
-        if trailing.get("role").and_then(Value::as_str) == Some("assistant")
-            && !trailing.contains_key("tool_calls")
-        {
-            trailing.insert("prefix".into(), json!(true));
-        }
+    if let Some(Value::Object(trailing)) = messages.last_mut()
+        && trailing.get("role").and_then(Value::as_str) == Some("assistant")
+        && !trailing.contains_key("tool_calls")
+    {
+        trailing.insert("prefix".into(), json!(true));
     }
     Ok(messages)
 }
@@ -253,13 +252,13 @@ pub fn body_fields(request: &LLMRequest) -> Result<IndexMap<String, Option<Value
     let effort = opt(request, "reasoningEffort", Value::is_string)?;
     let prompt_mode = opt(request, "promptMode", |v| v.as_str() == Some("reasoning"))?;
     let cache_key = opt(request, "promptCacheKey", Value::is_string)?;
-    if let Some(c) = &request.tool_choice {
-        if c.kind == ToolChoiceType::Tool && c.name.as_deref().map(|n| n.is_empty()).unwrap_or(true)
-        {
-            return Err(AIError::invalid_request(
-                "Mistral Chat tool choice requires a tool name",
-            ));
-        }
+    if let Some(c) = &request.tool_choice
+        && c.kind == ToolChoiceType::Tool
+        && c.name.as_deref().map(|n| n.is_empty()).unwrap_or(true)
+    {
+        return Err(AIError::invalid_request(
+            "Mistral Chat tool choice requires a tool name",
+        ));
     }
     if effort.is_some() && prompt_mode.is_some() {
         return Err(AIError::invalid_request(
@@ -843,10 +842,10 @@ impl MistralParser {
 
 impl StreamParser for MistralParser {
     fn step(&mut self, frame: &Frame) -> Result<Step, AIError> {
-        if let Frame::Text(t) = frame {
-            if t == "[DONE]" {
-                return Ok(Step::terminal(vec![]));
-            }
+        if let Frame::Text(t) = frame
+            && t == "[DONE]"
+        {
+            return Ok(Step::terminal(vec![]));
         }
         let event = decode_json_frame(ADAPTER, &self.label, frame)?;
         Ok(Step::events(self.handle(&event)?))

@@ -269,7 +269,6 @@ pub(crate) async fn execute_extension_rpc(
     }
 }
 
-
 /// Serves `store_get` / `store_put_batch` RPCs from the worker's session store
 /// (leaf-1.2.3): the worker stages blob writes locally and flushes live ones
 /// here; reads fault through to the tracked SQLite-backed store.

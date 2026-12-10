@@ -178,7 +178,7 @@ pub fn load_file_with(path: &Path, references: &References) -> Result<Option<Ent
     Ok(
         parse_info(&substituted, &source).map(|info| Entry::Document {
             path: Some(path.to_path_buf()),
-            info,
+            info: Box::new(info),
             integration: None,
             wellknown: None,
         }),
@@ -241,7 +241,7 @@ async fn load_preferences_with(plist: &Path, references: &References) -> Vec<Ent
     parse_info(&text, &source)
         .map(|info| Entry::Document {
             path: Some(plist.to_path_buf()),
-            info,
+            info: Box::new(info),
             integration: None,
             wellknown: None,
         })
@@ -269,7 +269,7 @@ fn load_content_with(
     });
     Ok(parse_info(&text, source).map(|info| Entry::Document {
         path: None,
-        info,
+        info: Box::new(info),
         integration: None,
         wellknown: None,
     }))
@@ -386,7 +386,7 @@ impl Loader {
                 if let Some(info) = parse_info(&substituted, &entry.origin) {
                     documents.push(Entry::Document {
                         path: None,
-                        info,
+                        info: Box::new(info),
                         integration: None,
                         wellknown: Some(entry.origin.clone()),
                     });
@@ -436,10 +436,10 @@ impl Loader {
                 Entry::Document { path, info, .. } if info.policies.is_some() => {
                     Some(Entry::Document {
                         path: path.clone(),
-                        info: Info {
+                        info: Box::new(Info {
                             policies: info.policies.clone(),
                             ..Default::default()
-                        },
+                        }),
                         integration: None,
                         wellknown: None,
                     })
@@ -481,10 +481,10 @@ impl Loader {
                 wellknown,
             } => Entry::Document {
                 path,
-                info: Info {
+                info: Box::new(Info {
                     policies: info.policies,
                     ..Default::default()
-                },
+                }),
                 integration,
                 wellknown,
             },
@@ -646,8 +646,7 @@ pub fn update_shell(directory: &Path, shell: Option<&str>) -> std::io::Result<Pa
     let file = NAMES
         .iter()
         .map(|n| directory.join(n))
-        .filter(|p| p.is_file())
-        .last()
+        .rfind(|p| p.is_file())
         .unwrap_or_else(|| directory.join("opencode.jsonc"));
     let text = match std::fs::read_to_string(&file) {
         Ok(t) => t,

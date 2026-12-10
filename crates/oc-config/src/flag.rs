@@ -241,7 +241,7 @@ mod tests {
         .expect("config");
         Entry::Document {
             path: None,
-            info,
+            info: Box::new(info),
             integration: None,
             wellknown: None,
         }
@@ -252,7 +252,7 @@ mod tests {
             <crate::schema::Info as crate::decode::Decode>::decode(&json!({})).expect("config");
         Entry::Document {
             path: None,
-            info,
+            info: Box::new(info),
             integration: None,
             wellknown: None,
         }

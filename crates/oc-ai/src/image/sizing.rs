@@ -66,7 +66,7 @@ pub fn tier(resolution: &str) -> Option<f64> {
 
 fn aspect_ratio(shape: Shape<'_>) -> f64 {
     let aspect = shape.aspect.unwrap_or("1:1");
-    let mut parts = aspect.split(':').map(|p| js_number(p));
+    let mut parts = aspect.split(':').map(js_number);
     let width = parts.next().unwrap_or(f64::NAN);
     let height = parts.next().unwrap_or(f64::NAN);
     width / height

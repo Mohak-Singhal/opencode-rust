@@ -120,28 +120,22 @@ fn draw_node(
         FlowchartNodeShape::Decision => {
             draw_diagram_diamond(
                 &rect,
-                |x, y, ch| grid.set_cell(x, y, ch, Some(border), meta.clone()),
+                |x, y, ch| grid.set_cell(x, y, ch, Some(border), meta),
                 diagram_diamond_characters_from_border(chars),
             );
         }
         FlowchartNodeShape::Subroutine => {
-            fill_diagram_frame_interior(&rect, |x, y| {
-                grid.set_cell(x, y, " ", Some(style), meta.clone())
-            });
+            fill_diagram_frame_interior(&rect, |x, y| grid.set_cell(x, y, " ", Some(style), meta));
             draw_subroutine_node(grid, bounds, chars, border);
         }
         FlowchartNodeShape::Database => {
-            fill_diagram_frame_interior(&rect, |x, y| {
-                grid.set_cell(x, y, " ", Some(style), meta.clone())
-            });
+            fill_diagram_frame_interior(&rect, |x, y| grid.set_cell(x, y, " ", Some(style), meta));
             draw_database_node(grid, bounds, chars, border);
         }
         _ => {
-            fill_diagram_frame_interior(&rect, |x, y| {
-                grid.set_cell(x, y, " ", Some(style), meta.clone())
-            });
+            fill_diagram_frame_interior(&rect, |x, y| grid.set_cell(x, y, " ", Some(style), meta));
             draw_diagram_frame(&rect, chars, |x, y, ch| {
-                grid.set_cell(x, y, ch, Some(border), meta.clone())
+                grid.set_cell(x, y, ch, Some(border), meta)
             });
         }
     }
@@ -175,28 +169,28 @@ fn draw_subroutine_node(
     let rect = bounds.rect();
     let meta = FlowchartCellMetadata::default();
     draw_diagram_frame(&rect, chars, |x, y, ch| {
-        grid.set_cell(x, y, ch, Some(style), meta.clone())
+        grid.set_cell(x, y, ch, Some(style), meta)
     });
     let (lx, rx) = (bounds.left + 2, bounds.left + bounds.width - 3);
-    grid.set_cell(lx, bounds.top, chars.top_t, Some(style), meta.clone());
-    grid.set_cell(rx, bounds.top, chars.top_t, Some(style), meta.clone());
+    grid.set_cell(lx, bounds.top, chars.top_t, Some(style), meta);
+    grid.set_cell(rx, bounds.top, chars.top_t, Some(style), meta);
     grid.set_cell(
         lx,
         bounds.top + bounds.height - 1,
         chars.bottom_t,
         Some(style),
-        meta.clone(),
+        meta,
     );
     grid.set_cell(
         rx,
         bounds.top + bounds.height - 1,
         chars.bottom_t,
         Some(style),
-        meta.clone(),
+        meta,
     );
     for y in bounds.top + 1..bounds.top + bounds.height - 1 {
-        grid.set_cell(lx, y, chars.vertical, Some(style), meta.clone());
-        grid.set_cell(rx, y, chars.vertical, Some(style), meta.clone());
+        grid.set_cell(lx, y, chars.vertical, Some(style), meta);
+        grid.set_cell(rx, y, chars.vertical, Some(style), meta);
     }
 }
 fn draw_database_node(
@@ -208,19 +202,19 @@ fn draw_database_node(
     let rect = bounds.rect();
     let meta = FlowchartCellMetadata::default();
     draw_diagram_frame(&rect, chars, |x, y, ch| {
-        grid.set_cell(x, y, ch, Some(style), meta.clone())
+        grid.set_cell(x, y, ch, Some(style), meta)
     });
     for y in [bounds.top + 1, bounds.top + bounds.height - 2] {
-        grid.set_cell(bounds.left, y, chars.left_t, Some(style), meta.clone());
+        grid.set_cell(bounds.left, y, chars.left_t, Some(style), meta);
         grid.set_cell(
             bounds.left + bounds.width - 1,
             y,
             chars.right_t,
             Some(style),
-            meta.clone(),
+            meta,
         );
         for x in bounds.left + 1..bounds.left + bounds.width - 1 {
-            grid.set_cell(x, y, chars.horizontal, Some(style), meta.clone());
+            grid.set_cell(x, y, chars.horizontal, Some(style), meta);
         }
     }
 }
@@ -232,7 +226,7 @@ fn draw_subgraph_frame(
     let rect = bounds.rect();
     let meta = FlowchartCellMetadata::default();
     draw_diagram_frame(&rect, bs.chars(), |x, y, ch| {
-        grid.set_cell(x, y, ch, Some(FlowchartCellStyle::Group), meta.clone())
+        grid.set_cell(x, y, ch, Some(FlowchartCellStyle::Group), meta)
     });
 }
 fn draw_subgraph_label(grid: &mut FlowchartGrid, bounds: &FlowchartSubgraphBounds) {
@@ -252,7 +246,7 @@ fn draw_subgraph_label(grid: &mut FlowchartGrid, bounds: &FlowchartSubgraphBound
             ly + i as i32,
             " ",
             Some(FlowchartCellStyle::GroupLabel),
-            meta.clone(),
+            meta,
         );
         let w = set_rich_text(
             grid,
@@ -287,7 +281,7 @@ fn draw_edge_label(
             label.point.y + i as i32,
             &padding,
             Some(style),
-            meta.clone(),
+            meta,
         );
         let w = set_rich_text(
             grid,

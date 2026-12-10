@@ -864,15 +864,15 @@ async fn auth_internal(
 
     let raw_client = provider.client_information().await?;
     let mut client = discard_if_issuer_mismatch(raw_client, &issuer);
-    if let Some(c) = &client {
-        if !c.contains_key("issuer") {
-            let stamped = stamp_issuer(c.clone(), &issuer);
-            provider
-                .store
-                .save_client_information(stamped.clone())
-                .await?;
-            client = Some(stamped);
-        }
+    if let Some(c) = &client
+        && !c.contains_key("issuer")
+    {
+        let stamped = stamp_issuer(c.clone(), &issuer);
+        provider
+            .store
+            .save_client_information(stamped.clone())
+            .await?;
+        client = Some(stamped);
     }
     let client = match client {
         Some(c) => c,
@@ -885,15 +885,15 @@ async fn auth_internal(
             let supports_cimd = metadata
                 .as_ref()
                 .is_some_and(|m| m.client_id_metadata_document_supported());
-            if let Some(url) = &provider.client_metadata_url {
-                if !is_https_url(url) {
-                    return Err(McpError::OAuth {
-                        code: "invalid_client_metadata".into(),
-                        message: format!(
-                            "clientMetadataUrl must be a valid HTTPS URL with a non-root pathname, got: {url}"
-                        ),
-                    });
-                }
+            if let Some(url) = &provider.client_metadata_url
+                && !is_https_url(url)
+            {
+                return Err(McpError::OAuth {
+                    code: "invalid_client_metadata".into(),
+                    message: format!(
+                        "clientMetadataUrl must be a valid HTTPS URL with a non-root pathname, got: {url}"
+                    ),
+                });
             }
             let info = match (&provider.client_metadata_url, supports_cimd) {
                 (Some(url), true) => {
@@ -959,42 +959,42 @@ async fn auth_internal(
             }
         }
     }
-    if let Some(refresh) = tokens.as_ref().and_then(|t| t.refresh_token.clone()) {
-        if !options.force_reauthorization {
-            let params = vec![
-                ("grant_type".to_string(), "refresh_token".to_string()),
-                ("refresh_token".to_string(), refresh.clone()),
-            ];
-            match token_request(
-                fetch,
-                &authorization_server_url,
-                metadata.as_ref(),
-                params,
-                &client,
-                &resource,
-            )
-            .await
-            {
-                Ok(mut new_tokens) => {
-                    if new_tokens.refresh_token.is_none() {
-                        new_tokens.refresh_token = Some(refresh);
-                    }
-                    new_tokens.issuer = Some(issuer.clone());
-                    provider.store.save_tokens(new_tokens).await?;
-                    return Ok(AuthResult::Authorized);
+    if let Some(refresh) = tokens.as_ref().and_then(|t| t.refresh_token.clone())
+        && !options.force_reauthorization
+    {
+        let params = vec![
+            ("grant_type".to_string(), "refresh_token".to_string()),
+            ("refresh_token".to_string(), refresh.clone()),
+        ];
+        match token_request(
+            fetch,
+            &authorization_server_url,
+            metadata.as_ref(),
+            params,
+            &client,
+            &resource,
+        )
+        .await
+        {
+            Ok(mut new_tokens) => {
+                if new_tokens.refresh_token.is_none() {
+                    new_tokens.refresh_token = Some(refresh);
                 }
-                Err(error @ McpError::Other(_))
-                    if error
-                        .to_string()
-                        .starts_with("Refusing to send credentials") =>
-                {
-                    return Err(error);
-                }
-                Err(McpError::OAuth { code, message }) if code != "server_error" => {
-                    return Err(McpError::OAuth { code, message });
-                }
-                Err(_) => {}
+                new_tokens.issuer = Some(issuer.clone());
+                provider.store.save_tokens(new_tokens).await?;
+                return Ok(AuthResult::Authorized);
             }
+            Err(error @ McpError::Other(_))
+                if error
+                    .to_string()
+                    .starts_with("Refusing to send credentials") =>
+            {
+                return Err(error);
+            }
+            Err(McpError::OAuth { code, message }) if code != "server_error" => {
+                return Err(McpError::OAuth { code, message });
+            }
+            Err(_) => {}
         }
     }
 
@@ -1084,12 +1084,12 @@ pub fn start_authorization(
                     "Incompatible auth server: does not support response type code",
                 ));
             }
-            if let Some(methods) = m.code_challenge_methods_supported() {
-                if !methods.iter().any(|m| m == "S256") {
-                    return Err(McpError::other(
-                        "Incompatible auth server: does not support code challenge method S256",
-                    ));
-                }
+            if let Some(methods) = m.code_challenge_methods_supported()
+                && !methods.iter().any(|m| m == "S256")
+            {
+                return Err(McpError::other(
+                    "Incompatible auth server: does not support code challenge method S256",
+                ));
             }
             url
         }

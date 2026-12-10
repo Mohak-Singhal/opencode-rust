@@ -137,6 +137,7 @@ pub fn remove_failure(directory: &str, error: &WorktreeRemoveError) -> String {
 }
 
 /// `models` filtering/sorting/paging.
+#[allow(clippy::too_many_arguments)]
 pub fn models_page(
     models: Vec<ModelSummary>,
     names: &[(String, String)],
@@ -288,15 +289,15 @@ impl Tool for OpenCodeTool {
     fn validate(&self, input: &Value) -> Vec<Issue> {
         let schema = self.definition(&DefinitionContext::default()).input_schema;
         let mut issues = crate::validate::validate(&schema, input, crate::validate::Flavor::Effect);
-        if self.kind == Kind2::WorktreeCreate && issues.is_empty() {
-            if let Some(name) = input.get("name").and_then(Value::as_str) {
-                if js::trim(name).is_empty() {
-                    issues.push(Issue::new(
-                        vec![PathSegment::Key("name".into())],
-                        "Expected a value with a length of at least 1",
-                    ));
-                }
-            }
+        if self.kind == Kind2::WorktreeCreate
+            && issues.is_empty()
+            && let Some(name) = input.get("name").and_then(Value::as_str)
+            && js::trim(name).is_empty()
+        {
+            issues.push(Issue::new(
+                vec![PathSegment::Key("name".into())],
+                "Expected a value with a length of at least 1",
+            ));
         }
         issues
     }

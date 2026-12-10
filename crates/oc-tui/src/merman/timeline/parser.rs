@@ -119,8 +119,11 @@ pub fn parse_mermaid_timeline_diagram(
                     "Timeline continuation requires a preceding period",
                 ));
             };
-            let evs =
-                parse_event_fields(split_event_fields(&line[1..]), source.line_number, &line)?;
+            let evs = parse_event_fields(
+                split_event_fields(line.strip_prefix(':').unwrap_or(&line)),
+                source.line_number,
+                &line,
+            )?;
             periods[pi].events.extend(evs);
             // Entries store a clone snapshot in upstream (same object); refresh the entry clone.
             let entry_period = periods[pi].clone();

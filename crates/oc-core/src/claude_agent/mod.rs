@@ -530,14 +530,13 @@ impl Location {
             return;
         }
         // The connection's problem, if any.
-        if let Ok(Some(connection)) = self.integrations.active(PROVIDER_ID).await {
-            if self
+        if let Ok(Some(connection)) = self.integrations.active(PROVIDER_ID).await
+            && self
                 .integrations
                 .set_status(PROVIDER_ID, &connection, problem(&state))
-                && let Some(plugins) = owner.plugins.upgrade()
-            {
-                plugins.integrations_changed(&self.key);
-            }
+            && let Some(plugins) = owner.plugins.upgrade()
+        {
+            plugins.integrations_changed(&self.key);
         }
         let State::Ready(probe) = state else { return };
         let base_url = owner

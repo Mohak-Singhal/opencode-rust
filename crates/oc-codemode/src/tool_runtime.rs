@@ -78,7 +78,7 @@ impl ToolDef {
 /// An entry of the tool tree, in declaration order.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum ToolEntry {
-    Tool(ToolDef),
+    Tool(Box<ToolDef>),
     /// Namespace metadata (descriptions participate in search for every descendant tool).
     Namespace {
         path: String,
@@ -436,11 +436,14 @@ impl Prepared {
     }
 }
 
+/// One flattened tool: (dotted path, definition, namespace chain).
+type FlatTool = (String, Arc<ToolDef>, Vec<Option<String>>);
+
 fn flatten(
     node: &Node,
     path: &mut Vec<String>,
     namespaces: &[Option<String>],
-    out: &mut Vec<(String, Arc<ToolDef>, Vec<Option<String>>)>,
+    out: &mut Vec<FlatTool>,
 ) {
     let mut next = namespaces.to_vec();
     if let Some(ns) = &node.namespace {
@@ -473,7 +476,7 @@ impl Prepared {
                 current = current.child(segment);
             }
             match entry {
-                ToolEntry::Tool(t) => current.tool = Some(Arc::new(t)),
+                ToolEntry::Tool(t) => current.tool = Some(Arc::new(*t)),
                 ToolEntry::Namespace { description, .. } => current.namespace = Some(description),
             }
         }
@@ -551,7 +554,7 @@ impl Prepared {
         fn collect(node: &Node, path: &mut Vec<String>, entries: &mut Vec<ToolEntry>) {
             let name = path.join(".");
             if let Some(tool) = &node.tool {
-                entries.push(ToolEntry::Tool((**tool).clone()));
+                entries.push(ToolEntry::Tool(Box::new((**tool).clone())));
             }
             if let Some(description) = &node.namespace {
                 entries.push(ToolEntry::Namespace {

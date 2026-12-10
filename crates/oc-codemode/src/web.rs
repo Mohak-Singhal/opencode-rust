@@ -419,11 +419,10 @@ async fn prepare_bun_file_body(args: &mut [HostValue]) -> Result<(), HostValue> 
                         pairs.push(HostValue::Array(vec![HostValue::String("content-type".into()), HostValue::String(content_type)]));
                     }
                 }
-                HostValue::Headers(fields) => {
-                    if !fields.iter().any(|(key, _)| key.eq_ignore_ascii_case("content-type")) {
+                HostValue::Headers(fields)
+                    if !fields.iter().any(|(key, _)| key.eq_ignore_ascii_case("content-type")) => {
                         fields.push(("content-type".into(), content_type));
                     }
-                }
                 _ => {}
             }
         } else {
@@ -974,37 +973,6 @@ async fn send_head(
     Ok((response, url, redirected, headers))
 }
 
-#[cfg(test)]
-mod bun_file_body_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn fetch_turns_bun_file_body_into_bytes_and_preserves_its_mime_type() {
-        let file_bytes = crate::host::host_fn("BunFile.bytes", 0, |_| {
-            HostCall::Ready(Ok(HostValue::Bytes(b"file-body".to_vec())))
-        });
-        let mut args = vec![
-            HostValue::String("https://example.test/upload".into()),
-            HostValue::Object(vec![(
-                "body".into(),
-                HostValue::Object(vec![
-                    (
-                        "type".into(),
-                        HostValue::String("text/plain;charset=utf-8".into()),
-                    ),
-                    ("bytes".into(), file_bytes),
-                ]),
-            )]),
-        ];
-        prepare_bun_file_body(&mut args).await.unwrap();
-        let request = build_request(&args).unwrap();
-        assert_eq!(request.body.as_deref(), Some(&b"file-body"[..]));
-        assert!(request.headers.iter().any(|(name, value)| {
-            name.eq_ignore_ascii_case("content-type") && value == "text/plain;charset=utf-8"
-        }));
-    }
-}
-
 impl HttpClient for ReqwestClient {
     fn send(&self, request: HttpRequest) -> BoxFuture<'static, Result<HttpResponse, String>> {
         let client = self.client.clone();
@@ -1045,5 +1013,36 @@ impl HttpClient for ReqwestClient {
                 body,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod bun_file_body_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn fetch_turns_bun_file_body_into_bytes_and_preserves_its_mime_type() {
+        let file_bytes = crate::host::host_fn("BunFile.bytes", 0, |_| {
+            HostCall::Ready(Ok(HostValue::Bytes(b"file-body".to_vec())))
+        });
+        let mut args = vec![
+            HostValue::String("https://example.test/upload".into()),
+            HostValue::Object(vec![(
+                "body".into(),
+                HostValue::Object(vec![
+                    (
+                        "type".into(),
+                        HostValue::String("text/plain;charset=utf-8".into()),
+                    ),
+                    ("bytes".into(), file_bytes),
+                ]),
+            )]),
+        ];
+        prepare_bun_file_body(&mut args).await.unwrap();
+        let request = build_request(&args).unwrap();
+        assert_eq!(request.body.as_deref(), Some(&b"file-body"[..]));
+        assert!(request.headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("content-type") && value == "text/plain;charset=utf-8"
+        }));
     }
 }

@@ -325,7 +325,7 @@ fn store_refetches_only_loaded_catalogs() {
         ))
         .is_empty()
     );
-    assert!(s.locations.get("/elsewhere").is_none());
+    assert!(!s.locations.contains_key("/elsewhere"));
     // Loaded catalogs reload; the branch event refetches VCS instead of patching it.
     s.mark_requested("/work/proj", Catalog::Vcs);
     s.mark_requested("/work/proj", Catalog::Models);

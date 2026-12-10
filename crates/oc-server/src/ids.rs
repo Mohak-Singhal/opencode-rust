@@ -91,6 +91,6 @@ mod tests {
         let a = event_id();
         let b = event_id();
         assert!(a.starts_with("evt_") && a.len() == 30);
-        assert!(a[4..16] < b[4..16] || a[4..16] == b[4..16]);
+        assert!(a[4..16] <= b[4..16]);
     }
 }

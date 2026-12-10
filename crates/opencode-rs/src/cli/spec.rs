@@ -356,7 +356,10 @@ pub fn root() -> Cmd {
                 ),
                 continue_flag(),
                 session_flag(),
-                string("prompt", "prompt").alias("p").desc("Prompt to use").p(),
+                string("prompt", "prompt")
+                    .alias("p")
+                    .desc("Prompt to use")
+                    .p(),
             ],
         ),
     );

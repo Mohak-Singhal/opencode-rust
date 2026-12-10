@@ -304,11 +304,11 @@ pub fn user_notification(result: &ShellResult) -> Notification {
         }),
         status,
     ]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    .into_iter()
+    .flatten()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n\n");
     let message = notification(
         &result.info.id,
         None,
@@ -488,7 +488,6 @@ pub fn capture_tail_of(
     } else {
         &page
     };
-    let shown = shown;
     Capture {
         output: format!("{shown}{stopped_early}"),
         truncated: false,

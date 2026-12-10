@@ -356,13 +356,13 @@ pub fn normalize(input: &Value) -> NormalizeResult {
         input.get("reference"),
         &p(&["reference"]),
         &mut d,
-        |v, path, d| decode_encoded::<Reference>(v, path, d),
+        decode_encoded::<Reference>,
     );
     let native_refs = decode_map(
         input.get("references"),
         &p(&["references"]),
         &mut d,
-        |v, path, d| decode_encoded::<Reference>(v, path, d),
+        decode_encoded::<Reference>,
     );
     let present = is_record(input.get("reference")) || is_record(input.get("references"));
     merge_map(
@@ -390,7 +390,7 @@ pub fn normalize(input: &Value) -> NormalizeResult {
         input.get("commands"),
         &p(&["commands"]),
         &mut d,
-        |v, path, d| decode_encoded::<Command>(v, path, d),
+        decode_encoded::<Command>,
     );
     let present = is_record(input.get("command")) || is_record(input.get("commands"));
     merge_map(
@@ -455,7 +455,7 @@ pub fn normalize(input: &Value) -> NormalizeResult {
         input.get("agents"),
         &p(&["agents"]),
         &mut d,
-        |v, path, d| decode_encoded::<Agent>(v, path, d),
+        decode_encoded::<Agent>,
     );
     diagnose_agent_unsupported(input.get("agent"), &p(&["agent"]), &mut d);
     diagnose_agent_unsupported(input.get("mode"), &p(&["mode"]), &mut d);
@@ -478,7 +478,7 @@ pub fn normalize(input: &Value) -> NormalizeResult {
         input.get("providers"),
         &p(&["providers"]),
         &mut d,
-        |v, path, d| decode_encoded::<Provider>(v, path, d),
+        decode_encoded::<Provider>,
     );
     let present = is_record(input.get("provider")) || is_record(input.get("providers"));
     merge_map(
@@ -497,7 +497,7 @@ pub fn normalize(input: &Value) -> NormalizeResult {
         input.get("permissions"),
         &p(&["permissions"]),
         &mut d,
-        |v, path, d| decode_encoded::<PermissionRule>(v, path, d),
+        decode_encoded::<PermissionRule>,
     );
     let mut permissions = tool_rules;
     permissions.extend(permission_rules);
@@ -517,7 +517,7 @@ pub fn normalize(input: &Value) -> NormalizeResult {
         input.get("plugins"),
         &p(&["plugins"]),
         &mut d,
-        |v, path, d| decode_encoded::<Plugin>(v, path, d),
+        decode_encoded::<Plugin>,
     );
     if !legacy_plugins.is_empty()
         || !native_plugins.is_empty()
@@ -589,7 +589,7 @@ pub fn normalize(input: &Value) -> NormalizeResult {
         input.get("instructions"),
         &p(&["instructions"]),
         &mut d,
-        |v, path, d| decode_encoded::<String>(v, path, d),
+        decode_encoded::<String>,
     );
     if !instructions.is_empty() || is_array(input.get("instructions")) {
         encoded.insert("instructions".into(), Value::Array(instructions));
@@ -1000,7 +1000,7 @@ fn normalize_watcher(input: &Obj, encoded: &mut Obj, d: &mut Diags) {
         w.get("ignore"),
         &p(&["watcher", "ignore"]),
         d,
-        |v, path, d| decode_encoded::<String>(v, path, d),
+        decode_encoded::<String>,
     );
     let value = if !ignore.is_empty() || is_array(w.get("ignore")) {
         json!({ "ignore": ignore })

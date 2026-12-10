@@ -470,7 +470,6 @@ fn same_model(a: &ModelRef, b: &ModelRef) -> bool {
 
 #[derive(Debug, Clone)]
 struct RowMsg {
-    seq: i64,
     id: String,
     kind: String,
     data: Value,
@@ -1226,7 +1225,7 @@ struct WireExtra {
 #[derive(Debug, Clone)]
 enum EpochItem {
     Wire {
-        part: RawDraft,
+        part: Box<RawDraft>,
         extra: WireExtra,
     },
     Step {
@@ -1309,7 +1308,7 @@ fn push_wire(
         .unwrap_or(None);
     let _ = meta;
     items.push(EpochItem::Wire {
-        part: RawDraft {
+        part: Box::new(RawDraft {
             slot: RawSlot::Messages,
             wire,
             role,
@@ -1319,7 +1318,7 @@ fn push_wire(
             tokens,
             r#ref: Some(r#ref),
             ..Default::default()
-        },
+        }),
         extra,
     });
 }
@@ -1620,7 +1619,7 @@ fn project_messages(
                                     .map(str::to_string)
                             });
                         items.push(EpochItem::Wire {
-                            part: RawDraft {
+                            part: Box::new(RawDraft {
                                 slot: RawSlot::Messages,
                                 wire: wire.clone(),
                                 role: RawRole::User,
@@ -1636,7 +1635,7 @@ fn project_messages(
                                 )),
                                 meta: Some(mime.clone()),
                                 ..Default::default()
-                            },
+                            }),
                             extra: WireExtra {
                                 media: Some(MediaExtra { bytes, dim }),
                                 ..Default::default()
@@ -1998,7 +1997,7 @@ fn project_messages(
                                             mref.name = cname.clone();
                                         }
                                         items.push(EpochItem::Wire {
-                                            part: RawDraft {
+                                            part: Box::new(RawDraft {
                                                 slot: RawSlot::Messages,
                                                 wire: wire.clone(),
                                                 role,
@@ -2011,7 +2010,7 @@ fn project_messages(
                                                 r#ref: Some(mref),
                                                 meta: Some(mime.clone()),
                                                 ..Default::default()
-                                            },
+                                            }),
                                             extra: WireExtra {
                                                 media: Some(MediaExtra { bytes, dim }),
                                                 ..Default::default()
@@ -2444,7 +2443,7 @@ fn attribute_epoch(items: &[EpochItem], prompt: &ResolvedPrompt, top_items: i64)
                     out_tok: (id == BucketID::Codemode && it.out_tok > 0).then_some(it.out_tok),
                 })
                 .collect();
-            items.sort_by(|a, c| c.tokens.cmp(&a.tokens));
+            items.sort_by_key(|i| std::cmp::Reverse(i.tokens));
             items.truncate(top_items);
             Bucket {
                 id,
@@ -2456,7 +2455,7 @@ fn attribute_epoch(items: &[EpochItem], prompt: &ResolvedPrompt, top_items: i64)
             }
         })
         .collect();
-    built.sort_by(|a, b| b.tokens.cmp(&a.tokens));
+    built.sort_by_key(|b| std::cmp::Reverse(b.tokens));
 
     let steps = if steps.len() > 200 {
         steps.split_off(steps.len() - 200)
@@ -2560,14 +2559,16 @@ fn resolve_prompt(
     let raw_base = agent_system
         .clone()
         .unwrap_or_else(|| crate::prompt::render(crate::prompt::SYSTEM, &tool_refs));
-    let base_text = if agent_system.is_some() || model.is_none() {
+    let base_text = if agent_system.is_some() {
         raw_base.clone()
-    } else {
+    } else if let Some(model) = &model {
         optimize_base(
-            model.unwrap(),
-            model_name.as_deref().unwrap_or(&model.unwrap().id),
+            model,
+            model_name.as_deref().unwrap_or(model.id.as_str()),
             &tool_names,
         )
+    } else {
+        raw_base.clone()
     };
     let base_src = if agent_system.is_some() {
         format!(
@@ -2836,7 +2837,6 @@ fn decode_rows(
         out.push((
             seq,
             RowMsg {
-                seq,
                 id,
                 kind,
                 data: value,
@@ -2929,7 +2929,8 @@ fn load_tool_blob_meta(db: &Database, msgs: &[RowMsg]) -> HashMap<String, BlobMe
     let list: Vec<&String> = hashes.iter().collect();
     for chunk in list.chunks(500) {
         let placeholders = vec!["?"; chunk.len()].join(",");
-        let rows: Vec<(String, i64, Option<i64>, Option<i64>, String)> = db
+        type BlobMetaRow = (String, i64, Option<i64>, Option<i64>, String);
+        let rows: Vec<BlobMetaRow> = db
             .with(|c| {
                 let mut s = c.prepare(&format!(
                     "SELECT hash, bytes, width, height, mime FROM blob WHERE hash IN ({placeholders})"
@@ -3053,23 +3054,23 @@ fn load_and_prepare(
             |r| r.get::<_, Option<i64>>(0),
         )
     })?;
-    let (last_model_row, comp_rows): (Option<String>, Vec<(i64, Option<String>, bool)>) =
-        match max_seq {
-            None => (None, Vec::new()),
-            Some(hi) => {
-                let last: Option<String> = db
-                    .with(|c| {
-                        c.query_row(
-                            "SELECT json_extract(data, '$.model') FROM session_message \
+    type CompactionRows = (Option<String>, Vec<(i64, Option<String>, bool)>);
+    let (last_model_row, comp_rows): CompactionRows = match max_seq {
+        None => (None, Vec::new()),
+        Some(hi) => {
+            let last: Option<String> = db
+                .with(|c| {
+                    c.query_row(
+                        "SELECT json_extract(data, '$.model') FROM session_message \
                          WHERE session_id = ? AND seq <= ? AND type = 'assistant' \
                          ORDER BY seq DESC LIMIT 1",
-                            rusqlite::params![session_id, hi],
-                            |r| r.get::<_, Option<String>>(0),
-                        )
-                        .optional()
-                    })?
-                    .flatten();
-                let comps: Vec<(i64, Option<String>, bool)> = db.with(|c| {
+                        rusqlite::params![session_id, hi],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
+                    .optional()
+                })?
+                .flatten();
+            let comps: Vec<(i64, Option<String>, bool)> = db.with(|c| {
                     let mut s = c.prepare(
                         "SELECT seq, json_extract(data, '$.model'), \
                          coalesce(json_extract(data, '$.native.messages'), json_extract(data, '$.providerContext')) IS NOT NULL \
@@ -3081,9 +3082,9 @@ fn load_and_prepare(
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()
                 })?;
-                (last, comps)
-            }
-        };
+            (last, comps)
+        }
+    };
     let decode_model_json = |text: &Option<String>| -> Option<ModelRef> {
         text.as_deref()
             .and_then(|t| serde_json::from_str::<Value>(t).ok())
@@ -3359,7 +3360,7 @@ pub fn raw(
     }
     for it in &p.items {
         if let EpochItem::Wire { part, .. } = it {
-            push(&mut parts, &mut offset, part.clone());
+            push(&mut parts, &mut offset, (**part).clone());
         }
     }
     Ok(RawInfo {
@@ -3454,7 +3455,7 @@ mod tests {
         format!("media:{hash}")
     }
 
-    fn bucket<'a>(info: &'a Info, id: BucketID) -> Option<&'a Bucket> {
+    fn bucket(info: &Info, id: BucketID) -> Option<&Bucket> {
         info.buckets.iter().find(|b| b.id == id)
     }
 

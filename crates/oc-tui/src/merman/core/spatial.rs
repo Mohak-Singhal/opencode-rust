@@ -300,9 +300,9 @@ mod tests {
         )
         .unwrap();
         let e = SpatialIndex::empty();
-        let a = e.add(&[body.clone()]).unwrap();
-        let b = e.add(&[label.clone()]).unwrap();
-        let c = e.add(&[route.clone()]).unwrap();
+        let a = e.add(std::slice::from_ref(&body)).unwrap();
+        let b = e.add(std::slice::from_ref(&label)).unwrap();
+        let c = e.add(std::slice::from_ref(&route)).unwrap();
         assert_eq!(e.overlay(&a).unwrap().claims, a.claims);
         assert_eq!(a.overlay(&b).unwrap().claims, b.overlay(&a).unwrap().claims);
         assert_eq!(

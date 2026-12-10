@@ -161,7 +161,7 @@ fn is_interrupted_stream(e: &AIError) -> bool {
 }
 
 fn recovery_full(e: &AIError) -> bool {
-    matches!(&e.kind, ErrorKind::Transport { recovery: Some(r), .. } if r == "retry-full" || r == "rotate-and-retry-full")
+    matches!(&*e.kind, ErrorKind::Transport { recovery: Some(r), .. } if r == "retry-full" || r == "rotate-and-retry-full")
 }
 
 fn overflow_event(e: &LLMEvent) -> bool {
@@ -516,8 +516,8 @@ async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
         && input
             .interruption
             .as_ref()
-            .map_or(true, |f| f() != Some(crate::coordinator::Reason::User))
-        && input.handoff_prepared.as_ref().map_or(false, |f| f());
+            .is_none_or(|f| f() != Some(crate::coordinator::Reason::User))
+        && input.handoff_prepared.as_ref().is_some_and(|f| f());
     if is_handoff {
         return Err(StepError::Interrupted);
     }
@@ -624,15 +624,15 @@ async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
         }
         _ => None,
     };
-    if let (Some(error), Some(decision)) = (&llm_error, retry) {
-        if !recorded.output_started {
-            publisher.start_assistant().await?;
-            return Ok(Outcome::Retry {
-                error: error.clone(),
-                decision,
-                fresh_assistant: false,
-            });
-        }
+    if let (Some(error), Some(decision)) = (&llm_error, retry)
+        && !recorded.output_started
+    {
+        publisher.start_assistant().await?;
+        return Ok(Outcome::Retry {
+            error: error.clone(),
+            decision,
+            fresh_assistant: false,
+        });
     }
     if let Some(e) = &llm_error {
         publisher.fail_assistant(e.clone()).await?;
@@ -722,14 +722,15 @@ async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
         }
     }
 
-    if let (Some(error), Some(decision)) = (&llm_error, retry) {
-        if declines.is_empty() && !tools_interrupted {
-            return Ok(Outcome::Retry {
-                error: error.clone(),
-                decision,
-                fresh_assistant: true,
-            });
-        }
+    if let (Some(error), Some(decision)) = (&llm_error, retry)
+        && declines.is_empty()
+        && !tools_interrupted
+    {
+        return Ok(Outcome::Retry {
+            error: error.clone(),
+            decision,
+            fresh_assistant: true,
+        });
     }
     if let Some(f) = stream_failure {
         if stream_interrupted {
@@ -780,7 +781,7 @@ struct JoinOutcome {
 /// non-handoff Interrupted) stops the siblings via `stop_tools`; a user stop gives
 /// listening tools `COOPERATIVE_STOP` to settle before interrupting the rest.
 async fn join_tool_runs(
-    runs: &mut Vec<Run>,
+    runs: &mut [Run],
     cancel: &CancellationToken,
     stream_interrupted: bool,
     user_stop: &(dyn Fn() -> bool + Send + Sync),
@@ -1025,7 +1026,7 @@ mod tests {
 
     /// Drains `runs` against `watch` exactly like attempt_inner's join section:
     /// first Declined/Defect (or non-handoff Interrupted) stops the siblings.
-    async fn join_runs(runs: &mut Vec<Run>, handoff: bool) -> Vec<ToolRun> {
+    async fn join_runs(runs: &mut [Run], handoff: bool) -> Vec<ToolRun> {
         use futures::StreamExt;
         start_tools(runs);
         let tokens: Vec<CancellationToken> = runs.iter().map(|r| r.cancel.clone()).collect();
@@ -1341,7 +1342,10 @@ mod tests {
         // sibling that settles Ok inside the cooperative grace keeps its Ok
         // result, and results stay in call order regardless of which lands
         // first (defect-first and completion-first orderings).
-        for names in [&["defect", "cooperative"][..], &["cooperative", "defect"][..]] {
+        for names in [
+            &["defect", "cooperative"][..],
+            &["cooperative", "defect"][..],
+        ] {
             let runner = Arc::new(Scripted::new());
             let mut runs = runs_for(&runner, names);
             start_tools(&mut runs);

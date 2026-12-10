@@ -506,15 +506,15 @@ mod tests {
             "<mcp_instructions>\n  <server name=\"a.b\">\n    Use tools from this server through `execute` under `tools[\"a_b\"]`.\n    line1\n    line2\n  </server>\n  <server name=\"c\">\n    x\n  </server>\n</mcp_instructions>"
         );
         assert_eq!(
-            render_instructions_update(&[a.clone()], &[a.clone(), b.clone()]),
+            render_instructions_update(std::slice::from_ref(&a), &[a.clone(), b.clone()]),
             "New MCP server instructions are available in addition to those previously listed:\n  <server name=\"c\">\n    x\n  </server>"
         );
         assert_eq!(
-            render_instructions_update(&[a.clone(), b.clone()], &[a.clone()]),
+            render_instructions_update(&[a.clone(), b.clone()], std::slice::from_ref(&a)),
             "Instructions for the following MCP servers are no longer available: c."
         );
         assert!(
-            render_instructions_update(&[a.clone()], &[a.clone()])
+            render_instructions_update(std::slice::from_ref(&a), std::slice::from_ref(&a))
                 .starts_with("The available MCP server")
         );
         // mcp-instructions.test.ts "replaces a server entry when Code Mode is disabled for it"

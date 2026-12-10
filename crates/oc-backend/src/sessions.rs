@@ -295,7 +295,7 @@ impl Engine {
                 .commit_one(SessionEvent::Deleted {
                     session_id: id.into(),
                 })
-                .map_err(|e| defect_chain(e))?;
+                .map_err(defect_chain)?;
             store::remove_aggregate(&self.app.db, id).map_err(defect)?;
             for child in children {
                 self.remove_session(&child).await?;
@@ -411,7 +411,7 @@ impl Engine {
                 instruction_entries: Some(entries),
             })
         })
-        .map_err(|e| defect_chain(e))?;
+        .map_err(defect_chain)?;
         let s = self
             .session(&new_id)
             .map_err(|_| defect("forked session missing"))?;
@@ -908,7 +908,7 @@ impl Engine {
                         .into(),
                     );
                     // `SessionMove` is a global service and the route has no location middleware: no envelope location.
-                    unlocated(|| self.app.bus.commit(events)).map_err(|e| defect_chain(e))?;
+                    unlocated(|| self.app.bus.commit(events)).map_err(defect_chain)?;
                 } else {
                     let payload = json!({"location": {"directory": dir_s}, "projectID": project.id, "subpath": subpath});
                     self.app
@@ -922,7 +922,7 @@ impl Engine {
                                 delivery: delivery(body.delivery).unwrap_or(Delivery::Steer),
                             },
                         })
-                        .map_err(|e| defect_chain(e))?;
+                        .map_err(defect_chain)?;
                 }
             }
             self.wake(id, Scope::Input);
@@ -938,7 +938,7 @@ impl Engine {
                 }
                 let child_body = api::SessionMoveBody {
                     directory: dir_s.clone(),
-                    delivery: body.delivery.clone(),
+                    delivery: body.delivery,
                 };
                 if let Err(e) = self.move_session_from(&child.id, child_body, false).await {
                     tracing::warn!(sessionID = %child.id, error = ?e, "session move did not reach child");
@@ -1098,7 +1098,7 @@ impl Engine {
                 session_id: id.into(),
                 revert: revert.clone(),
             })
-            .map_err(|e| defect_chain(e))?;
+            .map_err(defect_chain)?;
         conv(&revert)
     }
 
@@ -1125,7 +1125,7 @@ impl Engine {
                 .commit_one(SessionEvent::RevertCleared {
                     session_id: id.into(),
                 })
-                .map_err(|e| defect_chain(e))?;
+                .map_err(defect_chain)?;
         }
         self.wake(id, Scope::Input);
         Ok(())
@@ -1138,7 +1138,7 @@ impl Engine {
         }
         tracing::info!(session = id, "session.revert.commit");
         // The route runs outside any location since 2.2 (unlike a commit staged by the next prompt).
-        unlocated(|| self.app.sessions.commit_revert(&session)).map_err(|e| defect_chain(e))
+        unlocated(|| self.app.sessions.commit_revert(&session)).map_err(defect_chain)
     }
 
     /// `SessionDiff.turn`.
@@ -1336,7 +1336,7 @@ impl Engine {
                 name: skill.name,
                 text: skill.content,
             })
-            .map_err(|e| defect_chain(e))?;
+            .map_err(defect_chain)?;
         if resume != Some(false)
             && let Some(c) = self.app.coordinator.get().cloned()
         {

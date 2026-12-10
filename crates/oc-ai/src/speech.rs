@@ -23,7 +23,7 @@ pub struct SpeechResponse {
 #[derive(Debug, Clone)]
 pub enum SpeechEvent {
     AudioDelta(Vec<u8>),
-    Finish(SpeechResponse),
+    Finish(Box<SpeechResponse>),
 }
 
 #[derive(Clone)]
@@ -189,11 +189,11 @@ pub async fn stream(
             audio.extend_from_slice(&chunk);
             yield SpeechEvent::AudioDelta(chunk.to_vec());
         }
-        yield SpeechEvent::Finish(SpeechResponse {
+        yield SpeechEvent::Finish(Box::new(SpeechResponse {
             audio: MediaAsset::bytes(audio, Some(&media_type)),
             usage: None,
             provider_metadata: None,
-        });
+        }));
     }
     .boxed();
     Ok(output)

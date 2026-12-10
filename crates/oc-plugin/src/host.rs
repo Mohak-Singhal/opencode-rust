@@ -157,7 +157,7 @@ pub enum HookError {
     Tool {
         message: String,
         metadata: Option<Value>,
-        cause: Option<(String, String)>,
+        cause: Option<Box<(String, String)>>,
     },
     /// A hook declined (a permission it asserted was rejected, or a question was dismissed).
     #[error("{}", .0.message())]
@@ -220,7 +220,7 @@ pub struct ToolError {
     pub declined: Option<Decline>,
     /// The session error upstream's `toSessionError` derives from the `Tool.Error`'s `error` cause, when it has
     /// one: `(type, message)` with type `permission.rejected`, `tool.execution` or `unknown`.
-    pub cause: Option<(String, String)>,
+    pub cause: Option<Box<(String, String)>>,
 }
 
 /// The `data.cause` of a `tool.error` failure.
@@ -429,18 +429,28 @@ impl PluginHost {
         let mut params = json!({ "location": location.key(), "key": key, "event": event });
         match sidecar.request_with("hook.trigger", &params).await {
             Ok(result) => Ok(result.get("event").cloned().unwrap_or(Value::Null)),
-            Err(CallError::Remote(error)) if error.kind.as_deref() == Some("tool.error") => {
+            Err(CallError::Remote(error))
+                if error.kind.as_ref().map(|s| s.as_str()) == Some("tool.error") =>
+            {
                 Err(HookError::Tool {
-                    cause: wire_cause(error.data.as_ref()),
+                    cause: wire_cause(error.data.as_deref()).map(Box::new),
                     message: error.message,
-                    metadata: error.metadata,
+                    metadata: error.metadata.map(|v| *v),
                 })
             }
             Err(CallError::Remote(error))
-                if Decline::from_wire(error.kind.as_deref(), error.data.as_ref()).is_some() =>
+                if Decline::from_wire(
+                    error.kind.as_ref().map(|s| s.as_str()),
+                    error.data.as_deref(),
+                )
+                .is_some() =>
             {
                 Err(HookError::Declined(
-                    Decline::from_wire(error.kind.as_deref(), error.data.as_ref()).unwrap(),
+                    Decline::from_wire(
+                        error.kind.as_ref().map(|s| s.as_str()),
+                        error.data.as_deref(),
+                    )
+                    .unwrap(),
                 ))
             }
             // The sidecar died while the hook ran: like a sidecar that is not running (above), no plugin hook
@@ -564,7 +574,9 @@ impl PluginHost {
         };
         let mut result = match sidecar.request_with("transform", &named).await {
             Ok(result) => result,
-            Err(CallError::Remote(error)) if error.kind.as_deref() == Some("transform.input") => {
+            Err(CallError::Remote(error))
+                if error.kind.as_ref().map(|s| s.as_str()) == Some("transform.input") =>
+            {
                 let value = value();
                 sidecar
                     .request_with(
@@ -645,12 +657,16 @@ impl PluginHost {
         }
         result.map_err(|error| match error {
             CallError::Remote(e) => ToolError {
-                tool_error: e.kind.as_deref() == Some("tool.error"),
-                declined: Decline::from_wire(e.kind.as_deref(), e.data.as_ref()),
-                cause: wire_cause(e.data.as_ref())
-                    .filter(|_| e.kind.as_deref() == Some("tool.error")),
+                tool_error: e.kind.as_ref().map(|s| s.as_str()) == Some("tool.error"),
+                declined: Decline::from_wire(
+                    e.kind.as_ref().map(|s| s.as_str()),
+                    e.data.as_deref(),
+                ),
+                cause: wire_cause(e.data.as_deref())
+                    .filter(|_| e.kind.as_ref().map(|s| s.as_str()) == Some("tool.error"))
+                    .map(Box::new),
                 message: e.message,
-                metadata: e.metadata,
+                metadata: e.metadata.map(|v| *v),
             },
             other => ToolError {
                 message: other.to_string(),
@@ -734,7 +750,7 @@ impl PluginHost {
         };
         match sidecar.request("rpc.call", json!({ "location": location.key(), "rpcID": rpc_id, "method": method, "input": input })).await {
             Ok(result) => Ok(result.get("output").cloned().unwrap_or(Value::Null)),
-            Err(CallError::Remote(error)) => Err(RpcFailure { kind: error.kind.unwrap_or_else(|| "rpc.internal".into()), message: error.message, data: error.data }),
+            Err(CallError::Remote(error)) => Err(RpcFailure { kind: error.kind.map(|k| *k).unwrap_or_else(|| "rpc.internal".into()), message: error.message, data: error.data.map(|d| *d) }),
             Err(CallError::Closed(_)) => Err(unavailable()),
         }
     }
@@ -1186,39 +1202,6 @@ where
     }
 }
 
-#[cfg(test)]
-mod update_tests {
-    use super::{PLUGIN_UPDATE_INTERVAL, mutable_plugin_target, periodic_update_loop};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
-
-    #[test]
-    fn auto_update_interval_matches_upstream_and_filters_mutable_targets() {
-        assert_eq!(PLUGIN_UPDATE_INTERVAL, Duration::from_secs(24 * 60 * 60));
-        assert!(mutable_plugin_target("some-plugin"));
-        assert!(mutable_plugin_target("some-plugin@^1.2.0"));
-        assert!(mutable_plugin_target("github:owner/repo#main"));
-        assert!(!mutable_plugin_target("some-plugin@1.2.3"));
-        assert!(!mutable_plugin_target(
-            "github:owner/repo#0123456789abcdef0123456789abcdef01234567"
-        ));
-        assert!(!mutable_plugin_target("/tmp/plugin"));
-    }
-
-    #[tokio::test]
-    async fn periodic_update_loop_waits_then_repeats_until_stopped() {
-        let ticks = Arc::new(AtomicUsize::new(0));
-        let seen = ticks.clone();
-        periodic_update_loop(Duration::from_millis(2), move || {
-            let count = seen.fetch_add(1, Ordering::SeqCst) + 1;
-            std::future::ready(count < 2)
-        })
-        .await;
-        assert_eq!(ticks.load(Ordering::SeqCst), 2);
-    }
-}
-
 /// Serves the sidecar's requests and notifications.
 struct Handler {
     inner: Weak<Inner>,
@@ -1226,10 +1209,14 @@ struct Handler {
 
 fn api_error(error: ApiError, rpc: bool) -> WireError {
     WireError {
-        kind: if rpc { error.name.clone() } else { None },
+        kind: if rpc {
+            error.name.clone().map(Box::new)
+        } else {
+            None
+        },
         message: error.message,
-        name: error.name,
-        data: error.data,
+        name: error.name.map(Box::new),
+        data: error.data.map(Box::new),
         metadata: None,
     }
 }
@@ -1429,5 +1416,38 @@ impl Incoming for Handler {
         if let Some(event) = event {
             inner.emit(event);
         }
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::{PLUGIN_UPDATE_INTERVAL, mutable_plugin_target, periodic_update_loop};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    #[test]
+    fn auto_update_interval_matches_upstream_and_filters_mutable_targets() {
+        assert_eq!(PLUGIN_UPDATE_INTERVAL, Duration::from_secs(24 * 60 * 60));
+        assert!(mutable_plugin_target("some-plugin"));
+        assert!(mutable_plugin_target("some-plugin@^1.2.0"));
+        assert!(mutable_plugin_target("github:owner/repo#main"));
+        assert!(!mutable_plugin_target("some-plugin@1.2.3"));
+        assert!(!mutable_plugin_target(
+            "github:owner/repo#0123456789abcdef0123456789abcdef01234567"
+        ));
+        assert!(!mutable_plugin_target("/tmp/plugin"));
+    }
+
+    #[tokio::test]
+    async fn periodic_update_loop_waits_then_repeats_until_stopped() {
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let seen = ticks.clone();
+        periodic_update_loop(Duration::from_millis(2), move || {
+            let count = seen.fetch_add(1, Ordering::SeqCst) + 1;
+            std::future::ready(count < 2)
+        })
+        .await;
+        assert_eq!(ticks.load(Ordering::SeqCst), 2);
     }
 }

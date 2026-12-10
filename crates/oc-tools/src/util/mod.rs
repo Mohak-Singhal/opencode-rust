@@ -271,8 +271,8 @@ pub fn join_str(a: &str, b: &str) -> String {
     } else {
         format!("{a}/{b}")
     };
-    let normalized = normalize_relative(&joined);
-    normalized
+
+    normalize_relative(&joined)
 }
 
 /// `path.normalize` for possibly-relative strings.

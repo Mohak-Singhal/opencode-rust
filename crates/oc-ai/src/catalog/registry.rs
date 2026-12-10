@@ -268,10 +268,10 @@ pub fn is_available(record: &ProviderRecord, access: &Access) -> bool {
         .as_deref()
         .unwrap_or(&record.provider.id);
     let integration = access.connections(integration_id);
-    if let Some(source) = &record.source_connection {
-        if integration.and_then(|c| c.first()) != Some(source) {
-            return false;
-        }
+    if let Some(source) = &record.source_connection
+        && integration.and_then(|c| c.first()) != Some(source)
+    {
+        return false;
     }
     if record.provider.activation == Activation::Enabled {
         return true;
@@ -683,12 +683,11 @@ impl Catalog {
 
     /// `Model.default`: the configured model when enabled, else the newest available text model.
     pub fn default_model(&self) -> Option<&ModelInfo> {
-        if let Some((pid, mid)) = &self.inner.default_model {
-            if let Some(model) = self.model(pid, mid) {
-                if model.enabled {
-                    return Some(model);
-                }
-            }
+        if let Some((pid, mid)) = &self.inner.default_model
+            && let Some(model) = self.model(pid, mid)
+            && model.enabled
+        {
+            return Some(model);
         }
         self.available_models()
             .into_iter()

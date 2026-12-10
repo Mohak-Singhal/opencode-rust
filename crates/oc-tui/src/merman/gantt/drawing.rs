@@ -1,4 +1,5 @@
 //! Port of upstream `gantt/drawing.ts`.
+#[cfg(test)]
 use super::parser::utc_ms;
 use super::render_grid::GanttGrid;
 use super::types::{
@@ -178,6 +179,7 @@ fn tick_step(span: i64) -> i64 {
         .unwrap_or(*STEPS.last().unwrap())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_task(
     grid: &mut GanttGrid,
     task: &GanttTask,
@@ -315,7 +317,6 @@ fn ms_to_utc(ms: i64) -> (i64, i64, i64, i64, i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::merman::gantt::parser::parse_mermaid_gantt_diagram;
     #[test]
     fn utc_roundtrip() {
         assert_eq!(

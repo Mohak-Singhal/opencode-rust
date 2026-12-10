@@ -96,10 +96,10 @@ fn latest_compaction(
         }
     }
     sql.push_str(" ORDER BY seq DESC LIMIT 1");
-    Ok(db.with(|c| {
+    db.with(|c| {
         c.query_row(&sql, params_from_iter(args.iter()), |r| r.get(0))
             .optional()
-    })?)
+    })
 }
 
 /// Decoded rows `(seq, message)` of a session from `from` (inclusive) to `to` (exclusive), in sequence order.

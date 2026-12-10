@@ -1410,7 +1410,7 @@ async fn shell_tool_stopped_by_the_user() {
     assert_eq!(error.to_session_error().kind, "tool.execution");
     assert_eq!(error.model_message(), format!("first\nsecond\n\n{notice}"));
     assert_eq!(
-        serde_json::Value::Object(error.metadata.clone().unwrap()),
+        serde_json::Value::Object(error.metadata.clone().unwrap().as_ref().clone()),
         json!({"interrupted": true, "truncated": false, "shellID": info.id, "notice": notice})
     );
     assert_eq!(

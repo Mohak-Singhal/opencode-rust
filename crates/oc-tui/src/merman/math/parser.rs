@@ -7,22 +7,6 @@ use super::symbols::*;
 use super::types::*;
 use std::collections::HashMap;
 
-const MATRIX_ENVIRONMENTS: [&str; 13] = [
-    "matrix",
-    "pmatrix",
-    "bmatrix",
-    "Bmatrix",
-    "vmatrix",
-    "Vmatrix",
-    "cases",
-    "aligned",
-    "align",
-    "gathered",
-    "gather",
-    "smallmatrix",
-    "array",
-];
-
 fn accent_kind(name: &str) -> Option<AccentKind> {
     Some(match name {
         "hat" => AccentKind::Hat,
@@ -59,7 +43,7 @@ pub fn parse_latex(
     let max_depth =
         resolve_positive_integer(options.max_depth, DEFAULT_MAX_NESTING_DEPTH, "maxDepth")
             .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
-    let mut p = Parser::new(&expanded, options.strict, max_depth);
+    let p = Parser::new(&expanded, options.strict, max_depth);
     p.parse()
         .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)
 }
@@ -187,8 +171,7 @@ fn append_within_limit(
     Ok(())
 }
 
-struct Parser<'a> {
-    source: &'a str,
+struct Parser {
     chars: Vec<char>,
     byte_pos: Vec<usize>, // char index -> byte offset (len = chars+1)
     position: usize,      // char index
@@ -196,13 +179,12 @@ struct Parser<'a> {
     strict: bool,
     max_depth: usize,
 }
-impl<'a> Parser<'a> {
-    fn new(source: &'a str, strict: bool, max_depth: usize) -> Self {
+impl Parser {
+    fn new(source: &str, strict: bool, max_depth: usize) -> Self {
         let chars: Vec<char> = source.chars().collect();
         let mut byte_pos: Vec<usize> = source.char_indices().map(|(b, _)| b).collect();
         byte_pos.push(source.len());
         Self {
-            source,
             chars,
             byte_pos,
             position: 0,
@@ -815,7 +797,7 @@ impl<'a> Parser<'a> {
         Err(self.fail_at("Unterminated group", self.byte_pos[start]))
     }
 
-    fn apply_limits_modifier(&mut self, body: &mut Vec<MathNode>) -> bool {
+    fn apply_limits_modifier(&mut self, body: &mut [MathNode]) -> bool {
         let rest = self.slice(self.position, self.chars.len());
         let Some(m) = fancy_regex::Regex::new(r"^\\(limits|nolimits)(?![A-Za-z@])")
             .unwrap()

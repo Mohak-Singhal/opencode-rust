@@ -334,10 +334,10 @@ fn compare_bigint_number(a: &BigInt, b: f64) -> Option<std::cmp::Ordering> {
     if b == f64::NEG_INFINITY {
         return Some(std::cmp::Ordering::Greater);
     }
-    if b.fract() == 0.0 {
-        if let Some(bi) = BigInt::from_f64(b) {
-            return Some(a.cmp(&bi));
-        }
+    if b.fract() == 0.0
+        && let Some(bi) = BigInt::from_f64(b)
+    {
+        return Some(a.cmp(&bi));
     }
     let af = a.to_f64().unwrap_or(if a.sign() == Sign::Minus {
         f64::NEG_INFINITY
@@ -450,9 +450,10 @@ pub fn binary(op: BinaryOp, lhs: &Value, rhs: &Value) -> Option<JsResult<Value>>
             } else {
                 let exp = b.to_u64().unwrap_or(u64::MAX);
                 // Enforce the upstream magnitude bound before performing a huge power.
-                if exp >= MAX_BIGINT_BITS || exp > u32::MAX as u64 {
-                    Err(range_error("Maximum BigInt size exceeded"))
-                } else if a.bits().saturating_sub(1).saturating_mul(exp) >= MAX_BIGINT_BITS {
+                if exp >= MAX_BIGINT_BITS
+                    || exp > u32::MAX as u64
+                    || a.bits().saturating_sub(1).saturating_mul(exp) >= MAX_BIGINT_BITS
+                {
                     Err(range_error("Maximum BigInt size exceeded"))
                 } else {
                     checked(a.pow(exp as u32))

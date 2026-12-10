@@ -1696,10 +1696,10 @@ impl App {
                 }
                 Err(_) => false,
             };
-            if app.terminals_available {
-                if let Some(sid) = app.session_id().map(|s| s.to_string()) {
-                    app.refresh_terminals(&sid);
-                }
+            if app.terminals_available
+                && let Some(sid) = app.session_id().map(|s| s.to_string())
+            {
+                app.refresh_terminals(&sid);
             }
         });
         if let Some(id) = self.session_id().map(|s| s.to_string()) {

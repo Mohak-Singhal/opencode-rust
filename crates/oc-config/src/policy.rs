@@ -217,7 +217,7 @@ pub fn read_update_policy(global_config: &Path) -> UpdatePolicy {
         .iter()
         .filter_map(|n| std::fs::read_to_string(global_config.join(n)).ok())
         .filter_map(|t| decode_update_policy(&t))
-        .last()
+        .next_back()
         .unwrap_or(UpdatePolicy::Notify)
 }
 
@@ -254,10 +254,10 @@ mod tests {
     fn console(policies: Vec<Policy>, organization: Option<&str>) -> Entry {
         Entry::Document {
             path: None,
-            info: Info {
+            info: Box::new(Info {
                 policies: Some(policies),
                 ..Default::default()
-            },
+            }),
             integration: Some(crate::schema::IntegrationSource {
                 integration_id: "opencode".into(),
                 connection: serde_json::json!({"type": "credential", "id": "crd_1", "label": "Acme", "method": "oauth"}),

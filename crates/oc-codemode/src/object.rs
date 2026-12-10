@@ -200,9 +200,12 @@ impl MapData {
             return;
         }
         // Map keys normalize -0 to +0.
-        let key = match key {
-            Value::Number(n) if n == 0.0 => Value::Number(0.0),
-            other => other,
+        let key = if let Value::Number(n) = key
+            && n == 0.0
+        {
+            Value::Number(0.0)
+        } else {
+            key
         };
         self.index.insert(k, self.entries.len());
         self.entries.push(Some((key, value)));

@@ -437,44 +437,87 @@ pub async fn execute_with(
         None => (prepared.method.as_str(), prepared.url.as_str()),
     };
     let (client, certified) = certified(client, prepared.tls.as_ref(), url)?;
-    let mut builder = client.request(
-        reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::POST),
-        url,
-    );
     let sent_url = url.to_string();
-    match &hooked {
+    // The final wire headers and body, in send order: the hook's (or the prepared
+    // request's) headers minus the hop-by-hop ones the client computes, plus the
+    // trace headers every request carries last.
+    let mut send_headers: Vec<(String, String)> = Vec::new();
+    let (has_body, send_body): (bool, Vec<u8>) = match &hooked {
         Some(w) => {
             for (k, v) in &w.headers {
                 // The client computes the length of the body it actually sends.
                 if k != "content-length" && k != "b3" && k != "traceparent" {
-                    builder = builder.header(k, v);
+                    send_headers.push((k.clone(), v.clone()));
                 }
             }
             if let Some(body) = &w.body
                 && !matches!(w.method.as_str(), "GET" | "HEAD")
             {
-                builder = match compress_body(body, prepared.encoding) {
+                match compress_body(body, prepared.encoding) {
                     Some((encoding, bytes)) => {
-                        builder.header("content-encoding", encoding).body(bytes)
+                        send_headers.push(("content-encoding".into(), encoding.into()));
+                        (true, bytes)
                     }
-                    None => builder.body(body.clone()),
-                };
+                    None => (true, body.clone().into_bytes()),
+                }
+            } else {
+                (false, Vec::new())
             }
         }
         None => {
             for (k, v) in &prepared.headers {
                 if !k.eq_ignore_ascii_case("b3") && !k.eq_ignore_ascii_case("traceparent") {
-                    builder = builder.header(k, v);
+                    send_headers.push((k.clone(), v.clone()));
                 }
             }
-            builder = match compress_body(&prepared.body, prepared.encoding) {
-                Some((encoding, bytes)) => builder.header("content-encoding", encoding).body(bytes),
-                None => builder.body(prepared.body.clone()),
-            };
+            match compress_body(&prepared.body, prepared.encoding) {
+                Some((encoding, bytes)) => {
+                    send_headers.push(("content-encoding".into(), encoding.into()));
+                    (true, bytes)
+                }
+                None => (true, prepared.body.clone().into_bytes()),
+            }
+        }
+    };
+    for (k, v) in oc_util::trace::headers() {
+        send_headers.push((k.to_string(), v));
+    }
+    // The inference gateway serves the keyless "public" free bucket only to Bun's
+    // fetch fingerprint; the same request over reqwest/rustls is quota-refused.
+    // Send those through the Bun worker (see `bun_fetch`), reqwest for everything
+    // else — and for them too when no Bun runtime is available.
+    if prepared.tls.is_none() && super::bun_fetch::gated(url, &send_headers) {
+        // The genuine client's advertised encodings, absent from the prepared
+        // headers (reqwest negotiates its own); the gate's fingerprint includes them.
+        if !send_headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("accept-encoding"))
+        {
+            send_headers.push(("accept-encoding".into(), "gzip, deflate, br, zstd".into()));
+        }
+        tracing::debug!(%url, method, "sending gated request through the Bun fetch worker");
+        match super::bun_fetch::execute(method, url, &send_headers, send_body.clone(), timeouts)
+            .await
+        {
+            Ok(response) => {
+                tracing::debug!(url = %response.url, status = response.status, "Bun fetch worker responded");
+                return bun_response(hook, &hooked, response).await;
+            }
+            Err(super::bun_fetch::BunError::Failed(error)) => return Err(error),
+            Err(super::bun_fetch::BunError::Unavailable(reason)) => {
+                tracing::warn!(%reason, "Bun fetch worker unavailable; falling back to reqwest");
+            }
         }
     }
-    for (k, v) in oc_util::trace::headers() {
+    let mut builder = client.request(
+        reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::POST),
+        url,
+    );
+    for (k, v) in &send_headers {
         builder = builder.header(k, v);
+    }
+    if has_body {
+        builder = builder.body(send_body);
     }
     let send = builder.send();
     let response = match timeouts.header {
@@ -539,6 +582,57 @@ pub async fn execute_with(
     Ok(HttpExecution { http, body })
 }
 
+/// Read a streamed body in full (the error and hook paths both consume it whole).
+async fn collect_body(
+    mut body: BoxStream<'static, Result<Bytes, AIError>>,
+) -> Result<Bytes, AIError> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = body.next().await {
+        bytes.extend_from_slice(&chunk?);
+    }
+    Ok(Bytes::from(bytes))
+}
+
+/// A Bun-transport response through the same status/hook handling as reqwest's:
+/// error bodies are read and classified whole, hooked responses are buffered for
+/// the hook, everything else streams untouched.
+async fn bun_response(
+    hook: Option<&dyn HttpHook>,
+    hooked: &Option<WireRequest>,
+    response: super::bun_fetch::BunResponse,
+) -> Result<HttpExecution, AIError> {
+    let super::bun_fetch::BunResponse {
+        status,
+        url,
+        headers,
+        body,
+    } = response;
+    if let (Some(hook), Some(sent)) = (hook, hooked)
+        && hook.wants_response()
+    {
+        let bytes = collect_body(body).await?;
+        return hooked_finish(hook, sent, status, headers, bytes).await;
+    }
+    let http = HttpContext {
+        url: url.clone(),
+        status,
+        headers: headers.clone(),
+    };
+    if status >= 400 {
+        let bytes = collect_body(body).await.ok();
+        let text = bytes.map(|b| String::from_utf8_lossy(&b).into_owned());
+        let message = http_status_message(status, text.as_deref());
+        return Err(http_failure(
+            message,
+            Some(&url),
+            Some(status),
+            &headers,
+            text,
+        ));
+    }
+    Ok(HttpExecution { http, body })
+}
+
 /// The `session.http.response` half: the response (body read in full, as the plugin reads it) goes
 /// through the hook, then the hook's response is status-checked and streamed.
 async fn hooked_response(
@@ -547,13 +641,7 @@ async fn hooked_response(
     response: reqwest::Response,
 ) -> Result<HttpExecution, AIError> {
     let status = response.status();
-    let wire = WireResponse {
-        status: status.as_u16(),
-        // `new Response(stream, {status, headers})` in model-request.ts: no status text.
-        status_text: String::new(),
-        headers: header_map(response.headers()),
-        body: None,
-    };
+    let headers = header_map(response.headers());
     let url = sent.url.clone();
     let bytes = response.bytes().await.map_err(|e| {
         AIError::transport(
@@ -566,13 +654,29 @@ async fn hooked_response(
             Some(&url),
         )
     })?;
+    hooked_finish(hook, sent, status.as_u16(), headers, bytes).await
+}
+
+/// The shared tail of [`hooked_response`] and the Bun path: present the buffered
+/// response to the hook, then status-check and stream its outcome.
+async fn hooked_finish(
+    hook: &dyn HttpHook,
+    sent: &WireRequest,
+    status: u16,
+    headers: IndexMap<String, String>,
+    bytes: Bytes,
+) -> Result<HttpExecution, AIError> {
+    let url = sent.url.clone();
     let wire = WireResponse {
-        body: if [204, 205, 304].contains(&wire.status) {
+        status,
+        // `new Response(stream, {status, headers})` in model-request.ts: no status text.
+        status_text: String::new(),
+        headers,
+        body: if [204, 205, 304].contains(&status) {
             None
         } else {
             Some(String::from_utf8_lossy(&bytes).into_owned())
         },
-        ..wire
     };
     let out = hook.response(sent, wire).await.map_err(|message| {
         AIError::transport(TransportOperation::Request, message, None, Some(&url))

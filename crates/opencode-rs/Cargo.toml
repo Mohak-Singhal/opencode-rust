@@ -64,6 +64,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+serde_json.workspace = true
 brotli = "8"
 axum.workspace = true
 oc-tunnel = { path = "../oc-tunnel", features = ["fake"] }

@@ -1,6 +1,7 @@
 //! Routes: protocol × endpoint × auth × framing (`packages/ai/src/route/*`).
 
 pub mod auth;
+pub mod bun_fetch;
 pub mod framing;
 pub mod media;
 pub mod transport;

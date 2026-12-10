@@ -96,7 +96,7 @@ pub fn tool_media(uri: &str, mime: &str, name: Option<&str>) -> MediaAsset {
     if mime.starts_with("video/") && uri.starts_with("gs://") {
         return MediaAsset::reference("google", uri, Some(mime.to_string()));
     }
-    tool_file_media(uri, mime, name).media
+    *tool_file_media(uri, mime, name).media
 }
 
 /// `GeminiGenerateContent.mediaPart`: Google file refs and `http(s)` video URLs → `fileData`, else inline data.
@@ -104,10 +104,10 @@ pub fn media_part(route: &str, asset: &MediaAsset) -> Result<Value, AIError> {
     if let Some(url) = http_video_url(asset) {
         return Ok(json!({"fileData": {"mimeType": asset.media_type(), "fileUri": url}}));
     }
-    if let MediaSource::Ref { provider, id, .. } = &asset.source {
-        if provider == "google" {
-            return Ok(json!({"fileData": {"mimeType": asset.media_type(), "fileUri": id}}));
-        }
+    if let MediaSource::Ref { provider, id, .. } = &asset.source
+        && provider == "google"
+    {
+        return Ok(json!({"fileData": {"mimeType": asset.media_type(), "fileUri": id}}));
     }
     let inline = shared::require_inline_media(route, asset)?;
     Ok(json!({"inlineData": {"mimeType": inline.mime, "data": inline.base64}}))
@@ -144,12 +144,12 @@ fn lower_messages(request: &LLMRequest) -> Result<Vec<Value>, AIError> {
     let legacy = routes_legacy_tool_media(model);
     let mut pending_media: Option<Vec<Value>> = None;
     for message in &request.messages {
-        if message.role != Role::Tool {
-            if let Some(media) = pending_media.take() {
-                let mut parts = vec![json!({"text": "Attached media from tool result:"})];
-                parts.extend(media);
-                contents.push(json!({"role": "user", "parts": parts}));
-            }
+        if message.role != Role::Tool
+            && let Some(media) = pending_media.take()
+        {
+            let mut parts = vec![json!({"text": "Attached media from tool result:"})];
+            parts.extend(media);
+            contents.push(json!({"role": "user", "parts": parts}));
         }
         match message.role {
             Role::System => {
@@ -883,18 +883,18 @@ impl GeminiParser {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty() && *s != "FINISH_REASON_UNSPECIFIED")
             .map(String::from);
-        if let Some(f) = &finish {
-            if map_finish(Some(f), self.has_tool_calls).is_none() {
-                // Gemini sporadically ends a valid request with a malformed response or call; continuing or
-                // resending it recovers, so those are retryable incomplete streams.
-                let message = format!("Gemini stopped with {f}");
-                let error = if RECOVERABLE_FINISH_REASONS.contains(&f.as_str()) {
-                    AIError::incomplete_stream(&self.route, message)
-                } else {
-                    AIError::invalid_output(&self.route, message)
-                };
-                return Err(error.with_body(encode(event)));
-            }
+        if let Some(f) = &finish
+            && map_finish(Some(f), self.has_tool_calls).is_none()
+        {
+            // Gemini sporadically ends a valid request with a malformed response or call; continuing or
+            // resending it recovers, so those are retryable incomplete streams.
+            let message = format!("Gemini stopped with {f}");
+            let error = if RECOVERABLE_FINISH_REASONS.contains(&f.as_str()) {
+                AIError::incomplete_stream(&self.route, message)
+            } else {
+                AIError::invalid_output(&self.route, message)
+            };
+            return Err(error.with_body(encode(event)));
         }
         let mut events = vec![];
         let content = candidate

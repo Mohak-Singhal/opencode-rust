@@ -486,14 +486,14 @@ impl Jobs {
             info = await_some(bg) => JobBlockResult::Backgrounded(info),
         };
         let mut jobs = self.jobs.lock();
-        if let Some(job) = jobs.get_mut(id).filter(|_| tracks_session) {
-            if job.info.status == JobStatus::Running && !job.is_bg {
-                if let Some(c) = job.blocking.get_mut(session) {
-                    *c -= 1;
-                    if *c == 0 {
-                        job.blocking.remove(session);
-                    }
-                }
+        if let Some(job) = jobs.get_mut(id).filter(|_| tracks_session)
+            && job.info.status == JobStatus::Running
+            && !job.is_bg
+            && let Some(c) = job.blocking.get_mut(session)
+        {
+            *c -= 1;
+            if *c == 0 {
+                job.blocking.remove(session);
             }
         }
         Some(outcome)
@@ -644,8 +644,8 @@ impl Jobs {
                 let mut s = c.prepare(
                     "SELECT id, notification_id, recovery, status, output, error FROM job ORDER BY time_created ASC, notification_id ASC",
                 )?;
-                let r = s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?.collect();
-                r
+
+                s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?.collect()
             })
             .unwrap_or_default();
         rows.into_iter()
@@ -679,10 +679,10 @@ impl Jobs {
                     "SELECT id, notification_id, status, title, recovery, time_created, time_updated FROM job \
                      ORDER BY time_created ASC, notification_id ASC",
                 )?;
-                let r = s
+
+                s
                     .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
-                    .collect();
-                r
+                    .collect()
             })
             .unwrap_or_default();
         let jobs = self.jobs.lock();
@@ -756,17 +756,16 @@ impl Jobs {
     /// `wakeParent`: hand the restart doorbell to the parent's inbox row before the outbox goes, so a subagent that
     /// settles while the server is restarting still wakes its parent afterwards.
     pub fn complete_background_for(&self, notification_id: &str, wake_parent: Option<&str>) {
-        if let Some(parent) = wake_parent {
-            if let Err(e) = self
+        if let Some(parent) = wake_parent
+            && let Err(e) = self
                 .db
                 .with(|c| crate::wake::transfer_wake(c, notification_id, parent))
-            {
-                tracing::error!(
-                    error = %e,
-                    notificationID = notification_id,
-                    "failed to transfer the restart wake to the parent inbox"
-                );
-            }
+        {
+            tracing::error!(
+                error = %e,
+                notificationID = notification_id,
+                "failed to transfer the restart wake to the parent inbox"
+            );
         }
         if let Err(e) = self.db.with(|c| {
             c.execute(

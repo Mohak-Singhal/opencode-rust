@@ -448,6 +448,11 @@ pub struct DomainChange {
     pub domain: String,
 }
 
+/// Decoded catalog results keyed by (location key, domain).
+type CatalogResultCache = HashMap<(String, String), (u64, u64, Value)>;
+/// Decoded catalog transform results keyed by (location key, domain): (revision, input hash, value).
+type CatalogTransformCache = HashMap<(String, String), (u64, u64, CatalogValue)>;
+
 pub struct Plugins {
     global: Arc<oc_util::Global>,
     db: oc_storage::Database,
@@ -473,7 +478,7 @@ pub struct Plugins {
     api: RwLock<Option<Arc<dyn PluginApi>>>,
     host: OnceLock<PluginHost>,
     locations: Mutex<HashMap<String, LocState>>,
-    cache: Mutex<HashMap<(String, String), (u64, u64, Value)>>,
+    cache: Mutex<CatalogResultCache>,
     /// Native functions by location key and handle.
     natives: Mutex<HashMap<String, HashMap<String, NativeFn>>>,
     /// In-flight tool calls (call id → context) for native executors invoked by plugins.
@@ -487,7 +492,7 @@ pub struct Plugins {
     /// Each location's web search registry (built-ins → plugin `websearch` transforms).
     websearch_by_key: Mutex<HashMap<String, Arc<oc_tools::websearch::WebSearch>>>,
     /// Decoded catalog transform results per (location, domain): (revision, input hash, value).
-    catalog_cache: Mutex<HashMap<(String, String), (u64, u64, CatalogValue)>>,
+    catalog_cache: Mutex<CatalogTransformCache>,
     watched: Mutex<HashSet<PathBuf>>,
     /// Bumped whenever cached plugin `provider`/`model`/`integration` results are dropped (a
     /// reload, new registrations, a (re)activation): part of [`Plugins::catalog_state`].
@@ -2480,8 +2485,8 @@ impl Plugins {
                 .await
                 .map_err(|e| {
                     let mut w = oc_plugin::protocol::WireError::new(e.message);
-                    w.name = e.name;
-                    w.data = e.data;
+                    w.name = e.name.map(Box::new);
+                    w.data = e.data.map(Box::new);
                     w
                 });
         }
@@ -3448,7 +3453,7 @@ impl Tool for PluginTool {
                 if let Some(decline) = error.declined {
                     return Err(declined_tool_error(decline));
                 }
-                let mut e = with_cause(ToolError::new(error.message), error.cause);
+                let mut e = with_cause(ToolError::new(error.message), error.cause.map(|c| *c));
                 if let Some(m) = metadata_of(error.metadata.as_ref()) {
                     e = e.with_metadata(m);
                 }
@@ -3599,7 +3604,7 @@ impl PluginVcs {
     ) -> Result<T, crate::vcs::ProviderError> {
         let value = self.call(handle, input).await.map_err(|e| {
             // Only the core's own `Vcs.DiffError` (a wrapped native provider) passes through.
-            if e.name.as_deref() == Some(oc_git::vcs::DiffError::TAG)
+            if e.name.as_ref().map(|s| s.as_str()) == Some(oc_git::vcs::DiffError::TAG)
                 && !oc_plugin::protocol::is_plugin_handle(handle)
             {
                 crate::vcs::ProviderError::Diff(oc_git::vcs::DiffError { message: e.message })
@@ -3769,11 +3774,11 @@ impl PluginStrategy {
                     .and_then(|d| d.get("directory"))
                     .and_then(Value::as_str);
                 if let (Some("Worktree.DirectoryUnavailableError"), Some(directory)) =
-                    (e.name.as_deref(), directory)
+                    (e.name.as_ref().map(|s| s.as_str()), directory)
                 {
                     crate::worktree::StrategyError::DirectoryUnavailable(directory.to_string())
                 } else if matches!(
-                    e.name.as_deref(),
+                    e.name.as_ref().map(|s| s.as_str()),
                     Some("Worktree.OperationError" | "Git.WorktreeError")
                 ) {
                     let force_required = e

@@ -306,9 +306,11 @@ pub fn fetch_display(args: &[HostValue]) -> Map<String, Json> {
 
 /// Progress rows in start order; hooks find their row again by call id. Hosts call these from their
 /// `tool_before`/`tool_after`/`extension_before`/`extension_after` hooks and forward `rows()` as progress.
+type ProgressInner = (Vec<ExecuteCall>, Vec<(u64, usize)>);
+
 #[derive(Default)]
 pub struct ProgressRows {
-    inner: Mutex<(Vec<ExecuteCall>, Vec<(u64, usize)>)>,
+    inner: Mutex<ProgressInner>,
 }
 
 impl ProgressRows {

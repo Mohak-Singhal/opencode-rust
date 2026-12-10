@@ -87,10 +87,7 @@ impl Sessions {
     }
 
     /// Attaches the shared REPL service (called by the engine at startup).
-    pub fn with_repl(
-        mut self,
-        repl: Arc<crate::codemode::codemode_repl::ReplService>,
-    ) -> Sessions {
+    pub fn with_repl(mut self, repl: Arc<crate::codemode::codemode_repl::ReplService>) -> Sessions {
         self.repl = Some(repl);
         self
     }
@@ -549,7 +546,8 @@ impl Sessions {
         let instructions = crate::instruction_state::current(&self.bus, session_id)?;
         let entries: Vec<oc_schema::event::InstructionEntryValue> = self.bus.db().with(|c| {
             let mut s = c.prepare("SELECT key, value, removed FROM instruction_entry WHERE session_id = ? ORDER BY key")?;
-            let r = s
+
+            s
                 .query_map([session_id], |r| {
                     let v: Option<String> = r.get(1)?;
                     Ok(oc_schema::event::InstructionEntryValue {
@@ -558,8 +556,7 @@ impl Sessions {
                         removed: r.get(2)?,
                     })
                 })?
-                .collect();
-            r
+                .collect()
         })?;
         let id = oc_schema::id::session();
         self.bus.commit_one(SessionEvent::Forked {
@@ -580,8 +577,8 @@ impl Sessions {
         }
         let children: Vec<String> = self.bus.db().with(|c| {
             let mut s = c.prepare("SELECT id FROM session_v2 WHERE parent_id = ?")?;
-            let r = s.query_map([session_id], |r| r.get(0))?.collect();
-            r
+
+            s.query_map([session_id], |r| r.get(0))?.collect()
         })?;
         for child in children {
             let _ = self.remove(&child);

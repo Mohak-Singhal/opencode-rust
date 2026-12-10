@@ -140,14 +140,7 @@ pub async fn generate(
     if let Some(prompt) = &request.prompt {
         form.append("prompt", prompt);
     }
-    form.append(
-        "response_format",
-        if request.timestamps == TimestampGranularity::None {
-            "verbose_json"
-        } else {
-            "verbose_json"
-        },
-    );
+    form.append("response_format", "verbose_json");
     if request.timestamps != TimestampGranularity::None {
         form.append(
             "timestamp_granularities[]",
@@ -192,7 +185,7 @@ pub async fn generate(
             "OpenAI Transcription returned an invalid response",
         );
         out.body = Some(response.text());
-        out.http = Some(response.http.clone());
+        out.http = Some(Box::new(response.http.clone()));
         out.cause = Some(error.to_string());
         out
     })?;

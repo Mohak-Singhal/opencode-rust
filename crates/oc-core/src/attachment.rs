@@ -300,15 +300,15 @@ pub fn materialize_with(
     };
     let mut data = base64::engine::general_purpose::STANDARD.encode(&content);
     let mut mime = mime;
-    if RESIZABLE_IMAGE_MIMES.contains(&mime.as_str()) {
-        if let Some(n) = normalize {
-            let (d, m) = n(&label, &data, &mime).map_err(|message| AttachmentError {
-                uri: label.clone(),
-                message,
-            })?;
-            data = d;
-            mime = m;
-        }
+    if RESIZABLE_IMAGE_MIMES.contains(&mime.as_str())
+        && let Some(n) = normalize
+    {
+        let (d, m) = n(&label, &data, &mime).map_err(|message| AttachmentError {
+            uri: label.clone(),
+            message,
+        })?;
+        data = d;
+        mime = m;
     }
     Ok(FileAttachment {
         data,

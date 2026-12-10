@@ -141,7 +141,7 @@ mod tests {
         Entry::Document {
             integration: None,
             path: None,
-            info: Info::from_value(&json!({ "policies": policies })).unwrap(),
+            info: Box::new(Info::from_value(&json!({ "policies": policies })).unwrap()),
             wellknown: None,
         }
     }

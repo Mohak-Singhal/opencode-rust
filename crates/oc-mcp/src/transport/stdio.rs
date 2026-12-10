@@ -148,10 +148,7 @@ impl StdioTransport {
                         break;
                     }
                     signal = kill_rx.recv() => {
-                        match signal {
-                            Some(signal) => send_signal(pid, signal, Some(&mut child)),
-                            None => {}
-                        }
+                        if let Some(signal) = signal { send_signal(pid, signal, Some(&mut child)) }
                     }
                 }
             }

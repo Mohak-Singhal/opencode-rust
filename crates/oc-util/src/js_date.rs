@@ -568,7 +568,9 @@ fn parse_es5(scanner: &mut Scanner, day: &mut Day, time: &mut Time, tz: &mut Zon
 }
 
 /// Parsed fields: (year, month0, day, [h, m, s, ms], UTC offset seconds or local).
-fn parse_fields(text: &str) -> Option<(i64, i64, i64, [i64; 4], Option<i64>)> {
+type ParsedFields = (i64, i64, i64, [i64; 4], Option<i64>);
+
+fn parse_fields(text: &str) -> Option<ParsedFields> {
     let mut scanner = Scanner::new(text);
     let (mut day, mut time, mut tz) = (Day::default(), Time::new(), Zone::new());
     let mut token = parse_es5(&mut scanner, &mut day, &mut time, &mut tz);

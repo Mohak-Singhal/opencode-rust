@@ -166,6 +166,9 @@ struct Instance {
 }
 
 /// The browser attachments of every location.
+/// Schema validator handed to browser RPC calls.
+pub type SchemaCheck = dyn Fn(&Value, &Value) -> Option<String> + Sync;
+
 pub struct Browsers {
     bus: Bus,
     sessions: Sessions,
@@ -404,7 +407,7 @@ impl Browsers {
         location: &LocationRef,
         method: &str,
         input: Value,
-        check: Option<&(dyn Fn(&Value, &Value) -> Option<String> + Sync)>,
+        check: Option<&SchemaCheck>,
     ) -> Result<Value, RpcFailure> {
         self.call_with_tunnel_flag(key, location, method, input, check, false)
             .await
@@ -417,7 +420,7 @@ impl Browsers {
         location: &LocationRef,
         method: &str,
         input: Value,
-        check: Option<&(dyn Fn(&Value, &Value) -> Option<String> + Sync)>,
+        check: Option<&SchemaCheck>,
         tunnel_enabled: bool,
     ) -> Result<Value, RpcFailure> {
         let Some(schema) = input_schema(method) else {
@@ -889,7 +892,7 @@ fn access(effect: Effect) -> [PermissionRule; 2] {
     let rule = |action: &str, resource: &str| PermissionRule {
         action: action.into(),
         resource: resource.into(),
-        effect: effect.clone(),
+        effect,
     };
     [rule("browser", "*"), rule("skill", "browser")]
 }

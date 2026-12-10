@@ -144,7 +144,7 @@ fn clear_subgraph_title_port(
             y: port.y,
         };
     }
-    if title.left - 1 >= sg.left + 1 {
+    if title.left > sg.left + 1 {
         return Point {
             x: title.left - 1,
             y: port.y,
@@ -760,14 +760,12 @@ fn route_parallel_edges(
         };
         let (from, to) = (from.clone(), to.clone());
         if from.id() == to.id() {
-            let mut off = 0;
-            for e in &edges {
+            for (off, e) in edges.iter().enumerate() {
                 routes.push(FlowchartEdgeRoute::new(
                     e.clone(),
-                    self_edge_path(&from, off),
+                    self_edge_path(&from, off as i32),
                 ));
                 handled.insert(e.id);
-                off += 1;
             }
             continue;
         }
@@ -1018,10 +1016,10 @@ fn rect_of(l: i32, t: i32, w: i32, h: i32) -> DiagramBounds {
 }
 fn label_intersects_bounds(label: Option<&FlowchartEdgeLabelLayout>, b: &DiagramBounds) -> bool {
     let Some(l) = label else { return false };
-    l.point.x <= b.left + b.width - 1
-        && l.point.x + l.width - 1 >= b.left
-        && l.point.y <= b.top + b.height - 1
-        && l.point.y + l.height - 1 >= b.top
+    l.point.x < b.left + b.width
+        && l.point.x + l.width > b.left
+        && l.point.y < b.top + b.height
+        && l.point.y + l.height > b.top
 }
 fn label_intersects_frame(
     label: Option<&FlowchartEdgeLabelLayout>,
@@ -1218,7 +1216,7 @@ fn avoid_node_obstacles(
     };
     let intersects_source_title = |c: &FlowchartEdgeRoute| -> bool {
         let Some(s) = &source_sg else { return false };
-        if s.label.is_empty() || c.points.first().is_none() {
+        if s.label.is_empty() || c.points.is_empty() {
             return false;
         }
         let conn =

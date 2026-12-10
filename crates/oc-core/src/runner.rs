@@ -130,9 +130,8 @@ pub(crate) fn agent_model(catalog: &oc_ai::catalog::Catalog, agent: &Agent) -> O
 }
 
 /// `Flag.enabled("full_codemode")` at a location: off in a release build unless named or turned on by `all` or
-/// `all_flags` (no longer opt-in only since 2.4.1).
-
-/// REPL armed at a location: `full_codemode && codemode_repl` (upstream context.ts:196).
+/// `all_flags` (no longer opt-in only since 2.4.1). REPL armed at a location: `full_codemode && codemode_repl`
+/// (upstream context.ts:196).
 pub fn flag_enabled_full_and_repl(entries: &[oc_config::schema::Entry]) -> bool {
     oc_config::flag::enabled(entries, "full_codemode")
         && oc_config::flag::enabled(entries, "codemode_repl")
@@ -165,11 +164,10 @@ impl Engine {
         app.plugins.add_websearch(services.websearch.clone());
         let automations = crate::automation::Automations::new(&app);
         let repl_db = app.db.clone();
-        let repl_service = app
-            .sessions
-            .repl
-            .clone()
-            .unwrap_or_else(|| crate::codemode::codemode_repl::ReplService::new(repl_db.clone()));
+        let repl_service =
+            app.sessions.repl.clone().unwrap_or_else(|| {
+                crate::codemode::codemode_repl::ReplService::new(repl_db.clone())
+            });
         Arc::new_cyclic(|me| Engine {
             app,
             models,
@@ -1273,10 +1271,9 @@ impl Engine {
             let mut s = c.prepare(
                 "SELECT key, value FROM instruction_entry WHERE session_id = ? ORDER BY key",
             )?;
-            let r = s
-                .query_map([&session.id], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect();
-            r
+
+            s.query_map([&session.id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect()
         })?;
         for (key, value) in entries {
             list.push(instructions::entry_source(
@@ -1335,7 +1332,8 @@ impl Engine {
             .map_err(|e| {
                 crate::errors::StepFailed(SessionError::new("provider.no-route", e.to_string()))
             })?;
-        let mut messages = history_for_runner(&self.app.bus, &sel.session.id, &resolved.model_ref())?;
+        let mut messages =
+            history_for_runner(&self.app.bus, &sel.session.id, &resolved.model_ref())?;
         // Empty-REPL notice (upstream runner/llm.ts:260-270): when history says a
         // REPL should exist but the persisted snapshot is gone/mismatched, tell
         // the model once (synthetic repl-reset) and reload the context.
@@ -1344,9 +1342,10 @@ impl Engine {
             && crate::codemode::codemode_repl::needs_empty_notice(&messages)
             && self.repl.is_empty(
                 &sel.session.id,
-                &crate::codemode::codemode_repl::mode_key(
-                    oc_config::flag::enabled(&sel.location.entries, "codemode_agents"),
-                ),
+                &crate::codemode::codemode_repl::mode_key(oc_config::flag::enabled(
+                    &sel.location.entries,
+                    "codemode_agents",
+                )),
             )
         {
             let mut meta = oc_schema::types::Metadata::new();
@@ -1460,7 +1459,13 @@ impl Engine {
                 ),
             )
             .into_iter()
-            .map(|d| ToolEntry::Tool(ToolDefinition::new(d.name, d.description, d.input_schema)))
+            .map(|d| {
+                ToolEntry::Tool(Box::new(ToolDefinition::new(
+                    d.name,
+                    d.description,
+                    d.input_schema,
+                )))
+            })
             .collect()
     }
 
@@ -1506,10 +1511,10 @@ impl Engine {
         let freeform = model.capabilities().freeform.clone().unwrap_or_default();
         req.tools = defs
             .into_iter()
-            .map(|d| ToolEntry::Tool(request_tool(d, &freeform)))
+            .map(|d| ToolEntry::Tool(Box::new(request_tool(d, &freeform))))
             .collect();
         if step_limit {
-            req.tool_choice = Some(ToolChoice::from_str("none"));
+            req.tool_choice = Some(ToolChoice::parse("none"));
         }
         let estimate = crate::compaction::estimate_prompt(loaded, &self.estimate_tools(loaded));
         let max = crate::prompt::output_limit(
@@ -1752,18 +1757,17 @@ impl Engine {
             }
             // ---- advanceToStep ----
             let ready = loop {
-                if let Ok(session) = self.app.sessions.get(session_id) {
-                    if self
+                if let Ok(session) = self.app.sessions.get(session_id)
+                    && self
                         .locations
                         .lock()
                         .get(&session.location.directory)
                         .is_some_and(|l| l.is_closed())
-                    {
-                        self.app.model_transport.close(session_id);
-                        self.locations.lock().retain(|_, l| !l.is_closed());
-                        oc_util::trace::reroot();
-                        continue;
-                    }
+                {
+                    self.app.model_transport.close(session_id);
+                    self.locations.lock().retain(|_, l| !l.is_closed());
+                    oc_util::trace::reroot();
+                    continue;
                 }
                 let pending = {
                     let lock = locks.get(session_id);
@@ -2294,20 +2298,17 @@ pub fn history_for_runner(
 fn settle_stale(bus: &Bus, session: &str) -> anyhow::Result<()> {
     let msgs = bus.db().session_messages(session)?;
     for (_, m) in msgs.iter().rev() {
-        if let Message::Compaction(c) = m {
-            if let CompactionStatus::Running { reason, .. } = &c.status {
-                bus.commit_one(SessionEvent::CompactionFailed {
-                    session_id: session.into(),
-                    reason: *reason,
-                    error: SessionError::new(
-                        "compaction.interrupted",
-                        "Compaction was interrupted",
-                    ),
-                    input_id: Some(c.id.clone()),
-                    cost: None,
-                    tokens: None,
-                })?;
-            }
+        if let Message::Compaction(c) = m
+            && let CompactionStatus::Running { reason, .. } = &c.status
+        {
+            bus.commit_one(SessionEvent::CompactionFailed {
+                session_id: session.into(),
+                reason: *reason,
+                error: SessionError::new("compaction.interrupted", "Compaction was interrupted"),
+                input_id: Some(c.id.clone()),
+                cost: None,
+                tokens: None,
+            })?;
         }
     }
     for (_, m) in &msgs {
@@ -2323,7 +2324,7 @@ fn settle_stale(bus: &Bus, session: &str) -> anyhow::Result<()> {
             else {
                 continue;
             };
-            let metadata = match state {
+            let metadata = match &**state {
                 ToolState::Running { metadata, .. } => Some(metadata.clone()),
                 ToolState::Streaming { .. } => None,
                 _ => continue,
@@ -2804,7 +2805,7 @@ impl ToolRunner for LocalTools {
                     let s = e.to_session_error();
                     ToolRun::Failed {
                         error: SessionError::new(s.kind, s.message),
-                        metadata: e.metadata.clone(),
+                        metadata: e.metadata.clone().map(|m| *m),
                     }
                 }
                 ToolErrorKind::Declined | ToolErrorKind::LocationClosed => {
@@ -3015,7 +3016,10 @@ impl oc_tools::registry::ExecuteHooks for CoreHooks {
                 metadata,
                 cause,
             }) => {
-                let mut e = crate::plugins::with_cause(oc_tools::ToolError::new(message), cause);
+                let mut e = crate::plugins::with_cause(
+                    oc_tools::ToolError::new(message),
+                    cause.map(|c| *c),
+                );
                 if let Some(m) = metadata.and_then(|m| m.as_object().cloned()) {
                     e = e.with_metadata(m.into_iter().collect());
                 }
