@@ -23,7 +23,7 @@ const operations = Object.values(spec.paths).flatMap((item) =>
 )
 
 const trait = generated.slice(generated.indexOf("pub trait Backend"))
-const methods = [...trait.matchAll(/async fn (\w+)\(&self, ctx: &RequestContext/g)].map((match) => match[1])
+const methods = [...trait.matchAll(/async fn (\w+)\(\s*&self,\s*ctx: &RequestContext/g)].map((match) => match[1])
 
 const overrides = new Set()
 for (const file of readdirSync(new URL("crates/oc-backend/src/", root)).filter((name) => name.endsWith(".rs"))) {
@@ -41,7 +41,7 @@ const closed = [...documentedGaps].filter((method) => overrides.has(method))
 
 const problems = []
 if (operations.length !== 207) problems.push(`expected 207 operations, measured ${operations.length}`)
-if (methods.length !== 205) problems.push(`expected 205 engine methods, measured ${methods.length}`)
+if (methods.length !== 206) problems.push(`expected 206 engine methods, measured ${methods.length}`)
 for (const method of unaccounted) problems.push(`${method} has no engine override and is not a documented gap`)
 for (const method of closed) problems.push(`${method} is now implemented; drop it from the documented gaps`)
 

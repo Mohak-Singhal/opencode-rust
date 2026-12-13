@@ -1,0 +1,35 @@
+name: Differential (upstream parity)
+
+# The 235-case differential corpus compares this port against the pinned
+# upstream OpenCode v2.4.6 release side-by-side. It needs a full upstream
+# checkout, so it runs manually / weekly rather than on every push.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  differential:
+    name: Differential corpus vs upstream v2.4.6
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Fetch pinned upstream reference (v2.4.6)
+        run: |
+          git clone --depth 1 --branch v2.4.6 https://github.com/anomalyco/opencode.git "$HOME/oc-ref-246"
+          cd "$HOME/oc-ref-246" && bun install --frozen-lockfile
+      - name: Build port (debug)
+        run: cargo build --locked -p opencode-rs --bin opencode-rs
+      - name: Run differential corpus
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: node scripts/differential/run.mjs

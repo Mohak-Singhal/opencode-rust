@@ -1,0 +1,46 @@
+name: Windows (readiness probe)
+
+# Windows runtime is NOT verified. This workflow exists so a maintainer can run it from the Actions
+# tab once they are willing to look at the result; it is dispatch-only, so it never runs on push or
+# pull_request and cannot break the existing checks / release pipelines.
+#
+# Expect the first run to surface platform-specific failures (path handling, PTY/Job Object edge
+# cases, Unix-shaped test assumptions). Fix those before making Windows a required check, and do not
+# advertise a Windows artifact until this job is green.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x86_64 fmt / clippy / check / test
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy (warnings denied)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Check opencode-rs
+        run: cargo check --locked -p opencode-rs
+      - name: Workspace tests
+        run: cargo test --locked --workspace

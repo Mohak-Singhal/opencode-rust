@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: fmt / clippy / audit / parity / test
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy (warnings denied)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Dependency audit
+        run: cargo audit
+      - name: Parity inventory
+        run: node scripts/parity-inventory.mjs
+      - name: CodeMode worker dependencies (live Bun tests)
+        working-directory: crates/oc-codemode/bun-worker
+        run: bun install --frozen-lockfile
+      - name: Workspace tests
+        run: cargo test --locked --workspace
+
+  release:
+    name: Release build + Bun workers (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Build release via run.sh and smoke-test
+        run: |
+          ./run.sh --version
+          ls -lh target/build-target/release/opencode-rs \
+                  target/build-target/release/opencode-rs-codemode-bun-worker \
+                  target/build-target/release/opencode-rs-bun-fetch-worker
+          file target/build-target/release/opencode-rs
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-rs-${{ matrix.os }}
+          path: |
+            target/build-target/release/opencode-rs
+            target/build-target/release/opencode-rs-codemode-bun-worker
+            target/build-target/release/opencode-rs-bun-fetch-worker
+          retention-days: 14
