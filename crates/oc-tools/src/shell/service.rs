@@ -395,6 +395,21 @@ impl ShellService {
         Ok(info)
     }
 
+    /// Stops every running command for server teardown, then waits up to four seconds for the exits. Commands stop
+    /// through the same lifecycle as `Shell.stop` (daemon pipes included), and the bounded wait stays inside the
+    /// server's shutdown deadline. Safe to call more than once; an already stopped command is ignored.
+    pub async fn shutdown(&self) -> usize {
+        let running = self.list();
+        for info in &running {
+            let _ = self.stop(&info.id, ShellStatus::Killed);
+        }
+        let waits = running.iter().map(|info| async {
+            let _ = tokio::time::timeout(Duration::from_secs(4), self.wait(&info.id)).await;
+        });
+        futures::future::join_all(waits).await;
+        running.len()
+    }
+
     /// Stops a running command gracefully (SIGTERM, then SIGKILL after 3 s) without forgetting it: it ends with the
     /// given status (`Killed`, or `Timeout`) and stays observable, file included, until retention evicts it. Returns
     /// at once; [`ShellService::wait`] observes the exit. Ignored once the command has ended or is already stopping
@@ -1339,6 +1354,114 @@ mod tests {
                 "deleted false"
             ]
         );
+    }
+
+    fn pid_alive(pid: i32) -> bool {
+        // SAFETY: signal 0 only checks whether the process exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    fn read_pid(path: &Path) -> i32 {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(path)
+                && let Ok(pid) = text.trim().parse()
+            {
+                return pid;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "command never wrote {}",
+                path.display()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[tokio::test]
+    async fn shutdown_without_running_commands_is_a_no_op() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ShellService::new(dir.path().to_path_buf(), None);
+        assert_eq!(service.shutdown().await, 0);
+        assert_eq!(service.shutdown().await, 0);
+    }
+
+    #[tokio::test]
+    async fn shutdown_kills_every_running_command_and_their_descendants() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ShellService::new(dir.path().to_path_buf(), None);
+        let pid = dir.path().join("pid");
+        let child_pid = dir.path().join("child-pid");
+        let first = service
+            .spawn(
+                &invocation(
+                    &format!("echo $$ > {}; exec sleep 30", pid.display()),
+                    dir.path(),
+                    0,
+                ),
+                Metadata::new(),
+                "p",
+            )
+            .await
+            .unwrap();
+        let second = service
+            .spawn(
+                &invocation(
+                    &format!("sleep 30 & echo $! > {}; wait", child_pid.display()),
+                    dir.path(),
+                    0,
+                ),
+                Metadata::new(),
+                "p",
+            )
+            .await
+            .unwrap();
+        let first_pid = read_pid(&pid);
+        let nested_pid = read_pid(&child_pid);
+        assert!(pid_alive(first_pid));
+        assert!(pid_alive(nested_pid));
+
+        assert_eq!(service.shutdown().await, 2);
+        assert_eq!(service.get(&first.id).unwrap().status, ShellStatus::Killed);
+        assert_eq!(service.get(&second.id).unwrap().status, ShellStatus::Killed);
+        assert!(!pid_alive(first_pid), "direct command {first_pid} survived");
+        assert!(
+            !pid_alive(nested_pid),
+            "nested command {nested_pid} survived"
+        );
+        // Safe to call more than once, and nothing is left to stop.
+        assert_eq!(service.shutdown().await, 0);
+    }
+
+    #[tokio::test]
+    async fn shutdown_escalates_after_the_grace_period() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ShellService::new(dir.path().to_path_buf(), None);
+        let pid = dir.path().join("pid");
+        let info = service
+            .spawn(
+                &invocation(
+                    &format!(
+                        "trap '' TERM; echo $$ > {}; while :; do sleep 1; done",
+                        pid.display()
+                    ),
+                    dir.path(),
+                    0,
+                ),
+                Metadata::new(),
+                "p",
+            )
+            .await
+            .unwrap();
+        let child = read_pid(&pid);
+        let started = std::time::Instant::now();
+        assert_eq!(service.shutdown().await, 1);
+        assert!(
+            started.elapsed() >= Duration::from_secs(3),
+            "shutdown returned before the SIGKILL grace period"
+        );
+        assert_eq!(service.get(&info.id).unwrap().status, ShellStatus::Killed);
+        assert!(!pid_alive(child), "a TERM-ignoring command survived");
     }
 
     // 3bdab634e: a timed-out command reports its terminal status (and keeps the time it timed out) only once

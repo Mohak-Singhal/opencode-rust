@@ -158,6 +158,7 @@ async fn run_plain(
             _ = wait_for_signal() => {}
         }
         server.shutdown().await;
+        rt.runner.shell.shutdown().await;
         if let Some(c) = rt.app.coordinator.get() {
             c.shutdown().await;
         }
@@ -171,6 +172,7 @@ async fn run_plain(
     }
     wait_for_signal().await;
     server.shutdown().await;
+    rt.runner.shell.shutdown().await;
     if let Some(c) = rt.app.coordinator.get() {
         c.shutdown().await;
     }
@@ -325,6 +327,7 @@ async fn run_service(
         let _ = tokio::time::timeout(Duration::from_secs(3), task).await;
     }
     server.shutdown().await;
+    rt.runner.shell.shutdown().await;
     if let Some(c) = rt.app.coordinator.get() {
         c.shutdown().await;
     }
