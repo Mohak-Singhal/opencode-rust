@@ -37,3 +37,10 @@ __pycache__/
 
 # Unlazy orchestration state (local only)
 /.unlazy/
+
+# Benchmark runs and results (local only)
+/benchmarks/
+
+# Build cache is a symlink to the external SSD target dir; `/target/` alone
+# does not match a symlink-to-directory, so cover the plain name too.
+/target
