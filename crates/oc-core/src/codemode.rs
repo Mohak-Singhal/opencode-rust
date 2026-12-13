@@ -931,14 +931,13 @@ pub async fn execute_env(
         bun,
         agents,
     );
-    // Leaf-1.2.5 (G8): armed REPL cells run on the Bun/psychoscript backend
-    // when compiled in, so persisted snapshots are upstream-compatible.
-    // Operators can force the Rust serializer back with OPENCODE_RS_CODEMODE_REPL_BACKEND=rust.
+    // Leaf-1.2.5 (G8) + Phase 9: armed REPL cells run on the Bun/psychoscript
+    // backend when compiled in, so persisted snapshots are upstream-compatible.
+    // Bun is mandatory in supported builds: there is no operator override
+    // back to the Rust serializer (spawn_warm_handle refuses non-Bun
+    // backends under the same cfg).
     #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-    let runtime = if env.is_some()
-        && ctx.config.codemode_repl
-        && !std::env::var_os("OPENCODE_RS_CODEMODE_REPL_BACKEND").is_some_and(|v| v == "rust")
-    {
+    let runtime = if env.is_some() && ctx.config.codemode_repl {
         runtime.with_execution_backend(oc_codemode::codemode::ExecutionBackend::BunCodeMode)
     } else {
         runtime

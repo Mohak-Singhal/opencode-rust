@@ -439,15 +439,36 @@ fn forget_handle(handle: WarmHandle, _cancelled: Arc<std::sync::atomic::AtomicBo
     }
 }
 
+/// True when `bytes` are in the snapshot format `backend` produces
+/// (psychoscript for Bun, the Rust graph format otherwise). Used to refuse
+/// cross-format restores on runtime transfer instead of failing in-worker.
+fn format_matches_backend(bytes: &[u8], _backend: ExecutionBackend) -> bool {
+    let psychoscript = oc_codemode::repl::is_psychoscript_snapshot(bytes);
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    let expected = matches!(_backend, ExecutionBackend::BunCodeMode);
+    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+    let expected = false;
+    psychoscript == expected
+}
+
 /// Spawns the warm handle for `runtime`'s backend (leaf-1.2.5): Bun runtimes
 /// get a pinned psychoscript session bridged to `store`; every other backend
-/// keeps the Rust actor thread.
+/// keeps the Rust actor thread — except in supported (bun-prototype/macOS)
+/// builds, where Bun is mandatory and a non-Bun backend is an error rather
+/// than a silent divergence in persisted snapshot bytes (Phase 9).
 fn spawn_warm_handle(
     runtime: CodeMode,
     session_id: &str,
     restore: Option<(Vec<u8>, Arc<dyn SessionStore>)>,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<WarmHandle, String> {
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    if !matches!(runtime.backend(), ExecutionBackend::BunCodeMode) {
+        return Err(
+            "Code Mode REPL requires the Bun backend in this build; the Rust snapshot serializer is not supported here"
+                .to_string(),
+        );
+    }
     #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
     if matches!(runtime.backend(), ExecutionBackend::BunCodeMode) {
         let store = restore
@@ -948,10 +969,16 @@ impl ReplService {
                     match handle.snapshot(entry.cancel.clone()) {
                         Ok(bytes) => {
                             forget_handle(handle, entry.cancel.clone());
+                            // Never feed one backend's snapshot format to
+                            // another: a format mismatch spawns fresh
+                            // (bindings start empty) instead of failing the
+                            // cross-format restore inside the worker.
+                            let restore = format_matches_backend(&bytes, (*runtime).backend())
+                                .then_some((bytes, store.clone() as Arc<dyn SessionStore>));
                             let spawn = spawn_warm_handle(
                                 (*runtime).clone(),
                                 session_id,
-                                Some((bytes, store.clone() as Arc<dyn SessionStore>)),
+                                restore,
                                 entry.cancel.clone(),
                             );
                             return match spawn {
@@ -1291,6 +1318,7 @@ mod tests {
     use oc_codemode::codemode::ExecutionLimits;
     use oc_codemode::host::{Host, ToolCallError};
     use oc_codemode::tool_runtime::{ToolDef, ToolEntry};
+    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
     use std::sync::atomic::AtomicBool;
 
     struct PingHost;
@@ -1413,6 +1441,9 @@ mod tests {
         assert_eq!(value(&r2), json!([18000, true, "string"]));
     }
 
+    // `dir` is RAII keep-alive for the temp DB directory; only the
+    // Rust-backend tests read it back.
+    #[allow(dead_code)]
     struct TestDb {
         dir: tempfile::TempDir,
         db: Database,
@@ -1440,10 +1471,12 @@ mod tests {
         .expect("seed session");
     }
 
+    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
     fn seed_session(db: &Database, session: &str) {
         seed_project_session(db, session);
     }
 
+    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
     fn insert_message(db: &Database, session: &str, id: &str, seq: i64) {
         db.with(|c| {
             c.execute(
@@ -1496,6 +1529,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
     fn blob_count(db: &Database) -> i64 {
         db.with(|c| {
             c.query_row("SELECT COUNT(*) FROM codemode_repl_blob", [], |r| {
@@ -1558,6 +1592,11 @@ mod tests {
         assert_eq!(roots, 0, "suspend flush must not write a root snapshot row");
     }
 
+    // Rust-backend ReplService tests: in supported (bun-prototype/macOS)
+    // builds spawn_warm_handle refuses the Rust backend (Phase 9), so these
+    // run only where Rust is the REPL backend; Bun coverage is the
+    // codemode_repl_bun_psychoscript_snapshot_survives_restart test.
+    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn codemode_repl_persists_across_forget_and_spills() {
         let t = test_db();
@@ -1592,6 +1631,7 @@ mod tests {
         assert!(!svc.is_empty("ses_repl_1", "full:plain"));
     }
 
+    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn codemode_repl_restart_survival_tempfile_kill_and_inventory_change() {
         // Kill simulation: service A (and every warm actor thread) is dropped
@@ -1653,6 +1693,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn codemode_repl_fork_release_revert_and_orphan_gc() {
         let t = test_db();
@@ -1705,6 +1746,7 @@ mod tests {
         assert_eq!(value(&r), json!("undefined"));
     }
 
+    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn codemode_repl_mode_mismatch_and_is_empty_readonly() {
         let t = test_db();
@@ -1756,6 +1798,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn codemode_repl_empty_first_cell_writes_no_row_and_inputs_scoping() {
         let t = test_db();
@@ -1873,6 +1916,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn codemode_repl_idle_eviction_and_background_markers() {
         let t = test_db();
