@@ -197,9 +197,9 @@ pub async fn upgrade(global: &Global, input: &Input) -> anyhow::Result<i32> {
     Ok(handle_prompt_errors(
         async {
             ui::intro("Upgrade");
-            if let Some(method) = input.str("method") {
-                ui::log::warn(&format!("opencode-rs installs only from its GitHub releases; ignoring --method {method}"));
-            }
+            // Upstream resolves an install method here; opencode-rs installs only
+            // from its GitHub releases, so --method is accepted (wizard
+            // parity) and has no effect.
             release::cleanup_old();
             let platform = release::PLATFORM.ok_or_else(release::unsupported_platform)?;
             let source = release::Source::from_env();
@@ -231,16 +231,15 @@ pub async fn upgrade(global: &Global, input: &Input) -> anyhow::Result<i32> {
                 release::Installed::Local { build } => {
                     let build = build.as_deref().map(|b| format!(" ({b})")).unwrap_or_default();
                     ui::log::warn(&format!("This opencode-rs is a local build{build}, not a release."));
-                    if !input.flag("yes") {
-                        if !ui::interactive() {
-                            return Err(Flow::Error(anyhow::anyhow!(
-                                "Pass --yes to replace a local build without an interactive terminal."
-                            )));
-                        }
-                        if !ui::confirm(&format!("Replace it with opencode-rs {version}?"), false)? {
-                            ui::outro("Cancelled");
-                            return Ok(());
-                        }
+                    // No --yes flag (upstream has none): the wizard's
+                    // Run-this-command submit is the consent on that path;
+                    // interactive CLI use confirms here, non-interactive
+                    // proceeds (scripted upgrades replace the local build).
+                    if ui::interactive()
+                        && !ui::confirm(&format!("Replace it with opencode-rs {version}?"), false)?
+                    {
+                        ui::outro("Cancelled");
+                        return Ok(());
                     }
                 }
             }

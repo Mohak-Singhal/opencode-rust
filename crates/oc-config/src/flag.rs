@@ -38,7 +38,7 @@ pub const REGISTRY: &[(&str, &str)] = &[
     ),
     (
         "recommended_api",
-        "Use each model's recommended API from models.dev instead of the first API it lists.",
+        "Deprecated: OpenCode 2.4.6 removed this flag and always uses each model's recommended API from models.dev. The key is still accepted for configuration compatibility but no longer changes routing.",
     ),
     (
         "model_speeds",
