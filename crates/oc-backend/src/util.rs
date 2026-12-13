@@ -57,7 +57,7 @@ pub fn session_info(
             archived: s.time.archived.map(|v| v as f64),
         },
         title: s.title.clone(),
-        subpath: s.subpath.clone(),
+        subpath: s.subpath.clone().filter(|path| !path.is_empty()),
         metadata: s.metadata.clone(),
         permissions: s.permissions.as_ref().map(|rules| {
             rules
@@ -401,6 +401,15 @@ mod direct_conversion_tests {
             s.outcome = Some(outcome);
             assert_session(&s);
         }
+    }
+
+    #[test]
+    fn an_empty_subpath_is_omitted_from_the_api() {
+        let mut s = session();
+        s.subpath = Some(String::new());
+        assert_eq!(session_info(&s).unwrap().subpath, None);
+        s.subpath = Some("sub".into());
+        assert_eq!(session_info(&s).unwrap().subpath.as_deref(), Some("sub"));
     }
 
     #[test]

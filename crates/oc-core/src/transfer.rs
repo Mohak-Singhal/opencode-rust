@@ -1,5 +1,7 @@
 //! Session export/import (`core/session/transfer.ts`).
 
+use std::collections::HashSet;
+
 use rusqlite::params;
 use serde_json::{Map, Value, json};
 
@@ -247,6 +249,8 @@ fn sanitize_message(m: &mut Value) {
 pub enum ImportError {
     #[error("Session already exists: {0}")]
     Conflict(String),
+    #[error("Session messages already exist: {0}")]
+    MessageConflict(String),
     #[error(transparent)]
     Session(#[from] SessionError),
     #[error(transparent)]
@@ -272,12 +276,6 @@ where
     if bus.db().session_get(&info.id)?.is_some() {
         return Err(ImportError::Conflict(info.id.clone()));
     }
-    if let Some(p) = &info.parent_id {
-        sessions.get(p)?;
-    }
-    let project =
-        crate::project::resolve_and_persist(bus, std::path::Path::new(&location.directory)).await?;
-    let imported_at = oc_schema::id::now_ms() as i64;
     // Transcripts exported before v2.1 carry older names for native data.
     let messages: Vec<Message> =
         oc_schema::legacy::messages(data["messages"].as_array().cloned().unwrap_or_default())
@@ -285,6 +283,38 @@ where
             .filter_map(|m| serde_json::from_value::<Message>(m).ok())
             .filter(is_settled)
             .collect();
+    // Upstream checks message-ID ownership before resolving or persisting the destination project, so a
+    // conflicting import creates neither a session row nor a project side effect.
+    let mut seen = HashSet::new();
+    for message in &messages {
+        if !seen.insert(message.id()) {
+            return Err(ImportError::MessageConflict(info.id.clone()));
+        }
+    }
+    for message in &messages {
+        let taken = bus.db().with(|c| {
+            use rusqlite::OptionalExtension;
+            c.query_row(
+                "SELECT 1 FROM session_message WHERE id = ?1",
+                [message.id()],
+                |_| Ok::<(), rusqlite::Error>(()),
+            )
+            .optional()
+        })?;
+        if taken.is_some() {
+            return Err(ImportError::MessageConflict(info.id.clone()));
+        }
+    }
+    if let Some(p) = &info.parent_id {
+        sessions.get(p)?;
+    }
+    let location = LocationRef {
+        directory: crate::session::physical_directory(&location.directory),
+        ..location
+    };
+    let project =
+        crate::project::resolve_and_persist(bus, std::path::Path::new(&location.directory)).await?;
+    let imported_at = oc_schema::id::now_ms() as i64;
     let subpath = crate::session::relative(
         &project.directory,
         std::path::Path::new(&location.directory),

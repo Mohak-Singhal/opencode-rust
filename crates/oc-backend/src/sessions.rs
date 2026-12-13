@@ -843,8 +843,11 @@ impl Engine {
             let value = body.directory.trim();
             let home = self.home().to_path_buf();
             let expanded = expand_move_home(value, &home, cfg!(windows));
-            let directory =
+            let requested =
                 oc_git::paths::resolve(Path::new(&session.location.directory), &expanded);
+            let directory = std::path::PathBuf::from(oc_core::session::physical_directory(
+                &requested.display().to_string(),
+            ));
             let dir_s = directory.display().to_string();
             let Ok(meta) = std::fs::metadata(&directory) else {
                 return Err(ApiError::invalid_request(format!(
@@ -876,16 +879,24 @@ impl Engine {
                 directory: dir_s.clone(),
                 workspace_id: None,
             };
-            let unavailable = !self.is_active(id)
+            let active = self.is_active(id);
+            let unavailable = !active
                 && !std::fs::metadata(&session.location.directory).is_ok_and(|m| m.is_dir());
             let lock = self.app.sessions.locks.get(id);
             {
                 let _g = lock.lock().await;
                 let latest = self.session(id)?;
-                if unavailable
+                // Upstream applies an idle move directly and only an active execution takes the inbox
+                // handoff. Recheck activity and location under the lock, because either can change while
+                // the destination is resolved.
+                if (unavailable || !active)
                     && latest.location.directory == session.location.directory
+                    && latest.location.workspace_id == session.location.workspace_id
                     && !self.is_active(id)
                 {
+                    // Close the warm connection so the first turn in the destination reconnects with its
+                    // provider configuration.
+                    self.app.model_transport.close(id);
                     let mut events: Vec<oc_core::bus::Durable1> = inbox::list(&self.app.bus, id)
                         .map_err(defect)?
                         .into_iter()

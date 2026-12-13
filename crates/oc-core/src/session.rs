@@ -61,6 +61,21 @@ pub fn relative_join(base: &Path, rel: &str) -> std::path::PathBuf {
     oc_util::variable::normalize(&base.join(rel))
 }
 
+/// `FS.resolve`: make the directory absolute, resolve symlinks when it exists, then normalize lexically. A missing
+/// directory keeps the absolute lexical path, matching upstream's ENOENT fallback.
+pub fn physical_directory(directory: &str) -> String {
+    let path = Path::new(directory);
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let resolved = oc_util::fs::canonicalize(&absolute).unwrap_or(absolute);
+    crate::location::canonical_directory(&resolved.to_string_lossy())
+}
+
 pub fn relative(base: &Path, target: &Path) -> String {
     let mut b = base.components().peekable();
     let mut t = target.components().peekable();
@@ -113,7 +128,7 @@ impl Sessions {
             .as_ref()
             .map(|p| p.location.clone())
             .or(input.location.clone().map(|l| LocationRef {
-                directory: crate::location::canonical_directory(&l.directory),
+                directory: physical_directory(&l.directory),
                 ..l
             }))
             .ok_or_else(|| {
@@ -683,6 +698,45 @@ mod tests {
                 .unwrap()
                 .map(|m| m.id),
             None
+        );
+    }
+
+    #[test]
+    fn physical_directory_resolves_roots_and_nested_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let nested = root.join("sub");
+        std::fs::create_dir(&nested).unwrap();
+        assert_eq!(
+            physical_directory(&root.join("sub/..").display().to_string()),
+            root.display().to_string()
+        );
+        assert_eq!(
+            physical_directory(&format!("{}/sub/", root.display())),
+            nested.display().to_string()
+        );
+        assert_eq!(relative(&root, &root), "");
+        assert_eq!(relative(&root, &nested), "sub");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn physical_directory_resolves_symlinks_but_keeps_a_missing_path_lexical() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let real = root.join("proj");
+        let link = root.join("link");
+        std::fs::create_dir(&real).unwrap();
+        symlink(&real, &link).unwrap();
+        assert_eq!(
+            physical_directory(&link.display().to_string()),
+            real.display().to_string()
+        );
+        let missing = root.join("missing/../also-missing");
+        assert_eq!(
+            physical_directory(&missing.display().to_string()),
+            root.join("also-missing").display().to_string()
         );
     }
 }

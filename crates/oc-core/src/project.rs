@@ -7,6 +7,12 @@ use oc_util::hash;
 
 pub const GLOBAL: &str = "global";
 
+/// `directoryID`: the deterministic fallback project id for a resolved canonical directory.
+fn directory_id(directory: &Path) -> String {
+    let resolved = oc_util::fs::canonicalize(directory).unwrap_or_else(|_| directory.to_path_buf());
+    hash::fast(format!("directory:{}", resolved.display()))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Vcs {
     Git { store: PathBuf },
@@ -212,8 +218,10 @@ async fn git_discover(dot_git: &Path) -> (Option<Resolved>, bool) {
             }
         }
     };
+    // Upstream falls back to `directoryID(fs.resolve(canonical))` when no remote,
+    // cached id, or root commit exists — not the legacy `global` id.
     let resolved = Resolved {
-        id: id.unwrap_or_else(|| GLOBAL.into()),
+        id: id.unwrap_or_else(|| directory_id(&canonical)),
         previous,
         directory: repo.worktree.clone(),
         canonical,
@@ -308,7 +316,7 @@ pub async fn resolve(input: &Path) -> Resolved {
             }
         };
         return Resolved {
-            id: id.unwrap_or_else(|| GLOBAL.into()),
+            id: id.unwrap_or_else(|| directory_id(&worktree)),
             previous,
             canonical: worktree.clone(),
             directory: worktree,
@@ -316,7 +324,7 @@ pub async fn resolve(input: &Path) -> Resolved {
         };
     }
     Resolved {
-        id: hash::fast(format!("directory:{}", directory.display())),
+        id: directory_id(&directory),
         previous: None,
         canonical: directory.clone(),
         directory,
@@ -399,7 +407,7 @@ mod tests {
 
     // Mercurial cases of `packages/core/test/project.test.ts`.
     mod mercurial {
-        use super::super::{GLOBAL, resolve};
+        use super::super::resolve;
         use std::path::{Path, PathBuf};
         use std::process::Command;
 
@@ -491,7 +499,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn returns_global_id_for_unreadable_mercurial_metadata() {
+        async fn returns_directory_hash_id_for_unreadable_mercurial_metadata() {
             let (_dir, root) = tmp();
             std::fs::create_dir(root.join(".hg")).unwrap();
             let result = resolve(&root).await;
@@ -501,7 +509,25 @@ mod tests {
                     store: root.join(".hg")
                 })
             );
-            assert_eq!(result.id, GLOBAL);
+            assert_eq!(
+                result.id,
+                oc_util::hash::fast(format!("directory:{}", root.display()))
+            );
+        }
+
+        #[tokio::test]
+        async fn commit_less_git_repo_uses_directory_hash_id() {
+            let (_dir, root) = tmp();
+            run("git", &root, &["init", "-q"]);
+            let result = resolve(&root).await;
+            assert_eq!(result.vcs.unwrap().kind(), "git");
+            assert_eq!(
+                result.id,
+                oc_util::hash::fast(format!("directory:{}", root.display()))
+            );
+            let (_dir2, other) = tmp();
+            run("git", &other, &["init", "-q"]);
+            assert_ne!(resolve(&other).await.id, result.id);
         }
 
         #[tokio::test]
@@ -511,7 +537,10 @@ mod tests {
             }
             let (_dir, root) = tmp();
             run("hg", &root, &["init"]);
-            assert_eq!(resolve(&root).await.id, GLOBAL);
+            assert_eq!(
+                resolve(&root).await.id,
+                oc_util::hash::fast(format!("directory:{}", root.display()))
+            );
             std::fs::write(root.join("a.txt"), "a\n").unwrap();
             run(
                 "hg",

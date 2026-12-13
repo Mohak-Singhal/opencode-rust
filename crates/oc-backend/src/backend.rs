@@ -1590,6 +1590,10 @@ impl Backend for Engine {
                 format!("Session already exists: {id}"),
                 Some(id),
             )),
+            Err(oc_core::transfer::ImportError::MessageConflict(id)) => Err(ApiError::conflict(
+                format!("Session messages already exist: {id}"),
+                Some(id),
+            )),
             Err(oc_core::transfer::ImportError::Session(e)) => {
                 Err(crate::sessions::session_error(e))
             }
