@@ -10,11 +10,19 @@ type KvScan = (Vec<(String, Value)>, Option<String>);
 
 impl Database {
     pub fn kv_get(&self, key: &str) -> anyhow::Result<Option<Value>> {
+        Ok(self
+            .kv_get_raw(key)?
+            .and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    /// Stored JSON text for `key`, unparsed. Lets callers extract one field without
+    /// building a DOM of the whole value (catalog cache entries embed megabytes).
+    pub fn kv_get_raw(&self, key: &str) -> anyhow::Result<Option<String>> {
         let raw: Option<String> = self.with(|c| {
             c.query_row("SELECT value FROM kv WHERE key = ?", [key], |r| r.get(0))
                 .optional()
         })?;
-        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
+        Ok(raw)
     }
 
     pub fn kv_set(&self, key: &str, value: &Value) -> anyhow::Result<()> {

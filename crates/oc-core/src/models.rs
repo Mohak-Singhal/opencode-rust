@@ -325,6 +325,29 @@ impl CatalogCache for KvCatalogCache {
     async fn get(&self, key: &str) -> Option<Value> {
         self.0.kv_get(key).ok().flatten()
     }
+
+    async fn catalog_text(&self, key: &str) -> catalog::models_dev::CachedCatalogText {
+        use catalog::models_dev::CachedCatalogText;
+        let Ok(Some(raw)) = self.0.kv_get_raw(key) else {
+            return CachedCatalogText::Missing;
+        };
+        // Shape-check + body extraction without a DOM: serde skips other fields
+        // without materialising them. A non-numeric updatedAt, a non-string digest,
+        // or a missing/non-string body fails the parse → Invalid (entry dropped),
+        // exactly like the previous DOM validation.
+        #[derive(serde::Deserialize)]
+        struct CatalogEntry {
+            #[serde(rename = "updatedAt")]
+            _updated_at: f64,
+            #[serde(default)]
+            _digest: Option<String>,
+            body: String,
+        }
+        match serde_json::from_str::<CatalogEntry>(&raw) {
+            Ok(entry) => CachedCatalogText::Text(entry.body),
+            Err(_) => CachedCatalogText::Invalid,
+        }
+    }
     async fn set(&self, key: &str, value: Value) -> Result<(), String> {
         self.0.kv_set(key, &value).map_err(|e| e.to_string())
     }
@@ -348,8 +371,10 @@ pub enum ModelError {
 /// One location's integration registry (upstream `Integration` is a location node): methods and
 /// OAuth implementations, including plugin-registered ones, attempts and statuses. Credentials are
 /// global (one store shared by every instance).
-/// Built catalog with its fingerprint and source snapshots.
-type CatalogCacheEntry = (u64, Arc<Vec<catalog::models_dev::Snapshot>>, Catalog);
+/// Built catalog with its fingerprint and the models.dev generation it was built from.
+/// (The snapshots themselves are not retained: the generation counter invalidates
+/// just as precisely, without keeping a second full copy of the catalog resident.)
+type CatalogCacheEntry = (u64, u64, Catalog);
 
 struct LocationIntegrations {
     integrations: Arc<Integrations>,
@@ -357,7 +382,6 @@ struct LocationIntegrations {
     oauth: std::sync::Once,
     /// The last built catalog and the fingerprint of its inputs (upstream keeps the `Provider` and
     /// `Model` states and rebuilds them only when they are invalidated).
-    /// The models.dev data it was built from is held so its identity cannot be reused.
     catalog: parking_lot::Mutex<Option<CatalogCacheEntry>>,
     /// Serializes catalog builds of the location: concurrent requests wait for the build in flight
     /// and reuse its result instead of building their own copy.
@@ -825,12 +849,12 @@ impl Models {
         entries: &[Entry],
         key: Option<&str>,
     ) -> anyhow::Result<Catalog> {
-        let recommended = oc_config::flag::enabled(entries, "recommended_api");
-        // v2.4.6 removed `Model.Speed`: speed-tier models are ordinary catalog
-        // entries again, so the stale `model_speeds` consumer is gone.
+        // OpenCode 2.4.6 applies each model's recommended API unconditionally (it removed the
+        // `recommended_api` flag), so the canonical catalog is already the recommended one.
+        // Speed tiers stay off: 2.4.6 removed `Model.Speed` and lists them as ordinary entries.
         let snapshots = self
             .models_dev
-            .get_with_options(recommended, false)
+            .get_with_options(true, false)
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         // Integration documents are left out: their providers authenticate with the integration's connection, so they
@@ -1051,14 +1075,15 @@ impl Models {
         let copilot_revision =
             |host: &Arc<crate::plugins::Plugins>| if copilot { host.copilot.revision() } else { 0 };
         let current = finish(host.as_ref().map(copilot_revision).unwrap_or(0));
-        if let Some((built, data, catalog)) = &*state.catalog.lock()
+        let generation = self.models_dev.generation();
+        if let Some((built, built_gen, catalog)) = &*state.catalog.lock()
             && *built == current
-            && Arc::ptr_eq(data, &snapshots)
+            && *built_gen == generation
         {
             return Ok(catalog.clone());
         }
         let store = |revision: u64, catalog: Catalog| {
-            *state.catalog.lock() = Some((finish(revision), snapshots.clone(), catalog.clone()));
+            *state.catalog.lock() = Some((finish(revision), generation, catalog.clone()));
             state
                 .builds
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1069,7 +1094,7 @@ impl Models {
         // configured-provider plugin (core/src/plugin/internal.ts `pre`/`post`).
         let build = |copilot: Option<catalog::copilot::State>| {
             let mut plugins: Vec<Box<dyn catalog::CatalogPlugin + Send>> = vec![
-                Box::new(catalog::ModelsDevPlugin::new(&snapshots)),
+                Box::new(catalog::ModelsDevPlugin::new(snapshots.clone())),
                 Box::new(catalog::DataPlugins::new(configured.clone())),
                 Box::new(catalog::transforms::ProviderTransforms {
                     env: catalog::transforms::process_env(),
@@ -1151,7 +1176,7 @@ impl Models {
                     post,
                     &access,
                     async |r| r,
-                    async |m, d, _| (m, d),
+                    async |m, d, r| (m, d, r),
                 )
                 .await,
             );

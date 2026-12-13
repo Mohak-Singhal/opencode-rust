@@ -12,6 +12,45 @@ use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// PHASE2-PROFILING (env-gated, no-op unless RAMPROF set): log own phys footprint at
+/// catalog-build stages. RAMPROF=/abs/path appends to that file (server stderr is
+/// swallowed under `serve --stdio`); any other value logs to stderr.
+#[cfg(target_os = "macos")]
+pub(crate) fn ramprof(label: &str) {
+    let Some(target) = std::env::var_os("RAMPROF") else {
+        return;
+    };
+    unsafe extern "C" {
+        fn proc_pid_rusage(pid: i32, flavor: i32, buf: *mut u8) -> i32;
+    }
+    unsafe {
+        let mut buf = [0u8; 1024];
+        if proc_pid_rusage(std::process::id() as i32, 4, buf.as_mut_ptr()) == 0 {
+            let u = |off: usize| u64::from_le_bytes(buf[off..off + 8].try_into().unwrap());
+            let line = format!(
+                "RAMPROF {label} pid={} footprint={:.1}MiB lifetime_max={:.1}MiB\n",
+                std::process::id(),
+                u(72) as f64 / 1048576.0,
+                u(240) as f64 / 1048576.0
+            );
+            if target.to_string_lossy().starts_with('/') {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .append(true)
+                    .create(true)
+                    .open(&target)
+                {
+                    let _ = f.write_all(line.as_bytes());
+                }
+            } else {
+                eprint!("{line}");
+            }
+        }
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn ramprof(_label: &str) {}
+
 /// A provider definition with its model inventory (`Provider.Definition`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProviderRecord {
@@ -283,27 +322,25 @@ pub fn is_available(record: &ProviderRecord, access: &Access) -> bool {
 }
 
 /// Effective model: the model overlaid on its provider (`model.ts:191-215`).
-pub fn effective_model(model: &ModelInfo, provider: Option<&ProviderInfo>) -> ModelInfo {
-    let mut value = model.clone();
-    if let Some(canonical) = provider.and_then(|p| p.canonical.clone()) {
+pub fn effective_model(mut value: ModelInfo, provider: Option<&ProviderInfo>) -> ModelInfo {
+    let Some(provider) = provider else {
+        return value;
+    };
+    if let Some(canonical) = provider.canonical.clone() {
         value.canonical = Some(canonical);
     }
-    value.package = model
-        .package
-        .clone()
-        .or_else(|| provider.map(|p| p.package.clone()));
-    if let Some(base) = provider.and_then(|p| p.compatibility.as_ref()) {
-        value.compatibility = Some(base.merged(&model.compatibility.clone().unwrap_or_default()));
+    if value.package.is_none() {
+        value.package = Some(provider.package.clone());
+    }
+    if let Some(base) = provider.compatibility.as_ref() {
+        value.compatibility = Some(base.merged(&value.compatibility.clone().unwrap_or_default()));
     }
     value.settings = merge_overlay(
-        model_settings(provider.and_then(|p| p.settings.as_ref())).as_ref(),
-        model_settings(model.settings.as_ref()).as_ref(),
+        model_settings(provider.settings.as_ref()).as_ref(),
+        model_settings(value.settings.as_ref()).as_ref(),
     );
-    value.headers = merge_headers(
-        provider.and_then(|p| p.headers.as_ref()),
-        model.headers.as_ref(),
-    );
-    value.body = merge_overlay(provider.and_then(|p| p.body.as_ref()), model.body.as_ref());
+    value.headers = merge_headers(provider.headers.as_ref(), value.headers.as_ref());
+    value.body = merge_overlay(provider.body.as_ref(), value.body.as_ref());
     value
 }
 
@@ -326,7 +363,8 @@ pub struct Catalog {
 struct CatalogData {
     records: IndexMap<String, ProviderRecord>,
     available: Vec<String>,
-    by_provider: IndexMap<String, IndexMap<String, ModelInfo>>,
+    /// Indexes into `all` (the single owned copy of every chat model).
+    by_provider: IndexMap<String, IndexMap<String, usize>>,
     all: Vec<ModelInfo>,
     /// Indexes into `all` of the enabled models, in `Model.available` order.
     enabled: Vec<usize>,
@@ -351,55 +389,58 @@ fn is_free(model: &ModelInfo) -> bool {
 
 /// The effective models of the available providers, materialized (`Model.snapshot` `read`).
 fn materialize(
-    records: IndexMap<String, ProviderRecord>,
+    mut records: IndexMap<String, ProviderRecord>,
     available: Vec<String>,
     models: IndexMap<String, IndexMap<String, ModelInfo>>,
     default_model: Option<(String, String)>,
 ) -> Catalog {
-    let mut by_provider: IndexMap<String, IndexMap<String, ModelInfo>> = models
-        .into_iter()
-        .map(|(pid, models)| {
-            let provider = records.get(&pid).map(|r| &r.provider);
-            let merged = models
-                .into_iter()
-                .map(|(mid, m)| (mid, effective_model(&m, provider)))
-                .collect();
-            (pid, merged)
-        })
-        .collect();
-    if super::plugins::free_models_disabled() {
-        for pid in ["opencode", "opencode-go"] {
-            if let Some(models) = by_provider.get_mut(pid) {
-                models.retain(|_, m| !is_free(m));
+    // One owned copy of every chat model lives in `all`; `by_provider` indexes
+    // into it. (Previously the catalog deep-cloned every model twice more —
+    // once into `by_provider`, once into `all` — tripling its resident size
+    // for the process lifetime.)
+    let free_disabled = super::plugins::free_models_disabled();
+    let mut all: Vec<ModelInfo> = vec![];
+    let mut by_provider: IndexMap<String, IndexMap<String, usize>> = IndexMap::new();
+    let mut other: IndexMap<String, Vec<ModelInfo>> = IndexMap::new();
+    for (pid, pid_models) in models {
+        let provider = records.get(&pid).map(|r| &r.provider);
+        let mut pid_map: IndexMap<String, usize> = IndexMap::new();
+        for (mid, m) in pid_models {
+            if free_disabled && (pid == "opencode" || pid == "opencode-go") && is_free(&m) {
+                continue;
+            }
+            let eff = effective_model(m, provider);
+            let kind = eff.kind.as_deref().unwrap_or("chat").to_string();
+            if kind == "chat" {
+                pid_map.insert(mid, all.len());
+                all.push(eff);
+            } else if eff.enabled {
+                other.entry(kind).or_default().push(eff);
             }
         }
+        by_provider.insert(pid, pid_map);
     }
-    let mut other: IndexMap<String, Vec<ModelInfo>> = IndexMap::new();
-    for models in by_provider.values_mut() {
-        models.retain(|_, model| {
-            let kind = model.kind.as_deref().unwrap_or("chat");
-            if kind == "chat" {
-                return true;
-            }
-            if model.enabled {
-                other
-                    .entry(kind.to_string())
-                    .or_default()
-                    .push(model.clone());
-            }
-            false
-        });
-    }
-    let mut all: Vec<ModelInfo> = by_provider
-        .values()
-        .flat_map(|m| m.values().cloned())
-        .collect();
-    all.sort_by(|a, b| {
-        b.time
+    // Sort `all` newest-first, remapping the by-provider indexes to match.
+    let mut order: Vec<usize> = (0..all.len()).collect();
+    order.sort_by(|&a, &b| {
+        all[b]
+            .time
             .released
-            .partial_cmp(&a.time.released)
+            .partial_cmp(&all[a].time.released)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
+    let mut remap = vec![0usize; all.len()];
+    let mut taken: Vec<Option<ModelInfo>> = all.into_iter().map(Some).collect();
+    let mut all: Vec<ModelInfo> = Vec::with_capacity(taken.len());
+    for (new_pos, &old) in order.iter().enumerate() {
+        remap[old] = new_pos;
+        all.push(taken[old].take().expect("each model moves exactly once"));
+    }
+    for pid_map in by_provider.values_mut() {
+        for idx in pid_map.values_mut() {
+            *idx = remap[*idx];
+        }
+    }
     let mut enabled: Vec<usize> = (0..all.len()).filter(|i| all[*i].enabled).collect();
     // `preferFree`: when every available model is a free OpenCode model, the preferred ones lead.
     if enabled
@@ -424,6 +465,12 @@ fn materialize(
                 .partial_cmp(&a.time.released)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
+    }
+    // The editor's model map became the owned catalog above; the records' model
+    // maps were only build inputs. Drop them so one catalog copy stays resident
+    // (records are retained for provider info and voices).
+    for record in records.values_mut() {
+        std::mem::take(&mut record.models);
     }
     Catalog {
         inner: Arc::new(CatalogData {
@@ -494,6 +541,7 @@ impl Catalog {
                 Output = (
                     IndexMap<String, IndexMap<String, ModelInfo>>,
                     Option<(String, String)>,
+                    IndexMap<String, ProviderRecord>,
                 ),
             >,
     {
@@ -506,7 +554,8 @@ impl Catalog {
         for plugin in plugins[post..].iter_mut() {
             plugin.providers(&mut providers);
         }
-        let records = providers.into_records();
+        let mut records = providers.into_records();
+        ramprof("build_staged after into_records");
         let available: Vec<String> = records
             .values()
             .filter(|r| is_available(r, access))
@@ -516,6 +565,7 @@ impl Catalog {
             .iter()
             .map(|id| (id.clone(), records[id].models.clone()))
             .collect();
+        ramprof("build_staged after models clone");
         let (models, default_model) = {
             let mut editor = ModelEditor {
                 models,
@@ -527,7 +577,12 @@ impl Catalog {
             }
             (editor.models, editor.default_model)
         };
-        let (models, default_model) = model_hook(models, default_model, records.clone()).await;
+        ramprof("build_staged after pre plugins");
+        // Move (not clone) records into the hook: it only reads them and returns them,
+        // so the full provider/model maps are not duplicated per catalog build.
+        let (models, default_model, records) =
+            model_hook(models, default_model, std::mem::take(&mut records)).await;
+        ramprof("build_staged after model_hook (records moved, not cloned)");
         let mut editor = ModelEditor {
             models,
             default_model,
@@ -541,7 +596,10 @@ impl Catalog {
             default_model,
             ..
         } = editor;
-        materialize(records, available, models, default_model)
+        ramprof("build_staged before materialize");
+        let catalog = materialize(records, available, models, default_model);
+        ramprof("build_staged after materialize");
+        catalog
     }
 
     /// Whether both handles share one built catalog (no rebuild happened in between).
@@ -607,10 +665,8 @@ impl Catalog {
 
     /// Effective model (`Model.get`).
     pub fn model(&self, provider_id: &str, model_id: &str) -> Option<&ModelInfo> {
-        self.inner
-            .by_provider
-            .get(provider_id)
-            .and_then(|m| m.get(model_id))
+        let idx = *self.inner.by_provider.get(provider_id)?.get(model_id)?;
+        Some(&self.inner.all[idx])
     }
 
     /// Every model of available providers, newest release first (`Model.all`).
@@ -623,7 +679,7 @@ impl Catalog {
         self.inner
             .by_provider
             .get(provider_id)
-            .map(|m| m.values().collect())
+            .map(|m| m.values().map(|&i| &self.inner.all[i]).collect())
             .unwrap_or_default()
     }
 

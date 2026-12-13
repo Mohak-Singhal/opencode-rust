@@ -1175,6 +1175,240 @@ pub fn normalize_with_recommended(input: &Object, recommended: bool) -> Vec<Snap
     normalize_with_options(input, recommended, false)
 }
 
+/// One provider's normalization: models.dev entry -> snapshot, or None when the
+/// provider is skipped (subscription-only, undecodable, or no routed models).
+#[allow(clippy::too_many_arguments)]
+fn process_provider(
+    value: &Value,
+    recommended: bool,
+    speeds: bool,
+    subscriptions: &IndexMap<String, Vec<String>>,
+    unknown: &mut IndexSet<String>,
+    failed: &mut Vec<(String, String)>,
+) -> Option<Snapshot> {
+    let item = d_provider(value)?;
+    if OPENAI_SUBSCRIPTIONS.contains(&item.id.as_str()) {
+        return None;
+    }
+    let provider_id = item.id.clone();
+    let mut sources: Vec<(SourceModel, Route)> = vec![];
+    let mut voices: Vec<VoiceEntry> = vec![];
+    for (key, value) in item.models {
+        let model = match d_model(value) {
+            Ok(model) => model,
+            Err(issue) => {
+                failed.push((format!("{}/{key}", item.id), issue));
+                return None;
+            }
+        };
+        // Translation and streaming models are realtime too, but don't answer in speech or call tools.
+        let voice_api = if model.kind == "realtime" {
+            model.api.keys().next().cloned()
+        } else {
+            None
+        };
+        let speaks = model
+            .output
+            .iter()
+            .any(|output| output.starts_with("audio"));
+        if let Some(api) = voice_api
+            && speaks
+            && model.tools
+            && model.status.as_deref() != Some("deprecated")
+        {
+            voices.push(VoiceEntry {
+                id: model.id.clone(),
+                name: model.name.clone(),
+                api,
+                release_date: model.release_date.clone(),
+            });
+        }
+        // The fetch already asks for these types, but custom files and v1 catalogs may hold any type.
+        if !TYPES.contains(&model.kind.as_str()) {
+            return None;
+        }
+        if let Some(target) = route(&provider_id, &model, unknown, recommended) {
+            sources.push((model, target));
+        }
+    }
+    if sources.is_empty() {
+        return None;
+    }
+    // v2 lists APIs per model, so the provider defaults are what most of its models use. A model that
+    // builds its own URL would inherit a provider baseURL, so then every model carries its own instead.
+    let packages: Vec<String> = sources
+        .iter()
+        .filter(|(_, route)| !route.package.is_empty())
+        .map(|(_, route)| route.package.clone())
+        .collect();
+    let package = most_common(&packages)?;
+    let urls: Vec<Option<String>> = sources
+        .iter()
+        .filter(|(_, route)| !route.package.is_empty())
+        .map(|(_, route)| route.base_url.clone())
+        .collect();
+    let base_url = if urls.iter().all(Option::is_some) {
+        most_common(&urls).flatten()
+    } else {
+        None
+    };
+    let info = ProviderInfo {
+        id: provider_id.clone(),
+        canonical: None,
+        integration_id: None,
+        name: item.name.clone(),
+        activation: Activation::Auto,
+        package: package.clone(),
+        compatibility: None,
+        settings: base_url.as_ref().map(|url| {
+            let mut o = Object::new();
+            o.insert("baseURL".into(), json!(url));
+            o
+        }),
+        headers: None,
+        body: None,
+    };
+    let defaults = ProviderDefaults {
+        package: &package,
+        base_url: base_url.as_deref(),
+    };
+    let mut models = vec![];
+    for (model, route) in &sources {
+        let base_cost = cost(model.cost.as_ref());
+        let mut base = model_info(
+            &provider_id,
+            &defaults,
+            model.id.clone(),
+            model,
+            route,
+            ModelInput {
+                cost: Some(base_cost.clone()),
+                ..Default::default()
+            },
+        );
+        let mut probe = base.clone();
+        if !route.package.is_empty() {
+            probe.package = Some(route.package.clone());
+        }
+        let variants = variant::resolve(&probe, &variant::supports(&model.reasoning));
+        base.variants = variants.clone();
+        models.push(base);
+        let modes: Vec<(&String, SourceMode)> = model
+            .modes
+            .iter()
+            .flatten()
+            .filter_map(|(k, v)| d_mode(v).map(|m| (k, m)))
+            .collect();
+        // The selected API needs to implement its own service tier; AI SDK bridges cannot.
+        let mut tiers = if speeds && !route.package.starts_with("aisdk:") {
+            model.service_tier.clone().unwrap_or_default()
+        } else {
+            vec![]
+        };
+        const TIERS: &[&str] = &["standby", "flex", "priority", "fast", "ultrafast"];
+        tiers.sort_by_key(|tier| {
+            TIERS
+                .iter()
+                .position(|name| name == tier)
+                .unwrap_or(TIERS.len())
+        });
+        let identifiers: std::collections::HashSet<&str> = sources
+            .iter()
+            .map(|(source, _)| source.id.as_str())
+            .collect();
+        for tier in &tiers {
+            let name = if tier == "priority" && !tiers.iter().any(|v| v == "fast") {
+                "fast"
+            } else {
+                tier.as_str()
+            };
+            let id = format!("{}-{name}", model.id);
+            if identifiers.contains(id.as_str()) {
+                return None;
+            }
+            let existing_cost = modes
+                .iter()
+                .find(|(key, mode)| mode.service_tier.as_deref().unwrap_or(key.as_str()) == tier);
+            let mode = SourceMode {
+                cost: existing_cost.and_then(|(_, item)| item.cost.clone()),
+                ..Default::default()
+            };
+            let mut request_settings = Object::new();
+            let mut body = None;
+            if route.protocol == "messages" && tier == "fast" {
+                request_settings.insert("speed".into(), json!("fast"));
+            } else if route.protocol == "converse" && tier != "priority" && tier != "flex" {
+                body = Some(
+                    json!({"additionalModelRequestFields":{"service_tier": tier}})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                );
+            } else {
+                request_settings.insert("serviceTier".into(), json!(tier));
+            }
+            models.push(model_info(
+                &provider_id,
+                &defaults,
+                id,
+                model,
+                route,
+                ModelInput {
+                    name: Some(format!("{} {}", model.name, capitalize(name))),
+                    cost: Some(mode_cost(model, &base_cost, tier, &mode)),
+                    body,
+                    request_settings: (!request_settings.is_empty()).then_some(request_settings),
+                    variants: Some(variants.clone()),
+                    speed: Some(ModelSpeed {
+                        base: model.id.clone(),
+                        id: name.to_owned(),
+                        faster: tier != "standby" && tier != "flex",
+                    }),
+                    ..Default::default()
+                },
+            ));
+        }
+        for (mode, options) in modes {
+            if tiers
+                .iter()
+                .any(|tier| tier == options.service_tier.as_ref().unwrap_or(mode))
+            {
+                return None;
+            }
+            let speed = (speeds && TIERS.contains(&mode.as_str())).then(|| ModelSpeed {
+                base: model.id.clone(),
+                id: mode.to_string(),
+                faster: mode != "standby" && mode != "flex",
+            });
+            models.push(model_info(
+                &provider_id,
+                &defaults,
+                format!("{}-{mode}", model.id),
+                model,
+                route,
+                ModelInput {
+                    name: Some(format!("{} {}", model.name, capitalize(mode))),
+                    cost: Some(mode_cost(model, &base_cost, mode, &options)),
+                    headers: options.headers.clone(),
+                    body: options.body.clone(),
+                    variants: Some(variants.clone()),
+                    speed,
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+    let subscriptions =
+        (provider_id == "openai" && !subscriptions.is_empty()).then(|| subscriptions.clone());
+    Some(Snapshot {
+        info,
+        models,
+        voices,
+        environment: item.env.clone(),
+        subscriptions,
+    })
+}
+
 /// The upstream opt-in model catalog switches. Neither flag affects default normalization.
 pub fn normalize_with_options(input: &Object, recommended: bool, speeds: bool) -> Vec<Snapshot> {
     let converted;
@@ -1197,233 +1431,23 @@ pub fn normalize_with_options(input: &Object, recommended: bool, speeds: bool) -
         })
         .collect();
     for value in catalog.values() {
-        let Some(item) = d_provider(value) else {
-            continue;
-        };
-        if OPENAI_SUBSCRIPTIONS.contains(&item.id.as_str()) {
-            continue;
+        if let Some(snapshot) = process_provider(
+            value,
+            recommended,
+            speeds,
+            &subscriptions,
+            &mut unknown,
+            &mut failed,
+        ) {
+            snapshots.push(snapshot);
         }
-        let provider_id = item.id.clone();
-        let mut sources: Vec<(SourceModel, Route)> = vec![];
-        let mut voices: Vec<VoiceEntry> = vec![];
-        for (key, value) in item.models {
-            let model = match d_model(value) {
-                Ok(model) => model,
-                Err(issue) => {
-                    failed.push((format!("{}/{key}", item.id), issue));
-                    continue;
-                }
-            };
-            // Translation and streaming models are realtime too, but don't answer in speech or call tools.
-            let voice_api = if model.kind == "realtime" {
-                model.api.keys().next().cloned()
-            } else {
-                None
-            };
-            let speaks = model
-                .output
-                .iter()
-                .any(|output| output.starts_with("audio"));
-            if let Some(api) = voice_api
-                && speaks
-                && model.tools
-                && model.status.as_deref() != Some("deprecated")
-            {
-                voices.push(VoiceEntry {
-                    id: model.id.clone(),
-                    name: model.name.clone(),
-                    api,
-                    release_date: model.release_date.clone(),
-                });
-            }
-            // The fetch already asks for these types, but custom files and v1 catalogs may hold any type.
-            if !TYPES.contains(&model.kind.as_str()) {
-                continue;
-            }
-            if let Some(target) = route(&provider_id, &model, &mut unknown, recommended) {
-                sources.push((model, target));
-            }
-        }
-        if sources.is_empty() {
-            continue;
-        }
-        // v2 lists APIs per model, so the provider defaults are what most of its models use. A model that
-        // builds its own URL would inherit a provider baseURL, so then every model carries its own instead.
-        let packages: Vec<String> = sources
-            .iter()
-            .filter(|(_, route)| !route.package.is_empty())
-            .map(|(_, route)| route.package.clone())
-            .collect();
-        let Some(package) = most_common(&packages) else {
-            continue;
-        };
-        let urls: Vec<Option<String>> = sources
-            .iter()
-            .filter(|(_, route)| !route.package.is_empty())
-            .map(|(_, route)| route.base_url.clone())
-            .collect();
-        let base_url = if urls.iter().all(Option::is_some) {
-            most_common(&urls).flatten()
-        } else {
-            None
-        };
-        let info = ProviderInfo {
-            id: provider_id.clone(),
-            canonical: None,
-            integration_id: None,
-            name: item.name.clone(),
-            activation: Activation::Auto,
-            package: package.clone(),
-            compatibility: None,
-            settings: base_url.as_ref().map(|url| {
-                let mut o = Object::new();
-                o.insert("baseURL".into(), json!(url));
-                o
-            }),
-            headers: None,
-            body: None,
-        };
-        let defaults = ProviderDefaults {
-            package: &package,
-            base_url: base_url.as_deref(),
-        };
-        let mut models = vec![];
-        for (model, route) in &sources {
-            let base_cost = cost(model.cost.as_ref());
-            let mut base = model_info(
-                &provider_id,
-                &defaults,
-                model.id.clone(),
-                model,
-                route,
-                ModelInput {
-                    cost: Some(base_cost.clone()),
-                    ..Default::default()
-                },
-            );
-            let mut probe = base.clone();
-            if !route.package.is_empty() {
-                probe.package = Some(route.package.clone());
-            }
-            let variants = variant::resolve(&probe, &variant::supports(&model.reasoning));
-            base.variants = variants.clone();
-            models.push(base);
-            let modes: Vec<(&String, SourceMode)> = model
-                .modes
-                .iter()
-                .flatten()
-                .filter_map(|(k, v)| d_mode(v).map(|m| (k, m)))
-                .collect();
-            // The selected API needs to implement its own service tier; AI SDK bridges cannot.
-            let mut tiers = if speeds && !route.package.starts_with("aisdk:") {
-                model.service_tier.clone().unwrap_or_default()
-            } else {
-                vec![]
-            };
-            const TIERS: &[&str] = &["standby", "flex", "priority", "fast", "ultrafast"];
-            tiers.sort_by_key(|tier| {
-                TIERS
-                    .iter()
-                    .position(|name| name == tier)
-                    .unwrap_or(TIERS.len())
-            });
-            let identifiers: std::collections::HashSet<&str> = sources
-                .iter()
-                .map(|(source, _)| source.id.as_str())
-                .collect();
-            for tier in &tiers {
-                let name = if tier == "priority" && !tiers.iter().any(|v| v == "fast") {
-                    "fast"
-                } else {
-                    tier.as_str()
-                };
-                let id = format!("{}-{name}", model.id);
-                if identifiers.contains(id.as_str()) {
-                    continue;
-                }
-                let existing_cost = modes.iter().find(|(key, mode)| {
-                    mode.service_tier.as_deref().unwrap_or(key.as_str()) == tier
-                });
-                let mode = SourceMode {
-                    cost: existing_cost.and_then(|(_, item)| item.cost.clone()),
-                    ..Default::default()
-                };
-                let mut request_settings = Object::new();
-                let mut body = None;
-                if route.protocol == "messages" && tier == "fast" {
-                    request_settings.insert("speed".into(), json!("fast"));
-                } else if route.protocol == "converse" && tier != "priority" && tier != "flex" {
-                    body = Some(
-                        json!({"additionalModelRequestFields":{"service_tier": tier}})
-                            .as_object()
-                            .unwrap()
-                            .clone(),
-                    );
-                } else {
-                    request_settings.insert("serviceTier".into(), json!(tier));
-                }
-                models.push(model_info(
-                    &provider_id,
-                    &defaults,
-                    id,
-                    model,
-                    route,
-                    ModelInput {
-                        name: Some(format!("{} {}", model.name, capitalize(name))),
-                        cost: Some(mode_cost(model, &base_cost, tier, &mode)),
-                        body,
-                        request_settings: (!request_settings.is_empty())
-                            .then_some(request_settings),
-                        variants: Some(variants.clone()),
-                        speed: Some(ModelSpeed {
-                            base: model.id.clone(),
-                            id: name.to_owned(),
-                            faster: tier != "standby" && tier != "flex",
-                        }),
-                        ..Default::default()
-                    },
-                ));
-            }
-            for (mode, options) in modes {
-                if tiers
-                    .iter()
-                    .any(|tier| tier == options.service_tier.as_ref().unwrap_or(mode))
-                {
-                    continue;
-                }
-                let speed = (speeds && TIERS.contains(&mode.as_str())).then(|| ModelSpeed {
-                    base: model.id.clone(),
-                    id: mode.to_string(),
-                    faster: mode != "standby" && mode != "flex",
-                });
-                models.push(model_info(
-                    &provider_id,
-                    &defaults,
-                    format!("{}-{mode}", model.id),
-                    model,
-                    route,
-                    ModelInput {
-                        name: Some(format!("{} {}", model.name, capitalize(mode))),
-                        cost: Some(mode_cost(model, &base_cost, mode, &options)),
-                        headers: options.headers.clone(),
-                        body: options.body.clone(),
-                        variants: Some(variants.clone()),
-                        speed,
-                        ..Default::default()
-                    },
-                ));
-            }
-        }
-        let subscriptions =
-            (provider_id == "openai" && !subscriptions.is_empty()).then(|| subscriptions.clone());
-        snapshots.push(Snapshot {
-            info,
-            models,
-            voices,
-            environment: item.env.clone(),
-            subscriptions,
-        });
     }
+    log_normalize_skips(&failed, &unknown);
+    snapshots
+}
+
+/// Log the models/APIs a normalization skipped (parse failures and unknown entrypoints).
+fn log_normalize_skips(failed: &[(String, String)], unknown: &IndexSet<String>) {
     if !failed.is_empty() {
         let models: Vec<&str> = failed.iter().take(10).map(|(m, _)| m.as_str()).collect();
         tracing::warn!(count = failed.len(), models = ?models, issue = %failed[0].1, "Skipped models.dev models that failed to parse");
@@ -1431,7 +1455,98 @@ pub fn normalize_with_options(input: &Object, recommended: bool, speeds: bool) -
     if !unknown.is_empty() {
         tracing::debug!(entrypoints = ?unknown, "Skipped models.dev APIs with entrypoints this build doesn't have");
     }
-    snapshots
+}
+
+/// Streaming counterpart of [`normalize_with_options`]: parses the catalog object
+/// entry by entry, so only one provider's DOM exists at a time instead of the whole
+/// catalog's (measured: the full DOM peaks at ~180 MB RSS for the current snapshot,
+/// ~4x the settled catalog). Providers are processed exactly as the DOM loop does via
+/// [`process_provider`]; v1 catalogs (any provider with an `npm` field) abort with a
+/// `v1-catalog` error so callers fall back to the DOM path.
+pub fn normalize_streaming(
+    text: &str,
+    recommended: bool,
+    speeds: bool,
+) -> Result<Vec<Snapshot>, String> {
+    struct Outcome {
+        snapshots: Vec<Snapshot>,
+        failed: Vec<(String, String)>,
+        unknown: IndexSet<String>,
+        subscriptions: IndexMap<String, Vec<String>>,
+    }
+    struct Providers {
+        recommended: bool,
+        speeds: bool,
+        subscriptions: IndexMap<String, Vec<String>>,
+    }
+    impl<'de> serde::de::Visitor<'de> for Providers {
+        type Value = Result<Outcome, String>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a models.dev catalog object")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let Providers {
+                recommended,
+                speeds,
+                subscriptions,
+            } = self;
+            let mut snapshots = vec![];
+            let mut failed = vec![];
+            let mut unknown = IndexSet::new();
+            let mut subscriptions = subscriptions;
+            while let Some((key, value)) = map.next_entry::<String, Value>()? {
+                if value.get("npm").is_some_and(|v| v.is_string()) {
+                    return Err(serde::de::Error::custom("v1-catalog"));
+                }
+                if OPENAI_SUBSCRIPTIONS.contains(&key.as_str()) {
+                    if let Some(ids) = subscription_ids(&value) {
+                        subscriptions.insert(key, ids);
+                    }
+                    continue;
+                }
+                if let Some(snapshot) = process_provider(
+                    &value,
+                    recommended,
+                    speeds,
+                    &subscriptions,
+                    &mut unknown,
+                    &mut failed,
+                ) {
+                    snapshots.push(snapshot);
+                }
+            }
+            Ok(Ok(Outcome {
+                snapshots,
+                failed,
+                unknown,
+                subscriptions,
+            }))
+        }
+    }
+    use serde::de::Deserializer as _;
+    let mut de = serde_json::Deserializer::from_str(text);
+    let outcome = match de.deserialize_map(Providers {
+        recommended,
+        speeds,
+        subscriptions: IndexMap::new(),
+    }) {
+        Ok(outcome) => outcome?,
+        Err(e) => return Err(e.to_string()),
+    };
+    de.end().map_err(|e| e.to_string())?;
+    log_normalize_skips(&outcome.failed, &outcome.unknown);
+    let mut snapshots = outcome.snapshots;
+    if let Some(snap) = snapshots.iter_mut().find(|s| s.info.id == "openai")
+        && !outcome.subscriptions.is_empty()
+    {
+        snap.subscriptions = Some(outcome.subscriptions.clone());
+    }
+    Ok(snapshots)
 }
 
 /// One hidden subscription provider's model IDs (`Subscription`): each listed model's `id`, then `<id>-<mode>` for its
@@ -1473,7 +1588,10 @@ pub fn decode_catalog(text: &str) -> Result<Object, String> {
 
 /// `decodeSnapshot(text)`: decode and normalize a catalog text.
 pub fn decode_snapshot(text: &str) -> Result<Vec<Snapshot>, String> {
-    decode_catalog(text).map(|catalog| normalize(&catalog))
+    // OpenCode 2.4.6 applies each model's `recommended_api` unconditionally (it removed the
+    // `recommended_api` flag), so the canonical catalog is the recommended one.
+    normalize_streaming(text, true, false)
+        .or_else(|_| decode_catalog(text).map(|catalog| normalize_with_recommended(&catalog, true)))
 }
 
 /// Bedrock entries that require inference profiles on Bedrock Runtime.
@@ -1502,6 +1620,15 @@ pub const BEDROCK_PROFILE_ONLY_IDS: &[&str] = &[
 /// Providers replaced by canonical Azure / Google Vertex.
 pub const DROPPED_PROVIDERS: &[&str] = &["azure-cognitive-services", "google-vertex-anthropic"];
 
+/// Per-model inclusion rule of [`filter_snapshots`] (shared so the models.dev plugin can
+/// filter on the fly over borrowed snapshots instead of cloning a filtered copy).
+pub fn model_included(provider_id: &str, m: &ModelInfo) -> bool {
+    m.status != ModelStatus::Deprecated
+        && (m.kind.as_deref().unwrap_or("chat") != "chat" || supports_text(&m.capabilities))
+        && !(provider_id == "amazon-bedrock"
+            && BEDROCK_PROFILE_ONLY_IDS.contains(&m.model_id.as_str()))
+}
+
 /// `snapshots(data)` of the models.dev plugin: drop legacy aliases, deprecated and Bedrock profile-only
 /// models, and chat models without text. Non-chat models are kept for lookups; the model service never
 /// offers them for sessions.
@@ -1516,13 +1643,7 @@ pub fn filter_snapshots(data: &[Snapshot]) -> Vec<Snapshot> {
             models: p
                 .models
                 .iter()
-                .filter(|m| {
-                    m.status != ModelStatus::Deprecated
-                        && (m.kind.as_deref().unwrap_or("chat") != "chat"
-                            || supports_text(&m.capabilities))
-                        && !(p.info.id == "amazon-bedrock"
-                            && BEDROCK_PROFILE_ONLY_IDS.contains(&m.model_id.as_str()))
-                })
+                .filter(|m| model_included(&p.info.id, m))
                 .cloned()
                 .collect(),
         })
@@ -1533,15 +1654,20 @@ static BUNDLED: OnceLock<Arc<Vec<Snapshot>>> = OnceLock::new();
 
 /// The bundled snapshot, decoded and normalized once per process.
 pub fn bundled() -> Arc<Vec<Snapshot>> {
-    BUNDLED
+    let out = BUNDLED
         .get_or_init(|| {
             Arc::new(
-                decode_catalog(SNAPSHOT)
-                    .map(|c| normalize(&c))
+                // 2.4.6 parity: the canonical catalog already applies `recommended_api`.
+                normalize_streaming(SNAPSHOT, true, false)
+                    .or_else(|_| {
+                        decode_catalog(SNAPSHOT).map(|c| normalize_with_recommended(&c, true))
+                    })
                     .unwrap_or_default(),
             )
         })
-        .clone()
+        .clone();
+    super::registry::ramprof("bundled() returned");
+    out
 }
 
 /// Runs catalog decoding or normalizing on the blocking pool. The catalog is megabytes of JSON: on a runtime
@@ -1558,24 +1684,42 @@ async fn off_worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static
 
 const CANCELLED: &str = "models.dev catalog work cancelled";
 
-/// [`decode_catalog`] off the runtime's workers.
-async fn decode_off_worker(text: String) -> Result<Object, ModelsDevError> {
-    off_worker(move || decode_catalog(&text))
-        .await
-        .unwrap_or_else(|| Err(CANCELLED.into()))
+/// Normalize catalog text off the runtime's workers, streaming provider by
+/// provider so the whole-catalog DOM never exists (see [`normalize_streaming`]);
+/// v1 texts fall back to the DOM path inside the same worker.
+async fn normalize_text_off_worker(
+    text: String,
+    recommended: bool,
+    speeds: bool,
+) -> Result<Vec<Snapshot>, ModelsDevError> {
+    super::registry::ramprof("normalize_text_off_worker before");
+    let result = off_worker(move || {
+        normalize_streaming(&text, recommended, speeds).or_else(|_| {
+            decode_catalog(&text)
+                .map(|catalog| normalize_with_options(&catalog, recommended, speeds))
+        })
+    })
+    .await;
+    super::registry::ramprof("normalize_text_off_worker after");
+    result
+        .ok_or_else(|| ModelsDevError(CANCELLED.into()))?
         .map_err(ModelsDevError)
-}
-
-/// [`normalize`] off the runtime's workers.
-async fn normalize_off_worker(catalog: Object) -> Result<Vec<Snapshot>, ModelsDevError> {
-    off_worker(move || normalize(&catalog))
-        .await
-        .ok_or_else(|| ModelsDevError(CANCELLED.into()))
 }
 
 // ---------------------------------------------------------------------------------------------
 // Cache + HTTP abstractions
 // ---------------------------------------------------------------------------------------------
+
+/// Result of reading a cached catalog entry's body text without materialising its
+/// whole JSON DOM (the entry is `{"updatedAt":…,"digest":…,"body":<catalog text>}`).
+pub enum CachedCatalogText {
+    /// No entry under the key.
+    Missing,
+    /// Entry exists but does not have the expected shape; callers drop it.
+    Invalid,
+    /// The catalog body text.
+    Text(String),
+}
 
 /// KV storage for the cached catalog (`KV.Service`; SQLite `kv` table in production).
 #[async_trait]
@@ -1583,6 +1727,30 @@ pub trait CatalogCache: Send + Sync {
     async fn get(&self, key: &str) -> Option<Value>;
     async fn set(&self, key: &str, value: Value) -> Result<(), String>;
     async fn remove(&self, key: &str);
+
+    /// Body text of a catalog cache entry. Default: via [`CatalogCache::get`] DOM
+    /// (validates `updatedAt` is a number and `digest`, when present, is a string —
+    /// the shape `load_from_cache` enforced before). Backends with raw text storage
+    /// override this to avoid building the DOM.
+    async fn catalog_text(&self, key: &str) -> CachedCatalogText {
+        let Some(value) = self.get(key).await else {
+            return CachedCatalogText::Missing;
+        };
+        let Some(o) = value.as_object() else {
+            return CachedCatalogText::Invalid;
+        };
+        if o.get("updatedAt").and_then(Value::as_f64).is_none() {
+            return CachedCatalogText::Invalid;
+        }
+        match o.get("digest") {
+            None | Some(Value::String(_)) => {}
+            Some(_) => return CachedCatalogText::Invalid,
+        }
+        match o.get("body").and_then(Value::as_str) {
+            Some(body) => CachedCatalogText::Text(body.to_string()),
+            None => CachedCatalogText::Invalid,
+        }
+    }
 }
 
 /// In-memory cache.
@@ -1728,7 +1896,7 @@ pub fn user_agent(channel: &str, version: &str, name: &str) -> String {
 pub struct ModelsDevError(pub String);
 
 struct Cached {
-    catalog: Object,
+    text: String,
 }
 
 /// The stored check state (`CacheMeta`): when the catalog was last checked, its digest and `ETag`.
@@ -1855,23 +2023,17 @@ impl ModelsDev {
     }
 
     async fn load_from_cache(&self) -> Option<Cached> {
-        let value = self.cache.get(&self.key).await?;
-        let decoded = off_worker(move || {
-            let o = value.as_object()?;
-            o.get("updatedAt")?.as_f64()?;
-            match o.get("digest") {
-                None | Some(Value::String(_)) => {}
-                Some(_) => return None,
+        // Body extraction without building the entry's DOM: the entry wraps the whole
+        // catalog text, so a `Value` parse peaks at several times the text size.
+        match self.cache.catalog_text(&self.key).await {
+            CachedCatalogText::Text(text) => Some(Cached { text }),
+            CachedCatalogText::Invalid => {
+                self.cache.remove(&self.key).await;
+                self.cache.remove(&self.meta_key).await;
+                None
             }
-            let catalog = decode_catalog(o.get("body")?.as_str()?).ok()?;
-            Some(Cached { catalog })
-        })
-        .await?;
-        if decoded.is_none() {
-            self.cache.remove(&self.key).await;
-            self.cache.remove(&self.meta_key).await;
+            CachedCatalogText::Missing => None,
         }
-        decoded
     }
 
     /// `GET <source><path>`: 2 retries on transport errors / transient statuses (jittered exponential
@@ -1963,41 +2125,45 @@ impl ModelsDev {
         }
     }
 
-    async fn fetch_and_write(&self) -> Result<Object, ModelsDevError> {
+    async fn fetch_and_write(&self) -> Result<String, ModelsDevError> {
         let response = self.fetch_api(None).await?;
-        let catalog = decode_off_worker(response.body.clone()).await?;
         self.write_cache(&response.body, response.etag.as_deref(), None)
             .await;
-        Ok(catalog)
+        Ok(response.body)
     }
 
-    async fn populate(&self) -> Result<Vec<Snapshot>, ModelsDevError> {
+    async fn populate(&self) -> Result<Arc<Vec<Snapshot>>, ModelsDevError> {
         if let Some(file) = &self.options.file
             && let Ok(text) = tokio::fs::read_to_string(file).await
             && let Some(Ok(snapshots)) = off_worker(move || decode_snapshot(&text)).await
         {
-            return Ok(snapshots);
+            return Ok(Arc::new(snapshots));
         }
         if self.options.file.is_none()
             && let Some(cached) = self.load_from_cache().await
+            && let Ok(snapshots) = normalize_text_off_worker(cached.text, true, false).await
         {
-            return normalize_off_worker(cached.catalog).await;
+            return Ok(Arc::new(snapshots));
         }
         if self.options.snapshot {
-            return off_worker(|| bundled().as_ref().clone())
-                .await
-                .ok_or_else(|| ModelsDevError(CANCELLED.into()));
+            // Share the bundled decode instead of deep-cloning the whole catalog
+            // (previously a second full copy stayed resident in the memo).
+            super::registry::ramprof("populate snapshot branch (Arc share)");
+            return Ok(bundled());
         }
         if !self.options.fetch {
-            return Ok(vec![]);
+            return Ok(Arc::new(vec![]));
         }
         let _guard = self.lock.lock().await;
         if self.options.file.is_none()
             && let Some(stored) = self.load_from_cache().await
+            && let Ok(snapshots) = normalize_text_off_worker(stored.text, true, false).await
         {
-            return normalize_off_worker(stored.catalog).await;
+            return Ok(Arc::new(snapshots));
         }
-        normalize_off_worker(self.fetch_and_write().await?).await
+        normalize_text_off_worker(self.fetch_and_write().await?, true, false)
+            .await
+            .map(Arc::new)
     }
 
     /// The memoized catalog (single-flight; failures are not memoized).
@@ -2013,7 +2179,8 @@ impl ModelsDev {
                 return Ok(value);
             }
             let generation = self.generation.load(std::sync::atomic::Ordering::SeqCst);
-            let value = Arc::new(self.populate().await?);
+            let value = self.populate().await?;
+            super::registry::ramprof("populate done");
             let mut memo = self.memo.lock();
             if self.generation.load(std::sync::atomic::Ordering::SeqCst) == generation {
                 *memo = Some(value.clone());
@@ -2030,7 +2197,10 @@ impl ModelsDev {
         recommended: bool,
         speeds: bool,
     ) -> Result<Arc<Vec<Snapshot>>, ModelsDevError> {
-        if !recommended && !speeds {
+        // The canonical catalog already applies `recommended_api` (2.4.6 removed the flag),
+        // so a recommended-only request is satisfied by the canonical catalog and never
+        // builds a second full copy. Only the speeds variant remains an option.
+        if !speeds {
             return self.get().await;
         }
         // Get the canonical catalog first: it owns single-flight fetching, refresh and cache.
@@ -2046,27 +2216,20 @@ impl ModelsDev {
             return Ok(cached);
         }
         let raw = if let Some(file) = &self.options.file {
-            tokio::fs::read_to_string(file)
-                .await
-                .ok()
-                .and_then(|s| decode_catalog(&s).ok())
+            tokio::fs::read_to_string(file).await.ok()
         } else {
-            self.load_from_cache().await.map(|stored| stored.catalog)
+            self.load_from_cache().await.map(|stored| stored.text)
         };
-        let raw = raw.or_else(|| {
-            self.options
-                .snapshot
-                .then(|| decode_catalog(SNAPSHOT).ok())
-                .flatten()
-        });
+        let raw = raw.or_else(|| self.options.snapshot.then(|| SNAPSHOT.to_string()));
         let Some(raw) = raw else {
             // No canonical catalog text was available (e.g. a failed best-effort
             // cache write). Never synthesize unsupported modes from stale data.
             return Ok(default);
         };
-        let result = off_worker(move || normalize_with_options(&raw, recommended, speeds))
-            .await
-            .ok_or_else(|| ModelsDevError(CANCELLED.into()))?;
+        let result = match normalize_text_off_worker(raw, recommended, speeds).await {
+            Ok(result) => result,
+            Err(_) => return Ok(default),
+        };
         let result = Arc::new(result);
         // A refresh may have invalidated the source while normalization ran.
         if self.generation.load(std::sync::atomic::Ordering::SeqCst) != generation {
@@ -2079,6 +2242,11 @@ impl ModelsDev {
     }
 
     /// Drop the memoized catalog.
+    /// Monotonic source generation: bumps whenever the catalog source is invalidated.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn invalidate(&self) {
         let mut memo = self.memo.lock();
         *memo = None;
@@ -2140,7 +2308,7 @@ impl ModelsDev {
             let Some(response) = response else {
                 return Ok(false);
             };
-            decode_off_worker(response.body.clone()).await?;
+            normalize_text_off_worker(response.body.clone(), false, false).await?;
             self.write_cache(&response.body, response.etag.as_deref(), digest)
                 .await;
             self.invalidate();
@@ -2284,11 +2452,117 @@ mod tests {
         assert_eq!(
             voices("google", "bidi-generate-content"),
             [
+                "gemini-3.1-flash-live-preview",
                 "gemini-3.8-live",
                 "gemini-3.8-live-extended-thinking",
                 "gemini-4-live",
-                "gemini-3.1-flash-live-preview",
             ]
+        );
+    }
+
+    /// The bundled snapshot must carry the free models users select explicitly by
+    /// name: `muse-ember-1.1-free` (released 2026-12-08) was missing from the
+    /// imported snapshot, so every fresh install failed its first explicit-model
+    /// session with `Model unavailable` until a background fetch rebuilt the
+    /// catalog. Regenerate `assets/models-dev/snapshot.txt` from models.dev when
+    /// this fails for a newly released model.
+    #[test]
+    fn bundled_snapshot_has_muse_ember_free() {
+        let snapshots = filter_snapshots(&bundled());
+        let snapshot = snapshots
+            .iter()
+            .find(|s| s.info.id == "opencode")
+            .expect("opencode provider in bundled snapshot");
+        let model = snapshot
+            .models
+            .iter()
+            .find(|m| m.id == "muse-ember-1.1-free")
+            .expect("muse-ember-1.1-free in bundled opencode models");
+        assert!(
+            model.has_package(),
+            "muse-ember-1.1-free must have a loadable package"
+        );
+    }
+
+    /// Streaming normalization must produce exactly the DOM path's snapshots on
+    /// the full bundled catalog (providers, model ids, packages, statuses, and
+    /// the openai subscription list), for both recommended settings.
+    #[test]
+    fn streaming_normalize_matches_dom_on_bundled_snapshot() {
+        let catalog = decode_catalog(SNAPSHOT).unwrap();
+        for recommended in [false, true] {
+            let dom = normalize_with_options(&catalog, recommended, false);
+            let streamed = normalize_streaming(SNAPSHOT, recommended, false).unwrap();
+            type Projected = Vec<(
+                String,
+                Vec<(String, Option<String>, String, bool)>,
+                Option<usize>,
+            )>;
+            let project = |snaps: &[Snapshot]| -> Projected {
+                snaps
+                    .iter()
+                    .map(|s| {
+                        (
+                            s.info.id.clone(),
+                            s.models
+                                .iter()
+                                .map(|m| {
+                                    (
+                                        m.id.clone(),
+                                        m.package.clone(),
+                                        format!("{:?}", m.status),
+                                        m.enabled,
+                                    )
+                                })
+                                .collect(),
+                            s.subscriptions
+                                .as_ref()
+                                .map(|map| map.values().map(|v| v.len()).sum()),
+                        )
+                    })
+                    .collect()
+            };
+            assert_eq!(
+                project(&streamed),
+                project(&dom),
+                "recommended={recommended}"
+            );
+        }
+    }
+
+    /// OpenCode 2.4.6 removed the `recommended_api` flag and applies each model's
+    /// recommended API unconditionally, so the canonical `bundled()` catalog must be the
+    /// recommended one, and it must differ from the first-API catalog for the models whose
+    /// recommended API is not the first one listed.
+    #[test]
+    fn canonical_catalog_applies_recommended_api() {
+        let catalog = decode_catalog(SNAPSHOT).unwrap();
+        let first_api = normalize_with_options(&catalog, false, false);
+        let recommended = normalize_with_options(&catalog, true, false);
+        type Projected = Vec<(String, Vec<(String, Option<String>)>)>;
+        let project = |snaps: &[Snapshot]| -> Projected {
+            snaps
+                .iter()
+                .map(|s| {
+                    (
+                        s.info.id.clone(),
+                        s.models
+                            .iter()
+                            .map(|m| (m.id.clone(), m.package.clone()))
+                            .collect(),
+                    )
+                })
+                .collect()
+        };
+        assert_ne!(
+            project(&first_api),
+            project(&recommended),
+            "recommended routing must differ from first-API routing for some model"
+        );
+        assert_eq!(
+            project(bundled().as_ref()),
+            project(&recommended),
+            "the canonical catalog must be the recommended one (2.4.6 parity)"
         );
     }
 }

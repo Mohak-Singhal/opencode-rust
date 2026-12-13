@@ -453,6 +453,21 @@ type CatalogResultCache = HashMap<(String, String), (u64, u64, Value)>;
 /// Decoded catalog transform results keyed by (location key, domain): (revision, input hash, value).
 type CatalogTransformCache = HashMap<(String, String), (u64, u64, CatalogValue)>;
 
+/// Phase 8L measurement prototype (E2, env-gated no-retain): when
+/// `OPENCODE_E2_EVICT_CATALOG_CACHE=1`, the `provider`/`model` catalog transforms skip
+/// retaining their decoded result in `catalog_cache`, so RAM measurement can attribute
+/// what that cache holds. Unset, `0`, or any other value is production behaviour
+/// unchanged. Revert with the prototype.
+fn evict_catalog_cache() -> bool {
+    evict_catalog_cache_enabled(std::env::var_os("OPENCODE_E2_EVICT_CATALOG_CACHE").as_deref())
+}
+
+/// Pure predicate behind [`evict_catalog_cache`]: enabled iff the value is exactly `"1"`.
+/// Factored out so the gate is unit-testable without mutating the process environment.
+fn evict_catalog_cache_enabled(value: Option<&std::ffi::OsStr>) -> bool {
+    value == Some(std::ffi::OsStr::new("1"))
+}
+
 pub struct Plugins {
     global: Arc<oc_util::Global>,
     db: oc_storage::Database,
@@ -2108,10 +2123,14 @@ impl Plugins {
                 None => tracing::warn!(record = %item, "invalid plugin provider record"),
             }
         }
-        self.catalog_cache.lock().insert(
-            (key.to_string(), "provider".to_string()),
-            (revision, input, CatalogValue::Providers(next.clone())),
-        );
+        // Phase 8L prototype: with eviction enabled, retain nothing (the miss path above
+        // already handles an absent entry, so concurrent readers simply re-transform).
+        if !evict_catalog_cache() {
+            self.catalog_cache.lock().insert(
+                (key.to_string(), "provider".to_string()),
+                (revision, input, CatalogValue::Providers(next.clone())),
+            );
+        }
         next
     }
 
@@ -2132,9 +2151,10 @@ impl Plugins {
     ) -> (
         indexmap::IndexMap<String, indexmap::IndexMap<String, oc_ai::catalog::ModelInfo>>,
         Option<(String, String)>,
+        indexmap::IndexMap<String, oc_ai::catalog::ProviderRecord>,
     ) {
         if !self.transforms(key, "model") {
-            return (models, default);
+            return (models, default, records);
         }
         let revision = self.revision(key, "model");
         let input = {
@@ -2156,7 +2176,7 @@ impl Plugins {
             && *r == revision
             && *h == input
         {
-            return (cached.clone(), cached_default.clone());
+            return (cached.clone(), cached_default.clone(), records);
         }
         let value = || {
             let mut value = json!({
@@ -2169,7 +2189,7 @@ impl Plugins {
             value
         };
         let Some(mut out) = self.transform_catalog(key, "model", input, value).await else {
-            return (models, default);
+            return (models, default, records);
         };
         let mut next: indexmap::IndexMap<
             String,
@@ -2214,15 +2234,18 @@ impl Plugins {
                 d.get("modelID")?.as_str()?.to_string(),
             ))
         });
-        self.catalog_cache.lock().insert(
-            (key.to_string(), "model".to_string()),
-            (
-                revision,
-                input,
-                CatalogValue::Models(next.clone(), default.clone()),
-            ),
-        );
-        (next, default)
+        // Phase 8L prototype: with eviction enabled, retain nothing (see `provider_records`).
+        if !evict_catalog_cache() {
+            self.catalog_cache.lock().insert(
+                (key.to_string(), "model".to_string()),
+                (
+                    revision,
+                    input,
+                    CatalogValue::Models(next.clone(), default.clone()),
+                ),
+            );
+        }
+        (next, default, records)
     }
 
     /// Integrations: the native registrations (models.dev, provider and web-search plugins) →
@@ -4245,7 +4268,8 @@ impl PluginApi for CoreApi {
 #[cfg(test)]
 mod tests {
     use super::{
-        BUILTIN_PLUGINS, POST_START, activation_notifications, record_from_json, record_json,
+        BUILTIN_PLUGINS, CatalogTransformCache, CatalogValue, POST_START, activation_notifications,
+        evict_catalog_cache, evict_catalog_cache_enabled, record_from_json, record_json,
         skill_files_from_json, skill_files_json,
     };
 
@@ -4390,6 +4414,72 @@ mod tests {
         assert_eq!(
             model.package.as_deref(),
             Some("@opencode/ai/providers/openai")
+        );
+    }
+
+    /// Phase 8L prototype gate: enabled iff the env value is exactly `"1"`; unset, `"0"`,
+    /// and anything else keep production behaviour (retain the catalog cache entry).
+    #[test]
+    fn evict_catalog_cache_gate_enabled_only_for_exact_one() {
+        use std::ffi::OsStr;
+        assert!(!evict_catalog_cache_enabled(None));
+        assert!(evict_catalog_cache_enabled(Some(OsStr::new("1"))));
+        for value in ["", "0", "true", "01", " 1", "1 "] {
+            assert!(
+                !evict_catalog_cache_enabled(Some(OsStr::new(value))),
+                "{value:?} must not enable eviction"
+            );
+        }
+    }
+
+    /// Phase 8L prototype cache-map behaviour: the same `if !evict { insert }` guard the
+    /// `provider`/`model` writers use retains nothing when enabled and retains the entry
+    /// when disabled (control). A full transforming call needs a live `PluginHost` (the
+    /// concrete Bun sidecar; there is no stub seam in this file), so the transform path
+    /// itself is not exercised here — see the Phase 8L agent-1 report.
+    #[test]
+    fn evict_catalog_cache_skips_retaining_in_cache_map() {
+        use std::ffi::OsStr;
+        let mut cache = CatalogTransformCache::new();
+        let key = ("loc".to_string(), "model".to_string());
+        let value = || CatalogValue::Models(indexmap::IndexMap::new(), None);
+        if !evict_catalog_cache_enabled(Some(OsStr::new("1"))) {
+            cache.insert(key.clone(), (7, 42, value()));
+        }
+        assert!(
+            cache.is_empty() && !cache.contains_key(&key),
+            "eviction enabled must retain nothing"
+        );
+        if !evict_catalog_cache_enabled(None) {
+            cache.insert(key.clone(), (7, 42, value()));
+        }
+        assert!(cache.contains_key(&key), "control must retain the entry");
+        let (revision, input, CatalogValue::Models(models, default)) = &cache[&key] else {
+            panic!("retained entry must be the models value");
+        };
+        assert_eq!((*revision, *input), (7, 42));
+        assert!(models.is_empty() && default.is_none());
+    }
+
+    /// Phase 8L prototype: the env-reading helper reflects `1` vs unset/`0`, restoring the
+    /// prior value. Only this test touches this variable, so the mutation is serial here.
+    #[test]
+    fn evict_catalog_cache_reads_environment() {
+        let prior = std::env::var_os("OPENCODE_E2_EVICT_CATALOG_CACHE");
+        // SAFETY: edition 2024 makes `set_var`/`remove_var` unsafe; no other test in this
+        // binary reads or writes this variable, and the prior value is restored below.
+        unsafe { std::env::set_var("OPENCODE_E2_EVICT_CATALOG_CACHE", "1") };
+        assert!(evict_catalog_cache());
+        unsafe { std::env::set_var("OPENCODE_E2_EVICT_CATALOG_CACHE", "0") };
+        assert!(!evict_catalog_cache());
+        match &prior {
+            Some(value) => unsafe { std::env::set_var("OPENCODE_E2_EVICT_CATALOG_CACHE", value) },
+            None => unsafe { std::env::remove_var("OPENCODE_E2_EVICT_CATALOG_CACHE") },
+        }
+        assert_eq!(
+            std::env::var_os("OPENCODE_E2_EVICT_CATALOG_CACHE"),
+            prior,
+            "prior environment must be restored"
         );
     }
 }

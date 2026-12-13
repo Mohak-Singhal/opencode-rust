@@ -1,11 +1,12 @@
 //! Data-only effects of core provider plugins (`packages/core/src/plugin/provider/*.ts`) and the
 //! models.dev plugin (`packages/core/src/plugin/models-dev.ts`), as catalog plugins and pure helpers.
 
-use super::models_dev::{Snapshot, filter_snapshots};
+use super::models_dev::{DROPPED_PROVIDERS, Snapshot, model_included};
 use super::registry::{CatalogPlugin, ModelEditor, ProviderEditor};
 use super::types::{HeaderMap, ProviderInfo};
 use crate::types::Compatibility;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 const OPENAI_COMPATIBLE: &str = "@opencode/ai/providers/openai-compatible";
 const REFERER: (&str, &str) = ("HTTP-Referer", "https://opencode.ai/");
@@ -109,15 +110,15 @@ pub fn integration_env_override(integration_id: &str) -> Option<&'static [&'stat
 }
 
 /// models.dev plugin: adds filtered models.dev providers with `integrationID = provider id`.
+/// Holds the shared decoded catalog and filters on the fly in `providers`, instead of
+/// cloning a filtered copy of every snapshot up front (a second full catalog transient).
 pub struct ModelsDevPlugin {
-    data: Vec<Snapshot>,
+    data: Arc<Vec<Snapshot>>,
 }
 
 impl ModelsDevPlugin {
-    pub fn new(data: &[Snapshot]) -> Self {
-        Self {
-            data: filter_snapshots(data),
-        }
+    pub fn new(data: Arc<Vec<Snapshot>>) -> Self {
+        Self { data }
     }
 
     pub fn snapshots(&self) -> &[Snapshot] {
@@ -127,10 +128,19 @@ impl ModelsDevPlugin {
 
 impl CatalogPlugin for ModelsDevPlugin {
     fn providers(&mut self, editor: &mut ProviderEditor) {
-        for provider in &self.data {
+        for provider in self.data.iter() {
+            if DROPPED_PROVIDERS.contains(&provider.info.id.as_str()) {
+                continue;
+            }
             let mut info = provider.info.clone();
             info.integration_id = Some(provider.info.id.clone());
-            editor.add(info, provider.models.clone(), None);
+            let models = provider
+                .models
+                .iter()
+                .filter(|m| model_included(&provider.info.id, m))
+                .cloned()
+                .collect();
+            editor.add(info, models, None);
             editor.set_voices(&provider.info.id, provider.voices.clone());
         }
     }

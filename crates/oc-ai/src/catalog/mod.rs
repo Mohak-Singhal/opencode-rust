@@ -15,7 +15,7 @@
 //!
 //! ```ignore
 //! let data = models_dev.get().await?;
-//! let mut plugins: Vec<Box<dyn CatalogPlugin>> = standard_plugins(&data, configured, ConfigProviders::from_value(&cfg));
+//! let mut plugins: Vec<Box<dyn CatalogPlugin>> = standard_plugins(data, configured, ConfigProviders::from_value(&cfg));
 //! let catalog = Catalog::build(&mut plugins, &access);
 //! let resolved = catalog.resolve("anthropic", "claude-sonnet-4-5", Some("high"), credential.as_ref())?;
 //! ```
@@ -57,7 +57,7 @@ use std::collections::HashSet;
 /// providers. `configured` lists registered integration ids (LLM Gateway attribution). Other provider
 /// plugins can be inserted between [`DataPlugins`] and [`ConfigProviders`].
 pub fn standard_plugins<'a>(
-    data: &[Snapshot],
+    data: std::sync::Arc<Vec<Snapshot>>,
     configured: HashSet<String>,
     config: ConfigProviders,
 ) -> Vec<Box<dyn CatalogPlugin + 'a>> {
