@@ -24,6 +24,92 @@ pub mod proxy;
 /// Largest inbound message accepted (`MAX_FRAME_BYTES`).
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
+/// Inbound messages buffered before the socket reader blocks (backpressure, never drop).
+pub const QUEUE_CAPACITY: usize = 256;
+/// Bytes buffered (queued but not yet consumed) before the socket reader blocks.
+pub const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
+
+/// Normalise a message length for budget accounting: at least one unit, and never more
+/// than the whole budget so a single oversized message can always be admitted when empty.
+fn budget_bytes(bytes: usize) -> usize {
+    bytes.clamp(1, MAX_QUEUED_BYTES)
+}
+
+/// Per-connection byte budget: the reader reserves bytes before enqueueing; the consumer
+/// releases them when it takes a message. `reserve` awaits while the budget is exhausted,
+/// which is the backpressure the reader (and therefore TCP) sees.
+struct ByteBudget {
+    used: std::sync::atomic::AtomicUsize,
+    notify: tokio::sync::Notify,
+}
+
+impl ByteBudget {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            used: std::sync::atomic::AtomicUsize::new(0),
+            notify: tokio::sync::Notify::new(),
+        })
+    }
+
+    async fn reserve(&self, bytes: usize) {
+        let bytes = budget_bytes(bytes);
+        loop {
+            let current = self.used.load(std::sync::atomic::Ordering::Acquire);
+            if current.saturating_add(bytes) > MAX_QUEUED_BYTES {
+                self.notify.notified().await;
+                continue;
+            }
+            if self
+                .used
+                .compare_exchange(
+                    current,
+                    current + bytes,
+                    std::sync::atomic::Ordering::AcqRel,
+                    std::sync::atomic::Ordering::Acquire,
+                )
+                .is_ok()
+            {
+                return;
+            }
+        }
+    }
+
+    fn release(&self, bytes: usize) {
+        let bytes = budget_bytes(bytes);
+        self.used
+            .fetch_sub(bytes, std::sync::atomic::Ordering::AcqRel);
+        self.notify.notify_waiters();
+    }
+}
+
+/// The inbound message queue (`WebSocketConnection::take_messages`). Releases the byte
+/// budget as messages are consumed, so `MAX_QUEUED_BYTES` bounds queued-unread bytes.
+pub struct MessageStream {
+    rx: mpsc::Receiver<Result<WsMessage, AIError>>,
+    budget: Arc<ByteBudget>,
+}
+
+impl MessageStream {
+    pub async fn recv(&mut self) -> Option<Result<WsMessage, AIError>> {
+        let item = self.rx.recv().await;
+        match &item {
+            Some(Ok(message)) => self.budget.release(message.len()),
+            Some(Err(_)) => self.budget.release(1),
+            None => {}
+        }
+        item
+    }
+}
+
+impl WsMessage {
+    fn len(&self) -> usize {
+        match self {
+            WsMessage::Text(text) => text.len(),
+            WsMessage::Binary(bytes) => bytes.len(),
+        }
+    }
+}
+
 /// `ChannelCheckpoint`: protocol-owned continuation state staged by a completed exchange.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChannelCheckpoint {
@@ -227,7 +313,7 @@ type Sink = client::Writer;
 pub struct WebSocketConnection {
     url: String,
     sink: Arc<tokio::sync::Mutex<Option<Sink>>>,
-    messages: parking_lot::Mutex<Option<mpsc::UnboundedReceiver<Result<WsMessage, AIError>>>>,
+    messages: parking_lot::Mutex<Option<MessageStream>>,
     reader: tokio::task::AbortHandle,
     closed: Arc<std::sync::atomic::AtomicBool>,
     deflate: Option<client::DeflateParams>,
@@ -273,7 +359,7 @@ impl WebSocketConnection {
     }
 
     /// The inbound messages (taken once). Ends with an error when the socket closes or fails.
-    pub fn take_messages(&self) -> Option<mpsc::UnboundedReceiver<Result<WsMessage, AIError>>> {
+    pub fn take_messages(&self) -> Option<MessageStream> {
         self.messages.lock().take()
     }
 
@@ -431,13 +517,15 @@ pub async fn open_with_env(
         io: sink,
         deflate: deflate.map(client::Compressor::new),
     })));
-    let (tx, rx) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
+    let budget = ByteBudget::new();
     let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let read_url = url.to_string();
     let message_url = parsed.to_string();
     let read_closed = closed.clone();
     let read_sink = sink.clone();
     let mut frames = client::Reader::new(upgraded.leftover, deflate);
+    let read_budget = budget.clone();
     let reader = tokio::spawn(async move {
         let close_error = |code: u16, reason: String| {
             transport_error(
@@ -491,7 +579,8 @@ pub async fn open_with_env(
                         // (Bun 1.4.4, which 2.1 runs on, gives it an empty reason; 1.4.2 said "Connection ended").
                         _ => {
                             finish(None).await;
-                            let _ = tx.send(Err(close_error(1006, String::new())));
+                            read_budget.reserve(1).await;
+                            let _ = tx.send(Err(close_error(1006, String::new()))).await;
                             return;
                         }
                     }
@@ -500,6 +589,7 @@ pub async fn open_with_env(
                 // A protocol violation fails the socket: the runtime's error event comes first.
                 Err(error) => {
                     finish(error.close_code.map(|code| (code, String::new()))).await;
+                    read_budget.reserve(1).await;
                     let _ = tx.send(Err(transport_error(
                         format!(
                             "WebSocket error: WebSocket connection to '{message_url}' failed: {}",
@@ -512,7 +602,7 @@ pub async fn open_with_env(
                             phase: Some("receive"),
                             ..Default::default()
                         },
-                    )));
+                    ))).await;
                     return;
                 }
             };
@@ -521,21 +611,30 @@ pub async fn open_with_env(
                     // `rejectOversized`: the frame is refused and the socket closed with 1009.
                     if text.len() > MAX_FRAME_BYTES {
                         finish(Some((1009, "Message too large".into()))).await;
-                        let _ = tx.send(Err(too_large(text)));
+                        read_budget.reserve(1).await;
+                        let _ = tx.send(Err(too_large(text))).await;
                         return;
                     }
-                    if tx.send(Ok(WsMessage::Text(text))).is_err() {
+                    let n = text.len();
+                    read_budget.reserve(n).await;
+                    if tx.send(Ok(WsMessage::Text(text))).await.is_err() {
+                        read_budget.release(n);
                         return;
                     }
                 }
                 client::Inbound::Binary(bytes) => {
                     if bytes.len() > MAX_FRAME_BYTES {
                         finish(Some((1009, "Message too large".into()))).await;
-                        let _ =
-                            tx.send(Err(too_large(String::from_utf8_lossy(&bytes).into_owned())));
+                        read_budget.reserve(1).await;
+                        let _ = tx
+                            .send(Err(too_large(String::from_utf8_lossy(&bytes).into_owned())))
+                            .await;
                         return;
                     }
-                    if tx.send(Ok(WsMessage::Binary(bytes))).is_err() {
+                    let n = bytes.len();
+                    read_budget.reserve(n).await;
+                    if tx.send(Ok(WsMessage::Binary(bytes))).await.is_err() {
+                        read_budget.release(n);
                         return;
                     }
                 }
@@ -550,7 +649,8 @@ pub async fn open_with_env(
                         String::new(),
                     )))
                     .await;
-                    let _ = tx.send(Err(close_error(code, reason)));
+                    read_budget.reserve(1).await;
+                    let _ = tx.send(Err(close_error(code, reason))).await;
                     return;
                 }
             }
@@ -559,7 +659,7 @@ pub async fn open_with_env(
     Ok(WebSocketConnection {
         url: url.to_string(),
         sink,
-        messages: parking_lot::Mutex::new(Some(rx)),
+        messages: parking_lot::Mutex::new(Some(MessageStream { rx, budget })),
         reader: reader.abort_handle(),
         closed,
         deflate,
@@ -599,5 +699,58 @@ mod tests {
         );
         let other = annotate(AIError::provider_internal("y"), "receive", "accepted");
         assert_eq!(other.tag(), "ProviderInternal");
+    }
+
+    #[tokio::test]
+    async fn byte_budget_is_bounded_and_releases() {
+        use std::sync::atomic::Ordering;
+        use tokio::time::{Duration, timeout};
+        let budget = ByteBudget::new();
+        // Fill the whole budget, then a further reservation must block (backpressure).
+        budget.reserve(MAX_QUEUED_BYTES).await;
+        assert_eq!(budget.used.load(Ordering::Acquire), MAX_QUEUED_BYTES);
+        assert!(
+            timeout(Duration::from_millis(50), budget.reserve(1))
+                .await
+                .is_err(),
+            "reserve must block when the budget is exhausted"
+        );
+        // Releasing a token unblocks it.
+        budget.release(MAX_QUEUED_BYTES);
+        timeout(Duration::from_millis(500), budget.reserve(1))
+            .await
+            .expect("reserve completes after release");
+        // A single message larger than the budget is admitted when empty (no deadlock).
+        budget.release(1);
+        budget.reserve(MAX_QUEUED_BYTES * 2).await;
+        assert_eq!(budget.used.load(Ordering::Acquire), MAX_QUEUED_BYTES);
+    }
+
+    #[tokio::test]
+    async fn message_stream_releases_the_budget() {
+        use std::sync::atomic::Ordering;
+        let budget = ByteBudget::new();
+        let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
+        let mut stream = MessageStream {
+            rx,
+            budget: budget.clone(),
+        };
+        budget.reserve(10).await;
+        tx.send(Ok(WsMessage::Text("0123456789".into())))
+            .await
+            .unwrap();
+        assert_eq!(budget.used.load(Ordering::Acquire), 10);
+        let message = stream.recv().await.unwrap().unwrap();
+        assert_eq!(message, WsMessage::Text("0123456789".into()));
+        assert_eq!(budget.used.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn queue_capacity_is_bounded() {
+        let (tx, _rx) = mpsc::channel::<u8>(QUEUE_CAPACITY);
+        for i in 0..QUEUE_CAPACITY {
+            tx.try_send(i as u8).expect("under capacity");
+        }
+        assert!(tx.try_send(0).is_err(), "capacity must be bounded");
     }
 }

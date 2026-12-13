@@ -85,10 +85,128 @@ const SEND_ATTEMPTED: u8 = 0;
 const PROVIDER_OBSERVED: u8 = 1;
 const TERMINAL: u8 = 2;
 
+/// Data frames buffered per exchange before the socket pump blocks (backpressure, never drop).
+const DATA_QUEUE_CAPACITY: usize = 256;
+/// Bytes buffered (queued but unread) per exchange before the pump blocks.
+const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
+
+/// Normalise a message length for budget accounting: at least one unit, and never more
+/// than the whole budget so a single oversized message can always be admitted when empty.
+fn budget_bytes(bytes: usize) -> usize {
+    bytes.clamp(1, MAX_QUEUED_BYTES)
+}
+
+/// Per-exchange byte budget: the pump reserves bytes before enqueueing; the frame stream
+/// releases them when it takes a message. `reserve` awaits while exhausted, which is the
+/// backpressure the socket pump (and therefore the socket read loop) sees.
+struct Budget {
+    used: std::sync::atomic::AtomicUsize,
+    notify: tokio::sync::Notify,
+}
+
+impl Budget {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            used: std::sync::atomic::AtomicUsize::new(0),
+            notify: tokio::sync::Notify::new(),
+        })
+    }
+
+    async fn reserve(&self, bytes: usize) {
+        let bytes = budget_bytes(bytes);
+        loop {
+            let current = self.used.load(std::sync::atomic::Ordering::Acquire);
+            if current.saturating_add(bytes) > MAX_QUEUED_BYTES {
+                self.notify.notified().await;
+                continue;
+            }
+            if self
+                .used
+                .compare_exchange(
+                    current,
+                    current + bytes,
+                    std::sync::atomic::Ordering::AcqRel,
+                    std::sync::atomic::Ordering::Acquire,
+                )
+                .is_ok()
+            {
+                return;
+            }
+        }
+    }
+
+    fn release(&self, bytes: usize) {
+        let bytes = budget_bytes(bytes);
+        self.used
+            .fetch_sub(bytes, std::sync::atomic::Ordering::AcqRel);
+        self.notify.notify_waiters();
+    }
+}
+
+/// Out-of-band terminal/error delivery. `poison` and `release_channel` run from `Drop`
+/// (sync), so they cannot await a bounded channel; this one-slot mailbox holds at most one
+/// terminal event, wakes the consumer, and cannot be lost or grow without bound.
+struct Control {
+    slot: parking_lot::Mutex<Option<Result<String, AIError>>>,
+    notify: tokio::sync::Notify,
+}
+
+impl Control {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            slot: parking_lot::Mutex::new(None),
+            notify: tokio::sync::Notify::new(),
+        })
+    }
+
+    fn set(&self, item: Result<String, AIError>) {
+        *self.slot.lock() = Some(item);
+        self.notify.notify_waiters();
+    }
+
+    fn take(&self) -> Option<Result<String, AIError>> {
+        self.slot.lock().take()
+    }
+}
+
+enum Received {
+    Control(Result<String, AIError>),
+    Data(String),
+    Closed,
+}
+
+/// Next item for the frame stream: an out-of-band terminal/error (close/poison) has
+/// priority; otherwise the next data frame. The re-check after creating `notified` closes
+/// the wakeup race, so a terminal set between polls is never missed.
+async fn next_channel_item(guard: &mut ExchangeGuard) -> Received {
+    loop {
+        if let Some(item) = guard.control.take() {
+            return Received::Control(item);
+        }
+        let notified = guard.control.notify.notified();
+        tokio::pin!(notified);
+        if let Some(item) = guard.control.take() {
+            return Received::Control(item);
+        }
+        tokio::select! {
+            biased;
+            _ = &mut notified => continue,
+            item = guard.rx.recv() => {
+                return match item {
+                    Some(text) => Received::Data(text),
+                    None => Received::Closed,
+                };
+            }
+        }
+    }
+}
+
 struct Active {
     id: u64,
-    tx: mpsc::UnboundedSender<Result<String, AIError>>,
+    tx: mpsc::Sender<String>,
     delivery: Arc<AtomicU8>,
+    budget: Arc<Budget>,
+    control: Arc<Control>,
 }
 
 #[derive(Default)]
@@ -202,13 +320,13 @@ fn release_channel(owner: &Owner, channel: &Arc<Channel>) -> bool {
         c.closing = true;
         c.active
             .as_ref()
-            .map(|a| (a.tx.clone(), a.delivery.load(Ordering::SeqCst)))
+            .map(|a| (a.control.clone(), a.delivery.load(Ordering::SeqCst)))
     };
     if let Some(reader) = channel.reader.lock().take() {
         reader.abort();
     }
-    if let Some((tx, delivery)) = active {
-        let _ = tx.send(Err(transport_error(
+    if let Some((control, delivery)) = active {
+        control.set(Err(transport_error(
             "Session WebSocket closed",
             TransportOperation::Read,
             WsError {
@@ -256,11 +374,11 @@ fn poison(owner: &Owner, channel: &Arc<Channel>, error: AIError) {
             return;
         }
         c.closing = true;
-        c.active.as_ref().map(|a| a.tx.clone())
+        c.active.as_ref().map(|a| a.control.clone())
     };
     tracing::debug!(sessionTransport = "websocket", code = ?error_code(&error), active = active.is_some(), "session websocket poisoned");
-    if let Some(tx) = active {
-        let _ = tx.send(Err(error));
+    if let Some(control) = active {
+        control.set(Err(error));
         stream_failure(owner);
     }
     if let Some(reader) = channel.reader.lock().take() {
@@ -291,7 +409,9 @@ struct ExchangeGuard {
     channel: Arc<Channel>,
     active: u64,
     delivery: Arc<AtomicU8>,
-    rx: mpsc::UnboundedReceiver<Result<String, AIError>>,
+    rx: mpsc::Receiver<String>,
+    budget: Arc<Budget>,
+    control: Arc<Control>,
     terminal: Option<&'static str>,
     url: String,
     done: bool,
@@ -551,8 +671,16 @@ impl SessionModelTransport {
                 while let Some(message) = messages.recv().await {
                     let failure = match message {
                         Ok(message) => {
-                            let c = channel.state.lock();
-                            match &c.active {
+                            // Take the target channel and budget out of the shared state, then
+                            // drop the lock before awaiting: reserving room is backpressure.
+                            let active = {
+                                let c = channel.state.lock();
+                                c.active.as_ref().map(|active| {
+                                    active.delivery.store(PROVIDER_OBSERVED, Ordering::SeqCst);
+                                    (active.tx.clone(), active.budget.clone())
+                                })
+                            };
+                            match active {
                                 None => Some(transport_error(
                                     "WebSocket data arrived without an active exchange",
                                     TransportOperation::Read,
@@ -563,25 +691,28 @@ impl SessionModelTransport {
                                         ..Default::default()
                                     },
                                 )),
-                                Some(active) => {
-                                    active.delivery.store(PROVIDER_OBSERVED, Ordering::SeqCst);
-                                    match message {
-                                        WsMessage::Text(text) => {
-                                            let _ = active.tx.send(Ok(text));
-                                            None
+                                Some((tx, budget)) => match message {
+                                    WsMessage::Text(text) => {
+                                        let n = budget_bytes(text.len());
+                                        budget.reserve(n).await;
+                                        if tx.send(text).await.is_err() {
+                                            // The exchange ended while waiting for room; the
+                                            // frame is no longer deliverable.
+                                            budget.release(n);
                                         }
-                                        WsMessage::Binary(_) => Some(transport_error(
-                                            "Unsupported binary WebSocket frame",
-                                            TransportOperation::Read,
-                                            WsError {
-                                                url: Some(&url),
-                                                code: Some("message"),
-                                                phase: Some("receive"),
-                                                ..Default::default()
-                                            },
-                                        )),
+                                        None
                                     }
-                                }
+                                    WsMessage::Binary(_) => Some(transport_error(
+                                        "Unsupported binary WebSocket frame",
+                                        TransportOperation::Read,
+                                        WsError {
+                                            url: Some(&url),
+                                            code: Some("message"),
+                                            phase: Some("receive"),
+                                            ..Default::default()
+                                        },
+                                    )),
+                                },
                             }
                         }
                         Err(error) => Some(error),
@@ -758,13 +889,17 @@ impl SessionModelTransport {
             mode = create.mode.as_str(),
             "session websocket sending"
         );
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(DATA_QUEUE_CAPACITY);
+        let budget = Budget::new();
+        let control = Control::new();
         let delivery = Arc::new(AtomicU8::new(SEND_ATTEMPTED));
         let active = self.ids.fetch_add(1, Ordering::SeqCst);
         channel.state.lock().active = Some(Active {
             id: active,
             tx,
             delivery: delivery.clone(),
+            budget: budget.clone(),
+            control: control.clone(),
         });
         if let Err(failure) = channel.connection.send_text(message).await {
             abandon.armed = false;
@@ -786,6 +921,8 @@ impl SessionModelTransport {
             active,
             delivery: delivery.clone(),
             rx,
+            budget,
+            control,
             terminal: None,
             url: url.clone(),
             done: false,
@@ -802,8 +939,12 @@ impl SessionModelTransport {
             let (owner, channel) = (frame_owner, frame_channel);
             loop {
                 let next = match idle.duration() {
-                    Some(limit) => tokio::time::timeout(limit, guard.rx.recv()).await.ok(),
-                    None => Some(guard.rx.recv().await),
+                    Some(limit) => {
+                        tokio::time::timeout(limit, next_channel_item(&mut guard))
+                            .await
+                            .ok()
+                    }
+                    None => Some(next_channel_item(&mut guard).await),
                 };
                 let item = match next {
                     None => Err(transport_error(
@@ -817,8 +958,13 @@ impl SessionModelTransport {
                             ..Default::default()
                         },
                     )),
-                    Some(None) => break,
-                    Some(Some(item)) => item,
+                    Some(Received::Closed) => break,
+                    // Out-of-band close/poison errors are delivered as a terminal error.
+                    Some(Received::Control(item)) => item,
+                    Some(Received::Data(text)) => {
+                        guard.budget.release(text.len());
+                        Ok(text)
+                    }
                 };
                 let frame = match item {
                     Ok(frame) => match &interceptor {
@@ -935,5 +1081,96 @@ impl ChannelExecutor for Bound {
                 }
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn budget_is_bounded_and_releases() {
+        use std::sync::atomic::Ordering;
+        use tokio::time::{Duration, timeout};
+        let budget = Budget::new();
+        budget.reserve(MAX_QUEUED_BYTES).await;
+        assert_eq!(budget.used.load(Ordering::Acquire), MAX_QUEUED_BYTES);
+        assert!(
+            timeout(Duration::from_millis(50), budget.reserve(1))
+                .await
+                .is_err(),
+            "reserve must block when the budget is exhausted"
+        );
+        budget.release(MAX_QUEUED_BYTES);
+        timeout(Duration::from_millis(500), budget.reserve(1))
+            .await
+            .expect("reserve completes after release");
+        budget.release(1);
+        // One message larger than the budget is admitted when empty (explicit, no deadlock).
+        budget.reserve(MAX_QUEUED_BYTES * 4).await;
+        assert_eq!(budget.used.load(Ordering::Acquire), MAX_QUEUED_BYTES);
+    }
+
+    #[tokio::test]
+    async fn control_keeps_the_terminal_event() {
+        let control = Control::new();
+        assert!(control.take().is_none());
+        control.set(Err(transport_error(
+            "closed",
+            TransportOperation::Read,
+            WsError::default(),
+        )));
+        assert!(control.take().is_some(), "the terminal event is delivered");
+        assert!(control.take().is_none(), "and taken at most once");
+    }
+
+    #[tokio::test]
+    async fn control_wakes_a_waiting_consumer() {
+        use tokio::time::Duration;
+        let control = Control::new();
+        let waiter = control.clone();
+        let handle = tokio::spawn(async move {
+            // Mirror `next_channel_item`'s wake/wait: check, arm, re-check, then await.
+            loop {
+                if waiter.take().is_some() {
+                    return true;
+                }
+                let notified = waiter.notify.notified();
+                tokio::pin!(notified);
+                if waiter.take().is_some() {
+                    return true;
+                }
+                tokio::select! {
+                    biased;
+                    _ = &mut notified => continue,
+                    _ = tokio::time::sleep(Duration::from_secs(5)) => return false,
+                }
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        control.set(Err(transport_error(
+            "closed",
+            TransportOperation::Read,
+            WsError::default(),
+        )));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), handle)
+                .await
+                .expect("the consumer wakes on the terminal event")
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn data_queue_is_bounded_and_releases_the_budget() {
+        let (tx, mut rx) = mpsc::channel::<String>(DATA_QUEUE_CAPACITY);
+        let budget = Budget::new();
+        let bytes = 32usize;
+        budget.reserve(bytes).await;
+        tx.send("x".repeat(bytes)).await.unwrap();
+        let text = rx.recv().await.expect("one message");
+        budget.release(text.len());
+        use std::sync::atomic::Ordering;
+        assert_eq!(budget.used.load(Ordering::Acquire), 0);
     }
 }
