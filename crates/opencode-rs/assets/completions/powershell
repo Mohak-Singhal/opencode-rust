@@ -11,8 +11,8 @@
 $global:_opencode_rs_Completions = [hashtable]::new([System.StringComparer]::Ordinal)
 $global:_opencode_rs_Completions[''] = @{
   subcommands = @(
-    @{ name = 'upgrade'; description = 'Upgrade opencode-rs to the latest GitHub release, or to the given version' }
-    @{ name = 'update'; description = 'Upgrade opencode-rs to the latest GitHub release, or to the given version' }
+    @{ name = 'upgrade'; description = 'Upgrade OpenCode to the latest or a specific version' }
+    @{ name = 'update'; description = 'Upgrade OpenCode to the latest or a specific version' }
     @{ name = 'uninstall'; description = 'Uninstall OpenCode, keeping session data, configuration, and state' }
     @{ name = 'acp'; description = 'Start an Agent Client Protocol server' }
     @{ name = 'api'; description = 'Make a request to the running server' }
@@ -37,7 +37,7 @@ $global:_opencode_rs_Completions[''] = @{
     @{ name = 'auto'; forms = @('--auto'); takesValue = $false; negation = '--no-auto'; values = @(); pathType = $null; description = 'Auto-approve permissions that are not explicitly denied' }
     @{ name = 'continue'; forms = @('--continue', '-c'); takesValue = $false; negation = '--no-continue'; values = @(); pathType = $null; description = 'Continue the last session' }
     @{ name = 'session'; forms = @('--session', '-s'); takesValue = $true; values = @(); pathType = $null; description = 'Session ID to continue, or to create if it does not exist' }
-    @{ name = 'prompt'; forms = @('--prompt'); takesValue = $true; values = @(); pathType = $null; description = 'Prompt to use' }
+    @{ name = 'prompt'; forms = @('--prompt', '-p'); takesValue = $true; values = @(); pathType = $null; description = 'Prompt to use' }
   )
   arguments = @(
     @{ name = 'directory'; variadic = $false; values = @(); pathType = $null; description = 'Directory to start OpenCode in' }
@@ -46,8 +46,7 @@ $global:_opencode_rs_Completions[''] = @{
 $global:_opencode_rs_Completions['upgrade'] = @{
   subcommands = @()
   flags = @(
-    @{ name = 'method'; forms = @('--method', '-m'); takesValue = $true; values = @('curl', 'npm', 'pnpm', 'bun', 'yarn', 'vp', 'brew', 'winget'); pathType = $null; description = 'Ignored: opencode-rs installs only from its GitHub releases' }
-    @{ name = 'yes'; forms = @('--yes', '-y'); takesValue = $false; negation = '--no-yes'; values = @(); pathType = $null; description = 'Replace a local build without asking (required without an interactive terminal)' }
+    @{ name = 'method'; forms = @('--method', '-m'); takesValue = $true; values = @('curl', 'npm', 'pnpm', 'bun', 'yarn', 'vp', 'brew', 'winget'); pathType = $null; description = 'Installation method to use' }
   )
   arguments = @(
     @{ name = 'target'; variadic = $false; values = @(); pathType = $null; description = 'Version to upgrade to (with or without a leading v)' }
@@ -56,8 +55,7 @@ $global:_opencode_rs_Completions['upgrade'] = @{
 $global:_opencode_rs_Completions['update'] = @{
   subcommands = @()
   flags = @(
-    @{ name = 'method'; forms = @('--method', '-m'); takesValue = $true; values = @('curl', 'npm', 'pnpm', 'bun', 'yarn', 'vp', 'brew', 'winget'); pathType = $null; description = 'Ignored: opencode-rs installs only from its GitHub releases' }
-    @{ name = 'yes'; forms = @('--yes', '-y'); takesValue = $false; negation = '--no-yes'; values = @(); pathType = $null; description = 'Replace a local build without asking (required without an interactive terminal)' }
+    @{ name = 'method'; forms = @('--method', '-m'); takesValue = $true; values = @('curl', 'npm', 'pnpm', 'bun', 'yarn', 'vp', 'brew', 'winget'); pathType = $null; description = 'Installation method to use' }
   )
   arguments = @(
     @{ name = 'target'; variadic = $false; values = @(); pathType = $null; description = 'Version to upgrade to (with or without a leading v)' }
@@ -301,7 +299,7 @@ $global:_opencode_rs_Completions['mini'] = @{
     @{ name = 'replay-limit'; forms = @('--replay-limit'); takesValue = $true; values = @(); pathType = $null; description = 'Limit replay to the newest N messages (default: 200)' }
     @{ name = 'model'; forms = @('--model', '-m'); takesValue = $true; values = @(); pathType = $null; description = 'Model to use in the format provider/model' }
     @{ name = 'agent'; forms = @('--agent'); takesValue = $true; values = @(); pathType = $null; description = 'Agent to use' }
-    @{ name = 'prompt'; forms = @('--prompt'); takesValue = $true; values = @(); pathType = $null; description = 'Prompt to use' }
+    @{ name = 'prompt'; forms = @('--prompt', '-p'); takesValue = $true; values = @(); pathType = $null; description = 'Prompt to use' }
   )
   arguments = @()
 }
@@ -436,6 +434,7 @@ $global:_opencode_rs_Completions['machine'] = @{
     @{ name = 'add'; description = 'Add a machine and print a one-time join string' }
     @{ name = 'list'; description = 'List machines' }
     @{ name = 'remove'; description = 'Remove a machine' }
+    @{ name = 'update'; description = 'Update a machine''s worker' }
   )
   flags = @()
   arguments = @()
@@ -458,6 +457,18 @@ $global:_opencode_rs_Completions['machine list'] = @{
 $global:_opencode_rs_Completions['machine remove'] = @{
   subcommands = @()
   flags = @()
+  arguments = @(
+    @{ name = 'name'; variadic = $false; values = @(); pathType = $null; description = 'Name of the machine' }
+  )
+}
+$global:_opencode_rs_Completions['machine update'] = @{
+  subcommands = @()
+  flags = @(
+    @{ name = 'all'; forms = @('--all'); takesValue = $false; negation = '--no-all'; values = @(); pathType = $null; description = 'Update every online machine' }
+    @{ name = 'to'; forms = @('--to'); takesValue = $true; values = @(); pathType = $null; description = 'Worker version to update to, such as 0.2.0 (default: the one this server recommends)' }
+    @{ name = 'force'; forms = @('--force'); takesValue = $false; negation = '--no-force'; values = @(); pathType = $null; description = 'Stop running commands and port forwards instead of waiting for them' }
+    @{ name = 'wait'; forms = @('--wait'); takesValue = $false; negation = '--no-wait'; values = @(); pathType = $null; description = 'Wait until each machine reconnects on the new version' }
+  )
   arguments = @(
     @{ name = 'name'; variadic = $false; values = @(); pathType = $null; description = 'Name of the machine' }
   )

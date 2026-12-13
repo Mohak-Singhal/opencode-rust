@@ -7,8 +7,8 @@
 #
 
 complete -c opencode-rs -n '__fish_use_subcommand' -f
-complete -c opencode-rs -n '__fish_use_subcommand' -f -a 'upgrade' -d 'Upgrade opencode-rs to the latest GitHub release, or to the given version'
-complete -c opencode-rs -n '__fish_use_subcommand' -f -a 'update' -d 'Upgrade opencode-rs to the latest GitHub release, or to the given version'
+complete -c opencode-rs -n '__fish_use_subcommand' -f -a 'upgrade' -d 'Upgrade OpenCode to the latest or a specific version'
+complete -c opencode-rs -n '__fish_use_subcommand' -f -a 'update' -d 'Upgrade OpenCode to the latest or a specific version'
 complete -c opencode-rs -n '__fish_use_subcommand' -f -a 'uninstall' -d 'Uninstall OpenCode, keeping session data, configuration, and state'
 complete -c opencode-rs -n '__fish_use_subcommand' -f -a 'acp' -d 'Start an Agent Client Protocol server'
 complete -c opencode-rs -n '__fish_use_subcommand' -f -a 'api' -d 'Make a request to the running server'
@@ -34,7 +34,7 @@ complete -c opencode-rs -n '__fish_use_subcommand; and not __fish_contains_opt a
 complete -c opencode-rs -n '__fish_use_subcommand; and not __fish_contains_opt -s c continue no-continue' -l continue -s c -d 'Continue the last session'
 complete -c opencode-rs -n '__fish_use_subcommand; and not __fish_contains_opt -s c continue no-continue' -l no-continue -d 'Disable continue'
 complete -c opencode-rs -n '__fish_use_subcommand; and begin; not __fish_contains_opt -s s session; or contains -- (commandline -poc)[-1] --session -s; end' -l session -s s -d 'Session ID to continue, or to create if it does not exist' -r -f
-complete -c opencode-rs -n '__fish_use_subcommand; and begin; not __fish_contains_opt prompt; or contains -- (commandline -poc)[-1] --prompt; end' -l prompt -d 'Prompt to use' -r -f
+complete -c opencode-rs -n '__fish_use_subcommand; and begin; not __fish_contains_opt -s p prompt; or contains -- (commandline -poc)[-1] --prompt -p; end' -l prompt -s p -d 'Prompt to use' -r -f
 complete -c opencode-rs -n '__fish_use_subcommand; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt standalone no-standalone' -f -a '--standalone' -d 'Run with a private server instead of the background service'
 complete -c opencode-rs -n '__fish_use_subcommand; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt standalone no-standalone' -f -a '--no-standalone' -d 'Disable standalone'
 complete -c opencode-rs -n '__fish_use_subcommand; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt server' -f -a '--server' -d 'Connect to a server URL instead of the background service'
@@ -43,19 +43,16 @@ complete -c opencode-rs -n '__fish_use_subcommand; and not string match -q -- "-
 complete -c opencode-rs -n '__fish_use_subcommand; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s c continue no-continue' -f -a '--continue' -d 'Continue the last session'
 complete -c opencode-rs -n '__fish_use_subcommand; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s c continue no-continue' -f -a '--no-continue' -d 'Disable continue'
 complete -c opencode-rs -n '__fish_use_subcommand; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s s session' -f -a '--session' -d 'Session ID to continue, or to create if it does not exist'
-complete -c opencode-rs -n '__fish_use_subcommand; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt prompt' -f -a '--prompt' -d 'Prompt to use'
+complete -c opencode-rs -n '__fish_use_subcommand; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s p prompt' -f -a '--prompt' -d 'Prompt to use'
+complete -c opencode-rs -n '__fish_use_subcommand; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s p prompt' -f -a '-p' -d 'Prompt to use'
 complete -c opencode-rs -n '__fish_seen_subcommand_from upgrade' -f
-complete -c opencode-rs -n '__fish_seen_subcommand_from upgrade; and begin; not __fish_contains_opt -s m method; or contains -- (commandline -poc)[-1] --method -m; end' -l method -s m -d 'Ignored: opencode-rs installs only from its GitHub releases' -r -f -a 'curl npm pnpm bun yarn vp brew winget'
-complete -c opencode-rs -n '__fish_seen_subcommand_from upgrade; and not __fish_contains_opt -s y yes no-yes' -l yes -s y -d 'Replace a local build without asking (required without an interactive terminal)'
-complete -c opencode-rs -n '__fish_seen_subcommand_from upgrade; and not __fish_contains_opt -s y yes no-yes' -l no-yes -d 'Disable yes'
-complete -c opencode-rs -n '__fish_seen_subcommand_from upgrade; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s m method' -f -a '--method' -d 'Ignored: opencode-rs installs only from its GitHub releases'
+complete -c opencode-rs -n '__fish_seen_subcommand_from upgrade; and begin; not __fish_contains_opt -s m method; or contains -- (commandline -poc)[-1] --method -m; end' -l method -s m -d 'Installation method to use' -r -f -a 'curl npm pnpm bun yarn vp brew winget'
+complete -c opencode-rs -n '__fish_seen_subcommand_from upgrade; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s m method' -f -a '--method' -d 'Installation method to use'
 complete -c opencode-rs -n '__fish_seen_subcommand_from upgrade; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s y yes no-yes' -f -a '--yes' -d 'Replace a local build without asking (required without an interactive terminal)'
 complete -c opencode-rs -n '__fish_seen_subcommand_from upgrade; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s y yes no-yes' -f -a '--no-yes' -d 'Disable yes'
 complete -c opencode-rs -n '__fish_seen_subcommand_from update' -f
-complete -c opencode-rs -n '__fish_seen_subcommand_from update; and begin; not __fish_contains_opt -s m method; or contains -- (commandline -poc)[-1] --method -m; end' -l method -s m -d 'Ignored: opencode-rs installs only from its GitHub releases' -r -f -a 'curl npm pnpm bun yarn vp brew winget'
-complete -c opencode-rs -n '__fish_seen_subcommand_from update; and not __fish_contains_opt -s y yes no-yes' -l yes -s y -d 'Replace a local build without asking (required without an interactive terminal)'
-complete -c opencode-rs -n '__fish_seen_subcommand_from update; and not __fish_contains_opt -s y yes no-yes' -l no-yes -d 'Disable yes'
-complete -c opencode-rs -n '__fish_seen_subcommand_from update; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s m method' -f -a '--method' -d 'Ignored: opencode-rs installs only from its GitHub releases'
+complete -c opencode-rs -n '__fish_seen_subcommand_from update; and begin; not __fish_contains_opt -s m method; or contains -- (commandline -poc)[-1] --method -m; end' -l method -s m -d 'Installation method to use' -r -f -a 'curl npm pnpm bun yarn vp brew winget'
+complete -c opencode-rs -n '__fish_seen_subcommand_from update; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s m method' -f -a '--method' -d 'Installation method to use'
 complete -c opencode-rs -n '__fish_seen_subcommand_from update; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s y yes no-yes' -f -a '--yes' -d 'Replace a local build without asking (required without an interactive terminal)'
 complete -c opencode-rs -n '__fish_seen_subcommand_from update; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s y yes no-yes' -f -a '--no-yes' -d 'Disable yes'
 complete -c opencode-rs -n '__fish_seen_subcommand_from uninstall' -f
@@ -189,7 +186,7 @@ complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and not __fish_con
 complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and begin; not __fish_contains_opt replay-limit; or contains -- (commandline -poc)[-1] --replay-limit; end' -l replay-limit -d 'Limit replay to the newest N messages (default: 200)' -r -f
 complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and begin; not __fish_contains_opt -s m model; or contains -- (commandline -poc)[-1] --model -m; end' -l model -s m -d 'Model to use in the format provider/model' -r -f
 complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and begin; not __fish_contains_opt agent; or contains -- (commandline -poc)[-1] --agent; end' -l agent -d 'Agent to use' -r -f
-complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and begin; not __fish_contains_opt prompt; or contains -- (commandline -poc)[-1] --prompt; end' -l prompt -d 'Prompt to use' -r -f
+complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and begin; not __fish_contains_opt -s p prompt; or contains -- (commandline -poc)[-1] --prompt -p; end' -l prompt -s p -d 'Prompt to use' -r -f
 complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s c continue no-continue' -f -a '--continue' -d 'Continue the last session'
 complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s c continue no-continue' -f -a '--no-continue' -d 'Disable continue'
 complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s s session' -f -a '--session' -d 'Session ID to continue, or to create if it does not exist'
@@ -200,7 +197,8 @@ complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and not string mat
 complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt replay-limit' -f -a '--replay-limit' -d 'Limit replay to the newest N messages (default: 200)'
 complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s m model' -f -a '--model' -d 'Model to use in the format provider/model'
 complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt agent' -f -a '--agent' -d 'Agent to use'
-complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt prompt' -f -a '--prompt' -d 'Prompt to use'
+complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s p prompt' -f -a '--prompt' -d 'Prompt to use'
+complete -c opencode-rs -n '__fish_seen_subcommand_from mini; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt -s p prompt' -f -a '-p' -d 'Prompt to use'
 complete -c opencode-rs -n '__fish_seen_subcommand_from run' -f
 complete -c opencode-rs -n '__fish_seen_subcommand_from run; and not __fish_contains_opt -s c continue no-continue' -l continue -s c -d 'Continue the last session'
 complete -c opencode-rs -n '__fish_seen_subcommand_from run; and not __fish_contains_opt -s c continue no-continue' -l no-continue -d 'Disable continue'
@@ -271,10 +269,11 @@ complete -c opencode-rs -n '__fish_seen_subcommand_from service; and __fish_seen
 complete -c opencode-rs -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from set' -f
 complete -c opencode-rs -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from unset' -f
 complete -c opencode-rs -n '__fish_seen_subcommand_from reload' -f
-complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and not __fish_seen_subcommand_from add list remove' -f
-complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and not __fish_seen_subcommand_from add list remove' -f -a 'add' -d 'Add a machine and print a one-time join string'
-complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and not __fish_seen_subcommand_from add list remove' -f -a 'list' -d 'List machines'
-complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and not __fish_seen_subcommand_from add list remove' -f -a 'remove' -d 'Remove a machine'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and not __fish_seen_subcommand_from add list remove update' -f
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and not __fish_seen_subcommand_from add list remove update' -f -a 'add' -d 'Add a machine and print a one-time join string'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and not __fish_seen_subcommand_from add list remove update' -f -a 'list' -d 'List machines'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and not __fish_seen_subcommand_from add list remove update' -f -a 'remove' -d 'Remove a machine'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and not __fish_seen_subcommand_from add list remove update' -f -a 'update' -d 'Update a machine'"'"'s worker'
 complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from add' -f
 complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from add; and begin; not __fish_contains_opt url; or contains -- (commandline -poc)[-1] --url; end' -l url -d 'Use an external HTTP(S) server URL in the join string' -r -f
 complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from add; and not __fish_contains_opt replace no-replace' -l replace -d 'Replace the key of an already-paired machine'
@@ -284,6 +283,21 @@ complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen
 complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from add; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt replace no-replace' -f -a '--no-replace' -d 'Disable replace'
 complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from list' -f
 complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from remove' -f
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update' -f
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update; and not __fish_contains_opt all no-all' -l all -d 'Update every online machine'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update; and not __fish_contains_opt all no-all' -l no-all -d 'Disable all'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update; and begin; not __fish_contains_opt to; or contains -- (commandline -poc)[-1] --to; end' -l to -d 'Worker version to update to, such as 0.2.0 (default: the one this server recommends)' -r -f
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update; and not __fish_contains_opt force no-force' -l force -d 'Stop running commands and port forwards instead of waiting for them'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update; and not __fish_contains_opt force no-force' -l no-force -d 'Disable force'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update; and not __fish_contains_opt wait no-wait' -l wait -d 'Wait until each machine reconnects on the new version'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update; and not __fish_contains_opt wait no-wait' -l no-wait -d 'Disable wait'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt all no-all' -f -a '--all' -d 'Update every online machine'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt all no-all' -f -a '--no-all' -d 'Disable all'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt to' -f -a '--to' -d 'Worker version to update to, such as 0.2.0 (default: the one this server recommends)'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt force no-force' -f -a '--force' -d 'Stop running commands and port forwards instead of waiting for them'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt force no-force' -f -a '--no-force' -d 'Disable force'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt wait no-wait' -f -a '--wait' -d 'Wait until each machine reconnects on the new version'
+complete -c opencode-rs -n '__fish_seen_subcommand_from machine; and __fish_seen_subcommand_from update; and not string match -q -- "-*" (commandline -ct); and not __fish_contains_opt wait no-wait' -f -a '--no-wait' -d 'Disable wait'
 complete -c opencode-rs -n '__fish_seen_subcommand_from pair' -f
 complete -c opencode-rs -n '__fish_seen_subcommand_from pair; and begin; not __fish_contains_opt url; or contains -- (commandline -poc)[-1] --url; end' -l url -d 'Use an external HTTP(S) server URL in pairing links' -r -f
 complete -c opencode-rs -n '__fish_seen_subcommand_from pair; and not __fish_contains_opt remote no-remote' -l remote -d 'Pair through the OpenTunnel remote address, enabling remote access if needed (exposes the server to the internet)'

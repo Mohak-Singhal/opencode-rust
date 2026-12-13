@@ -143,8 +143,8 @@ _ocd()
       --server=*) ;;
       --session|-s) _skip_next=1 ;;
       --session=*|-s=*) ;;
-      --prompt) _skip_next=1 ;;
-      --prompt=*) ;;
+      --prompt|-p) _skip_next=1 ;;
+      --prompt=*|-p=*) ;;
       upgrade)
         _opencode_rs_upgrade "$i"
         return
@@ -224,7 +224,7 @@ _ocd()
     esac
   done
 
-  local _used_0="" _used_1="" _used_2="" _used_3="" _used_4="" _used_5=""
+  local _used_0="" _used_2="" _used_3="" _used_4="" _used_5=""
   for ((i = 1; i < cword; i++)); do
     case "${words[i]%%=*}" in
       --standalone|--no-standalone) _used_0=1 ;;
@@ -232,7 +232,7 @@ _ocd()
       --auto|--no-auto) _used_2=1 ;;
       --continue|-c|--no-continue) _used_3=1 ;;
       --session|-s) _used_4=1 ;;
-      --prompt) _used_5=1 ;;
+      --prompt|-p) _used_5=1 ;;
     esac
   done
   local _filtered_flags=""
@@ -241,7 +241,7 @@ _ocd()
   [[ -n "$_used_2" ]] || _filtered_flags+=" --auto --no-auto"
   [[ -n "$_used_3" ]] || _filtered_flags+=" --continue -c --no-continue"
   [[ -n "$_used_4" ]] || _filtered_flags+=" --session -s"
-  [[ -n "$_used_5" ]] || _filtered_flags+=" --prompt"
+  [[ -n "$_used_5" ]] || _filtered_flags+=" --prompt -p"
 
   # Complete flags (filtered) and subcommands
   if [[ "$cur" == -* ]]; then
@@ -266,16 +266,14 @@ _opencode_rs_upgrade()
       ;;
   esac
 
-  local _used_0="" _used_1=""
+  local _used_0=""
   for ((i = 1; i < cword; i++)); do
     case "${words[i]%%=*}" in
       --method|-m) _used_0=1 ;;
-      --yes|-y|--no-yes) _used_1=1 ;;
     esac
   done
   local _filtered_flags=""
   [[ -n "$_used_0" ]] || _filtered_flags+=" --method -m"
-  [[ -n "$_used_1" ]] || _filtered_flags+=" --yes -y --no-yes"
 
   # Complete flags (filtered) and subcommands
   if [[ "$cur" == -* ]]; then
@@ -299,16 +297,14 @@ _opencode_rs_update()
       ;;
   esac
 
-  local _used_0="" _used_1=""
+  local _used_0=""
   for ((i = 1; i < cword; i++)); do
     case "${words[i]%%=*}" in
       --method|-m) _used_0=1 ;;
-      --yes|-y|--no-yes) _used_1=1 ;;
     esac
   done
   local _filtered_flags=""
   [[ -n "$_used_0" ]] || _filtered_flags+=" --method -m"
-  [[ -n "$_used_1" ]] || _filtered_flags+=" --yes -y --no-yes"
 
   # Complete flags (filtered) and subcommands
   if [[ "$cur" == -* ]]; then
@@ -324,7 +320,7 @@ _opencode_rs_uninstall()
   local _command_index="$1"
   _init_completion -n "$COMP_WORDBREAKS" || return
 
-  local _used_0="" _used_1=""
+  local _used_0=""
   for ((i = 1; i < cword; i++)); do
     case "${words[i]%%=*}" in
       --dry-run|--no-dry-run) _used_0=1 ;;
@@ -376,7 +372,7 @@ _opencode_rs_api()
   case "$prev" in
   esac
 
-  local _used_0="" _used_1="" _used_2=""
+  local _used_0="" _used_2=""
   for ((i = 1; i < cword; i++)); do
     case "${words[i]%%=*}" in
       --data|-d) _used_0=1 ;;
@@ -602,7 +598,7 @@ _opencode_rs_auth_login()
   case "$prev" in
   esac
 
-  local _used_0="" _used_1=""
+  local _used_0=""
   for ((i = 1; i < cword; i++)); do
     case "${words[i]%%=*}" in
       --method) _used_0=1 ;;
@@ -712,7 +708,7 @@ _opencode_rs_mcp_add()
   case "$prev" in
   esac
 
-  local _used_0="" _used_1="" _used_2="" _used_3=""
+  local _used_0="" _used_2="" _used_3=""
   for ((i = 1; i < cword; i++)); do
     case "${words[i]%%=*}" in
       --url) _used_0=1 ;;
@@ -869,7 +865,7 @@ _opencode_rs_stats()
   case "$prev" in
   esac
 
-  local _used_0="" _used_1="" _used_2="" _used_3="" _used_4="" _used_5="" _used_6="" _used_7="" _used_8="" _used_9=""
+  local _used_0="" _used_2="" _used_3="" _used_4="" _used_5="" _used_6="" _used_7="" _used_8="" _used_9=""
   for ((i = 1; i < cword; i++)); do
     case "${words[i]%%=*}" in
       --days) _used_0=1 ;;
@@ -914,7 +910,7 @@ _opencode_rs_mini()
   case "$prev" in
   esac
 
-  local _used_0="" _used_1="" _used_2="" _used_3="" _used_4="" _used_5="" _used_6="" _used_7=""
+  local _used_0="" _used_2="" _used_3="" _used_4="" _used_5="" _used_6="" _used_7=""
   for ((i = 1; i < cword; i++)); do
     case "${words[i]%%=*}" in
       --continue|-c|--no-continue) _used_0=1 ;;
@@ -924,7 +920,7 @@ _opencode_rs_mini()
       --replay-limit) _used_4=1 ;;
       --model|-m) _used_5=1 ;;
       --agent) _used_6=1 ;;
-      --prompt) _used_7=1 ;;
+      --prompt|-p) _used_7=1 ;;
     esac
   done
   local _filtered_flags=""
@@ -935,7 +931,7 @@ _opencode_rs_mini()
   [[ -n "$_used_4" ]] || _filtered_flags+=" --replay-limit"
   [[ -n "$_used_5" ]] || _filtered_flags+=" --model -m"
   [[ -n "$_used_6" ]] || _filtered_flags+=" --agent"
-  [[ -n "$_used_7" ]] || _filtered_flags+=" --prompt"
+  [[ -n "$_used_7" ]] || _filtered_flags+=" --prompt -p"
 
   # Complete flags (filtered) and subcommands
   if [[ "$cur" == -* ]]; then
@@ -959,7 +955,7 @@ _opencode_rs_run()
       ;;
   esac
 
-  local _used_0="" _used_1="" _used_2="" _used_3="" _used_4="" _used_5="" _used_6="" _used_7="" _used_8="" _used_9="" _used_10="" _used_11=""
+  local _used_0="" _used_2="" _used_3="" _used_4="" _used_5="" _used_6="" _used_7="" _used_8="" _used_9="" _used_10="" _used_11=""
   for ((i = 1; i < cword; i++)); do
     case "${words[i]%%=*}" in
       --continue|-c|--no-continue) _used_0=1 ;;
@@ -1053,7 +1049,7 @@ _opencode_rs_session_list()
       ;;
   esac
 
-  local _used_0="" _used_1=""
+  local _used_0=""
   for ((i = 1; i < cword; i++)); do
     case "${words[i]%%=*}" in
       --max-count|-n) _used_0=1 ;;
@@ -1273,6 +1269,10 @@ _opencode_rs_machine()
         _opencode_rs_machine_remove "$i"
         return
         ;;
+      update)
+        _opencode_rs_machine_update "$i"
+        return
+        ;;
     esac
   done
 
@@ -1281,7 +1281,7 @@ _opencode_rs_machine()
     return
   fi
 
-  COMPREPLY=( $(compgen -W 'add list remove' -- "$cur") )
+  COMPREPLY=( $(compgen -W 'add list remove update' -- "$cur") )
 }
 
 _opencode_rs_machine_add()
@@ -1294,7 +1294,7 @@ _opencode_rs_machine_add()
   case "$prev" in
   esac
 
-  local _used_0="" _used_1=""
+  local _used_0=""
   for ((i = 1; i < cword; i++)); do
     case "${words[i]%%=*}" in
       --url) _used_0=1 ;;
@@ -1329,6 +1329,39 @@ _opencode_rs_machine_remove()
 
 }
 
+_opencode_rs_machine_update()
+{
+  local cur prev words cword i
+  local _command_index="$1"
+  _init_completion -n "$COMP_WORDBREAKS" || return
+
+  # Flag value completions
+  case "$prev" in
+  esac
+
+  local _used_0="" _used_2="" _used_3=""
+  for ((i = 1; i < cword; i++)); do
+    case "${words[i]%%=*}" in
+      --all|--no-all) _used_0=1 ;;
+      --to) _used_1=1 ;;
+      --force|--no-force) _used_2=1 ;;
+      --wait|--no-wait) _used_3=1 ;;
+    esac
+  done
+  local _filtered_flags=""
+  [[ -n "$_used_0" ]] || _filtered_flags+=" --all --no-all"
+  [[ -n "$_used_1" ]] || _filtered_flags+=" --to"
+  [[ -n "$_used_2" ]] || _filtered_flags+=" --force --no-force"
+  [[ -n "$_used_3" ]] || _filtered_flags+=" --wait --no-wait"
+
+  # Complete flags (filtered) and subcommands
+  if [[ "$cur" == -* ]]; then
+    COMPREPLY=( $(compgen -W "$_filtered_flags" -- "$cur") )
+    return
+  fi
+
+}
+
 _opencode_rs_pair()
 {
   local cur prev words cword i
@@ -1339,7 +1372,7 @@ _opencode_rs_pair()
   case "$prev" in
   esac
 
-  local _used_0="" _used_1="" _used_2=""
+  local _used_0="" _used_2=""
   for ((i = 1; i < cword; i++)); do
     case "${words[i]%%=*}" in
       --url) _used_0=1 ;;
@@ -1370,7 +1403,7 @@ _opencode_rs_serve()
   case "$prev" in
   esac
 
-  local _used_0="" _used_1="" _used_2="" _used_3="" _used_4=""
+  local _used_0="" _used_2="" _used_3="" _used_4=""
   for ((i = 1; i < cword; i++)); do
     case "${words[i]%%=*}" in
       --hostname) _used_0=1 ;;

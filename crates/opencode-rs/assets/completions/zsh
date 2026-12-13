@@ -14,8 +14,8 @@ _ocd() {
 
   local -a commands
   commands=(
-    'upgrade:Upgrade opencode-rs to the latest GitHub release, or to the given version'
-    'update:Upgrade opencode-rs to the latest GitHub release, or to the given version'
+    'upgrade:Upgrade OpenCode to the latest or a specific version'
+    'update:Upgrade OpenCode to the latest or a specific version'
     'uninstall:Uninstall OpenCode, keeping session data, configuration, and state'
     'acp:Start an Agent Client Protocol server'
     'api:Make a request to the running server'
@@ -47,7 +47,8 @@ _ocd() {
     '(--continue -c --no-continue)--no-continue[Disable continue]'
     '(--session -s)--session[Session ID to continue, or to create if it does not exist]:value:'
     '(--session -s)-s[Session ID to continue, or to create if it does not exist]:value:'
-    '(--prompt)--prompt[Prompt to use]:value:'
+    '(--prompt -p)--prompt[Prompt to use]:value:'
+    '(--prompt -p)-p[Prompt to use]:value:'
     -
     parent-arguments
     ':Directory to start OpenCode in:'
@@ -130,11 +131,8 @@ _ocd() {
 _opencode_rs_upgrade() {
   local -a specs
   specs=(
-    '(--method -m)--method[Ignored\: opencode-rs installs only from its GitHub releases]:value:(curl npm pnpm bun yarn vp brew winget)'
-    '(--method -m)-m[Ignored\: opencode-rs installs only from its GitHub releases]:value:(curl npm pnpm bun yarn vp brew winget)'
-    '(--yes -y --no-yes)--yes[Replace a local build without asking (required without an interactive terminal)]'
-    '(--yes -y --no-yes)-y[Replace a local build without asking (required without an interactive terminal)]'
-    '(--yes -y --no-yes)--no-yes[Disable yes]'
+    '(--method -m)--method[Installation method to use]:value:(curl npm pnpm bun yarn vp brew winget)'
+    '(--method -m)-m[Installation method to use]:value:(curl npm pnpm bun yarn vp brew winget)'
     ':Version to upgrade to (with or without a leading v):'
   )
   _arguments "${specs[@]}"
@@ -143,11 +141,8 @@ _opencode_rs_upgrade() {
 _opencode_rs_update() {
   local -a specs
   specs=(
-    '(--method -m)--method[Ignored\: opencode-rs installs only from its GitHub releases]:value:(curl npm pnpm bun yarn vp brew winget)'
-    '(--method -m)-m[Ignored\: opencode-rs installs only from its GitHub releases]:value:(curl npm pnpm bun yarn vp brew winget)'
-    '(--yes -y --no-yes)--yes[Replace a local build without asking (required without an interactive terminal)]'
-    '(--yes -y --no-yes)-y[Replace a local build without asking (required without an interactive terminal)]'
-    '(--yes -y --no-yes)--no-yes[Disable yes]'
+    '(--method -m)--method[Installation method to use]:value:(curl npm pnpm bun yarn vp brew winget)'
+    '(--method -m)-m[Installation method to use]:value:(curl npm pnpm bun yarn vp brew winget)'
     ':Version to upgrade to (with or without a leading v):'
   )
   _arguments "${specs[@]}"
@@ -561,7 +556,8 @@ _opencode_rs_mini() {
     '(--model -m)--model[Model to use in the format provider/model]:value:'
     '(--model -m)-m[Model to use in the format provider/model]:value:'
     '(--agent)--agent[Agent to use]:value:'
-    '(--prompt)--prompt[Prompt to use]:value:'
+    '(--prompt -p)--prompt[Prompt to use]:value:'
+    '(--prompt -p)-p[Prompt to use]:value:'
   )
   _arguments "${specs[@]}"
 }
@@ -783,6 +779,7 @@ _opencode_rs_machine() {
     'add:Add a machine and print a one-time join string'
     'list:List machines'
     'remove:Remove a machine'
+    'update:Update a machine'"'"'s worker'
   )
 
   local -a specs
@@ -808,6 +805,9 @@ _opencode_rs_machine() {
         remove)
           _opencode_rs_machine_remove
           ;;
+        update)
+          _opencode_rs_machine_update
+          ;;
       esac
       ;;
   esac
@@ -830,6 +830,21 @@ _opencode_rs_machine_list() {
 _opencode_rs_machine_remove() {
   local -a specs
   specs=(
+    ':Name of the machine:'
+  )
+  _arguments "${specs[@]}"
+}
+
+_opencode_rs_machine_update() {
+  local -a specs
+  specs=(
+    '(--all --no-all)--all[Update every online machine]'
+    '(--all --no-all)--no-all[Disable all]'
+    '(--to)--to[Worker version to update to, such as 0.2.0 (default: the one this server recommends)]:version:'
+    '(--force --no-force)--force[Stop running commands and port forwards instead of waiting for them]'
+    '(--force --no-force)--no-force[Disable force]'
+    '(--wait --no-wait)--wait[Wait until each machine reconnects on the new version]'
+    '(--wait --no-wait)--no-wait[Disable wait]'
     ':Name of the machine:'
   )
   _arguments "${specs[@]}"

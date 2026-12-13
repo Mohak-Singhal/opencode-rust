@@ -282,12 +282,10 @@ fn with(mut a: Vec<Param>, b: Vec<Param>) -> Vec<Param> {
 /// The executable's own name (`OPENCODE_CLI_NAME` build constant upstream).
 pub const CLI_NAME: &str = "opencode-rs";
 
-/// opencode-rs's own `upgrade` texts (upstream upgrades through an install method; opencode-rs installs its GitHub releases).
-pub const UPGRADE_DESCRIPTION: &str =
-    "Upgrade opencode-rs to the latest GitHub release, or to the given version";
-pub const METHOD_DESCRIPTION: &str = "Ignored: opencode-rs installs only from its GitHub releases";
-pub const YES_DESCRIPTION: &str =
-    "Replace a local build without asking (required without an interactive terminal)";
+/// `upgrade` texts, verbatim from upstream (`commands.ts`): the wizard
+/// prompts and root Command-select render these.
+pub const UPGRADE_DESCRIPTION: &str = "Upgrade OpenCode to the latest or a specific version";
+pub const METHOD_DESCRIPTION: &str = "Installation method to use";
 
 pub const UPDATER_METHODS: &[&str] =
     &["curl", "npm", "pnpm", "bun", "yarn", "vp", "brew", "winget"];
@@ -382,7 +380,6 @@ pub fn root() -> Cmd {
             .alias("m")
             .desc(METHOD_DESCRIPTION)
             .p(),
-            boolean("yes", "yes").alias("y").desc(YES_DESCRIPTION).p(),
         ],
     );
     upgrade.alias = Some("update");
@@ -745,6 +742,19 @@ pub fn root() -> Cmd {
                 ]),
                 cmd("list", "List machines", vec![]),
                 cmd("remove", "Remove a machine", vec![arg("name", "name", "Name of the machine", ArgMode::Required)]),
+                cmd("update", "Update a machine's worker", vec![
+                    arg("name", "name", "Name of the machine", ArgMode::Optional),
+                    boolean("all", "all").desc("Update every online machine").p(),
+                    string("to", "to")
+                        .desc("Worker version to update to, such as 0.2.0 (default: the one this server recommends)")
+                        .p(),
+                    boolean("force", "force")
+                        .desc("Stop running commands and port forwards instead of waiting for them")
+                        .p(),
+                    boolean("wait", "wait")
+                        .desc("Wait until each machine reconnects on the new version")
+                        .p(),
+                ]),
             ],
         )
         .globals(server_flags()),

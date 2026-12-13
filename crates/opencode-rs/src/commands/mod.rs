@@ -61,6 +61,7 @@ pub async fn dispatch(global: &Global, inv: &Invocation) -> anyhow::Result<i32> 
         "machine add" => machine::add(global, input).await,
         "machine list" => machine::list(global, input).await,
         "machine remove" => machine::remove(global, input).await,
+        "machine update" => machine::update(global, input).await,
         "stats" => stats::run(global, input).await,
         "acp" => crate::acp::run(global, input).await,
         "upgrade" => upgrade::upgrade(global, input).await,
