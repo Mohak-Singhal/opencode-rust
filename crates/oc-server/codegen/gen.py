@@ -1154,4 +1154,12 @@ w("")
 text = "\n".join(out)
 with open(OUT_PATH, "w") as f:
     f.write(text)
+# Format the output so `cargo fmt --check` passes on the generated file.
+import shutil
+import subprocess
+
+if shutil.which("rustfmt"):
+    subprocess.run(["rustfmt", "--edition", "2024", str(OUT_PATH)], check=False)
+else:
+    print("warning: rustfmt not found; generated file left unformatted", file=sys.stderr)
 print(f"wrote {OUT_PATH}: {len(g.items)} types, {len(g.lits)} literals, {len(op_infos)} operations")
