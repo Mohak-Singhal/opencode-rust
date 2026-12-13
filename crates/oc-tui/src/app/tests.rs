@@ -637,6 +637,64 @@ fn submit_while_streaming_queues_the_prompt() {
     );
 }
 
+#[test]
+fn queued_submit_renders_pending_row_then_clears_on_delivery() {
+    // Submit-flow golden (Phase 9 H7): typing during streaming and pressing
+    // Enter queues the prompt — the pending row renders in-frame while the
+    // editor is already clear — and delivery of that user message (the
+    // server echo arriving via apply_messages) clears the pending row,
+    // leaving the prompt as a real transcript user message.
+    let mut a = app();
+    let sid = session(&mut a);
+    let ev = |kind: &str, data: serde_json::Value| Event {
+        id: format!("evt_{}", crate::util::id_body(false)),
+        created: 80000,
+        kind: kind.into(),
+        data,
+        ..Default::default()
+    };
+    a.on_event(ev("session.execution.started", json!({"sessionID": sid})));
+    a.on_event(ev("session.step.started", json!({"sessionID": sid, "assistantMessageID": "msg_9", "agent": "build", "model": {"id":"claude-sonnet","providerID":"anthropic"}, "started": 80000})));
+    a.on_event(ev(
+        "session.text.started",
+        json!({"sessionID": sid, "assistantMessageID": "msg_9", "ordinal": 0}),
+    ));
+    a.on_event(ev("session.text.delta", json!({"sessionID": sid, "assistantMessageID": "msg_9", "ordinal": 0, "delta": "Streaming reply"})));
+    for c in "next prompt".chars() {
+        a.on_key(Stroke::key(&c.to_string()));
+    }
+    a.on_key(Stroke::key("return"));
+    assert_eq!(a.editor.text, "", "editor clears on submit");
+    let pending = a.store.pending.get(&sid).cloned().unwrap_or_default();
+    assert_eq!(pending.len(), 1, "one queued prompt admitted: {pending:?}");
+    let lines = render(&mut a, 80, 18);
+    println!("H7_PENDING_FRAME\n{}", lines.join("\n"));
+    assert!(
+        contains(&lines, "next prompt"),
+        "queued prompt renders as a pending row while streaming:\n{}",
+        lines.join("\n")
+    );
+    // Delivery: the server echoes the queued prompt as a real user message
+    // carrying the pending item's id; apply_messages clears the pending row.
+    let item_id = pending[0].id.clone();
+    let fetched: Vec<crate::api::types::Message> = serde_json::from_value(json!([
+        { "id": item_id, "type": "user", "text": "next prompt", "time": { "created": 90000 } }
+    ]))
+    .unwrap();
+    a.store.apply_messages(&sid, fetched, None);
+    assert!(
+        a.store.pending.get(&sid).is_none_or(Vec::is_empty),
+        "pending row cleared on delivery"
+    );
+    let lines = render(&mut a, 80, 18);
+    println!("H7_DELIVERED_FRAME\n{}", lines.join("\n"));
+    assert!(
+        contains(&lines, "next prompt"),
+        "delivered prompt is a transcript user message:\n{}",
+        lines.join("\n")
+    );
+}
+
 // session-tabs.tsx: the routed session's tab opens from the first route, so `--session` starts with its tab (and
 // the tab bar) like a session opened from the list.
 #[test]

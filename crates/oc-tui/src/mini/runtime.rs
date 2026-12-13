@@ -1864,21 +1864,28 @@ impl Runtime {
     }
 
     fn check_shell(&mut self) {
+        // The terminal SSE event (`session.shell.ended`) is the authoritative completion
+        // signal: it carries the final output and arrives even when the blocking POST reply
+        // is late or discarded. `Msg::ShellSent` remains the fallback when SSE is missed.
         let resolved = self
             .transport
             .as_ref()
             .and_then(|t| t.shell_wait.as_ref())
             .is_some_and(|w| w.resolved);
-        if resolved
-            && let Some(a) = self.active.as_ref()
-            && a.prompt.shell
-            && a.done
-        {
-            if let Some(t) = self.transport.as_mut() {
-                t.shell_wait = None;
-            }
-            self.finish_turn();
+        if !resolved {
+            return;
         }
+        if !self.active.as_ref().is_some_and(|a| a.prompt.shell) {
+            return;
+        }
+        // Mark the shell turn done here so a lost/stale POST reply cannot leave it Running.
+        if let Some(a) = self.active.as_mut() {
+            a.done = true;
+        }
+        if let Some(t) = self.transport.as_mut() {
+            t.shell_wait = None;
+        }
+        self.finish_turn();
     }
 
     // --- messages ----------------------------------------------------------------------------
@@ -2094,6 +2101,9 @@ impl Runtime {
             }
             Msg::ShellSent { token, error } => {
                 if self.active.as_ref().is_none_or(|a| a.token != token) {
+                    // A reply for a turn that already ended (stale) is ignored. The shell
+                    // turn now also completes from the terminal `session.shell.ended` event,
+                    // so a discarded reply can no longer leave the turn Running.
                     return;
                 }
                 if let Some(e) = error {
@@ -2541,6 +2551,13 @@ pub async fn run_mini(opts: TuiOptions, mini: MiniOptions) -> anyhow::Result<i32
     let client = Client::new(&opts.url, opts.password.as_deref(), &directory);
 
     // Terminal: raw mode, the startup cursor seed, the palette, paste and keyboard flags.
+    // Fail fast on a broken crossterm reader (see `ensure_event_reader_healthy`):
+    // the cursor query and the event loop would otherwise spin on its errors.
+    if crate::ensure_event_reader_healthy(crossterm::event::poll(std::time::Duration::ZERO))
+        .is_err()
+    {
+        return Ok(fail("opencode-rs mini requires a controlling terminal for input"));
+    }
     crate::restore::arm(crate::restore::PASTE);
     enable_raw_mode()?;
     let cursor_row = crossterm::cursor::position()
@@ -2552,8 +2569,7 @@ pub async fn run_mini(opts: TuiOptions, mini: MiniOptions) -> anyhow::Result<i32
     } else {
         probe_palette(1000, &mut caps)
     };
-    let kitty =
-        !settings.mono && crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
+    let kitty = !settings.mono && crate::keyboard_enhancement_supported();
     let mut out = std::io::stdout();
     out.write_all(b"\x1b[?2004h")?;
     if kitty {

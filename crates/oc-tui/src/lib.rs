@@ -295,10 +295,42 @@ impl app::event_loop::Hooks for TermHooks<'_> {
     }
 }
 
+/// Whether the terminal supports kitty keyboard enhancement, queried safely.
+///
+/// crossterm 0.29's `supports_keyboard_enhancement` retries reader errors
+/// forever with no deadline: when its internal event reader failed to
+/// initialise (observed when stdin is not a terminal: the reader source
+/// cannot be created, so `event::poll` errors instantly), the query becomes
+/// an infinite busy loop on the calling thread before the TUI even draws.
+/// A zero-timeout poll surfaces that broken-reader state immediately, so
+/// only query when the reader is healthy.
+pub(crate) fn keyboard_enhancement_supported() -> bool {
+    if crossterm::event::poll(std::time::Duration::ZERO).is_err() {
+        return false;
+    }
+    crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
+}
+
+/// Fail fast when crossterm's input reader is broken.
+///
+/// When the reader source failed to initialise (observed when stdin is not
+/// a terminal), every crossterm query that polls it — keyboard enhancement,
+/// cursor position via `Terminal::clear`, the event stream — errors
+/// instantly, and crossterm's query loops retry those errors forever with
+/// no deadline: an infinite busy loop at 100% CPU before the first frame.
+/// One zero-timeout poll distinguishes the broken state (`Err`) from a
+/// healthy reader (`Ok(false)`), including the stdin-redirected case on
+/// platforms where the `/dev/tty` fallback source does initialise.
+pub(crate) fn ensure_event_reader_healthy(poll: std::io::Result<bool>) -> anyhow::Result<()> {
+    poll.map(|_| ())
+        .map_err(|_| anyhow::anyhow!("the TUI requires a terminal on standard input"))
+}
+
 /// Run the TUI until the user exits. Returns the process exit code.
 pub async fn run(opts: TuiOptions) -> anyhow::Result<i32> {
+    ensure_event_reader_healthy(crossterm::event::poll(std::time::Duration::ZERO))?;
     let config = config::Config::load();
-    let kitty = crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
+    let kitty = keyboard_enhancement_supported();
     let screen = Screen {
         kitty,
         mouse: config.mouse(),
@@ -379,4 +411,33 @@ pub async fn run(opts: TuiOptions) -> anyhow::Result<i32> {
         println!("{e}");
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Regression: with stdin not a terminal (the `cargo test` harness), crossterm's
+    /// reader fails to initialise and its enhancement query loops forever on the
+    /// error. The guarded helper must return promptly instead.
+    #[test]
+    fn keyboard_enhancement_probe_terminates() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(super::keyboard_enhancement_supported());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("keyboard enhancement probe must not hang when the event reader is broken");
+    }
+
+    #[test]
+    fn broken_event_reader_fails_fast() {
+        let err = std::io::Error::other("Failed to initialize input reader");
+        let failed = super::ensure_event_reader_healthy(Err(err))
+            .expect_err("broken reader must fail fast, not spin in crossterm queries");
+        assert!(
+            failed.to_string().contains("requires a terminal"),
+            "{failed}"
+        );
+        assert!(super::ensure_event_reader_healthy(Ok(false)).is_ok());
+        assert!(super::ensure_event_reader_healthy(Ok(true)).is_ok());
+    }
 }

@@ -992,7 +992,10 @@ mod tests {
                 text.lines().all(|l| l.trim_end().chars().count() <= width),
                 "width {width}: {text}"
             );
-            assert!(text.contains("Start") && text.contains("Done"), "width {width}: {text}");
+            assert!(
+                text.contains("Start") && text.contains("Done"),
+                "width {width}: {text}"
+            );
             assert!(!text.contains("```"), "width {width}: {text}");
         }
         assert!(text_at(36).lines().count() > text_at(100).lines().count());

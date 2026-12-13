@@ -703,6 +703,31 @@ fn scroll_on_send_keep_leaves_the_transcript_where_it_is() {
     assert_eq!(a.view(&sid).scroll_from_bottom, 0);
 }
 
+/// Page / half-page / line scroll keys move the transcript by viewport-relative
+/// amounts and clamp at both ends (`session.page.*` commands).
+#[test]
+fn page_keys_scroll_by_viewport_amounts_and_clamp() {
+    let mut a = app();
+    let sid = session(&mut a);
+    a.transcript_lines = 100;
+    a.transcript_rect.height = 20;
+    assert!(a.run_command("session.page.up", None));
+    assert_eq!(a.view(&sid).scroll_from_bottom, 10);
+    assert!(a.run_command("session.page.up", None));
+    assert_eq!(a.view(&sid).scroll_from_bottom, 20);
+    assert!(a.run_command("session.page.down", None));
+    assert_eq!(a.view(&sid).scroll_from_bottom, 10);
+    assert!(a.run_command("session.half.page.up", None));
+    assert_eq!(a.view(&sid).scroll_from_bottom, 15);
+    assert!(a.run_command("session.line.down", None));
+    assert_eq!(a.view(&sid).scroll_from_bottom, 14);
+    // First jumps to the top (clamped at lines - height), last back to the bottom.
+    assert!(a.run_command("session.first", None));
+    assert_eq!(a.view(&sid).scroll_from_bottom, 80);
+    assert!(a.run_command("session.last", None));
+    assert_eq!(a.view(&sid).scroll_from_bottom, 0);
+}
+
 // ---- #62389: the docs command ------------------------------------------------------------------------------------
 
 #[test]

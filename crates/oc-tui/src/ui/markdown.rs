@@ -1153,7 +1153,10 @@ mod tests {
                 rows.iter().map(|l| l.text()).collect::<Vec<_>>()
             );
             let joined = rows.iter().map(|l| l.text()).collect::<Vec<_>>().join("\n");
-            assert!(joined.contains("Start") && joined.contains("Done"), "width {width}: {joined}");
+            assert!(
+                joined.contains("Start") && joined.contains("Done"),
+                "width {width}: {joined}"
+            );
             assert!(!joined.contains("```"), "width {width}: {joined}");
         }
         assert!(
