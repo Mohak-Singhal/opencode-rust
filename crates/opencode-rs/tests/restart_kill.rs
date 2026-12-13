@@ -99,7 +99,11 @@ fn http_request(
         .nth(1)
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
-    let body = text.splitn(2, "\r\n\r\n").nth(1).unwrap_or("").to_string();
+    let body = text
+        .split_once("\r\n\r\n")
+        .map(|x| x.1)
+        .unwrap_or("")
+        .to_string();
     (status, dechunk(&text, body))
 }
 
@@ -109,8 +113,7 @@ fn dechunk(head: &str, body: String) -> String {
     }
     let mut out = String::new();
     let mut rest = body.as_str();
-    loop {
-        let Some(nl) = rest.find("\r\n") else { break };
+    while let Some(nl) = rest.find("\r\n") {
         let Ok(size) = usize::from_str_radix(rest[..nl].trim(), 16) else {
             break;
         };

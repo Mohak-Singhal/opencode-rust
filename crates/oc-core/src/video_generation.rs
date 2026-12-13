@@ -978,10 +978,7 @@ mod tests {
         assert!(sel_dis.snapshot.codemode_tool("generate_video").is_none());
     }
 
-    async fn video_model(
-        engine: &Arc<Engine>,
-        work: &std::path::Path,
-    ) -> oc_ai::video::VideoModel {
+    async fn video_model(engine: &Arc<Engine>, work: &std::path::Path) -> oc_ai::video::VideoModel {
         let dir = work.display().to_string();
         let model = ModelRef {
             provider_id: "openrouter".into(),
@@ -1122,9 +1119,16 @@ mod tests {
             )
             .unwrap();
 
-        let got = engine.generate_video_get(id).unwrap().expect("job resolves");
+        let got = engine
+            .generate_video_get(id)
+            .unwrap()
+            .expect("job resolves");
         let blobs = got["blobs"].as_array().unwrap();
-        assert_eq!(blobs.len(), 1, "missing and non-string entries are dropped: {got}");
+        assert_eq!(
+            blobs.len(),
+            1,
+            "missing and non-string entries are dropped: {got}"
+        );
         assert_eq!(blobs[0]["id"], real_id);
         assert_eq!(blobs[0]["mime"], "video/mp4");
         // Internal fields never leak through `get`.

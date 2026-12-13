@@ -80,7 +80,9 @@ pub fn wakes(location: &str) -> bool {
 /// which names none, a fingerprint of the key. Another Console server is named too (`workspaceOf`).
 fn workspace_of(credential: &CredentialValue) -> Result<String, String> {
     let metadata = credential.metadata();
-    let org = metadata.and_then(|m| m.get("orgID")).and_then(Value::as_str);
+    let org = metadata
+        .and_then(|m| m.get("orgID"))
+        .and_then(Value::as_str);
     let workspace = match credential {
         CredentialValue::External { .. } => {
             return Err("OpenCode Console is not connected".into());
@@ -490,34 +492,33 @@ pub async fn read(
         .and_then(Value::as_array)
         .ok_or_else(|| "Expected { revision, files }".to_string())?
         .clone();
-    let results: Vec<Result<(String, Vec<u8>), String>> = futures::stream::iter(
-        entries.into_iter().filter_map(|file| {
+    let results: Vec<Result<(String, Vec<u8>), String>> =
+        futures::stream::iter(entries.into_iter().filter_map(|file| {
             let path = file.get("path")?.as_str()?.to_string();
             let sha = file.get("sha256")?.as_str()?.to_string();
             let text = file.get("text").and_then(Value::as_str).map(str::to_string);
             Some((path, sha, text))
-        }),
-    )
-    .map(|(path, sha, text)| {
-        let sender = &sender;
-        let slug = slug.clone();
-        async move {
-            match text {
-                Some(text) => Ok((path, text.into_bytes())),
-                None => sender
-                    .send_bytes(
-                        reqwest::Method::GET,
-                        &format!("/api/artifacts/{slug}/blobs/{sha}?revision={revision}"),
-                        Body::None,
-                    )
-                    .await
-                    .map(|bytes| (path, bytes)),
+        }))
+        .map(|(path, sha, text)| {
+            let sender = &sender;
+            let slug = slug.clone();
+            async move {
+                match text {
+                    Some(text) => Ok((path, text.into_bytes())),
+                    None => sender
+                        .send_bytes(
+                            reqwest::Method::GET,
+                            &format!("/api/artifacts/{slug}/blobs/{sha}?revision={revision}"),
+                            Body::None,
+                        )
+                        .await
+                        .map(|bytes| (path, bytes)),
+                }
             }
-        }
-    })
-    .buffer_unordered(4)
-    .collect()
-    .await;
+        })
+        .buffer_unordered(4)
+        .collect()
+        .await;
     results.into_iter().collect()
 }
 
@@ -600,7 +601,10 @@ mod tests {
         );
         let key = CredentialValue::Key {
             key: "k".into(),
-            metadata: meta(&[("orgID", "org_2"), ("server", "https://console.example.test")]),
+            metadata: meta(&[
+                ("orgID", "org_2"),
+                ("server", "https://console.example.test"),
+            ]),
         };
         assert_eq!(
             workspace_of(&key).unwrap(),

@@ -356,7 +356,11 @@ pub async fn serve_machine_file(
         return res;
     }
     let (status, start, end) = match range {
-        Range::Partial { start, end } => (StatusCode::PARTIAL_CONTENT, start as usize, end as usize + 1),
+        Range::Partial { start, end } => (
+            StatusCode::PARTIAL_CONTENT,
+            start as usize,
+            end as usize + 1,
+        ),
         _ => (StatusCode::OK, 0, file.bytes.len()),
     };
     let slice = file.bytes.slice(start..end);
@@ -374,7 +378,11 @@ pub async fn serve_machine_file(
     res
 }
 
-pub async fn serve_blob_content(headers: &HeaderMap, id: &str, blob: crate::backend::BlobFile) -> Response {
+pub async fn serve_blob_content(
+    headers: &HeaderMap,
+    id: &str,
+    blob: crate::backend::BlobFile,
+) -> Response {
     // The ID names one immutable sequence of bytes, so it is the strong ETag.
     let etag = format!("\"{id}\"");
     let common = |h: &mut HeaderMap| {
@@ -631,12 +639,8 @@ mod tests {
 
         // Strong and weak `If-None-Match` both answer 304 with no body.
         for inm in [etag.clone(), format!("W/{etag}"), "*".to_string()] {
-            let res = serve_blob_content(
-                &headers(&[("if-none-match", &inm)]),
-                &id,
-                blob.clone(),
-            )
-            .await;
+            let res =
+                serve_blob_content(&headers(&[("if-none-match", &inm)]), &id, blob.clone()).await;
             assert_eq!(res.status(), StatusCode::NOT_MODIFIED, "{inm}");
             assert_eq!(header(&res, "etag"), Some(etag.as_str()));
             assert_eq!(body_text(res).await, "");
@@ -655,20 +659,15 @@ mod tests {
             ("bytes=8-", "bytes 8-9/10", "89"),
             ("bytes=-3", "bytes 7-9/10", "789"),
         ] {
-            let res =
-                serve_blob_content(&headers(&[("range", range)]), &id, blob.clone()).await;
+            let res = serve_blob_content(&headers(&[("range", range)]), &id, blob.clone()).await;
             assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT, "{range}");
             assert_eq!(header(&res, "content-range"), Some(want_range));
             assert_eq!(body_text(res).await, want_body, "{range}");
         }
 
         // Unsatisfiable range: 416 with `bytes */N`.
-        let res = serve_blob_content(
-            &headers(&[("range", "bytes=20-30")]),
-            &id,
-            blob.clone(),
-        )
-        .await;
+        let res =
+            serve_blob_content(&headers(&[("range", "bytes=20-30")]), &id, blob.clone()).await;
         assert_eq!(res.status(), StatusCode::RANGE_NOT_SATISFIABLE);
         assert_eq!(header(&res, "content-range"), Some("bytes */10"));
 
@@ -722,12 +721,8 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
 
-        let res = serve_machine_file(
-            &Method::GET,
-            &headers(&[("range", "bytes=99-100")]),
-            file,
-        )
-        .await;
+        let res =
+            serve_machine_file(&Method::GET, &headers(&[("range", "bytes=99-100")]), file).await;
         assert_eq!(res.status(), StatusCode::RANGE_NOT_SATISFIABLE);
         assert_eq!(header(&res, "content-range"), Some("bytes */10"));
     }

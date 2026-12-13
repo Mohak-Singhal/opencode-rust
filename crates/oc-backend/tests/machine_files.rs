@@ -527,7 +527,9 @@ async fn machines_stay_disabled_when_only_the_request_location_enables_them() {
         .engine
         .experimental_machine_file_list(
             &ctx,
-            ExperimentalMachineFileListRequest { path: "/tmp".into() },
+            ExperimentalMachineFileListRequest {
+                path: "/tmp".into(),
+            },
         )
         .await
         .unwrap_err();
