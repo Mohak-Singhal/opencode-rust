@@ -746,10 +746,13 @@ async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
         }
         return Err(StepError::Declined);
     }
+    // A tool defect remains fatal even when every sibling completed before the join
+    // observed it. Do not make defect propagation depend on whether cancellation
+    // happened to interrupt another tool.
+    if let Some(d) = tool_defect {
+        return Err(StepError::Defect(anyhow::anyhow!(d)));
+    }
     if tools_interrupted {
-        if let Some(d) = tool_defect {
-            return Err(StepError::Defect(anyhow::anyhow!(d)));
-        }
         return Err(StepError::Interrupted);
     }
     if let Some(f) = record.failure {
@@ -910,6 +913,7 @@ mod tests {
     /// tests observe sibling cancellation without releasing any gate.
     struct Scripted {
         started: Arc<std::sync::Mutex<Vec<String>>>,
+        completed: Arc<std::sync::Mutex<Vec<String>>>,
         cancelled: Arc<std::sync::Mutex<Vec<String>>>,
         block_released: Arc<AtomicBool>,
         interrupt_released: Arc<AtomicBool>,
@@ -919,6 +923,7 @@ mod tests {
         fn new() -> Scripted {
             Scripted {
                 started: Arc::new(std::sync::Mutex::new(Vec::new())),
+                completed: Arc::new(std::sync::Mutex::new(Vec::new())),
                 cancelled: Arc::new(std::sync::Mutex::new(Vec::new())),
                 block_released: Arc::new(AtomicBool::new(false)),
                 interrupt_released: Arc::new(AtomicBool::new(false)),
@@ -935,10 +940,15 @@ mod tests {
             cancel: CancellationToken,
             stop: oc_tools::Stop,
         ) -> ToolRun {
-            self.started.lock().unwrap().push(call.name.clone());
-            match call.name.as_str() {
+            let call_name = call.name.clone();
+            self.started.lock().unwrap().push(call_name.clone());
+            let result = match call.name.as_str() {
                 "decline" => ToolRun::Declined { question: None },
                 "defect" => ToolRun::Defect("boom".into()),
+                "delayed-defect" => {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    ToolRun::Defect("boom".into())
+                }
                 "fail" => ToolRun::Failed {
                     error: SessionError::new("tool.execution", "nope"),
                     metadata: None,
@@ -1008,7 +1018,9 @@ mod tests {
                     metadata: None,
                     terminal: false,
                 },
-            }
+            };
+            self.completed.lock().unwrap().push(call_name);
+            result
         }
     }
 
@@ -1424,5 +1436,132 @@ mod tests {
                 assert_eq!(*runner.cancelled.lock().unwrap(), vec!["block".to_string()]);
             }
         }
+    }
+
+    /// End-to-end H7 proof using a local OpenAI-compatible SSE endpoint and the real attempt pipeline.
+    #[tokio::test]
+    async fn provider_stream_defect_is_reported_after_sibling_completion() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let body = concat!(
+            "data: {\"id\":\"chatcmpl-h7\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-test\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[",
+            "{\"index\":0,\"id\":\"call-defect\",\"type\":\"function\",\"function\":{\"name\":\"delayed-defect\",\"arguments\":\"{}\"}},",
+            "{\"index\":1,\"id\":\"call-sibling\",\"type\":\"function\",\"function\":{\"name\":\"sibling-ok\",\"arguments\":\"{}\"}}",
+            "]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n"
+        ).as_bytes().to_vec();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                let n = socket.read(&mut chunk).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..n]);
+                if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(headers.as_bytes()).await.unwrap();
+            socket.write_all(&body).await.unwrap();
+            socket.shutdown().await.unwrap();
+        });
+
+        let route = oc_ai::Route::new(
+            "h7-openai-chat",
+            oc_ai::protocols::openai_chat::protocol(),
+            oc_ai::Endpoint::new(Some(&origin), "/chat/completions"),
+            oc_ai::route::Framing::SseWithDone,
+        )
+        .initial_provider("openai", Some("openai"));
+        let language_model = route.model("gpt-test").unwrap();
+        let request = LLMRequest::new(language_model).prompt("run both tools");
+        let model = ModelRef {
+            id: "gpt-test".into(),
+            provider_id: "openai".into(),
+            variant: None,
+        };
+
+        let db = oc_storage::Database::memory().unwrap();
+        db.with(|conn| conn.execute_batch(
+            "INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('global', '/', 0, 0, '[]');
+             INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated)
+               VALUES ('ses_h7', 'global', 'h7', '/', '2.4.6', 1, 1);"
+        )).unwrap();
+        let bus = Bus::new(db);
+        let runner = Arc::new(Scripted::new());
+        let mut events = bus.subscribe();
+        let mut retry = Policy::default();
+
+        let result = attempt(Input {
+            bus: bus.clone(),
+            client: Client::with_http_client(reqwest::Client::new()),
+            session_id: "ses_h7".into(),
+            assistant_message_id: "msg_h7".into(),
+            agent: "build".into(),
+            model,
+            provider_metadata_key: "openai".into(),
+            cost: vec![],
+            request,
+            tool_choice_none: false,
+            tools: runner.clone(),
+            snapshots: None,
+            recover_continuation: false,
+            retry: &mut retry,
+            cancel: CancellationToken::new(),
+            location_closed: Arc::new(|| false),
+            interruption: None,
+            handoff_prepared: None,
+            retry_attempt: None,
+            retry_hook: None,
+            http_hook: None,
+            web_socket: None,
+            recover_overflow: Box::new(|| async { false }.boxed()),
+            recover_signature: Box::new(|| async { false }.boxed()),
+            sends_empty_signature: false,
+        })
+        .await;
+
+        server.await.unwrap();
+        assert!(
+            matches!(result, Err(StepError::Defect(_))),
+            "expected streamed defect, got {}",
+            if result.is_ok() { "Ok" } else { "Err" }
+        );
+        let mut started = runner.started.lock().unwrap().clone();
+        started.sort();
+        assert_eq!(
+            started,
+            vec!["delayed-defect".to_string(), "sibling-ok".to_string()]
+        );
+        assert_eq!(
+            *runner.completed.lock().unwrap(),
+            vec!["sibling-ok".to_string(), "delayed-defect".to_string()],
+            "the stream-driven sibling must complete before the defect, while result slots remain in provider call order"
+        );
+        assert!(
+            runner.cancelled.lock().unwrap().is_empty(),
+            "already-completed sibling must not be cancelled"
+        );
+        let mut observed = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            observed.push(event.kind.clone());
+        }
+        assert!(
+            observed.iter().any(|kind| kind == "session.step.started"),
+            "step start event missing: {observed:?}"
+        );
+        assert!(
+            observed.iter().any(|kind| kind == "session.step.failed"),
+            "defect must settle the assistant step as failed: {observed:?}"
+        );
     }
 }
