@@ -1,0 +1,97 @@
+{
+  "name": "zz-video-success",
+  "setup": [
+    {
+      "name": "write-provider-config",
+      "writeFile": {
+        "path": "{{home}}/.config/opencode/opencode.json",
+        "content": {
+          "providers": {
+            "openrouter": {
+              "package": "@opencode/ai/providers/openrouter",
+              "settings": {
+                "apiKey": "or-secret",
+                "baseURL": "http://127.0.0.1:{{stubPort}}/v1"
+              },
+              "models": {
+                "test/video": {
+                  "name": "Test Video",
+                  "type": "video",
+                  "package": "@opencode/ai/providers/openrouter/videos"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "reload-location",
+      "request": {
+        "method": "POST",
+        "path": "/api/location/reload",
+        "location": true
+      }
+    },
+    {
+      "name": "wait-provider",
+      "request": {
+        "method": "GET",
+        "path": "/api/provider/openrouter",
+        "location": true
+      },
+      "poll": {
+        "path": "$.data.id",
+        "timeoutMs": 60000
+      }
+    },
+    {
+      "name": "create-video",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/generate/video",
+        "location": true,
+        "body": {
+          "model": {
+            "providerID": "openrouter",
+            "id": "test/video"
+          },
+          "prompt": "a cat"
+        }
+      },
+      "capture": {
+        "jobID": "$.data.id"
+      },
+      "poll": {
+        "status": 200,
+        "timeoutMs": 15000
+      }
+    },
+    {
+      "name": "wait-completed",
+      "request": {
+        "method": "GET",
+        "path": "/api/experimental/generate/video/{{jobID}}",
+        "location": true
+      },
+      "poll": {
+        "path": "$.data.status",
+        "equals": "completed",
+        "timeoutMs": 60000
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/generate/video/{{jobID}}",
+    "location": true
+  },
+  "expectStatus": 200,
+  "stub": {
+    "video": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -1,0 +1,392 @@
+[
+ {
+  "kind": "select",
+  "opts": {
+   "message": "Pick a color",
+   "options": [
+    {
+     "value": "red",
+     "label": "Red"
+    },
+    {
+     "value": "green",
+     "label": "Green"
+    },
+    {
+     "value": "blue",
+     "label": "Blue"
+    }
+   ]
+  },
+  "keys": [
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Pick a color\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Red\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mGreen\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mBlue\u001b[22m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[6A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Pick a color\n\u001b[90m│\u001b[39m  \u001b[2mRed\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "red"
+ },
+ {
+  "kind": "select",
+  "opts": {
+   "message": "Pick a destination",
+   "options": [
+    {
+     "value": "alpha",
+     "label": "Alpha",
+     "hint": "first"
+    },
+    {
+     "value": "beta",
+     "label": "Beta",
+     "hint": "second"
+    },
+    {
+     "value": "gamma",
+     "label": "Gamma"
+    }
+   ],
+   "initialValue": "beta"
+  },
+  "keys": [
+   "\u001b[B",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Pick a destination\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mAlpha\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Beta \u001b[2m(second)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mGamma\u001b[22m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[6A\u001b[3B\u001b[J\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mBeta\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Gamma\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[6A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Pick a destination\n\u001b[90m│\u001b[39m  \u001b[2mGamma\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "gamma"
+ },
+ {
+  "kind": "select",
+  "opts": {
+   "message": "Pick a color",
+   "options": [
+    {
+     "value": "red",
+     "label": "Red"
+    },
+    {
+     "value": "green",
+     "label": "Green"
+    },
+    {
+     "value": "blue",
+     "label": "Blue"
+    }
+   ]
+  },
+  "keys": [
+   "\u001b[A",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Pick a color\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Red\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mGreen\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mBlue\u001b[22m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[6A\u001b[2B\u001b[J\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mRed\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mGreen\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Blue\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[6A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Pick a color\n\u001b[90m│\u001b[39m  \u001b[2mBlue\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "blue"
+ },
+ {
+  "kind": "select",
+  "opts": {
+   "message": "Pick a color",
+   "options": [
+    {
+     "value": "red",
+     "label": "Red"
+    },
+    {
+     "value": "green",
+     "label": "Green"
+    },
+    {
+     "value": "blue",
+     "label": "Blue"
+    }
+   ]
+  },
+  "keys": [
+   "\u0003"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Pick a color\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Red\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mGreen\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mBlue\u001b[22m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[6A\u001b[1B\u001b[J\u001b[31m■\u001b[39m  Pick a color\n\u001b[90m│\u001b[39m  \u001b[9m\u001b[2mRed\u001b[22m\u001b[29m\n\u001b[90m│\u001b[39m\n\u001b[?25h",
+   ""
+  ],
+  "result": "<cancel>"
+ },
+ {
+  "kind": "multiselect",
+  "opts": {
+   "message": "Choose toppings",
+   "options": [
+    {
+     "value": "cheese",
+     "label": "Cheese"
+    },
+    {
+     "value": "bacon",
+     "label": "Bacon"
+    },
+    {
+     "value": "onion",
+     "label": "Onion"
+    }
+   ],
+   "initialValues": [
+    "cheese"
+   ]
+  },
+  "keys": [
+   " ",
+   "\u001b[B",
+   " ",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Choose toppings\n\u001b[36m│\u001b[39m  \u001b[32m◼\u001b[39m Cheese\n\u001b[36m│\u001b[39m  \u001b[2m◻\u001b[22m \u001b[2mBacon\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m◻\u001b[22m \u001b[2mOnion\u001b[22m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[6A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  \u001b[36m◻\u001b[39m Cheese\u001b[4B",
+   "\u001b[999D\u001b[6A\u001b[2B\u001b[J\u001b[36m│\u001b[39m  \u001b[2m◻\u001b[22m \u001b[2mCheese\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[36m◻\u001b[39m Bacon\n\u001b[36m│\u001b[39m  \u001b[2m◻\u001b[22m \u001b[2mOnion\u001b[22m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[6A\u001b[3B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  \u001b[32m◼\u001b[39m Bacon\u001b[3B",
+   "\u001b[999D\u001b[6A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Choose toppings\n\u001b[90m│\u001b[39m  \u001b[2mBacon\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": [
+   "bacon"
+  ]
+ },
+ {
+  "kind": "multiselect",
+  "opts": {
+   "message": "Choose toppings",
+   "options": [
+    {
+     "value": "cheese",
+     "label": "Cheese"
+    },
+    {
+     "value": "bacon",
+     "label": "Bacon"
+    },
+    {
+     "value": "onion",
+     "label": "Onion"
+    }
+   ],
+   "required": true
+  },
+  "keys": [
+   "\r",
+   " ",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Choose toppings\n\u001b[36m│\u001b[39m  \u001b[36m◻\u001b[39m Cheese\n\u001b[36m│\u001b[39m  \u001b[2m◻\u001b[22m \u001b[2mBacon\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m◻\u001b[22m \u001b[2mOnion\u001b[22m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[6A\u001b[1B\u001b[J\u001b[33m▲\u001b[39m  Choose toppings\n\u001b[33m│\u001b[39m  \u001b[36m◻\u001b[39m Cheese\n\u001b[33m│\u001b[39m  \u001b[2m◻\u001b[22m \u001b[2mBacon\u001b[22m\n\u001b[33m│\u001b[39m  \u001b[2m◻\u001b[22m \u001b[2mOnion\u001b[22m\n\u001b[33m└\u001b[39m  \u001b[33mPlease select at least one option.\u001b[39m\n\u001b[0m\u001b[2mPress \u001b[90m\u001b[47m\u001b[7m space \u001b[27m\u001b[49m\u001b[39m to select, \u001b[90m\u001b[47m\u001b[7m enter \u001b[27m\u001b[49m\u001b[39m to submit\u001b[22m\u001b[0m\n",
+   "\u001b[999D\u001b[7A\u001b[1B\u001b[J\u001b[36m◆\u001b[39m  Choose toppings\n\u001b[36m│\u001b[39m  \u001b[32m◼\u001b[39m Cheese\n\u001b[36m│\u001b[39m  \u001b[2m◻\u001b[22m \u001b[2mBacon\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m◻\u001b[22m \u001b[2mOnion\u001b[22m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[6A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Choose toppings\n\u001b[90m│\u001b[39m  \u001b[2mCheese\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": [
+   "cheese"
+  ]
+ },
+ {
+  "kind": "multiselect",
+  "opts": {
+   "message": "Choose toppings",
+   "options": [
+    {
+     "value": "cheese",
+     "label": "Cheese"
+    },
+    {
+     "value": "bacon",
+     "label": "Bacon"
+    },
+    {
+     "value": "onion",
+     "label": "Onion"
+    }
+   ]
+  },
+  "keys": [
+   "\u0003"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Choose toppings\n\u001b[36m│\u001b[39m  \u001b[36m◻\u001b[39m Cheese\n\u001b[36m│\u001b[39m  \u001b[2m◻\u001b[22m \u001b[2mBacon\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m◻\u001b[22m \u001b[2mOnion\u001b[22m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[6A\u001b[1B\u001b[J\u001b[31m■\u001b[39m  Choose toppings\n\u001b[90m│\u001b[39m\n\u001b[?25h",
+   ""
+  ],
+  "result": "<cancel>"
+ },
+ {
+  "kind": "text",
+  "opts": {
+   "message": "Your name",
+   "placeholder": "Type here"
+  },
+  "keys": [
+   "ada",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Your name\n\u001b[36m│\u001b[39m  \u001b[7mT\u001b[27m\u001b[2mype here\u001b[22m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  a█\u001b[2B\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  ad█\u001b[2B\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  ada█\u001b[2B",
+   "\u001b[999D\u001b[4A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Your name\n\u001b[90m│\u001b[39m  \u001b[2mada\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "ada"
+ },
+ {
+  "kind": "text",
+  "opts": {
+   "message": "Edit the word",
+   "initialValue": "abc"
+  },
+  "keys": [
+   "d",
+   "",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Edit the word\n\u001b[36m│\u001b[39m  abc█\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  abcd█\u001b[2B",
+   "\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  abc█\u001b[2B",
+   "\u001b[999D\u001b[4A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Edit the word\n\u001b[90m│\u001b[39m  \u001b[2mabc\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "abc"
+ },
+ {
+  "kind": "text",
+  "opts": {
+   "message": "Your name",
+   "_validate": true,
+   "placeholder": "Type here"
+  },
+  "keys": [
+   "\r",
+   "x",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Your name\n\u001b[36m│\u001b[39m  \u001b[7mT\u001b[27m\u001b[2mype here\u001b[22m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[4A\u001b[1B\u001b[J\u001b[33m▲\u001b[39m  Your name\n\u001b[33m│\u001b[39m  \u001b[7mT\u001b[27m\u001b[2mype here\u001b[22m\n\u001b[33m└\u001b[39m  \u001b[33mRequired\u001b[39m\n",
+   "\u001b[999D\u001b[4A\u001b[1B\u001b[J\u001b[36m◆\u001b[39m  Your name\n\u001b[36m│\u001b[39m  x█\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[4A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Your name\n\u001b[90m│\u001b[39m  \u001b[2mx\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "x"
+ },
+ {
+  "kind": "text",
+  "opts": {
+   "message": "Your name"
+  },
+  "keys": [
+   "hi",
+   "\u0003"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Your name\n\u001b[36m│\u001b[39m  \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  h█\u001b[2B\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  hi█\u001b[2B",
+   "\u001b[999D\u001b[4A\u001b[1B\u001b[J\u001b[31m■\u001b[39m  Your name\n\u001b[90m│\u001b[39m  \u001b[9m\u001b[2mhi\u001b[22m\u001b[29m\n\u001b[90m│\u001b[39m\n\u001b[?25h",
+   ""
+  ],
+  "result": "<cancel>"
+ },
+ {
+  "kind": "password",
+  "opts": {
+   "message": "Secret"
+  },
+  "keys": [
+   "s3cret",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Secret\n\u001b[36m│\u001b[39m  \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  ▪\u001b[7m\u001b[8m_\u001b[28m\u001b[27m\u001b[2B\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  ▪▪\u001b[7m\u001b[8m_\u001b[28m\u001b[27m\u001b[2B\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  ▪▪▪\u001b[7m\u001b[8m_\u001b[28m\u001b[27m\u001b[2B\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  ▪▪▪▪\u001b[7m\u001b[8m_\u001b[28m\u001b[27m\u001b[2B\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  ▪▪▪▪▪\u001b[7m\u001b[8m_\u001b[28m\u001b[27m\u001b[2B\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  ▪▪▪▪▪▪\u001b[7m\u001b[8m_\u001b[28m\u001b[27m\u001b[2B",
+   "\u001b[999D\u001b[4A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Secret\n\u001b[90m│\u001b[39m  \u001b[2m▪▪▪▪▪▪\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "s3cret"
+ },
+ {
+  "kind": "password",
+  "opts": {
+   "message": "Secret",
+   "_validate": true
+  },
+  "keys": [
+   "\r",
+   "pw",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Secret\n\u001b[36m│\u001b[39m  \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[4A\u001b[1B\u001b[J\u001b[33m▲\u001b[39m  Secret\n\u001b[33m│\u001b[39m\n\u001b[33m└\u001b[39m  \u001b[33mRequired\u001b[39m\n",
+   "\u001b[999D\u001b[4A\u001b[1B\u001b[J\u001b[36m◆\u001b[39m  Secret\n\u001b[36m│\u001b[39m  ▪\u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m└\u001b[39m\n\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  ▪▪\u001b[7m\u001b[8m_\u001b[28m\u001b[27m\u001b[2B",
+   "\u001b[999D\u001b[4A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Secret\n\u001b[90m│\u001b[39m  \u001b[2m▪▪\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "pw"
+ },
+ {
+  "kind": "confirm",
+  "opts": {
+   "message": "Continue?",
+   "initialValue": true
+  },
+  "keys": [
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Continue?\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Yes \u001b[2m/\u001b[22m \u001b[2m○\u001b[22m \u001b[2mNo\u001b[22m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[4A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Continue?\n\u001b[90m│\u001b[39m  \u001b[2mYes\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": true
+ },
+ {
+  "kind": "confirm",
+  "opts": {
+   "message": "Continue?",
+   "initialValue": true
+  },
+  "keys": [
+   "\u001b[D",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Continue?\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Yes \u001b[2m/\u001b[22m \u001b[2m○\u001b[22m \u001b[2mNo\u001b[22m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[4A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mYes\u001b[22m \u001b[2m/\u001b[22m \u001b[32m●\u001b[39m No\u001b[2B",
+   "\u001b[999D\u001b[4A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Continue?\n\u001b[90m│\u001b[39m  \u001b[2mNo\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": false
+ },
+ {
+  "kind": "confirm",
+  "opts": {
+   "message": "Continue?"
+  },
+  "keys": [
+   "\u0003"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Continue?\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Yes \u001b[2m/\u001b[22m \u001b[2m○\u001b[22m \u001b[2mNo\u001b[22m\n\u001b[36m└\u001b[39m\n",
+   "\u001b[999D\u001b[4A\u001b[1B\u001b[J\u001b[31m■\u001b[39m  Continue?\n\u001b[90m│\u001b[39m  \u001b[9m\u001b[2mYes\u001b[22m\u001b[29m\n\u001b[90m│\u001b[39m\n\u001b[?25h",
+   ""
+  ],
+  "result": "<cancel>"
+ }
+]

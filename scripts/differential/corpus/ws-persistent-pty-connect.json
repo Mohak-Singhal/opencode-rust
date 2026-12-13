@@ -2,6 +2,14 @@
   "name": "ws-persistent-pty-connect",
   "setup": [
     {
+      "name": "shutdown-prior-daemon",
+      "request": {
+        "method": "POST",
+        "path": "/api/experimental/persistent-pty/shutdown",
+        "location": true
+      }
+    },
+    {
       "name": "create-session",
       "request": {
         "method": "POST",

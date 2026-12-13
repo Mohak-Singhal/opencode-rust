@@ -1,0 +1,61 @@
+{
+  "name": "zz-websearch-tavily-success",
+  "setup": [
+    {
+      "name": "write-websearch-config",
+      "writeFile": {
+        "path": "{{home}}/.config/opencode/opencode.json",
+        "content": {
+          "websearch": {
+            "provider": "tavily"
+          }
+        }
+      }
+    },
+    {
+      "name": "reload-location",
+      "request": {
+        "method": "POST",
+        "path": "/api/location/reload",
+        "location": true
+      }
+    },
+    {
+      "name": "create-prime-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "primeID": "$.data.id"
+      }
+    },
+    {
+      "name": "prompt-prime-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session/{{primeID}}/prompt",
+        "location": true,
+        "body": {
+          "text": "hello"
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/websearch",
+    "location": true,
+    "body": {
+      "query": "effect typescript",
+      "providerID": "tavily"
+    }
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

@@ -1,0 +1,498 @@
+[
+ {
+  "kind": "autocomplete",
+  "opts": {
+   "message": "Pick a fruit",
+   "options": [
+    {
+     "value": "apple",
+     "label": "Apple"
+    },
+    {
+     "value": "banana",
+     "label": "Banana"
+    },
+    {
+     "value": "cherry",
+     "label": "Cherry"
+    },
+    {
+     "value": "date",
+     "label": "Date"
+    }
+   ]
+  },
+  "keys": [
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Pick a fruit\n\n\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Apple\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mBanana\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mCherry\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDate\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m\u001b[2m↑/↓\u001b[22m\u001b[2m to select • \u001b[2mEnter:\u001b[22m\u001b[2m confirm • \u001b[2mType:\u001b[22m\u001b[2m to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[9A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Pick a fruit\n\u001b[90m│\u001b[39m  \u001b[2mApple\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "apple"
+ },
+ {
+  "kind": "autocomplete",
+  "opts": {
+   "message": "Pick a fruit",
+   "options": [
+    {
+     "value": "apple",
+     "label": "Apple"
+    },
+    {
+     "value": "banana",
+     "label": "Banana"
+    },
+    {
+     "value": "cherry",
+     "label": "Cherry"
+    },
+    {
+     "value": "date",
+     "label": "Date"
+    }
+   ]
+  },
+  "keys": [
+   "ba",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Pick a fruit\n\n\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Apple\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mBanana\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mCherry\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDate\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m\u001b[2m↑/↓\u001b[22m\u001b[2m to select • \u001b[2mEnter:\u001b[22m\u001b[2m confirm • \u001b[2mType:\u001b[22m\u001b[2m to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[9A\u001b[3B\u001b[J\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m b█\u001b[2m (1 match)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Banana\n\u001b[36m│\u001b[39m  \u001b[2m\u001b[2m↑/↓\u001b[22m\u001b[2m to select • \u001b[2mEnter:\u001b[22m\u001b[2m confirm • \u001b[2mType:\u001b[22m\u001b[2m to search\u001b[22m\n\u001b[36m└\u001b[39m\u001b[999D\u001b[6A\u001b[3B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m ba█\u001b[2m (1 match)\u001b[22m\u001b[3B",
+   "\u001b[999D\u001b[6A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Pick a fruit\n\u001b[90m│\u001b[39m  \u001b[2mBanana\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "banana"
+ },
+ {
+  "kind": "autocomplete",
+  "opts": {
+   "message": "Pick a fruit",
+   "options": [
+    {
+     "value": "apple",
+     "label": "Apple"
+    },
+    {
+     "value": "banana",
+     "label": "Banana"
+    },
+    {
+     "value": "cherry",
+     "label": "Cherry"
+    },
+    {
+     "value": "date",
+     "label": "Date"
+    }
+   ]
+  },
+  "keys": [
+   "\u001b[B",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Pick a fruit\n\n\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Apple\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mBanana\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mCherry\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDate\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m\u001b[2m↑/↓\u001b[22m\u001b[2m to select • \u001b[2mEnter:\u001b[22m\u001b[2m confirm • \u001b[2mType:\u001b[22m\u001b[2m to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[9A\u001b[3B\u001b[J\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m\u001b[2m\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mApple\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Banana\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mCherry\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDate\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m\u001b[2m↑/↓\u001b[22m\u001b[2m to select • \u001b[2mEnter:\u001b[22m\u001b[2m confirm • \u001b[2mType:\u001b[22m\u001b[2m to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[9A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Pick a fruit\n\u001b[90m│\u001b[39m  \u001b[2mBanana\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "banana"
+ },
+ {
+  "kind": "autocomplete",
+  "opts": {
+   "message": "Pick a fruit",
+   "options": [
+    {
+     "value": "apple",
+     "label": "Apple"
+    },
+    {
+     "value": "banana",
+     "label": "Banana"
+    },
+    {
+     "value": "cherry",
+     "label": "Cherry"
+    },
+    {
+     "value": "date",
+     "label": "Date"
+    }
+   ],
+   "maxItems": 2
+  },
+  "keys": [
+   "\u001b[B",
+   "\u001b[B",
+   "\u001b[B",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Pick a fruit\n\n\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Apple\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mBanana\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mCherry\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDate\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m\u001b[2m↑/↓\u001b[22m\u001b[2m to select • \u001b[2mEnter:\u001b[22m\u001b[2m confirm • \u001b[2mType:\u001b[22m\u001b[2m to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[9A\u001b[3B\u001b[J\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m\u001b[2m\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mApple\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Banana\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mCherry\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDate\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m\u001b[2m↑/↓\u001b[22m\u001b[2m to select • \u001b[2mEnter:\u001b[22m\u001b[2m confirm • \u001b[2mType:\u001b[22m\u001b[2m to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[9A\u001b[5B\u001b[J\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mBanana\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Cherry\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDate\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m\u001b[2m↑/↓\u001b[22m\u001b[2m to select • \u001b[2mEnter:\u001b[22m\u001b[2m confirm • \u001b[2mType:\u001b[22m\u001b[2m to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[9A\u001b[6B\u001b[J\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mCherry\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Date\n\u001b[36m│\u001b[39m  \u001b[2m\u001b[2m↑/↓\u001b[22m\u001b[2m to select • \u001b[2mEnter:\u001b[22m\u001b[2m confirm • \u001b[2mType:\u001b[22m\u001b[2m to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[9A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Pick a fruit\n\u001b[90m│\u001b[39m  \u001b[2mDate\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "date"
+ },
+ {
+  "kind": "autocomplete",
+  "opts": {
+   "message": "Pick a fruit",
+   "options": [
+    {
+     "value": "apple",
+     "label": "Apple"
+    },
+    {
+     "value": "banana",
+     "label": "Banana"
+    },
+    {
+     "value": "cherry",
+     "label": "Cherry"
+    },
+    {
+     "value": "date",
+     "label": "Date"
+    }
+   ]
+  },
+  "keys": [
+   "\u0003"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Pick a fruit\n\n\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Apple\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mBanana\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mCherry\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDate\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m\u001b[2m↑/↓\u001b[22m\u001b[2m to select • \u001b[2mEnter:\u001b[22m\u001b[2m confirm • \u001b[2mType:\u001b[22m\u001b[2m to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[9A\u001b[1B\u001b[J\u001b[31m■\u001b[39m  Pick a fruit\n\u001b[90m│\u001b[39m\u001b[9m\u001b[2m\u001b[22m\u001b[29m\n\u001b[?25h",
+   ""
+  ],
+  "result": "<cancel>"
+ },
+ {
+  "kind": "picker",
+  "opts": {
+   "choices": [
+    {
+     "value": "github",
+     "label": "GitHub",
+     "category": "Popular",
+     "connected": true,
+     "hint": "Source control"
+    },
+    {
+     "value": "linear",
+     "label": "Linear",
+     "category": "Popular",
+     "connected": false
+    },
+    {
+     "value": "figma",
+     "label": "Figma",
+     "category": "Services",
+     "connected": false
+    },
+    {
+     "value": "docs-mcp",
+     "label": "Docs MCP",
+     "category": "MCP",
+     "connected": true
+    },
+    {
+     "value": "db-mcp",
+     "label": "Database MCP",
+     "category": "MCP",
+     "connected": false,
+     "hint": "local"
+    }
+   ],
+   "kind": "integration"
+  },
+  "keys": [
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Select integration\n\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mPopular\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m GitHub \u001b[32m✓\u001b[39m \u001b[2m(Source control)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mLinear\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mServices\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mFigma\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mMCP\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDocs MCP\u001b[22m \u001b[32m✓\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDatabase MCP\u001b[22m \u001b[2m(local)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ to select • Enter: confirm • Type: to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[15A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Select integration\n\u001b[90m│\u001b[39m  \u001b[2mGitHub\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "github"
+ },
+ {
+  "kind": "picker",
+  "opts": {
+   "choices": [
+    {
+     "value": "github",
+     "label": "GitHub",
+     "category": "Popular",
+     "connected": true,
+     "hint": "Source control"
+    },
+    {
+     "value": "linear",
+     "label": "Linear",
+     "category": "Popular",
+     "connected": false
+    },
+    {
+     "value": "figma",
+     "label": "Figma",
+     "category": "Services",
+     "connected": false
+    },
+    {
+     "value": "docs-mcp",
+     "label": "Docs MCP",
+     "category": "MCP",
+     "connected": true
+    },
+    {
+     "value": "db-mcp",
+     "label": "Database MCP",
+     "category": "MCP",
+     "connected": false,
+     "hint": "local"
+    }
+   ],
+   "kind": "integration"
+  },
+  "keys": [
+   "git",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Select integration\n\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mPopular\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m GitHub \u001b[32m✓\u001b[39m \u001b[2m(Source control)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mLinear\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mServices\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mFigma\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mMCP\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDocs MCP\u001b[22m \u001b[32m✓\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDatabase MCP\u001b[22m \u001b[2m(local)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ to select • Enter: confirm • Type: to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[15A\u001b[2B\u001b[J\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m g█\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mPopular\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m GitHub \u001b[32m✓\u001b[39m \u001b[2m(Source control)\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mServices\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mFigma\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ to select • Enter: confirm • Type: to search\u001b[22m\n\u001b[36m└\u001b[39m\u001b[999D\u001b[10A\u001b[2B\u001b[J\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m gi█\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mPopular\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m GitHub \u001b[32m✓\u001b[39m \u001b[2m(Source control)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ to select • Enter: confirm • Type: to search\u001b[22m\n\u001b[36m└\u001b[39m\u001b[999D\u001b[7A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m git█\u001b[5B",
+   "\u001b[999D\u001b[7A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Select integration\n\u001b[90m│\u001b[39m  \u001b[2mGitHub\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "github"
+ },
+ {
+  "kind": "picker",
+  "opts": {
+   "choices": [
+    {
+     "value": "github",
+     "label": "GitHub",
+     "category": "Popular",
+     "connected": true,
+     "hint": "Source control"
+    },
+    {
+     "value": "linear",
+     "label": "Linear",
+     "category": "Popular",
+     "connected": false
+    },
+    {
+     "value": "figma",
+     "label": "Figma",
+     "category": "Services",
+     "connected": false
+    },
+    {
+     "value": "docs-mcp",
+     "label": "Docs MCP",
+     "category": "MCP",
+     "connected": true
+    },
+    {
+     "value": "db-mcp",
+     "label": "Database MCP",
+     "category": "MCP",
+     "connected": false,
+     "hint": "local"
+    }
+   ],
+   "kind": "integration"
+  },
+  "keys": [
+   "\u001b[B",
+   "\u001b[B",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Select integration\n\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mPopular\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m GitHub \u001b[32m✓\u001b[39m \u001b[2m(Source control)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mLinear\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mServices\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mFigma\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mMCP\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDocs MCP\u001b[22m \u001b[32m✓\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDatabase MCP\u001b[22m \u001b[2m(local)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ to select • Enter: confirm • Type: to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[15A\u001b[2B\u001b[J\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m\u001b[2m\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mPopular\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mGitHub\u001b[22m \u001b[32m✓\u001b[39m \u001b[2m(Source control)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Linear\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mServices\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mFigma\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mMCP\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDocs MCP\u001b[22m \u001b[32m✓\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDatabase MCP\u001b[22m \u001b[2m(local)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ to select • Enter: confirm • Type: to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[15A\u001b[6B\u001b[J\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mLinear\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mServices\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Figma\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mMCP\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDocs MCP\u001b[22m \u001b[32m✓\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDatabase MCP\u001b[22m \u001b[2m(local)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ to select • Enter: confirm • Type: to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[15A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Select integration\n\u001b[90m│\u001b[39m  \u001b[2mFigma\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "figma"
+ },
+ {
+  "kind": "picker",
+  "opts": {
+   "choices": [
+    {
+     "value": "github",
+     "label": "GitHub",
+     "category": "Popular",
+     "connected": true,
+     "hint": "Source control"
+    },
+    {
+     "value": "linear",
+     "label": "Linear",
+     "category": "Popular",
+     "connected": false
+    },
+    {
+     "value": "figma",
+     "label": "Figma",
+     "category": "Services",
+     "connected": false
+    },
+    {
+     "value": "docs-mcp",
+     "label": "Docs MCP",
+     "category": "MCP",
+     "connected": true
+    },
+    {
+     "value": "db-mcp",
+     "label": "Database MCP",
+     "category": "MCP",
+     "connected": false,
+     "hint": "local"
+    }
+   ],
+   "kind": "integration"
+  },
+  "keys": [
+   "zzzz",
+   "\r",
+   "",
+   "",
+   "",
+   "",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Select integration\n\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mPopular\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m GitHub \u001b[32m✓\u001b[39m \u001b[2m(Source control)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mLinear\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mServices\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mFigma\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mMCP\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDocs MCP\u001b[22m \u001b[32m✓\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDatabase MCP\u001b[22m \u001b[2m(local)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ to select • Enter: confirm • Type: to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[15A\u001b[2B\u001b[J\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m z█\n\u001b[36m│\u001b[39m  \u001b[33mNo integrations found\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ to select • Enter: confirm • Type: to search\u001b[22m\n\u001b[36m└\u001b[39m\u001b[999D\u001b[5A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m zz█\u001b[3B\u001b[999D\u001b[5A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m zzz█\u001b[3B\u001b[999D\u001b[5A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m zzzz█\u001b[3B",
+   "\u001b[999D\u001b[5A\u001b[1B\u001b[2K\u001b[G\u001b[33m▲\u001b[39m  Select integration\u001b[4B",
+   "\u001b[999D\u001b[5A\u001b[1B\u001b[J\u001b[36m◆\u001b[39m  Select integration\n\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m zzz█\n\u001b[36m│\u001b[39m  \u001b[33mNo integrations found\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ to select • Enter: confirm • Type: to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[5A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m zz█\u001b[3B",
+   "\u001b[999D\u001b[5A\u001b[2B\u001b[2K\u001b[G\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m z█\u001b[3B",
+   "\u001b[999D\u001b[5A\u001b[2B\u001b[J\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mPopular\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m GitHub \u001b[32m✓\u001b[39m \u001b[2m(Source control)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mLinear\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mServices\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mFigma\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mMCP\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDocs MCP\u001b[22m \u001b[32m✓\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDatabase MCP\u001b[22m \u001b[2m(local)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ to select • Enter: confirm • Type: to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[15A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Select integration\n\u001b[90m│\u001b[39m  \u001b[2mGitHub\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "github"
+ },
+ {
+  "kind": "picker",
+  "opts": {
+   "choices": [
+    {
+     "value": "github",
+     "label": "GitHub",
+     "category": "Popular",
+     "connected": true,
+     "hint": "Source control"
+    },
+    {
+     "value": "linear",
+     "label": "Linear",
+     "category": "Popular",
+     "connected": false
+    },
+    {
+     "value": "figma",
+     "label": "Figma",
+     "category": "Services",
+     "connected": false
+    },
+    {
+     "value": "docs-mcp",
+     "label": "Docs MCP",
+     "category": "MCP",
+     "connected": true
+    },
+    {
+     "value": "db-mcp",
+     "label": "Database MCP",
+     "category": "MCP",
+     "connected": false,
+     "hint": "local"
+    }
+   ],
+   "kind": "integration"
+  },
+  "keys": [
+   "\u0003"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Select integration\n\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mPopular\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m GitHub \u001b[32m✓\u001b[39m \u001b[2m(Source control)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mLinear\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mServices\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mFigma\u001b[22m\n\u001b[36m│\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[1mMCP\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDocs MCP\u001b[22m \u001b[32m✓\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mDatabase MCP\u001b[22m \u001b[2m(local)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ to select • Enter: confirm • Type: to search\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[15A\u001b[1B\u001b[J\u001b[31m■\u001b[39m  Select integration\n\u001b[90m│\u001b[39m\u001b[9m\u001b[2m\u001b[22m\u001b[29m\n\u001b[?25h",
+   ""
+  ],
+  "result": "<cancel>"
+ },
+ {
+  "kind": "picker",
+  "opts": {
+   "choices": [
+    {
+     "value": "github",
+     "label": "GitHub",
+     "category": "Popular",
+     "connected": true,
+     "hint": "Source control"
+    },
+    {
+     "value": "linear",
+     "label": "Linear",
+     "category": "Popular",
+     "connected": false
+    },
+    {
+     "value": "figma",
+     "label": "Figma",
+     "category": "Services",
+     "connected": false
+    },
+    {
+     "value": "docs-mcp",
+     "label": "Docs MCP",
+     "category": "MCP",
+     "connected": true
+    },
+    {
+     "value": "db-mcp",
+     "label": "Database MCP",
+     "category": "MCP",
+     "connected": false,
+     "hint": "local"
+    }
+   ],
+   "kind": "integration"
+  },
+  "keys": [
+   "\u001b[B",
+   "\u001b[B",
+   "\u001b[B",
+   "\r"
+  ],
+  "frames": [
+   "\u001b[?25l\u001b[90m│\u001b[39m\n\u001b[36m◆\u001b[39m  Select integration\n\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m \u001b[7m\u001b[8m_\u001b[28m\u001b[27m\n\u001b[36m│\u001b[39m  \u001b[1mPopular\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m GitHub \u001b[32m✓\u001b[39m \u001b[2m(Source control)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mLinear\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m…\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ navigate • Enter select\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[8A\u001b[2B\u001b[J\u001b[36m│\u001b[39m  \u001b[2mSearch:\u001b[22m\u001b[2m\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[1mPopular\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mGitHub\u001b[22m \u001b[32m✓\u001b[39m \u001b[2m(Source control)\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Linear\n\u001b[36m│\u001b[39m  \u001b[2m…\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ navigate • Enter select\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[8A\u001b[3B\u001b[J\u001b[36m│\u001b[39m  \u001b[2m…\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[1mPopular\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mLinear\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[1mServices\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Figma\n\u001b[36m│\u001b[39m  \u001b[2m…\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ navigate • Enter select\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[10A\u001b[4B\u001b[J\u001b[36m│\u001b[39m  \u001b[1mServices\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m○\u001b[22m \u001b[2mFigma\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[1mMCP\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[32m●\u001b[39m Docs MCP \u001b[32m✓\u001b[39m\n\u001b[36m│\u001b[39m  \u001b[2m…\u001b[22m\n\u001b[36m│\u001b[39m  \u001b[2m↑/↓ navigate • Enter select\u001b[22m\n\u001b[36m└\u001b[39m",
+   "\u001b[999D\u001b[10A\u001b[1B\u001b[J\u001b[32m◇\u001b[39m  Select integration\n\u001b[90m│\u001b[39m  \u001b[2mDocs MCP\u001b[22m\n\u001b[?25h",
+   ""
+  ],
+  "result": "docs-mcp",
+  "rows": 12,
+  "columns": 40
+ }
+]

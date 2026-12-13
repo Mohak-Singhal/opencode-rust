@@ -1,0 +1,64 @@
+{
+  "name": "zz-oauth-gitlab-complete",
+  "setup": [
+    {
+      "name": "wait-callback-port-free",
+      "waitPortFree": 8080,
+      "timeoutMs": 10000
+    },
+    {
+      "name": "create-attempt",
+      "request": {
+        "method": "POST",
+        "path": "/api/integration/gitlab/connect/oauth",
+        "location": true,
+        "body": {
+          "methodID": "pkce",
+          "answer": {
+            "instanceUrl": "http://127.0.0.1:{{stubPort}}"
+          }
+        }
+      },
+      "capture": {
+        "attemptID": "$.data.attemptID",
+        "attemptUrl": "$.data.url"
+      },
+      "poll": {
+        "status": 200,
+        "timeoutMs": 15000
+      }
+    },
+    {
+      "name": "drive-authorize-via-stub-idp",
+      "fetchAuthorizeUrl": "{{attemptUrl}}",
+      "expectStatus": 200,
+      "timeoutMs": 15000
+    },
+    {
+      "name": "wait-status-complete",
+      "request": {
+        "method": "GET",
+        "path": "/api/integration/gitlab/connect/oauth/{{attemptID}}",
+        "location": true
+      },
+      "poll": {
+        "path": "$.data.status",
+        "equals": "complete",
+        "timeoutMs": 30000
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/integration/gitlab",
+    "location": true
+  },
+  "expectStatus": 200,
+  "stub": {
+    "oauthIdp": true
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

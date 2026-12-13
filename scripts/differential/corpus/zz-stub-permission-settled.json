@@ -126,7 +126,7 @@
         ],
         "minLength": {
           "path": "$.data",
-          "min": 3
+          "min": 4
         },
         "timeoutMs": 30000
       }

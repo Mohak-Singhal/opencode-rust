@@ -1,0 +1,118 @@
+{
+  "name": "zz-stub-parallel-tools",
+  "setup": [
+    {
+      "name": "write-provider-config",
+      "writeFile": {
+        "path": "{{home}}/.config/opencode/opencode.json",
+        "content": {
+          "provider": {
+            "probe": {
+              "npm": "@ai-sdk/openai-compatible",
+              "name": "Probe",
+              "options": {
+                "baseURL": "http://127.0.0.1:{{stubPort}}/v1",
+                "apiKey": "sk-test"
+              },
+              "models": {
+                "m": {
+                  "id": "m",
+                  "name": "Probe Model"
+                }
+              }
+            }
+          },
+          "model": "probe/m"
+        }
+      }
+    },
+    {
+      "name": "reload-location",
+      "request": {
+        "method": "POST",
+        "path": "/api/location/reload",
+        "location": true
+      }
+    },
+    {
+      "name": "wait-provider",
+      "request": {
+        "method": "GET",
+        "path": "/api/provider/probe",
+        "location": true
+      },
+      "poll": {
+        "path": "$.data.id",
+        "timeoutMs": 60000
+      }
+    },
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    },
+    {
+      "name": "prompt",
+      "request": {
+        "method": "POST",
+        "path": "/api/session/{{sessionID}}/prompt",
+        "location": true,
+        "body": {
+          "text": "hello"
+        }
+      }
+    },
+    {
+      "name": "wait-settled",
+      "request": {
+        "method": "GET",
+        "path": "/api/session/{{sessionID}}/message",
+        "location": true
+      },
+      "poll": {
+        "timeoutMs": 30000,
+        "path": "$.data.0.outcome"
+      },
+      "capture": {
+        "assistantID": "$.data.1.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/session/{{sessionID}}/message",
+    "location": true
+  },
+  "stub": {
+    "toolCalls": [
+      {
+        "name": "shell",
+        "arguments": {
+          "command": "false"
+        }
+      },
+      {
+        "name": "shell",
+        "arguments": {
+          "command": "echo ok"
+        }
+      }
+    ]
+  },
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.cursor.next",
+    "$.cursor.previous",
+    "$.data.*.time.completed",
+    "$.data.*.time.**",
+    "$.**.time.**"
+  ]
+}

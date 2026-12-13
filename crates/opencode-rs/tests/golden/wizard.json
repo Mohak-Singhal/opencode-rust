@@ -1,0 +1,580 @@
+[
+ {
+  "name": "models-run",
+  "args": [
+   "models",
+   "--wizard"
+  ],
+  "keys": [
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "run"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs models\u001b[0m\n\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs models\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m \u001b[4m\u001b[37myes\u001b[0m \u001b[90m/\u001b[0m no\n\u001b[?25h\n"
+ },
+ {
+  "name": "models-decline",
+  "args": [
+   "models",
+   "--wizard"
+  ],
+  "keys": [
+   "\u001b[C",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "declined"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs models\u001b[0m\n\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs models\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[96mno\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[37mno\u001b[0m\n\u001b[?25h"
+ },
+ {
+  "name": "models-cancel-toggle",
+  "args": [
+   "models",
+   "--wizard"
+  ],
+  "keys": [
+   "\u0003"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "cancelled"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs models\u001b[0m\n\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs models\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u0007\u001b[?25h\n\u001b[31mWizard cancelled.\u001b[0m\n"
+ },
+ {
+  "name": "paths-skip-run",
+  "args": [
+   "debug",
+   "paths",
+   "home",
+   "--wizard"
+  ],
+  "keys": [
+   "\r",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "run"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs debug paths home\u001b[0m\n\n\u001b[1m\u001b[96mPATHS\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mARGUMENTS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Name?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Name?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs debug paths home\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m \u001b[4m\u001b[37myes\u001b[0m \u001b[90m/\u001b[0m no\n\u001b[?25h\n"
+ },
+ {
+  "name": "paths-set-choice",
+  "args": [
+   "debug",
+   "paths",
+   "home",
+   "--wizard"
+  ],
+  "keys": [
+   "y",
+   "\u001b[B",
+   "\u001b[B",
+   "\r",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "run"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs debug paths home\u001b[0m\n\n\u001b[1m\u001b[96mPATHS\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mARGUMENTS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Name?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Name?\u001b[0m \u001b[90m…\u001b[0m yes\n\u001b[?25h\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mName\u001b[0m \u001b[90m›\u001b[0m \n\u001b[96m❯\u001b[0m \u001b[4m\u001b[96mdb\u001b[0m \n  home \n  data \n  config \n  cache \n  state \n  tmp \n  bin \n  log \n  repos \u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mName\u001b[0m \u001b[90m›\u001b[0m \n  db \n\u001b[96m❯\u001b[0m \u001b[4m\u001b[96mhome\u001b[0m \n  data \n  config \n  cache \n  state \n  tmp \n  bin \n  log \n  repos \u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mName\u001b[0m \u001b[90m›\u001b[0m \n  db \n  home \n\u001b[96m❯\u001b[0m \u001b[4m\u001b[96mdata\u001b[0m \n  config \n  cache \n  state \n  tmp \n  bin \n  log \n  repos \u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mName\u001b[0m \u001b[90m…\u001b[0m  \u001b[37mdata\u001b[0m\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs debug paths home data\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m \u001b[4m\u001b[37myes\u001b[0m \u001b[90m/\u001b[0m no\n\u001b[?25h\n"
+ },
+ {
+  "name": "paths-cancel-set",
+  "args": [
+   "debug",
+   "paths",
+   "home",
+   "--wizard"
+  ],
+  "keys": [
+   "\u0003"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "cancelled"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs debug paths home\u001b[0m\n\n\u001b[1m\u001b[96mPATHS\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mARGUMENTS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Name?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u0007\u001b[?25h\n\u001b[31mWizard cancelled.\u001b[0m\n"
+ },
+ {
+  "name": "paths-cancel-choice",
+  "args": [
+   "debug",
+   "paths",
+   "home",
+   "--wizard"
+  ],
+  "keys": [
+   "y",
+   "\u0003"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "cancelled"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs debug paths home\u001b[0m\n\n\u001b[1m\u001b[96mPATHS\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mARGUMENTS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Name?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Name?\u001b[0m \u001b[90m…\u001b[0m yes\n\u001b[?25h\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mName\u001b[0m \u001b[90m›\u001b[0m \n\u001b[96m❯\u001b[0m \u001b[4m\u001b[96mdb\u001b[0m \n  home \n  data \n  config \n  cache \n  state \n  tmp \n  bin \n  log \n  repos \u0007\u001b[?25h\n\u001b[31mWizard cancelled.\u001b[0m\n"
+ },
+ {
+  "name": "paths-narrow",
+  "args": [
+   "debug",
+   "paths",
+   "home",
+   "--wizard"
+  ],
+  "keys": [
+   "\r",
+   "\r"
+  ],
+  "columns": 40,
+  "colors": true,
+  "end": {
+   "kind": "run"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs debug paths home\u001b[0m\n\n\u001b[1m\u001b[96mPATHS\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mARGUMENTS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Name?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Name?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs debug paths home\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m \u001b[4m\u001b[37myes\u001b[0m \u001b[90m/\u001b[0m no\n\u001b[?25h\n"
+ },
+ {
+  "name": "paths-nocolor",
+  "args": [
+   "debug",
+   "paths",
+   "home",
+   "--wizard"
+  ],
+  "keys": [
+   "\r",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": false,
+  "end": {
+   "kind": "run"
+  },
+  "expected": "opencode-rs vVERSION · Command wizard\nocd command line interface\nBuild a command interactively. Press Ctrl+C to cancel.\n\nCurrent command\n  $ opencode-rs debug paths home\n\nPATHS · ARGUMENTS\n\u001b[?25l? Set Name? › (y/N)\u001b[2K\u001b[G\u001b[2K\u001b[G✔ Set Name? … no\n\u001b[?25h\nCommand ready\n  $ opencode-rs debug paths home\n\n\u001b[?25l? Run this command? › yes / no\u001b[2K\u001b[G\u001b[2K\u001b[G✔ Run this command? … yes / no\n\u001b[?25h\n"
+ },
+ {
+  "name": "paths-noarg-skip-run",
+  "args": [
+   "debug",
+   "paths",
+   "--wizard"
+  ],
+  "keys": [
+   "\r",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "run"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs debug paths\u001b[0m\n\n\u001b[1m\u001b[96mPATHS\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mARGUMENTS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Name?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Name?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs debug paths\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m \u001b[4m\u001b[37myes\u001b[0m \u001b[90m/\u001b[0m no\n\u001b[?25h\n"
+ },
+ {
+  "name": "auth-list-format-json",
+  "args": [
+   "auth",
+   "list",
+   "--wizard"
+  ],
+  "keys": [
+   "y",
+   "\u001b[B",
+   "\r",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "run"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs auth list\u001b[0m\n\n\u001b[1m\u001b[96mLIST\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Output format (--format)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Output format (--format)?\u001b[0m \u001b[90m…\u001b[0m yes\n\u001b[?25h\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mOutput format (--format)\u001b[0m \u001b[90m›\u001b[0m \n\u001b[96m❯\u001b[0m \u001b[4m\u001b[96mdefault\u001b[0m \n  json \u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mOutput format (--format)\u001b[0m \u001b[90m›\u001b[0m \n  default \n\u001b[96m❯\u001b[0m \u001b[4m\u001b[96mjson\u001b[0m \u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mOutput format (--format)\u001b[0m \u001b[90m…\u001b[0m  \u001b[37mjson\u001b[0m\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs auth list --format json\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m \u001b[4m\u001b[37myes\u001b[0m \u001b[90m/\u001b[0m no\n\u001b[?25h\n"
+ },
+ {
+  "name": "auth-list-format-default",
+  "args": [
+   "auth",
+   "list",
+   "--wizard"
+  ],
+  "keys": [
+   "y",
+   "\r",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "run"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs auth list\u001b[0m\n\n\u001b[1m\u001b[96mLIST\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Output format (--format)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Output format (--format)?\u001b[0m \u001b[90m…\u001b[0m yes\n\u001b[?25h\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mOutput format (--format)\u001b[0m \u001b[90m›\u001b[0m \n\u001b[96m❯\u001b[0m \u001b[4m\u001b[96mdefault\u001b[0m \n  json \u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mOutput format (--format)\u001b[0m \u001b[90m…\u001b[0m  \u001b[37mdefault\u001b[0m\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs auth list --format default\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m \u001b[4m\u001b[37myes\u001b[0m \u001b[90m/\u001b[0m no\n\u001b[?25h\n"
+ },
+ {
+  "name": "stats-skip-decline",
+  "args": [
+   "stats",
+   "--wizard"
+  ],
+  "keys": [
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\u001b[C",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "declined"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs stats\u001b[0m\n\n\u001b[1m\u001b[96mSTATS\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Days (--days)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Days (--days)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show a calendar year (--year)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show a calendar year (--year)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show lifetime statistics (--all)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show lifetime statistics (--all)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Project (--project)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Project (--project)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show model usage (--models)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show model usage (--models)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show tool reliability (--tools)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show tool reliability (--tools)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show cost and token details (--cost)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show cost and token details (--cost)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show every detailed section (--full)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show every detailed section (--full)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Limit (--limit)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Limit (--limit)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Output statistics as JSON (--json)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Output statistics as JSON (--json)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs stats\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[96mno\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[37mno\u001b[0m\n\u001b[?25h"
+ },
+ {
+  "name": "stats-set-days-decline",
+  "args": [
+   "stats",
+   "--wizard"
+  ],
+  "keys": [
+   "y",
+   "30",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\u001b[C",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "declined"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs stats\u001b[0m\n\n\u001b[1m\u001b[96mSTATS\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Days (--days)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Days (--days)?\u001b[0m \u001b[90m…\u001b[0m yes\n\u001b[?25h\u001b[96m?\u001b[0m \u001b[1mDays (--days)\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96m\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mDays (--days)\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96m3\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mDays (--days)\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96m30\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mDays (--days)\u001b[0m \u001b[90m…\u001b[0m 30\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show a calendar year (--year)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show a calendar year (--year)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show lifetime statistics (--all)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show lifetime statistics (--all)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Project (--project)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Project (--project)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show model usage (--models)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show model usage (--models)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show tool reliability (--tools)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show tool reliability (--tools)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show cost and token details (--cost)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show cost and token details (--cost)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show every detailed section (--full)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show every detailed section (--full)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Limit (--limit)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Limit (--limit)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Output statistics as JSON (--json)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Output statistics as JSON (--json)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs stats --days 30\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[96mno\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[37mno\u001b[0m\n\u001b[?25h"
+ },
+ {
+  "name": "stats-set-limit-decline",
+  "args": [
+   "stats",
+   "--wizard"
+  ],
+  "keys": [
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "y",
+   "9",
+   "\r",
+   "\r",
+   "\u001b[C",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "declined"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs stats\u001b[0m\n\n\u001b[1m\u001b[96mSTATS\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Days (--days)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Days (--days)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show a calendar year (--year)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show a calendar year (--year)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show lifetime statistics (--all)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show lifetime statistics (--all)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Project (--project)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Project (--project)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show model usage (--models)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show model usage (--models)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show tool reliability (--tools)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show tool reliability (--tools)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show cost and token details (--cost)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show cost and token details (--cost)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show every detailed section (--full)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show every detailed section (--full)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Limit (--limit)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Limit (--limit)?\u001b[0m \u001b[90m…\u001b[0m yes\n\u001b[?25h\u001b[96m?\u001b[0m \u001b[1mLimit (--limit)\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96m\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mLimit (--limit)\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96m9\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mLimit (--limit)\u001b[0m \u001b[90m…\u001b[0m 9\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Output statistics as JSON (--json)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Output statistics as JSON (--json)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs stats --limit 9\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[96mno\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[37mno\u001b[0m\n\u001b[?25h"
+ },
+ {
+  "name": "api-decline",
+  "args": [
+   "api",
+   "--wizard"
+  ],
+  "keys": [
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "GET /api/info",
+   "\r",
+   "\u001b[C",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "declined"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs api\u001b[0m\n\n\u001b[1m\u001b[96mAPI\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Request body (--data)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Request body (--data)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[96m?\u001b[0m \u001b[1mHeader (--header) count\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96m0\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mHeader (--header) count\u001b[0m \u001b[90m…\u001b[0m 0\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet OpenAPI path or query parameter (--param)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet OpenAPI path or query parameter (--param)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs api\u001b[0m\n\n\u001b[1m\u001b[96mAPI\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mARGUMENTS\u001b[0m\n\u001b[96m?\u001b[0m \u001b[1mOperation | method path count\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96m1\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mOperation | method path count\u001b[0m \u001b[90m…\u001b[0m 1\n\u001b[?25h\u001b[96m?\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m›\u001b[0m \u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mG\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mGE\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mGET\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mGET \u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mGET /\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mGET /a\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mGET /ap\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mGET /api\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mGET /api/\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mGET /api/i\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mGET /api/in\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mGET /api/inf\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mGET /api/info\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mOperation | method path\u001b[0m \u001b[90m…\u001b[0m \u001b[37mGET /api/info\u001b[0m\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs api 'GET /api/info'\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[96mno\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[37mno\u001b[0m\n\u001b[?25h"
+ },
+ {
+  "name": "serve-skip-decline",
+  "args": [
+   "serve",
+   "--wizard"
+  ],
+  "keys": [
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\u001b[C",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "declined"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs serve\u001b[0m\n\n\u001b[1m\u001b[96mSERVE\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Hostname (--hostname)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Hostname (--hostname)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Port (--port)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Port (--port)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[96m?\u001b[0m \u001b[1mCors (--cors) count\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96m0\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mCors (--cors) count\u001b[0m \u001b[90m…\u001b[0m 0\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Service (--service)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Service (--service)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Stdio (--stdio)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Stdio (--stdio)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs serve\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[96mno\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[37mno\u001b[0m\n\u001b[?25h"
+ },
+ {
+  "name": "models-run-trailing-junk",
+  "args": [
+   "models",
+   "--wizard"
+  ],
+  "keys": [
+   "\r",
+   "junk"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "run"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs models\u001b[0m\n\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs models\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m \u001b[4m\u001b[37myes\u001b[0m \u001b[90m/\u001b[0m no\n\u001b[?25h\n"
+ },
+ {
+  "name": "paths-cancel-run-toggle",
+  "args": [
+   "debug",
+   "paths",
+   "home",
+   "--wizard"
+  ],
+  "keys": [
+   "\r",
+   "\u0003"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "cancelled"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs debug paths home\u001b[0m\n\n\u001b[1m\u001b[96mPATHS\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mARGUMENTS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Name?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Name?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs debug paths home\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u0007\u001b[?25h\n\u001b[31mWizard cancelled.\u001b[0m\n"
+ },
+ {
+  "name": "models-narrow40-run",
+  "args": [
+   "models",
+   "--wizard"
+  ],
+  "keys": [
+   "\r"
+  ],
+  "columns": 40,
+  "colors": true,
+  "end": {
+   "kind": "run"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs models\u001b[0m\n\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs models\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m \u001b[4m\u001b[37myes\u001b[0m \u001b[90m/\u001b[0m no\n\u001b[?25h\n"
+ },
+ {
+  "name": "stats-skip-run",
+  "args": [
+   "stats",
+   "--wizard"
+  ],
+  "keys": [
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "run"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs stats\u001b[0m\n\n\u001b[1m\u001b[96mSTATS\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Days (--days)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Days (--days)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show a calendar year (--year)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show a calendar year (--year)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show lifetime statistics (--all)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show lifetime statistics (--all)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Project (--project)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Project (--project)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show model usage (--models)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show model usage (--models)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show tool reliability (--tools)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show tool reliability (--tools)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show cost and token details (--cost)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show cost and token details (--cost)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Show every detailed section (--full)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Show every detailed section (--full)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Limit (--limit)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Limit (--limit)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Output statistics as JSON (--json)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Output statistics as JSON (--json)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs stats\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m \u001b[4m\u001b[37myes\u001b[0m \u001b[90m/\u001b[0m no\n\u001b[?25h\n"
+ },
+ {
+  "name": "auth-list-cancel-format",
+  "args": [
+   "auth",
+   "list",
+   "--wizard"
+  ],
+  "keys": [
+   "y",
+   "\u0003"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "cancelled"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs auth list\u001b[0m\n\n\u001b[1m\u001b[96mLIST\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Output format (--format)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Output format (--format)?\u001b[0m \u001b[90m…\u001b[0m yes\n\u001b[?25h\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mOutput format (--format)\u001b[0m \u001b[90m›\u001b[0m \n\u001b[96m❯\u001b[0m \u001b[4m\u001b[96mdefault\u001b[0m \n  json \u0007\u001b[?25h\n\u001b[31mWizard cancelled.\u001b[0m\n"
+ },
+ {
+  "name": "machine-add-bad-url-failed",
+  "args": [
+   "machine",
+   "add",
+   "--wizard"
+  ],
+  "keys": [
+   "y",
+   "not a url",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "failed",
+   "error": "~effect/cli/CliError/InvalidValue: Invalid value for flag --url: \"not a url\". Expected an HTTP(S) server URL without credentials, query parameters, or a fragment"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs machine add\u001b[0m\n\n\u001b[1m\u001b[96mADD\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Url (--url)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Url (--url)?\u001b[0m \u001b[90m…\u001b[0m yes\n\u001b[?25h\u001b[96m?\u001b[0m \u001b[1mUrl (--url)\u001b[0m \u001b[90m›\u001b[0m \u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mUrl (--url)\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mn\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mUrl (--url)\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mno\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mUrl (--url)\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mnot\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mUrl (--url)\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mnot \u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mUrl (--url)\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mnot a\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mUrl (--url)\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mnot a \u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mUrl (--url)\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mnot a u\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mUrl (--url)\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mnot a ur\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mUrl (--url)\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96mnot a url\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mUrl (--url)\u001b[0m \u001b[90m…\u001b[0m \u001b[37mnot a url\u001b[0m\n\u001b[?25h"
+ },
+ {
+  "name": "root-select-cancel",
+  "args": [
+   "--wizard"
+  ],
+  "keys": [
+   "\u0003"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "cancelled"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mCommand\u001b[0m \u001b[90m›\u001b[0m \n\u001b[96m❯\u001b[0m \u001b[4m\u001b[96mupgrade\u001b[0m \u001b[90m- Upgrade OpenCode to the latest or a specific version\u001b[0m\n  uninstall \n  acp \n  api \n  debug \n  auth \n  mcp \n  plugin \n  models \n↓ stats \u0007\u001b[?25h\n\u001b[31mWizard cancelled.\u001b[0m\n"
+ },
+ {
+  "name": "root-select-upgrade-decline",
+  "args": [
+   "--wizard"
+  ],
+  "keys": [
+   "\r",
+   "\r",
+   "\r",
+   "\u001b[C",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "declined"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mCommand\u001b[0m \u001b[90m›\u001b[0m \n\u001b[96m❯\u001b[0m \u001b[4m\u001b[96mupgrade\u001b[0m \u001b[90m- Upgrade OpenCode to the latest or a specific version\u001b[0m\n  uninstall \n  acp \n  api \n  debug \n  auth \n  mcp \n  plugin \n  models \n↓ stats \u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mCommand\u001b[0m \u001b[90m…\u001b[0m  \u001b[37mupgrade\u001b[0m\n\u001b[?25h\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs upgrade\u001b[0m\n\n\u001b[1m\u001b[96mUPGRADE\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Installation method to use (--method)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Installation method to use (--method)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs upgrade\u001b[0m\n\n\u001b[1m\u001b[96mUPGRADE\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mARGUMENTS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Target?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Target?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs upgrade\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[96mno\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[37mno\u001b[0m\n\u001b[?25h"
+ },
+ {
+  "name": "upgrade-skip-decline",
+  "args": [
+   "upgrade",
+   "--wizard"
+  ],
+  "keys": [
+   "\r",
+   "\r",
+   "\u001b[C",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "declined"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs upgrade\u001b[0m\n\n\u001b[1m\u001b[96mUPGRADE\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Installation method to use (--method)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Installation method to use (--method)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs upgrade\u001b[0m\n\n\u001b[1m\u001b[96mUPGRADE\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mARGUMENTS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Target?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Target?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs upgrade\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[96mno\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[37mno\u001b[0m\n\u001b[?25h"
+ },
+ {
+  "name": "upgrade-set-method-decline",
+  "args": [
+   "upgrade",
+   "--wizard"
+  ],
+  "keys": [
+   "y",
+   "\r",
+   "\r",
+   "\u001b[C",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "declined"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs upgrade\u001b[0m\n\n\u001b[1m\u001b[96mUPGRADE\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Installation method to use (--method)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Installation method to use (--method)?\u001b[0m \u001b[90m…\u001b[0m yes\n\u001b[?25h\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mInstallation method to use (--method)\u001b[0m \u001b[90m›\u001b[0m \n\u001b[96m❯\u001b[0m \u001b[4m\u001b[96mcurl\u001b[0m \n  npm \n  pnpm \n  bun \n  yarn \n  vp \n  brew \n  winget \u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mInstallation method to use (--method)\u001b[0m \u001b[90m…\u001b[0m  \u001b[37mcurl\u001b[0m\n\u001b[?25h\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs upgrade --method curl\u001b[0m\n\n\u001b[1m\u001b[96mUPGRADE\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mARGUMENTS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Target?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Target?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs upgrade --method curl\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[96mno\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[37mno\u001b[0m\n\u001b[?25h"
+ },
+ {
+  "name": "upgrade-set-target-decline",
+  "args": [
+   "upgrade",
+   "--wizard"
+  ],
+  "keys": [
+   "\r",
+   "y",
+   "1.2.3",
+   "\r",
+   "\u001b[C",
+   "\r"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "declined"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs upgrade\u001b[0m\n\n\u001b[1m\u001b[96mUPGRADE\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Installation method to use (--method)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Installation method to use (--method)?\u001b[0m \u001b[90m…\u001b[0m no\n\u001b[?25h\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs upgrade\u001b[0m\n\n\u001b[1m\u001b[96mUPGRADE\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mARGUMENTS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Target?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mSet Target?\u001b[0m \u001b[90m…\u001b[0m yes\n\u001b[?25h\u001b[96m?\u001b[0m \u001b[1mTarget\u001b[0m \u001b[90m›\u001b[0m \u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mTarget\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96m1\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mTarget\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96m1.\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mTarget\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96m1.2\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mTarget\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96m1.2.\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[96m?\u001b[0m \u001b[1mTarget\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96m1.2.3\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mTarget\u001b[0m \u001b[90m…\u001b[0m \u001b[37m1.2.3\u001b[0m\n\u001b[?25h\n\u001b[1m\u001b[32mCommand ready\u001b[0m\n\u001b[96m  $ opencode-rs upgrade 1.2.3\u001b[0m\n\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m \u001b[4m\u001b[96myes\u001b[0m \u001b[90m/\u001b[0m no\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m›\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[96mno\u001b[0m\u001b[2K\u001b[G\u001b[2K\u001b[G\u001b[32m✔\u001b[0m \u001b[1mRun this command?\u001b[0m \u001b[90m…\u001b[0m yes \u001b[90m/\u001b[0m \u001b[4m\u001b[37mno\u001b[0m\n\u001b[?25h"
+ },
+ {
+  "name": "upgrade-cancel-method",
+  "args": [
+   "upgrade",
+   "--wizard"
+  ],
+  "keys": [
+   "\u0003"
+  ],
+  "columns": 100,
+  "colors": true,
+  "end": {
+   "kind": "cancelled"
+  },
+  "expected": "\u001b[1m\u001b[96mopencode-rs\u001b[0m \u001b[37mvVERSION\u001b[0m \u001b[1m\u001b[37m· Command wizard\u001b[0m\nocd command line interface\n\u001b[90mBuild a command interactively. Press Ctrl+C to cancel.\u001b[0m\n\n\u001b[1m\u001b[37mCurrent command\u001b[0m\n\u001b[35m  $ opencode-rs upgrade\u001b[0m\n\n\u001b[1m\u001b[96mUPGRADE\u001b[0m \u001b[90m·\u001b[0m \u001b[1m\u001b[37mFLAGS\u001b[0m\n\u001b[?25l\u001b[96m?\u001b[0m \u001b[1mSet Installation method to use (--method)?\u001b[0m \u001b[90m›\u001b[0m \u001b[90m(y/N)\u001b[0m\u0007\u001b[?25h\n\u001b[31mWizard cancelled.\u001b[0m\n"
+ }
+]

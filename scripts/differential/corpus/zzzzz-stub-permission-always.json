@@ -7,7 +7,7 @@
         "path": "{{home}}/.config/opencode/opencode.json",
         "content": {
           "provider": {
-            "probe": {
+            "probe-always": {
               "npm": "@ai-sdk/openai-compatible",
               "name": "Probe",
               "options": {
@@ -22,7 +22,7 @@
               }
             }
           },
-          "model": "probe/m",
+          "model": "probe-always/m",
           "permission": {
             "shell": "ask"
           }
@@ -41,7 +41,7 @@
       "name": "wait-provider",
       "request": {
         "method": "GET",
-        "path": "/api/provider/probe",
+        "path": "/api/provider/probe-always",
         "location": true
       },
       "poll": {

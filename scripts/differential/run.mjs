@@ -16,10 +16,11 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { createServer, connect as netConnect } from "node:net";
-import { tmpdir } from "node:os";
+import { loadavg, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compareResponses } from "./compare.mjs";
@@ -108,8 +109,12 @@ function validateCases(cases, sourceName) {
           if (typeof s.waitStubHits !== "number" || s.waitStubHits < 1) problems.push(`${where} setup[${j}]: waitStubHits must be a positive number`);
         } else if (s?.waitStubChunks !== undefined) {
           if (typeof s.waitStubChunks !== "number" || s.waitStubChunks < 1) problems.push(`${where} setup[${j}]: waitStubChunks must be a positive number`);
+        } else if (s?.waitPortFree !== undefined) {
+          if (typeof s.waitPortFree !== "number" || s.waitPortFree < 1 || s.waitPortFree > 65535) problems.push(`${where} setup[${j}]: waitPortFree must be a valid port number`);
+        } else if (s?.fetchAuthorizeUrl !== undefined) {
+          if (typeof s.fetchAuthorizeUrl !== "string" || !s.fetchAuthorizeUrl) problems.push(`${where} setup[${j}]: fetchAuthorizeUrl must be a non-empty string`);
         } else if (!s || typeof s !== "object" || typeof s.request?.method !== "string" || typeof s.request?.path !== "string") {
-          problems.push(`${where} setup[${j}]: needs request.method / request.path (or writeFile/waitStubHits)`);
+          problems.push(`${where} setup[${j}]: needs request.method / request.path (or writeFile/waitStubHits/waitPortFree/fetchAuthorizeUrl)`);
         }
         for (const [varName, path] of Object.entries(s?.capture ?? {})) {
           if (typeof path !== "string" || !path.startsWith("$")) problems.push(`${where} setup[${j}]: capture "${varName}" must be a "$…" path`);
@@ -229,8 +234,31 @@ function serverEnv(callerEnv, sideDir) {
   env.XDG_CACHE_HOME = join(sideDir, ".cache");
   env.XDG_CONFIG_HOME = join(sideDir, ".config");
   env.XDG_STATE_HOME = join(sideDir, ".local", "state");
+  // Phase 8N: the port downloads the pinned opencode-pty daemon binary from
+  // npm into the fresh per-side cache on first persistent-terminal use;
+  // through the MITM proxy that download fails (503). Point OPENCODE_PTY_BIN
+  // at an already-installed pinned binary (darwin-arm64 0.6.0, sha256
+  // 9a39dc48...) when the host has one; no-op elsewhere.
+  if (!env.OPENCODE_PTY_BIN && callerEnv.HOME) {
+    const pinnedPty = join(callerEnv.HOME, ".cache", "opencode", "bin", "opencode-pty", "0.6.0-9a39dc481a87f890", "opencode-pty");
+    if (existsSync(pinnedPty)) env.OPENCODE_PTY_BIN = pinnedPty;
+  }
   env.NO_PROXY = "127.0.0.1,localhost,::1";
   env.no_proxy = env.NO_PROXY;
+  // Stub-IdP OAuth cases (GitLab PKCE): this env override makes a localhost
+  // instance legal on both sides (upstream gitlab.ts bundled-app guard,
+  // port gitlab.rs equivalent). Pinning also prevents caller-env leakage.
+  env.GITLAB_OAUTH_CLIENT_ID = "stub-oauth-client";
+  delete env.GITLAB_INSTANCE_URL;
+  // MITM proxy for the websearch-success case (see startMitmProxy): started
+  // before provisioning so both spawned servers inherit it; unset when the
+  // harness reuses preset (pre-running) servers.
+  if (mitmPort) {
+    const proxy = `http://127.0.0.1:${mitmPort}`;
+    env.HTTPS_PROXY = proxy;
+    env.https_proxy = proxy;
+    env.NODE_EXTRA_CA_CERTS = join(FIXTURES_DIR, "mitm", "ca.pem");
+  }
   delete env.PWD;
   delete env.OLDPWD;
   return env;
@@ -436,8 +464,10 @@ export function normalizeWsFrames(rawFrames) {
   const flushPlain = () => { out.push(...pendingPlain); pendingPlain = []; };
   for (const e of entries) {
     if (e.kind === "meta") {
+      // Cursor metadata is independent of the PTY byte stream. Moving it
+      // ahead of text must not split one logical stream at a replay/live
+      // boundary; keep pending plain payloads coalesced across meta frames.
       out.push(e);
-      flushPlain();
     } else if (e.kind === "text" || e.kind === "binary") {
       const last = pendingPlain[pendingPlain.length - 1];
       if (last && last.kind === e.kind) last.data += e.data;
@@ -723,6 +753,8 @@ let stubScript = {};
 let stubPort = "";
 const stubCaptured = [];
 let stubChunksSent = 0;
+let mitmPort = "";
+const mitmCaptured = [];
 
 function stubChatBody(req) {
   const text = stubScript.content ?? "ok";
@@ -759,6 +791,86 @@ function stubChatBody(req) {
   };
 }
 
+// ---------- MITM proxy (websearch-success case) ----------
+// Upstream websearch endpoints are hardcoded with no override surface, so
+// the Tavily success path is differential-proven by TLS interception: both
+// servers are spawned with HTTPS_PROXY pointing here and NODE_EXTRA_CA_CERTS
+// trusting fixtures/mitm/ca.pem (see serverEnv). CONNECT to api.tavily.com
+// is terminated with the fixture leaf cert and answered with a fixed result
+// set; CONNECT to any other host is tunnelled through untouched so every
+// other case keeps its current network behavior. Started before provisioning
+// (servers inherit the proxy env at spawn); not started in preset mode.
+async function startMitmProxy() {
+  const mitmDir = join(FIXTURES_DIR, "mitm");
+  const key = readFileSync(join(mitmDir, "server-key.pem"), "utf8");
+  const cert = readFileSync(join(mitmDir, "server-cert.pem"), "utf8");
+  const tlsServer = createHttpsServer({ key, cert, ALPNProtocols: ["http/1.1"] }, async (req, res) => {
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const raw = Buffer.concat(chunks).toString("utf8");
+      let parsed = {};
+      try { parsed = JSON.parse(raw || "{}"); } catch { /* keep {} */ }
+      mitmCaptured.push({ method: req.method, url: req.url, headers: req.headers, body: parsed });
+      if (req.method === "POST" && req.url?.startsWith("/search")) {
+        const payload = JSON.stringify({
+          results: [
+            { title: "Effect", url: "https://effect.website", content: "Effect is a powerful library for building complex applications in TypeScript." },
+            { title: "Effect getting started", url: "https://effect.website/docs/getting-started", content: "Overview of Effect and how to get started with it." },
+          ],
+        });
+        res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
+        res.end(payload);
+        return;
+      }
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "mitm: intercepted path not served" }));
+    } catch {
+      if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "mitm: internal error" }));
+    }
+  });
+  const proxy = createServer((socket) => {
+    let head = Buffer.alloc(0);
+    const onData = (chunk) => {
+      head = Buffer.concat([head, chunk]);
+      const text = head.toString("utf8");
+      const lineEnd = text.indexOf("\r\n");
+      if (lineEnd < 0) { socket.destroy(); return; }
+      socket.off("data", onData);
+      const line = text.slice(0, lineEnd);
+      const rest = head.subarray(lineEnd + 2);
+      const m = /^CONNECT ([^:\s]+):(\d+) HTTP\/1\.[01]$/.exec(line);
+      if (!m) {
+        socket.write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      const host = m[1];
+      const port = Number(m[2]);
+      if (host === "api.tavily.com" && port === 443) {
+        socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        if (rest.length) socket.unshift(rest);
+        tlsServer.emit("connection", socket);
+        return;
+      }
+      const upstream = netConnect({ host, port }, () => {
+        socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        if (rest.length) upstream.write(rest);
+        upstream.pipe(socket);
+        socket.pipe(upstream);
+      });
+      upstream.on("error", () => socket.destroy());
+      socket.on("error", () => upstream.destroy());
+    };
+    socket.on("data", onData);
+    socket.on("error", () => {});
+  });
+  await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+  mitmPort = String(proxy.address().port);
+  return proxy;
+}
+
 async function startStubProvider() {
   const server = createHttpServer(async (req, res) => {
     try {
@@ -769,6 +881,89 @@ async function startStubProvider() {
       try { parsed = JSON.parse(raw || "{}"); } catch { /* keep {} */ }
       stubCaptured.push({ path: req.url, body: parsed });
       if (stubScript.delayMs) await sleep(stubScript.delayMs);
+      if (stubScript.oauthIdp) {
+        // Stub IdP for the GitLab PKCE completion case (corpus
+        // zz-oauth-gitlab-complete): authorize 302s back to the server's
+        // loopback callback; token returns a full credential (refresh_token
+        // is schema-required on both sides).
+        const u = new URL(req.url, "http://127.0.0.1");
+        if (u.pathname === "/oauth/authorize") {
+          const redirectUri = u.searchParams.get("redirect_uri");
+          if (!redirectUri) {
+            res.writeHead(400, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: "missing redirect_uri" }));
+            return;
+          }
+          const loc = `${redirectUri}?code=stub-code-1&state=${encodeURIComponent(u.searchParams.get("state") ?? "")}`;
+          res.writeHead(302, { location: loc, "content-length": 0 });
+          res.end();
+          return;
+        }
+        if (u.pathname === "/oauth/token") {
+          const form = new URLSearchParams(raw);
+          const grant = form.get("grant_type");
+          if (grant === "authorization_code" || grant === "refresh_token") {
+            const payload = JSON.stringify({ access_token: "stub-access-token", refresh_token: "stub-refresh-token", token_type: "Bearer", expires_in: 7200 });
+            res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
+            res.end(payload);
+          } else {
+            res.writeHead(400, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: "invalid_grant" }));
+          }
+          return;
+        }
+        if (u.pathname === "/.well-known/oauth-authorization-server" || u.pathname === "/.well-known/openid-configuration") {
+          const issuer = `http://127.0.0.1:${stubPort}`;
+          const payload = JSON.stringify({ issuer, authorization_endpoint: `${issuer}/oauth/authorize`, token_endpoint: `${issuer}/oauth/token`, response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"] });
+          res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
+          res.end(payload);
+          return;
+        }
+        // Fast 404: anything else (e.g. upstream's post-login GitLab model
+        // discovery fetch) must not fall through to the chat stub below.
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "stub: path not served under oauthIdp" }));
+        return;
+      }
+      if (stubScript.video) {
+        // Stub OpenRouter video API for zz-video-success. Must run before
+        // the /v1/models prefix handler below (it would otherwise swallow
+        // /v1/models/user and silently narrow upstream's catalog to {m}).
+        const u = new URL(req.url, "http://127.0.0.1");
+        if (u.pathname === "/v1/models/user") {
+          const payload = JSON.stringify({ data: [{ id: "google/veo-3.1" }] });
+          res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
+          res.end(payload);
+          return;
+        }
+        if (u.pathname === "/v1/videos" && req.method === "POST") {
+          const payload = JSON.stringify({ id: "or-remote-1", status: "pending" });
+          res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
+          res.end(payload);
+          return;
+        }
+        if (u.pathname === "/v1/videos/or-remote-1" && req.method === "GET") {
+          const payload = JSON.stringify({
+            id: "or-remote-1", generation_id: "gen-1", status: "completed",
+            unsigned_urls: [`http://127.0.0.1:${stubPort}/v1/videos/or-remote-1/content?index=0`],
+            usage: { cost: 0, is_byok: false },
+          });
+          res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
+          res.end(payload);
+          return;
+        }
+        if (u.pathname === "/v1/videos/or-remote-1/content") {
+          if (req.headers.authorization !== "Bearer or-secret") {
+            res.writeHead(401, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: { message: "unauthorized" } }));
+            return;
+          }
+          const bytes = Buffer.from([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50, 0, 0, 0, 0, 109, 112, 52, 107, 0, 0, 0, 8, 102, 114, 101, 101, 0, 0, 0, 28, 109, 100, 97, 116, 115, 116, 117, 98, 45, 118, 105, 100, 101, 111, 45, 98, 121, 116, 101, 115]);
+          res.writeHead(200, { "content-type": "video/mp4", "content-length": bytes.length });
+          res.end(bytes);
+          return;
+        }
+      }
       if (req.url?.startsWith("/.well-known/opencode")) {
         // Wellknown discovery manifest (auth method required for add success).
         const payload = JSON.stringify({ auth: { command: ["echo", "sk-probe-123"], env: "PROBE_KEY" }, config: { theme: "opencode" } });
@@ -842,6 +1037,36 @@ async function fetchWithSetup(baseUrl, testCase, password, locationDir, home) {
       }
       continue;
     }
+    if (step.waitPortFree !== undefined) {
+      // Poll until nothing listens on the port (OAuth loopback callbacks bind
+      // a fixed port with no fallback on either side; the previous side's
+      // listener may still be closing when this side's setup starts).
+      const port = Number(step.waitPortFree);
+      const deadline = Date.now() + (step.timeoutMs ?? 10000);
+      for (;;) {
+        const free = await new Promise((resolve) => {
+          const sock = netConnect({ host: "127.0.0.1", port });
+          sock.once("connect", () => { sock.destroy(); resolve(false); });
+          sock.once("error", () => resolve(true));
+        });
+        if (free) break;
+        if (Date.now() > deadline) throw new Error(`setup ${step.name ?? testCase.name} [${side}]: port ${port} never became free`);
+        await sleep(100);
+      }
+      continue;
+    }
+    if (step.fetchAuthorizeUrl !== undefined) {
+      // Drive an OAuth authorize URL directly (no server auth): the stub IdP
+      // 302s to the server's loopback callback, which answers only after the
+      // token exchange completes — a 200 proves exchange + success page.
+      const url = substituteVars(step.fetchAuthorizeUrl, vars);
+      const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(step.timeoutMs ?? 15000) });
+      await res.text().catch(() => "");
+      if (step.expectStatus !== undefined && res.status !== step.expectStatus) {
+        throw new Error(`setup ${step.name ?? testCase.name} [${side}]: fetchAuthorizeUrl expected ${step.expectStatus}, got ${res.status}`);
+      }
+      continue;
+    }
     if (step.writeFile) {
       const path = substituteVars(step.writeFile.path, vars);
       const content = substituteVars(step.writeFile.content, vars);
@@ -884,6 +1109,17 @@ async function fetchWithSetup(baseUrl, testCase, password, locationDir, home) {
       }
     } else {
       res = await fetchCase(baseUrl, { ...req, _sideHome: home }, password, locationDir);
+      // Phase 8N: a 503 from a setup step with captures (e.g. persistent-PTY
+      // daemon still starting: the request never ran) is retried until a
+      // 10s deadline instead of failing the case on a cold-start race.
+      // A persistent 503 still falls through to the capture check below.
+      if (step.capture && res.status === 503) {
+        const deadline = Date.now() + 10000;
+        while (Date.now() < deadline && res.status === 503) {
+          await sleep(250);
+          res = await fetchCase(baseUrl, { ...req, _sideHome: home }, password, locationDir);
+        }
+      }
     }
     for (const [varName, path] of Object.entries(step.capture ?? {})) {
       const v = getPathValue(res.body, path);
@@ -1098,7 +1334,27 @@ async function main() {
     console.error(`differential: no corpus cases found in ${CORPUS_DIR} (expected at least one *.json case)`);
     process.exit(2);
   }
-  console.log(`differential: loaded ${cases.length} corpus case(s) from ${CORPUS_DIR}`);
+  const selectedNames = process.env.DIFF_CASES?.split(",").map((x) => x.trim()).filter(Boolean);
+  const selectedCases = selectedNames?.length ? cases.filter((c) => selectedNames.includes(c.name)) : cases;
+  if (selectedNames?.length && selectedCases.length !== selectedNames.length) {
+    console.error(`differential: unknown selected case(s): ${selectedNames.filter((n) => !selectedCases.some((c) => c.name === n)).join(', ')}`);
+    process.exit(2);
+  }
+  console.log(`differential: loaded ${selectedCases.length}/${cases.length} corpus case(s) from ${CORPUS_DIR}`);
+  // Phase 8R provenance header (cures 8N operator-attested attribution gap):
+  // bind binary identity, gate env, and host load into every run log.
+  {
+    const provBinary = flags["port-binary"] || process.env.PORT_BINARY || DEFAULT_PORT_BINARY;
+    let provSha = "unavailable";
+    try {
+      provSha = createHash("sha256").update(readFileSync(provBinary)).digest("hex");
+    } catch { /* missing binary is reported by provisioning below */ }
+    console.log(
+      `PROVENANCE binary=${provBinary} sha256=${provSha} ` +
+      `gate_OPENCODE_E2_EVICT_CATALOG_CACHE=${process.env.OPENCODE_E2_EVICT_CATALOG_CACHE ?? "<unset>"} ` +
+      `loadavg=${loadavg().map((n) => n.toFixed(2)).join(",")} at=${new Date().toISOString()}`,
+    );
+  }
 
   // --- live provisioning: spawn both servers (or reuse configured ones) ---
   const presetUpstream = flags["upstream-url"] || process.env.UPSTREAM_BASE_URL || process.env.DIFFERENTIAL_UPSTREAM_URL;
@@ -1112,6 +1368,7 @@ async function main() {
   let upstreamPassword = presetPasswords.upstream;
   let portPassword = presetPasswords.port;
   let provisioned = null;
+  let mitmServer = null;
   if (!presetUpstream || !presetPort) {
     const portBinary = flags["port-binary"] || process.env.PORT_BINARY || DEFAULT_PORT_BINARY;
     if (!existsSync(portBinary)) {
@@ -1122,6 +1379,9 @@ async function main() {
       process.exit(2);
     }
     try {
+      // MITM must be listening before spawn: both servers inherit
+      // HTTPS_PROXY/NODE_EXTRA_CA_CERTS from serverEnv (mitmPort).
+      mitmServer = await startMitmProxy();
       provisioned = await provisionServers(upstreamRef, portBinary);
     } catch (err) {
       console.error(`differential: server provisioning failed: ${err.message}`);
@@ -1136,7 +1396,7 @@ async function main() {
   const stubServer = await startStubProvider();
   let failures = 0;
   try {
-    for (const testCase of cases) {
+    for (const testCase of selectedCases) {
       stubScript = testCase.stub ?? {};
       let upstream;
       let port;
@@ -1145,7 +1405,7 @@ async function main() {
         port = await fetchWithSetup(portBase, testCase, portPassword, provisioned?.cwd, provisioned?.portHome);
       } catch (err) {
         failures++;
-        console.log(`FAIL ${testCase.name}: transport error: ${err.message}`);
+        console.log(`FAIL ${testCase.name}: transport error: ${err.message} mitmHits=${mitmCaptured.length} lastMitm=${JSON.stringify(mitmCaptured[mitmCaptured.length - 1])?.slice(0, 400)}`);
         continue;
       }
     if (testCase.expectStatus !== undefined && (upstream.status !== testCase.expectStatus || port.status !== testCase.expectStatus)) {
@@ -1153,6 +1413,7 @@ async function main() {
       console.log(
         `FAIL ${testCase.name}: expected status ${testCase.expectStatus}, got upstream ${upstream.status} / port ${port.status}`,
       );
+      if (process.env.DIFF_VERBOSE === "1") console.log(`STATUS_DETAIL ${testCase.name} upstream=${JSON.stringify(upstream.body).slice(0,8000)} port=${JSON.stringify(port.body).slice(0,8000)} mitm=${JSON.stringify(mitmCaptured.slice(-8)).slice(0,8000)}`);
       continue;
     }
       const result = compareResponses(upstream, port, { normalize: testCase.normalize ?? [] });
@@ -1172,10 +1433,14 @@ async function main() {
         } else {
           console.log(`FAIL ${testCase.name}: first diff at ${d.path} (${d.reason}) upstream=${JSON.stringify(d.upstream)} port=${JSON.stringify(d.port)}`);
         }
+        if (process.env.DIFF_VERBOSE === "1") {
+          console.log(`DIFF_DETAIL ${testCase.name} upstream=${JSON.stringify(upstream.body).slice(0,12000)} port=${JSON.stringify(port.body).slice(0,12000)} mitm=${JSON.stringify(mitmCaptured.slice(-4)).slice(0,6000)}`);
+        }
       }
     }
   } finally {
     stubServer.close();
+    mitmServer?.close();
     if (provisioned) await provisioned.teardownAll();
   }
 
