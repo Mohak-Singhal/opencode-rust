@@ -1,36 +1,52 @@
 //! `impl oc_server::Backend for Engine` — one method per operationId.
-
-use std::sync::Arc;
+//!
+//! The trait impl is a thin protocol adapter: endpoints with more than a line or two of logic
+//! delegate to `*_inherent` methods on [`Engine`] in the per-domain submodules below.
 
 use async_trait::async_trait;
-use futures::StreamExt;
 use oc_server::generated::*;
 use oc_server::{
     ApiError, Backend, EventSubscribeRequest, EventSubscription, FsFile, FsReadRequest,
     RequestContext, SessionListRequest, SessionLogStream, SessionMessageListRequest,
     SkillFileRequest,
 };
-use serde_json::{Value, json};
-use tokio::sync::broadcast::error::RecvError;
+use serde_json::Value;
 
 use crate::engine::Engine;
-use crate::sessions::{active_map, session_error};
 use crate::store;
-use crate::util::{conv, defect, defect_chain, from_json};
-use oc_core::form::FormError;
+use crate::util::{conv, defect, from_json};
 
+mod artifact;
+mod commands;
+mod config;
+mod credential;
 mod diagnostics;
 mod engine;
+mod events;
+mod files;
+mod form;
+mod generate;
 mod helpers;
+mod integration;
+mod location;
+mod machine;
+mod mcp;
+mod model;
+mod permission;
+mod persistent_pty;
+mod plugin;
+mod project;
+mod pty;
+mod rpc;
+mod session;
+mod shell;
 mod transport;
+mod tunnel;
+mod vcs;
+mod websearch;
+mod worktree;
 
-use diagnostics::{minimal_heap_snapshot, process_memory_usage};
-use helpers::{
-    PtyHandle, artifact_error, attempt_not_found, authorization_error, credential_entries,
-    form_error, generate_error, integration_error, is_mcp_integration, machine_file_url,
-    map_machine_info, mcp_error, package_targets, persistent_error, pty_error, worktree_error,
-};
-use transport::{BrowserTunnelSessionImpl, MachineLinkSessionImpl};
+use helpers::pty_error;
 
 /// Not available until oc-core grows the service (documented in README).
 fn unavailable(service: &str) -> ApiError {
@@ -59,17 +75,9 @@ impl Backend for Engine {
     async fn location_get(
         &self,
         ctx: &RequestContext,
-        _req: LocationGetRequest,
+        req: LocationGetRequest,
     ) -> Result<LocationPublicInfo, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        Ok(LocationPublicInfo {
-            directory: loc.key.clone(),
-            project: LocationPublicInfoProject {
-                id: loc.project_id().to_string(),
-                directory: loc.project_directory().display().to_string(),
-                canonical: loc.location.project.canonical.display().to_string(),
-            },
-        })
+        self.location_get_inherent(ctx, req).await
     }
 
     async fn location_reload(
@@ -83,16 +91,9 @@ impl Backend for Engine {
     async fn agent_list(
         &self,
         ctx: &RequestContext,
-        _req: AgentListRequest,
+        req: AgentListRequest,
     ) -> Result<Vec<AgentInfo>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        // 2.2.7 (#62796): the agents loaded so far; plugin agents announce themselves with `agent.updated`.
-        self.agents(&loc)
-            .await
-            .list()
-            .into_iter()
-            .map(crate::util::agent_info)
-            .collect()
+        self.agent_list_inherent(ctx, req).await
     }
 
     async fn agent_get(
@@ -100,11 +101,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: AgentGetRequest,
     ) -> Result<AgentInfo, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        match self.agents(&loc).await.items.get(&req.agent_id) {
-            Some(a) => crate::util::agent_info(a),
-            None => Err(ApiError::agent_not_found(req.agent_id)),
-        }
+        self.agent_get_inherent(ctx, req).await
     }
 
     // ---- plugin -------------------------------------------------------------------------------
@@ -112,15 +109,9 @@ impl Backend for Engine {
     async fn plugin_list(
         &self,
         ctx: &RequestContext,
-        _req: PluginListRequest,
+        req: PluginListRequest,
     ) -> Result<Vec<PluginInfo>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        self.app
-            .plugins
-            .inventory(&loc.key)
-            .into_iter()
-            .map(from_json)
-            .collect()
+        self.plugin_list_inherent(ctx, req).await
     }
 
     async fn plugin_check(
@@ -128,50 +119,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: PluginCheckRequest,
     ) -> Result<Vec<PluginInfo>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let inventory = self.app.plugins.inventory(&loc.key);
-        let targets = package_targets(&inventory);
-        if let Some(t) = req.body.target.as_ref().filter(|t| !targets.contains(t)) {
-            return Err(ApiError::invalid_request(format!(
-                "Plugin package is not in the current server inventory: {t}"
-            ))
-            .with_field("target"));
-        }
-        let selected: Vec<String> = targets
-            .into_iter()
-            .filter(|t| req.body.target.as_ref().is_none_or(|s| s == t))
-            .collect();
-        let mut outdated = std::collections::HashMap::new();
-        for target in &selected {
-            outdated.insert(target.clone(), self.plugin_outdated(target).await);
-        }
-        inventory
-            .into_iter()
-            .map(|mut plugin| {
-                let target = plugin
-                    .pointer("/source/target")
-                    .and_then(Value::as_str)
-                    .map(String::from);
-                if plugin.pointer("/source/type").and_then(Value::as_str) == Some("package")
-                    && let Some(target) = target
-                    && let Some(flag) = outdated.get(&target)
-                {
-                    let source = plugin["source"].clone();
-                    let mut next = json!({ "type": "package", "target": target });
-                    if let Some(v) = source.get("version") {
-                        next["version"] = v.clone();
-                    }
-                    if *flag {
-                        next["outdated"] = json!(true);
-                    }
-                    if source.get("updating").and_then(Value::as_bool) == Some(true) {
-                        next["updating"] = json!(true);
-                    }
-                    plugin["source"] = next;
-                }
-                from_json(plugin)
-            })
-            .collect()
+        self.plugin_check_inherent(ctx, req).await
     }
 
     async fn plugin_update(
@@ -179,53 +127,17 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: PluginUpdateRequest,
     ) -> Result<(), ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let targets = package_targets(&self.app.plugins.inventory(&loc.key));
-        let unknown: Vec<String> = req
-            .body
-            .targets
-            .iter()
-            .filter(|t| !targets.contains(t))
-            .cloned()
-            .collect();
-        if !unknown.is_empty() {
-            return Err(ApiError::invalid_request(format!(
-                "Plugin packages are not in the current server inventory: {}",
-                unknown.join(", ")
-            ))
-            .with_field("targets"));
-        }
-        let mut failures = vec![];
-        for target in &req.body.targets {
-            if let Err(e) = self.plugin_install_update(target).await {
-                failures.push(format!("{target}: {e}"));
-            }
-        }
-        if !req.body.targets.is_empty() {
-            self.app.plugins.load(loc.location.clone(), true).await;
-        }
-        if !failures.is_empty() {
-            return Err(ApiError::service_unavailable(
-                format!("Failed to update plugin packages: {}", failures.join("; ")),
-                Some("plugin".into()),
-            ));
-        }
-        Ok(())
+        self.plugin_update_inherent(ctx, req).await
     }
 
     // ---- session -----------------------------------------------------------------------------
 
     async fn session_list(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: SessionListRequest,
     ) -> Result<Vec<SessionInfo>, ApiError> {
-        let db = self.app.db.clone();
-        let rows = crate::fs::blocking_read(move || {
-            store::list_sessions(&db, &req.query, Some(req.limit)).map_err(defect)
-        })
-        .await?;
-        rows.iter().map(|s| self.session_api(s)).collect()
+        self.session_list_inherent(ctx, req).await
     }
 
     async fn session_create(
@@ -238,16 +150,10 @@ impl Backend for Engine {
 
     async fn session_active(
         &self,
-        _ctx: &RequestContext,
-        _req: SessionActiveRequest,
+        ctx: &RequestContext,
+        req: SessionActiveRequest,
     ) -> Result<JsonObject, ApiError> {
-        let ids = self
-            .app
-            .coordinator
-            .get()
-            .map(|c| c.active())
-            .unwrap_or_default();
-        conv(active_map(ids))
+        self.session_active_inherent(ctx, req).await
     }
 
     async fn session_get(
@@ -279,44 +185,26 @@ impl Backend for Engine {
 
     async fn session_fork(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: SessionForkRequest,
     ) -> Result<SessionInfo, ApiError> {
-        let parent = self.session(&req.session_id)?;
-        // `mediaBlob(parent)`: the parent's location decides whether the copy's media is stored as blobs, so it
-        // is booted when nothing loaded it yet (one that cannot boot keeps media inline).
-        if !self.app.bus.media_blob_known(&parent.location.directory) {
-            let _ = self.locations.get(&parent.location.directory).await;
-        }
-        let forked = self.fork_session(&req.session_id, req.body.before)?;
-        self.fork_hook(&forked.id).await;
-        Ok(forked)
+        self.session_fork_inherent(ctx, req).await
     }
 
     async fn session_switch_agent(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: SessionSwitchAgentRequest,
     ) -> Result<(), ApiError> {
-        self.session(&req.session_id)?;
-        // `session.switchAgent` and `session.switchModel` run outside any location since 2.2.
-        oc_core::bus::without_location(|| {
-            self.app
-                .sessions
-                .switch_agent(&req.session_id, &req.body.agent)
-        })
-        .map_err(session_error)
+        self.session_switch_agent_inherent(ctx, req).await
     }
 
     async fn session_switch_model(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: SessionSwitchModelRequest,
     ) -> Result<(), ApiError> {
-        self.session(&req.session_id)?;
-        let model = conv(req.body.model)?;
-        oc_core::bus::without_location(|| self.app.sessions.switch_model(&req.session_id, model))
-            .map_err(session_error)
+        self.session_switch_model_inherent(ctx, req).await
     }
 
     async fn session_move(
@@ -366,23 +254,10 @@ impl Backend for Engine {
 
     async fn session_shell(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: SessionShellRequest,
     ) -> Result<(), ApiError> {
-        self.session_scope(&req.session_id).await?;
-        self.unarchive_user_session(&req.session_id)?;
-        let Some(runner) = &self.runner else {
-            return Err(ApiError::defect(
-                "session shell requires the session runner",
-            ));
-        };
-        runner
-            .session_shell(&req.session_id, req.body.id, &req.body.command)
-            .await
-            .map_err(|e| match self.session(&req.session_id) {
-                Err(nf) => nf,
-                Ok(_) => defect_chain(e),
-            })
+        self.session_shell_inherent(ctx, req).await
     }
 
     async fn session_compact(
@@ -395,37 +270,18 @@ impl Backend for Engine {
 
     async fn experimental_session_wait(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalSessionWaitRequest,
     ) -> Result<(), ApiError> {
-        self.session(&req.session_id)?;
-        if let Some(c) = self.app.coordinator.get() {
-            c.await_idle(&req.session_id).await;
-        }
-        Ok(())
+        self.experimental_session_wait_inherent(ctx, req).await
     }
 
-    /// `GET /api/experimental/job` (handlers/job.ts): an unknown session is a 404 before anything is listed.
     async fn experimental_job_list(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalJobListRequest,
     ) -> Result<Vec<JobInfo>, ApiError> {
-        if let Some(session) = &req.session_id {
-            self.session(session)?;
-        }
-        let filter = oc_core::job::ListFilter {
-            session_id: req.session_id,
-            kind: req.kind.map(|kind| kind.as_str().to_string()),
-            status: req
-                .status
-                .map(|status| oc_core::job::parse_status(status.as_str())),
-            descendants: req.descendants == Some(true),
-        };
-        let db = &self.app.db;
-        let parent = |id: &str| db.session_get(id).ok().flatten().and_then(|s| s.parent_id);
-        let jobs = oc_core::job::list_background(self.app.jobs.background_jobs(), &filter, parent);
-        Ok(jobs.into_iter().map(crate::util::job_info).collect())
+        self.experimental_job_list_inherent(ctx, req).await
     }
 
     /// `job.cancel` (2.4.1): cancels a running job, interrupting the work it started; a finished or unknown job is
@@ -533,126 +389,26 @@ impl Backend for Engine {
 
     async fn session_generate(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: SessionGenerateRequest,
     ) -> Result<SessionGenerateResponse, ApiError> {
-        self.session_scope(&req.session_id).await?;
-        let Some(runner) = &self.runner else {
-            return Err(ApiError::service_unavailable(
-                "Session generation is not available",
-                Some("session generation".into()),
-            ));
-        };
-        match runner
-            .session_generate(&req.session_id, &req.body.prompt)
-            .await
-        {
-            Ok(generated) => Ok(SessionGenerateResponse {
-                data: SessionGenerateResponseData {
-                    text: generated.text,
-                    tokens: TokenUsageInfo {
-                        input: generated.tokens.input as f64,
-                        output: generated.tokens.output as f64,
-                        reasoning: generated.tokens.reasoning as f64,
-                        cache: TokenUsageInfoCache {
-                            read: generated.tokens.cache.read as f64,
-                            write: generated.tokens.cache.write as f64,
-                        },
-                    },
-                    cost: generated.cost,
-                },
-            }),
-            Err(e) => match self.session(&req.session_id) {
-                Err(nf) => Err(nf),
-                Ok(_) => Err(ApiError::service_unavailable(
-                    e.to_string(),
-                    Some("session generation".into()),
-                )),
-            },
-        }
+        self.session_generate_inherent(ctx, req).await
     }
 
     async fn experimental_session_log(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalSessionLogRequest,
     ) -> Result<SessionLogStream, ApiError> {
-        self.session(&req.session_id)?;
-        let id = req.session_id.clone();
-        let db = self.app.db.clone();
-        // Subscribe before the historical read so commits during replay are not missed.
-        let rx = req
-            .follow
-            .unwrap_or(false)
-            .then(|| self.app.bus.subscribe());
-        let mut sequence = req.after.unwrap_or(-1);
-        let target = store::latest_seq(&db, &id).map_err(defect)?;
-        let mut replay: Vec<Value> = Vec::new();
-        loop {
-            let page = store::read_events(&db, &id, sequence, target).map_err(defect)?;
-            let Some(last) = page.last().map(|p| p.0) else {
-                break;
-            };
-            sequence = last;
-            replay.extend(page.into_iter().map(|p| p.1));
-            if last >= target {
-                break;
-            }
-        }
-        let mut marker = json!({"type": "log.synced", "aggregateID": id});
-        if target >= 0 {
-            marker["seq"] = json!(target);
-        }
-        replay.push(marker);
-        let head = futures::stream::iter(replay.into_iter().map(Ok));
-        let Some(rx) = rx else {
-            return Ok(head.boxed());
-        };
-        let live = futures::stream::unfold(
-            (rx, sequence, db, id),
-            |(mut rx, mut seq, db, id)| async move {
-                loop {
-                    match rx.recv().await {
-                        Ok(env) if env.durable.as_ref().is_some_and(|d| d.aggregate_id == id) => {
-                            let target = store::latest_seq(&db, &id).unwrap_or(seq);
-                            if target <= seq {
-                                continue;
-                            }
-                            let mut items = Vec::new();
-                            while let Ok(page) = store::read_events(&db, &id, seq, target) {
-                                let Some(last) = page.last().map(|p| p.0) else {
-                                    break;
-                                };
-                                seq = last;
-                                items.extend(page.into_iter().map(|p| Ok(p.1)));
-                                if last >= target {
-                                    break;
-                                }
-                            }
-                            if items.is_empty() {
-                                continue;
-                            }
-                            return Some((futures::stream::iter(items), (rx, seq, db, id)));
-                        }
-                        Ok(_) | Err(RecvError::Lagged(_)) => continue,
-                        Err(RecvError::Closed) => return None,
-                    }
-                }
-            },
-        )
-        .flatten();
-        Ok(head.chain(live).boxed())
+        self.experimental_session_log_inherent(ctx, req).await
     }
 
     async fn session_interrupt(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: SessionInterruptRequest,
     ) -> Result<SessionInterruptResponse, ApiError> {
-        let interrupted = self
-            .interrupt(&req.session_id, req.resume.unwrap_or(false))
-            .await?;
-        Ok(SessionInterruptResponse { interrupted })
+        self.session_interrupt_inherent(ctx, req).await
     }
 
     async fn session_background(
@@ -715,13 +471,10 @@ impl Backend for Engine {
 
     async fn session_view(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: SessionViewRequest,
     ) -> Result<(), ApiError> {
-        self.app
-            .sessions
-            .view(&req.session_id, req.body.idle as u64)
-            .map_err(session_error)
+        self.session_view_inherent(ctx, req).await
     }
 
     // ---- forms -----------------------------------------------------------------------------
@@ -731,20 +484,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: SessionFormListRequest,
     ) -> Result<Vec<FormInfo>, ApiError> {
-        if req.session_id != "global" {
-            // `form-location.ts`: a session whose location is not live has no forms, and is not booted to find out.
-            let session = self.session(&req.session_id)?;
-            if !self.locations.is_live(&session.location.directory) {
-                return Ok(vec![]);
-            }
-        }
-        self.form_scope(ctx, &req.session_id).await?;
-        self.app
-            .forms
-            .list(Some(&req.session_id))
-            .into_iter()
-            .map(from_json)
-            .collect()
+        self.session_form_list_inherent(ctx, req).await
     }
 
     async fn session_form_create(
@@ -752,20 +492,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: SessionFormCreateRequest,
     ) -> Result<FormInfo, ApiError> {
-        self.form_scope(ctx, &req.session_id).await?;
-        let mut input = serde_json::to_value(&req.body).map_err(defect)?;
-        input["sessionID"] = json!(req.session_id);
-        match self.app.forms.create(&input) {
-            Ok(form) => from_json(form),
-            Err(FormError::AlreadyExists(id)) => Err(ApiError::conflict(
-                format!("Form already exists: {id}"),
-                Some(id),
-            )),
-            Err(FormError::InvalidForm(m)) => {
-                Err(ApiError::invalid_request(m).with_field("fields"))
-            }
-            Err(e) => Err(form_error(e)),
-        }
+        self.session_form_create_inherent(ctx, req).await
     }
 
     async fn session_form_get(
@@ -773,15 +500,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: SessionFormGetRequest,
     ) -> Result<FormDetail, ApiError> {
-        self.form_scope(ctx, &req.session_id).await?;
-        let mut form = self.owned_form(&req.session_id, &req.form_id)?;
-        let state = self
-            .app
-            .forms
-            .state(&req.form_id)
-            .map_err(|_| ApiError::form_not_found(&req.form_id))?;
-        form["state"] = state.to_json();
-        from_json(form)
+        self.session_form_get_inherent(ctx, req).await
     }
 
     async fn session_form_cancel(
@@ -789,12 +508,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: SessionFormCancelRequest,
     ) -> Result<(), ApiError> {
-        self.form_scope(ctx, &req.session_id).await?;
-        self.owned_form(&req.session_id, &req.form_id)?;
-        self.app
-            .forms
-            .cancel(&req.form_id, req.message)
-            .map_err(form_error)
+        self.session_form_cancel_inherent(ctx, req).await
     }
 
     async fn session_form_reply(
@@ -802,45 +516,15 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: SessionFormReplyRequest,
     ) -> Result<(), ApiError> {
-        self.form_scope(ctx, &req.session_id).await?;
-        self.owned_form(&req.session_id, &req.form_id)?;
-        let answer = serde_json::to_value(&req.body.answer).map_err(defect)?;
-        let answer = answer.as_object().cloned().unwrap_or_default();
-        self.app
-            .forms
-            .reply(&req.form_id, answer)
-            .map_err(form_error)
+        self.session_form_reply_inherent(ctx, req).await
     }
 
     async fn form_list(
         &self,
         ctx: &RequestContext,
-        _req: FormListRequest,
+        req: FormListRequest,
     ) -> Result<Vec<FormInfo>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        // Form services are per location upstream: keep forms of sessions located here (and the
-        // `global` MCP-elicitation forms).
-        let here = self.locations.canonical_of(&loc.key);
-        self.app
-            .forms
-            .list(None)
-            .into_iter()
-            .filter(|f| {
-                let sid = f
-                    .get("sessionID")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                sid == "global"
-                    || self
-                        .app
-                        .db
-                        .session_get(sid)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|s| self.locations.canonical_of(&s.location.directory) == here)
-            })
-            .map(from_json)
-            .collect()
+        self.form_list_inherent(ctx, req).await
     }
 
     // ---- model / provider / generate ----------------------------------------------------------
@@ -850,14 +534,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ModelListRequest,
     ) -> Result<Vec<ModelInfo>, ApiError> {
-        // `?types=`: any string (`Model.Type` is open-ended), in request order.
-        let types: Vec<String> = req
-            .types
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|t| serde_json::to_value(t).ok()?.as_str().map(String::from))
-            .collect();
-        self.model_list_of(ctx, &types).await
+        self.model_list_inherent(ctx, req).await
     }
 
     async fn experimental_usage_limits(
@@ -880,96 +557,35 @@ impl Backend for Engine {
 
     async fn experimental_generate_text(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalGenerateTextRequest,
     ) -> Result<GenerateTextResponse, ApiError> {
-        // Runs at the location whose directory is the global config directory, with what its plugins loaded so far.
-        let directory = self.app.global.config.display().to_string();
-        self.locations.get(&directory).await?;
-        let Some(runner) = &self.runner else {
-            return Err(unavailable("generate"));
-        };
-        let model = req.body.model.map(crate::util::core_model_ref);
-        match runner
-            .generate_text(&directory, &req.body.prompt, model)
-            .await
-        {
-            Ok(text) => from_json(json!({"data": {"text": text}})),
-            Err(e) => Err(generate_error(e)),
-        }
+        self.experimental_generate_text_inherent(ctx, req).await
     }
 
     async fn experimental_generate_image(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalGenerateImageRequest,
     ) -> Result<GenerateImageResponse, ApiError> {
-        let directory = self.app.global.config.display().to_string();
-        self.locations.get(&directory).await?;
-        let Some(runner) = &self.runner else {
-            return Err(unavailable("generate"));
-        };
-        let body = serde_json::to_value(&req.body).map_err(|e| defect(e.to_string()))?;
-        match runner.generate_image(&directory, &body).await {
-            Ok(data) => from_json(json!({ "data": data })),
-            Err(e) => Err(generate_error(e)),
-        }
+        self.experimental_generate_image_inherent(ctx, req).await
     }
 
     async fn experimental_generate_decisions(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalGenerateDecisionsRequest,
     ) -> Result<GenerateDecisionsResponse, ApiError> {
-        let directory = self.app.global.config.display().to_string();
-        self.locations.get(&directory).await?;
-        let questions =
-            serde_json::to_value(&req.body.questions).map_err(|e| defect(e.to_string()))?;
-        let names: Vec<&str> = questions
-            .as_array()
-            .map(|q| {
-                q.iter()
-                    .filter_map(|q| q.get("name").and_then(Value::as_str))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let unique: std::collections::HashSet<&str> = names.iter().copied().collect();
-        if unique.len() != names.len() {
-            return Err(
-                ApiError::invalid_request("Decision question names must be unique")
-                    .with_field("questions"),
-            );
-        }
-        let Some(runner) = &self.runner else {
-            return Err(unavailable("generate"));
-        };
-        let body = serde_json::to_value(&req.body).map_err(|e| defect(e.to_string()))?;
-        match runner.generate_decisions(&directory, &body).await {
-            Ok(data) => from_json(json!({ "data": data })),
-            Err(e) => Err(generate_error(e)),
-        }
+        self.experimental_generate_decisions_inherent(ctx, req)
+            .await
     }
 
     async fn experimental_media_get(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalMediaGetRequest,
     ) -> Result<oc_server::MediaBlob, ApiError> {
-        let blob = self
-            .app
-            .db
-            .with(|c| oc_storage::stored::read_blob(c, &req.hash))
-            .map_err(defect)?;
-        match blob {
-            Some((mime, data)) => Ok(oc_server::MediaBlob {
-                mime,
-                data: data.into(),
-            }),
-            None => Err(ApiError::file_not_found_message(
-                format!("/api/experimental/media/{}", req.hash),
-                format!("Media blob not found: {}", req.hash),
-            )),
-        }
+        self.experimental_media_get_inherent(ctx, req).await
     }
 
     // ---- artifacts (`server/src/handlers/artifact.ts`, `experimental.artifacts`) ------------------
@@ -977,14 +593,10 @@ impl Backend for Engine {
     async fn experimental_artifacts_providers(
         &self,
         ctx: &RequestContext,
-        _req: ExperimentalArtifactsProvidersRequest,
+        req: ExperimentalArtifactsProvidersRequest,
     ) -> Result<Vec<ArtifactProvider>, ApiError> {
-        let loc = self.artifact_location(ctx, None, None).await?;
-        let list = oc_core::artifact::Service::new(&self.app, &loc.location)
-            .providers()
+        self.experimental_artifacts_providers_inherent(ctx, req)
             .await
-            .map_err(artifact_error)?;
-        list.into_iter().map(from_json).collect()
     }
 
     async fn experimental_artifacts_list(
@@ -992,17 +604,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalArtifactsListRequest,
     ) -> Result<Vec<ArtifactInfo>, ApiError> {
-        let loc = self
-            .artifact_location(ctx, req.session_id.as_deref(), None)
-            .await?;
-        let provider = req
-            .provider
-            .as_deref()
-            .map(|p| oc_tools::util::js::trim(p).to_string());
-        let list = oc_core::artifact::Service::new(&self.app, &loc.location)
-            .list(req.session_id.as_deref(), provider.as_deref())
-            .map_err(artifact_error)?;
-        list.iter().map(conv).collect()
+        self.experimental_artifacts_list_inherent(ctx, req).await
     }
 
     async fn experimental_artifacts_create(
@@ -1010,28 +612,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalArtifactsCreateRequest,
     ) -> Result<ArtifactInfo, ApiError> {
-        let loc = self
-            .artifact_location(ctx, req.body.session_id.as_deref(), None)
-            .await?;
-        let body = req.body;
-        let input = oc_core::artifact::CreateInput {
-            title: body.title,
-            files: oc_core::artifact::js_entries(body.files)
-                .into_iter()
-                .map(|(k, v)| (k, v.into_bytes()))
-                .collect(),
-            entry: body.entry,
-            provider: body
-                .provider
-                .map(|p| oc_tools::util::js::trim(&p).to_string()),
-            visibility: body.visibility.map(|v| v.as_str().to_string()),
-            session_id: body.session_id,
-        };
-        let info = oc_core::artifact::Service::new(&self.app, &loc.location)
-            .create(input)
-            .await
-            .map_err(artifact_error)?;
-        conv(&info)
+        self.experimental_artifacts_create_inherent(ctx, req).await
     }
 
     async fn experimental_artifacts_get(
@@ -1039,14 +620,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalArtifactsGetRequest,
     ) -> Result<ArtifactContent, ApiError> {
-        let loc = self
-            .artifact_location(ctx, None, Some(&req.artifact_id))
-            .await?;
-        let content = oc_core::artifact::Service::new(&self.app, &loc.location)
-            .get(&req.artifact_id)
-            .await
-            .map_err(artifact_error)?;
-        from_json(content)
+        self.experimental_artifacts_get_inherent(ctx, req).await
     }
 
     async fn experimental_artifacts_update(
@@ -1054,25 +628,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalArtifactsUpdateRequest,
     ) -> Result<ArtifactInfo, ApiError> {
-        let loc = self
-            .artifact_location(ctx, req.body.session_id.as_deref(), Some(&req.artifact_id))
-            .await?;
-        let body = req.body;
-        let input = oc_core::artifact::UpdateInput {
-            title: body.title,
-            files: oc_core::artifact::js_entries(body.files)
-                .into_iter()
-                .map(|(k, v)| (k, v.into_bytes()))
-                .collect(),
-            entry: body.entry,
-            session_id: body.session_id,
-            complete: false,
-        };
-        let info = oc_core::artifact::Service::new(&self.app, &loc.location)
-            .update(&req.artifact_id, input)
-            .await
-            .map_err(artifact_error)?;
-        conv(&info)
+        self.experimental_artifacts_update_inherent(ctx, req).await
     }
 
     async fn experimental_artifacts_delete(
@@ -1080,13 +636,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalArtifactsDeleteRequest,
     ) -> Result<(), ApiError> {
-        let loc = self
-            .artifact_location(ctx, None, Some(&req.artifact_id))
-            .await?;
-        oc_core::artifact::Service::new(&self.app, &loc.location)
-            .remove(&req.artifact_id)
-            .await
-            .map_err(artifact_error)
+        self.experimental_artifacts_delete_inherent(ctx, req).await
     }
 
     async fn experimental_artifacts_view(
@@ -1094,29 +644,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: oc_server::backend::ArtifactViewRequest,
     ) -> Result<oc_server::backend::ArtifactView, ApiError> {
-        let loc = self
-            .artifact_location(ctx, None, Some(&req.artifact_id))
-            .await?;
-        let service = oc_core::artifact::Service::new(&self.app, &loc.location);
-        if req.bare {
-            service.info(&req.artifact_id).map_err(artifact_error)?;
-            let prefix = oc_core::artifact::view_url(&req.artifact_id);
-            return Ok(oc_server::backend::ArtifactView::Redirect(format!(
-                "{prefix}{}",
-                req.search
-            )));
-        }
-        match service.read_local_file(&req.artifact_id, req.path.as_deref()) {
-            Ok(file) => Ok(oc_server::backend::ArtifactView::File {
-                mime: file.mime,
-                data: file.bytes.into(),
-            }),
-            Err(oc_core::artifact::Error::FileMissing { path, .. }) => {
-                let message = format!("Artifact file not found: {path}");
-                Err(ApiError::file_not_found_message(path, message))
-            }
-            Err(e) => Err(artifact_error(e)),
-        }
+        self.experimental_artifacts_view_inherent(ctx, req).await
     }
 
     // ---- session context usage (`experimental.session.context*`, leaf-1.1.2 inherent impls) ----
@@ -1201,57 +729,20 @@ impl Backend for Engine {
 
     async fn experimental_generate_video_create(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalGenerateVideoCreateRequest,
     ) -> Result<GenerateVideoCreateResponse, ApiError> {
-        // A standalone API-only backend cannot submit provider jobs. An explicit per-location
-        // `experimental.video_generate: false` remains authoritative when a runner is installed.
-        let Some(runner) = &self.runner else {
-            return Err(ApiError::forbidden(crate::automations::VIDEO_DISABLED));
-        };
-        let directory = self.app.global.config.display().to_string();
-        let location = self.locations.get(&directory).await?;
-        if matches!(
-            oc_config::fold::video_generate(&location.location.entries),
-            Some(oc_config::schema::VideoGenerate::Enabled(false))
-        ) {
-            return Err(ApiError::forbidden(crate::automations::VIDEO_DISABLED));
-        }
-        let body = serde_json::to_value(&req.body).map_err(|e| defect(e.to_string()))?;
-        let result = runner
-            .generate_video_start(&directory, &body)
+        self.experimental_generate_video_create_inherent(ctx, req)
             .await
-            .map_err(generate_error)?;
-        from_json(json!({ "data": result }))
     }
 
     async fn experimental_generate_video_get(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalGenerateVideoGetRequest,
     ) -> Result<GenerateVideoGetResponse, ApiError> {
-        let Some(runner) = &self.runner else {
-            return Err(ApiError::forbidden(crate::automations::VIDEO_DISABLED));
-        };
-        let directory = self.app.global.config.display().to_string();
-        let location = self.locations.get(&directory).await?;
-        if matches!(
-            oc_config::fold::video_generate(&location.location.entries),
-            Some(oc_config::schema::VideoGenerate::Enabled(false))
-        ) {
-            return Err(ApiError::forbidden(crate::automations::VIDEO_DISABLED));
-        }
-        let job = runner
-            .generate_video_get(&req.id)
-            .map_err(|e| defect(e.to_string()))?
-            .ok_or_else(|| {
-                ApiError::typed(VideoNotFoundErrorEncoded {
-                    video_id: req.id.clone(),
-                    message: format!("Video not found: {}", req.id),
-                    ..Default::default()
-                })
-            })?;
-        from_json(json!({ "data": job }))
+        self.experimental_generate_video_get_inherent(ctx, req)
+            .await
     }
 
     async fn experimental_blob_list(
@@ -1307,49 +798,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: oc_server::BrowserTunnelRequest,
     ) -> Result<Box<dyn oc_server::BrowserTunnelSession>, ApiError> {
-        use oc_core::browser::gateway::{self, Upgrade};
-        if req.protocol != gateway::STREAM_PROTOCOL_VERSION {
-            return Err(ApiError::invalid_request(
-                "Unsupported browser tunnel protocol",
-            ));
-        }
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let enabled = oc_config::flag::resolve(
-            &loc.location.entries,
-            oc_util::version::CHANNEL,
-            std::env::var("OPENCODE_FLAGS").ok().as_deref(),
-        )
-        .get("browser_stream_tunnel")
-        .is_some_and(|flag| flag.enabled);
-        if !enabled
-            || !self
-                .app
-                .plugins
-                .builtin_enabled(&loc.key, oc_core::browser::PLUGIN_ID)
-        {
-            return Err(ApiError::forbidden("Browser stream tunnels are disabled"));
-        }
-        let location = oc_schema::types::LocationRef {
-            directory: loc.key.clone(),
-            workspace_id: ctx.location.workspace_id.clone(),
-        };
-        let upgrade = Upgrade {
-            ticket: req.ticket,
-            location,
-            session_id: req.session_id,
-            connection_id: req.connection_id,
-            protocol: req.protocol,
-        };
-        let binding = self
-            .app
-            .plugins
-            .browsers
-            .consume_tunnel_ticket(&upgrade)
-            .ok_or_else(|| ApiError::unauthorized("Invalid or expired browser tunnel ticket"))?;
-        Ok(Box::new(BrowserTunnelSessionImpl {
-            browsers: self.app.plugins.browsers.clone(),
-            binding,
-        }))
+        self.experimental_browser_tunnel_inherent(ctx, req).await
     }
 
     // ---- machines (`P6-EXP-004` / `handlers/machine.ts`; gated behind `experimental.machines` flag) ----
@@ -1367,28 +816,15 @@ impl Backend for Engine {
         &self,
         ctx: &RequestContext,
     ) -> Result<Box<dyn oc_server::MachineLinkSession>, ApiError> {
-        if !self.machines_enabled(ctx).await? {
-            return Err(ApiError::Empty(axum::http::StatusCode::NOT_FOUND));
-        }
-        Ok(Box::new(MachineLinkSessionImpl {
-            machines: self.app.machines.clone(),
-        }))
+        self.experimental_machine_link_ws_inherent(ctx).await
     }
 
     async fn experimental_machine_list(
         &self,
         ctx: &RequestContext,
-        _req: ExperimentalMachineListRequest,
+        req: ExperimentalMachineListRequest,
     ) -> Result<Vec<MachineInfo>, ApiError> {
-        self.require_machines(ctx).await?;
-        let list = self
-            .app
-            .machines
-            .list()
-            .into_iter()
-            .map(map_machine_info)
-            .collect();
-        Ok(list)
+        self.experimental_machine_list_inherent(ctx, req).await
     }
 
     async fn experimental_machine_add(
@@ -1396,65 +832,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalMachineAddRequest,
     ) -> Result<MachineInvite, ApiError> {
-        use oc_core::machine::{MachinesError, Reach};
-
-        self.require_machines(ctx).await?;
-        let reach: Vec<Reach> = req
-            .body
-            .reach
-            .into_iter()
-            .map(|r| Reach::Url { url: r.url })
-            .collect();
-        match self.app.machines.add(&req.body.name) {
-            Ok(_) | Err(MachinesError::AlreadyExists { .. }) => {}
-            Err(MachinesError::InvalidName { name }) => {
-                return Err(ApiError::invalid_request(format!(
-                    "Invalid machine name: {name}"
-                )));
-            }
-            Err(err) => return Err(ApiError::defect(err.to_string())),
-        }
-        let invite = self
-            .app
-            .machines
-            .invite(&req.body.name, reach, req.body.replace.unwrap_or(false))
-            .map_err(|err| match err {
-                MachinesError::AlreadyPaired { machine } => ApiError::conflict(
-                    format!("Machine {machine} is already paired"),
-                    Some(machine),
-                ),
-                MachinesError::NotFound { machine } => {
-                    ApiError::typed(MachineNotFoundErrorEncoded {
-                        tag: Default::default(),
-                        message: format!("Machine not found: {machine}"),
-                        machine,
-                    })
-                }
-                other => ApiError::defect(other.to_string()),
-            })?;
-        Ok(MachineInvite {
-            name: invite.name,
-            join: invite.join,
-            expires: invite.expires,
-            reach: invite
-                .reach
-                .into_iter()
-                .map(|r| match r {
-                    Reach::Url { url } => MachineReach {
-                        r#type: Default::default(),
-                        url,
-                    }
-                    .into(),
-                    Reach::Iroh => MachineInviteReachItemIroh {
-                        r#type: Default::default(),
-                        // No custom relay override: the invite names none, so the peer uses n0's public relays
-                        // (`options?.relays` undefined). An empty list would instead mean "direct UDP only".
-                        relays: None,
-                    }
-                    .into(),
-                })
-                .collect(),
-        })
+        self.experimental_machine_add_inherent(ctx, req).await
     }
 
     async fn experimental_machine_remove(
@@ -1462,15 +840,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalMachineRemoveRequest,
     ) -> Result<(), ApiError> {
-        self.require_machines(ctx).await?;
-        if !self.app.machines.remove(&req.name) {
-            return Err(ApiError::typed(MachineNotFoundErrorEncoded {
-                tag: Default::default(),
-                message: format!("Machine not found: {}", req.name),
-                machine: req.name,
-            }));
-        }
-        Ok(())
+        self.experimental_machine_remove_inherent(ctx, req).await
     }
 
     async fn plugin_gui(
@@ -1478,15 +848,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: PluginGuiRequest,
     ) -> Result<PluginGuiBundle, ApiError> {
-        // No plugin ships a `./gui-experimental` bundle to opencode-rs (GUI plugins are desktop-only).
-        self.locations.get(&ctx.location.directory).await?;
-        Err(ApiError::plugin_not_found(
-            req.id.clone(),
-            format!(
-                "No active plugin with a ./gui-experimental bundle: {}",
-                req.id
-            ),
-        ))
+        self.plugin_gui_inherent(ctx, req).await
     }
 
     /// The deprecated `POST /api/experimental/generate`: the same handler as `generate/text`.
@@ -1504,21 +866,10 @@ impl Backend for Engine {
 
     async fn experimental_session_export(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalSessionExportRequest,
     ) -> Result<SessionTransferData, ApiError> {
-        let data = oc_core::transfer::export(
-            &self.app.bus,
-            &self.app.sessions,
-            &req.session_id,
-            req.sanitize.unwrap_or(false),
-        )
-        .map_err(|e| match e {
-            oc_core::session::SessionError::NotFound(id) => ApiError::session_not_found(id),
-            other => ApiError::unknown(format!("failed to export session: {other}")),
-        })?;
-        from_json(data)
-            .map_err(|e| ApiError::unknown(format!("failed to decode session message: {e}")))
+        self.experimental_session_export_inherent(ctx, req).await
     }
 
     async fn experimental_session_import(
@@ -1526,65 +877,15 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalSessionImportRequest,
     ) -> Result<SessionInfo, ApiError> {
-        let b = req.body;
-        let location = oc_schema::types::LocationRef {
-            directory: b
-                .location
-                .map(|l| l.directory)
-                .unwrap_or_else(|| ctx.location.directory.clone()),
-            workspace_id: None,
-        };
-        // Transcripts exported before v2.1 carry older names for native data: the wire stays plain JSON, and
-        // the messages are upgraded and then validated as the current shape (`ImportedMessages`).
-        let messages = oc_schema::legacy::messages(b.messages);
-        if let Some(issue) =
-            oc_server::validate::items_issue("Session.Message.Info", "messages", &messages)
-        {
-            return Err(ApiError::schema("Payload", issue));
-        }
-        let data = json!({"info": b.info, "messages": messages});
-        let directory = location.directory.clone();
-        let media_for = || async move {
-            // `SessionBlob.enabledFor`: the destination location's config; one that cannot boot keeps media inline.
-            self.locations.get(&directory).await.is_ok() && self.app.bus.media_blob(&directory)
-        };
-        match oc_core::transfer::import(
-            &self.app.bus,
-            &self.app.sessions,
-            &data,
-            location,
-            media_for,
-        )
-        .await
-        {
-            Ok(s) => self.session_api(&s),
-            Err(oc_core::transfer::ImportError::Conflict(id)) => Err(ApiError::conflict(
-                format!("Session already exists: {id}"),
-                Some(id),
-            )),
-            Err(oc_core::transfer::ImportError::MessageConflict(id)) => Err(ApiError::conflict(
-                format!("Session messages already exist: {id}"),
-                Some(id),
-            )),
-            Err(oc_core::transfer::ImportError::Session(e)) => {
-                Err(crate::sessions::session_error(e))
-            }
-            Err(oc_core::transfer::ImportError::Other(e)) => Err(defect_chain(e)),
-        }
+        self.experimental_session_import_inherent(ctx, req).await
     }
 
     async fn provider_list(
         &self,
         ctx: &RequestContext,
-        _req: ProviderListRequest,
+        req: ProviderListRequest,
     ) -> Result<Vec<ProviderInfo>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let catalog = self.catalog(&loc).await?;
-        catalog
-            .available_providers()
-            .into_iter()
-            .map(conv)
-            .collect()
+        self.provider_list_inherent(ctx, req).await
     }
 
     async fn provider_get(
@@ -1592,12 +893,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ProviderGetRequest,
     ) -> Result<ProviderInfo, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let catalog = self.catalog(&loc).await?;
-        match catalog.provider(&req.provider_id) {
-            Some(p) => conv(p),
-            None => Err(ApiError::provider_not_found(req.provider_id)),
-        }
+        self.provider_get_inherent(ctx, req).await
     }
 
     // ---- integration ----------------------------------------------------------------------------
@@ -1605,19 +901,9 @@ impl Backend for Engine {
     async fn integration_list(
         &self,
         ctx: &RequestContext,
-        _req: IntegrationListRequest,
+        req: IntegrationListRequest,
     ) -> Result<Vec<IntegrationInfo>, ApiError> {
-        let integrations = self.integrations_ready(ctx).await?;
-        // `integration.connect` decides which integrations are listed; MCP logins are never filtered.
-        let statements = self.statements(&ctx.location.directory).await?;
-        let list = integrations.list().await.map_err(integration_error)?;
-        list.iter()
-            .filter(|i| {
-                is_mcp_integration(i)
-                    || oc_config::policy::connect_denial(&statements, &i.id).is_none()
-            })
-            .map(conv)
-            .collect()
+        self.integration_list_inherent(ctx, req).await
     }
 
     async fn integration_get(
@@ -1634,25 +920,8 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalIntegrationWellknownAddRequest,
     ) -> Result<(), ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        // Well-known sources are integrations keyed by their origin as entered.
-        let id = req.body.url.trim_end_matches('/');
-        self.require_connectable(
-            &loc.key,
-            &self.models().integrations_for(Some(&loc.key)),
-            id,
-        )
-        .await?;
-        let entry =
-            self.wellknown.add(&req.body.url).await.map_err(|e| {
-                ApiError::invalid_request(e.message).with_kind("well_known_discovery")
-            })?;
-        // `Integration.reload()`: register the new source's login method.
-        oc_ai::credentials::wellknown::register(
-            &self.models().integrations_for(Some(&loc.key)),
-            &[entry],
-        );
-        Ok(())
+        self.experimental_integration_wellknown_add_inherent(ctx, req)
+            .await
     }
 
     async fn integration_connect_key(
@@ -1660,15 +929,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: IntegrationConnectKeyRequest,
     ) -> Result<(), ApiError> {
-        let integrations = self.integrations_ready(ctx).await?;
-        self.require_connectable(&ctx.location.directory, &integrations, &req.integration_id)
-            .await?;
-        self.integration(&integrations, &req.integration_id).await?;
-        let answer = req.body.answer.map(conv).transpose()?;
-        integrations
-            .connect_key(&req.integration_id, &req.body.key, answer, req.body.label)
-            .await
-            .map_err(authorization_error)
+        self.integration_connect_key_inherent(ctx, req).await
     }
 
     async fn integration_connect_external(
@@ -1676,20 +937,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: IntegrationConnectExternalRequest,
     ) -> Result<(), ApiError> {
-        let integrations = self.integrations_ready(ctx).await?;
-        self.require_connectable(&ctx.location.directory, &integrations, &req.integration_id)
-            .await?;
-        self.integration(&integrations, &req.integration_id).await?;
-        let answer = req.body.answer.map(conv).transpose()?;
-        integrations
-            .connect_external(
-                &req.integration_id,
-                &req.body.method_id,
-                answer,
-                req.body.label,
-            )
-            .await
-            .map_err(authorization_error)
+        self.integration_connect_external_inherent(ctx, req).await
     }
 
     async fn integration_oauth_connect(
@@ -1697,20 +945,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: IntegrationOauthConnectRequest,
     ) -> Result<IntegrationAttemptEncoded, ApiError> {
-        let integrations = self.integrations_ready(ctx).await?;
-        self.require_connectable(&ctx.location.directory, &integrations, &req.integration_id)
-            .await?;
-        let input = oc_ai::credentials::integration::OAuthConnect {
-            integration_id: req.integration_id,
-            method_id: req.body.method_id,
-            answer: req.body.answer.map(conv).transpose()?,
-            label: req.body.label,
-        };
-        let attempt = integrations
-            .connect_oauth(input)
-            .await
-            .map_err(authorization_error)?;
-        conv(attempt)
+        self.integration_oauth_connect_inherent(ctx, req).await
     }
 
     async fn integration_oauth_status(
@@ -1718,16 +953,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: IntegrationOauthStatusRequest,
     ) -> Result<IntegrationAttemptStatus, ApiError> {
-        let integrations = self.integrations_ready(ctx).await?;
-        self.integration(&integrations, &req.integration_id).await?;
-        match integrations.oauth_status(&req.integration_id, &req.attempt_id) {
-            Ok(s) => conv(s),
-            Err(_) => Err(attempt_not_found(
-                &req.integration_id,
-                &req.attempt_id,
-                "OAuth",
-            )),
-        }
+        self.integration_oauth_status_inherent(ctx, req).await
     }
 
     async fn integration_oauth_cancel(
@@ -1735,11 +961,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: IntegrationOauthCancelRequest,
     ) -> Result<(), ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        self.models()
-            .integrations_for(Some(&loc.key))
-            .cancel_oauth(&req.integration_id, &req.attempt_id);
-        Ok(())
+        self.integration_oauth_cancel_inherent(ctx, req).await
     }
 
     async fn integration_oauth_complete(
@@ -1747,23 +969,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: IntegrationOauthCompleteRequest,
     ) -> Result<(), ApiError> {
-        let integrations = self.integrations_ready(ctx).await?;
-        self.integration(&integrations, &req.integration_id).await?;
-        integrations
-            .complete_oauth(&req.integration_id, &req.attempt_id, req.body.code)
-            .await
-            .map_err(|e| match e {
-                oc_ai::credentials::integration::IntegrationError::AttemptNotFound {
-                    integration_id,
-                    attempt_id,
-                } => attempt_not_found(&integration_id, &attempt_id, "OAuth"),
-                oc_ai::credentials::integration::IntegrationError::CodeRequired { .. } => {
-                    ApiError::invalid_request("Authorization code is required")
-                        .with_kind("integration_code_required")
-                }
-                // A failure shows its cause's message, such as a rejected pasted redirect URL.
-                other => authorization_error(other),
-            })
+        self.integration_oauth_complete_inherent(ctx, req).await
     }
 
     async fn integration_command_connect(
@@ -1771,26 +977,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: IntegrationCommandConnectRequest,
     ) -> Result<IntegrationCommandAttempt, ApiError> {
-        let integrations = self.integrations_ready(ctx).await?;
-        self.require_connectable(&ctx.location.directory, &integrations, &req.integration_id)
-            .await?;
-        let info = self.integration(&integrations, &req.integration_id).await?;
-        let has = info
-            .methods
-            .iter()
-            .any(|m| m.kind() == "command" && m.id() == Some(req.body.method_id.as_str()));
-        if !has {
-            return Err(ApiError::integration_method_not_found(
-                &req.integration_id,
-                &req.body.method_id,
-            ));
-        }
-        // The location's registry: it holds the wellknown login methods and answers the status polls.
-        let attempt = integrations
-            .connect_command(&req.integration_id, &req.body.method_id, req.body.label)
-            .await
-            .map_err(authorization_error)?;
-        conv(attempt)
+        self.integration_command_connect_inherent(ctx, req).await
     }
 
     async fn integration_command_status(
@@ -1798,16 +985,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: IntegrationCommandStatusRequest,
     ) -> Result<IntegrationCommandAttemptStatus, ApiError> {
-        let integrations = self.integrations_ready(ctx).await?;
-        self.integration(&integrations, &req.integration_id).await?;
-        match integrations.command_status(&req.integration_id, &req.attempt_id) {
-            Ok(s) => conv(s),
-            Err(_) => Err(attempt_not_found(
-                &req.integration_id,
-                &req.attempt_id,
-                "Command",
-            )),
-        }
+        self.integration_command_status_inherent(ctx, req).await
     }
 
     async fn integration_command_cancel(
@@ -1815,11 +993,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: IntegrationCommandCancelRequest,
     ) -> Result<(), ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        self.models()
-            .integrations_for(Some(&loc.key))
-            .cancel_command(&req.integration_id, &req.attempt_id);
-        Ok(())
+        self.integration_command_cancel_inherent(ctx, req).await
     }
 
     // ---- mcp ----------------------------------------------------------------------------------
@@ -1827,28 +1001,17 @@ impl Backend for Engine {
     async fn mcp_list(
         &self,
         ctx: &RequestContext,
-        _req: McpListRequest,
+        req: McpListRequest,
     ) -> Result<Vec<McpServer>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let Some(m) = self.mcp(&loc).await else {
-            return Ok(vec![]);
-        };
-        m.servers().into_iter().map(conv).collect()
+        self.mcp_list_inherent(ctx, req).await
     }
 
     async fn mcp_resource_catalog(
         &self,
         ctx: &RequestContext,
-        _req: McpResourceCatalogRequest,
+        req: McpResourceCatalogRequest,
     ) -> Result<McpResourceCatalog, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let Some(m) = self.mcp(&loc).await else {
-            return Ok(McpResourceCatalog {
-                resources: vec![],
-                templates: vec![],
-            });
-        };
-        conv(m.resource_catalog().await)
+        self.mcp_resource_catalog_inherent(ctx, req).await
     }
 
     async fn experimental_mcp_add(
@@ -1856,13 +1019,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalMcpAddRequest,
     ) -> Result<(), ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let Some(m) = self.mcp(&loc).await else {
-            return Err(unavailable("mcp"));
-        };
-        let config: oc_mcp::ServerConfig = conv(req.body.config)?;
-        m.add(&req.server, config).await;
-        Ok(())
+        self.experimental_mcp_add_inherent(ctx, req).await
     }
 
     async fn experimental_mcp_remove(
@@ -1870,10 +1027,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalMcpRemoveRequest,
     ) -> Result<(), ApiError> {
-        let m = self.mcp_for(ctx, &req.server).await?;
-        m.remove(&req.server)
-            .await
-            .map_err(|e| mcp_error(&req.server, e))
+        self.experimental_mcp_remove_inherent(ctx, req).await
     }
 
     async fn experimental_mcp_connect(
@@ -1881,10 +1035,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalMcpConnectRequest,
     ) -> Result<(), ApiError> {
-        let m = self.mcp_for(ctx, &req.server).await?;
-        m.connect(&req.server)
-            .await
-            .map_err(|e| mcp_error(&req.server, e))
+        self.experimental_mcp_connect_inherent(ctx, req).await
     }
 
     async fn experimental_mcp_disconnect(
@@ -1892,10 +1043,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalMcpDisconnectRequest,
     ) -> Result<(), ApiError> {
-        let m = self.mcp_for(ctx, &req.server).await?;
-        m.disconnect(&req.server)
-            .await
-            .map_err(|e| mcp_error(&req.server, e))
+        self.experimental_mcp_disconnect_inherent(ctx, req).await
     }
 
     async fn experimental_mcp_client(
@@ -1903,226 +1051,77 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: oc_server::McpClientAttachRequest,
     ) -> Result<oc_server::McpClientAttachment, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let Some(m) = self.mcp(&loc).await else {
-            return Err(unavailable("mcp"));
-        };
-        Ok(crate::client_mcp::attach(
-            m,
-            req.name,
-            loc.key.clone(),
-            self.app.bus.subscribe(),
-        ))
+        self.experimental_mcp_client_inherent(ctx, req).await
     }
 
     // ---- credential ---------------------------------------------------------------------------
 
     async fn credential_list(
         &self,
-        _ctx: &RequestContext,
-        _req: CredentialListRequest,
+        ctx: &RequestContext,
+        req: CredentialListRequest,
     ) -> Result<Vec<CredentialEntry>, ApiError> {
-        let items = self.credentials().all().await.map_err(defect)?;
-        credential_entries(&items)
-            .into_iter()
-            .map(from_json)
-            .collect()
+        self.credential_list_inherent(ctx, req).await
     }
 
     async fn credential_create(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: CredentialCreateRequest,
     ) -> Result<CredentialEntry, ApiError> {
-        // Credentials are global, so `integration.connect` is read from the global config location, which carries
-        // managed policy, the Console document and user config.
-        // Upstream does not wait for that location's plugins: one it boots announces its boot after this request's
-        // credential events.
-        let global = self.app.global.config.display().to_string();
-        let loc = self.locations.get_activating(&global).await?;
-        let created = self.credential_create_at(&loc, req).await;
-        self.locations.finish_boot(&global).await;
-        created
+        self.credential_create_inherent(ctx, req).await
     }
 
     async fn credential_update(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: CredentialUpdateRequest,
     ) -> Result<(), ApiError> {
-        let update = oc_ai::credentials::CredentialUpdate {
-            label: Some(req.body.label),
-            value: None,
-        };
-        self.credentials()
-            .update(&req.credential_id, update)
-            .await
-            .map_err(defect)
+        self.credential_update_inherent(ctx, req).await
     }
 
     async fn credential_remove(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: CredentialRemoveRequest,
     ) -> Result<(), ApiError> {
-        // Removal goes through the integration registry so a sign-in method can revoke the credential remotely
-        // first. Credentials are global: the registry is the global config location's. Like upstream, nothing waits
-        // for that location's plugins: one it boots announces its boot after this request's credential events, and
-        // a method its plugins have not registered yet does not revoke.
-        let global = self.app.global.config.display().to_string();
-        let loc = self.locations.get_activating(&global).await?;
-        let integrations = self.models().integrations_for(Some(&loc.key));
-        let removed = integrations
-            .remove_connection(&req.credential_id)
-            .await
-            .map_err(integration_error);
-        self.locations.finish_boot(&global).await;
-        removed
+        self.credential_remove_inherent(ctx, req).await
     }
 
     async fn credential_activate(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: CredentialActivateRequest,
     ) -> Result<(), ApiError> {
-        self.credentials()
-            .activate(&req.credential_id)
-            .await
-            .map_err(defect)
+        self.credential_activate_inherent(ctx, req).await
     }
 
     // ---- debug --------------------------------------------------------------------------------
 
-    /// `debug.heapDump`. Upstream writes a V8 heap snapshot (`HeapSnapshot.write`): the
-    /// requested directory or the server log directory, created when missing, file
-    /// `heap-<pid>-<ISO timestamp with separators stripped>.heapsnapshot` created
-    /// owner-only, memory read just before writing. opencode-rs has no JavaScript heap to
-    /// serialize, so the file carries a minimal well-formed V8 snapshot document
-    /// instead of a real heap graph (the snapshot contents are inherently
-    /// runtime-specific; the API behavior — path, pid, memory, file — matches).
     async fn debug_heap_dump(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: DebugHeapDumpRequest,
     ) -> Result<DebugHeapDumpResponse, ApiError> {
-        if let Some(directory) = &req.directory
-            && !std::path::Path::new(directory).has_root()
-        {
-            return Err(
-                ApiError::invalid_request("directory must be an absolute path")
-                    .with_field("directory"),
-            );
-        }
-        let directory = req
-            .directory
-            .as_deref()
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| self.app.global.log.clone());
-        let fail = |e: std::io::Error| {
-            ApiError::unknown_with_message(format!("Failed to write heap snapshot: {e}"))
-        };
-        std::fs::create_dir_all(&directory).map_err(fail)?;
-        let stamp = chrono::Utc::now()
-            .format("%Y-%m-%dT%H%M%S%.3fZ")
-            .to_string();
-        let file = directory.join(format!("heap-{}-{stamp}.heapsnapshot", std::process::id()));
-        let memory = process_memory_usage();
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut handle = options.open(&file).map_err(fail)?;
-        use std::io::Write;
-        writeln!(handle, "{}", minimal_heap_snapshot()).map_err(fail)?;
-        Ok(DebugHeapDumpResponse {
-            path: file.display().to_string(),
-            pid: std::process::id() as i64,
-            memory,
-        })
+        self.debug_heap_dump_inherent(ctx, req).await
     }
 
     // ---- project ------------------------------------------------------------------------------
 
     async fn project_list(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ProjectListRequest,
     ) -> Result<Vec<Project>, ApiError> {
-        // No location middleware since 2.2: listing neither boots nor unarchives the caller's project.
-        oc_core::project::list(&self.app.bus, req.archived == Some(true))
-            .map_err(defect)?
-            .into_iter()
-            .map(from_json)
-            .collect()
+        self.project_list_inherent(ctx, req).await
     }
 
     async fn project_update(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ProjectUpdateRequest,
     ) -> Result<Project, ApiError> {
-        let id = req.project_id.clone();
-        let not_found = || ApiError::project_not_found(&id);
-        let b = req.body;
-        let now = crate::util::now_ms();
-        let mut sets: Vec<String> = Vec::new();
-        let mut args: Vec<rusqlite::types::Value> = Vec::new();
-        use rusqlite::types::Value as Sql;
-        let opt = |s: &str| {
-            if s.is_empty() {
-                Sql::Null
-            } else {
-                Sql::Text(s.to_string())
-            }
-        };
-        if let Some(c) = &b.canonical {
-            sets.push("worktree = ?".into());
-            args.push(Sql::Text(c.clone()));
-        }
-        if let Some(n) = &b.name {
-            sets.push("name = ?".into());
-            args.push(opt(n));
-        }
-        if let Some(icon) = &b.icon {
-            if let Some(o) = &icon.r#override {
-                sets.push("icon_url_override = ?".into());
-                args.push(opt(o));
-            }
-            if let Some(c) = &icon.color {
-                sets.push("icon_color = ?".into());
-                args.push(opt(c));
-            }
-        }
-        if let Some(commands) = &b.commands
-            && let Some(start) = &commands.start
-        {
-            sets.push("commands = ?".into());
-            args.push(if start.is_empty() {
-                Sql::Null
-            } else {
-                Sql::Text(json!({"start": start}).to_string())
-            });
-        }
-        sets.push("time_updated = ?".into());
-        args.push(Sql::Integer(now));
-        args.push(Sql::Text(id.clone()));
-        let sql = format!("UPDATE project SET {} WHERE id = ?", sets.join(", "));
-        let n = self
-            .app
-            .db
-            .with(|c| c.execute(&sql, rusqlite::params_from_iter(args.iter())))
-            .map_err(|_| not_found())?;
-        if n == 0 {
-            return Err(not_found());
-        }
-        let info = oc_core::project::get(&self.app.bus, &id)
-            .map_err(|_| not_found())?
-            .ok_or_else(not_found)?;
-        self.app.bus.publish("project.updated", info.clone(), None);
-        from_json(info)
+        self.project_update_inherent(ctx, req).await
     }
 
     // ---- permission ---------------------------------------------------------------------------
@@ -2130,25 +1129,9 @@ impl Backend for Engine {
     async fn permission_request_list(
         &self,
         ctx: &RequestContext,
-        _req: PermissionRequestListRequest,
+        req: PermissionRequestListRequest,
     ) -> Result<Vec<PermissionRequest>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        // Permission services are per location upstream: keep requests of sessions located here.
-        let here = self.locations.canonical_of(&loc.key);
-        self.app
-            .permissions
-            .list()
-            .into_iter()
-            .filter(|r| {
-                self.app
-                    .db
-                    .session_get(&r.session_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|s| self.locations.canonical_of(&s.location.directory) == here)
-            })
-            .map(conv)
-            .collect()
+        self.permission_request_list_inherent(ctx, req).await
     }
 
     async fn permission_saved_list(
@@ -2156,38 +1139,15 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: PermissionSavedListRequest,
     ) -> Result<Vec<PermissionSavedInfo>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let project = req
-            .project_id
-            .unwrap_or_else(|| loc.project_id().to_string());
-        store::saved_permissions(&self.app.db, Some(&project))
-            .map_err(defect)?
-            .into_iter()
-            .map(from_json)
-            .collect()
+        self.permission_saved_list_inherent(ctx, req).await
     }
 
     async fn permission_saved_update(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: PermissionSavedUpdateRequest,
     ) -> Result<PermissionSavedInfo, ApiError> {
-        let body = req.body;
-        match store::update_saved_permission(
-            &self.app.db,
-            &req.id,
-            body.action.as_deref(),
-            body.resource.as_deref(),
-        )
-        .map_err(defect)?
-        {
-            store::SavedUpdate::Updated(v) => from_json(v),
-            store::SavedUpdate::NotFound => Err(ApiError::permission_saved_not_found(req.id)),
-            store::SavedUpdate::Conflict(action, resource) => Err(ApiError::conflict(
-                format!("A saved permission already allows {action} for {resource}"),
-                Some(req.id),
-            )),
-        }
+        self.permission_saved_update_inherent(ctx, req).await
     }
 
     async fn permission_saved_remove(
@@ -2200,74 +1160,34 @@ impl Backend for Engine {
 
     async fn session_permission_create(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: SessionPermissionCreateRequest,
     ) -> Result<SessionPermissionCreateData, ApiError> {
-        self.session_scope(&req.session_id).await?;
-        let b = req.body;
-        let input = oc_core::permission::AssertInput {
-            id: b.id,
-            session_id: req.session_id.clone(),
-            action: b.action,
-            resources: b.resources,
-            save: b.save,
-            metadata: b.metadata.map(conv).transpose()?,
-            source: b.source.map(conv).transpose()?,
-            agent: b.agent,
-        };
-        let (id, effect) = self.app.permissions.ask(input).await;
-        Ok(SessionPermissionCreateData {
-            id,
-            effect: conv(effect)?,
-        })
+        self.session_permission_create_inherent(ctx, req).await
     }
 
     async fn session_permission_list(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: SessionPermissionListRequest,
     ) -> Result<Vec<PermissionRequest>, ApiError> {
-        self.session_scope(&req.session_id).await?;
-        self.app
-            .permissions
-            .for_session(&req.session_id)
-            .into_iter()
-            .map(conv)
-            .collect()
+        self.session_permission_list_inherent(ctx, req).await
     }
 
     async fn session_permission_get(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: SessionPermissionGetRequest,
     ) -> Result<PermissionRequest, ApiError> {
-        self.session_scope(&req.session_id).await?;
-        match self.app.permissions.get(&req.request_id) {
-            Some(r) if r.session_id == req.session_id => conv(r),
-            _ => Err(ApiError::permission_not_found(req.request_id)),
-        }
+        self.session_permission_get_inherent(ctx, req).await
     }
 
     async fn session_permission_reply(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: SessionPermissionReplyRequest,
     ) -> Result<(), ApiError> {
-        self.session_scope(&req.session_id).await?;
-        match self.app.permissions.get(&req.request_id) {
-            Some(r) if r.session_id == req.session_id => {}
-            _ => return Err(ApiError::permission_not_found(req.request_id)),
-        }
-        let reply = match req.body.decision {
-            PermissionReply::Once => oc_core::permission::Reply::Once,
-            PermissionReply::Always => oc_core::permission::Reply::Always,
-            PermissionReply::Reject => oc_core::permission::Reply::Reject,
-        };
-        self.app
-            .permissions
-            .reply(&req.request_id, reply, req.body.message)
-            .await
-            .map_err(|_| ApiError::permission_not_found(&req.request_id))
+        self.session_permission_reply_inherent(ctx, req).await
     }
 
     // ---- filesystem ---------------------------------------------------------------------------
@@ -2282,14 +1202,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: FsListRequest,
     ) -> Result<Vec<FileSystemEntry>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        crate::fs::blocking_read(move || {
-            crate::fs::list(&loc.key, req.path.as_deref())?
-                .into_iter()
-                .map(from_json)
-                .collect()
-        })
-        .await
+        self.fs_list_inherent(ctx, req).await
     }
 
     async fn fs_find(
@@ -2297,19 +1210,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: FsFindRequest,
     ) -> Result<Vec<FileSystemEntry>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let kind = req.r#type.map(|t| match t {
-            FsFindType::File => "file",
-            FsFindType::Directory => "directory",
-        });
-        let root = std::path::PathBuf::from(&loc.key);
-        let vcs = loc.vcs().is_some();
-        let query = req.query;
-        let limit = req.limit;
-        let found =
-            crate::fs::blocking_read(move || Ok(crate::fs::find(root, &query, kind, limit, vcs)))
-                .await?;
-        found.into_iter().map(from_json).collect()
+        self.fs_find_inherent(ctx, req).await
     }
 
     async fn experimental_fs_write(
@@ -2326,19 +1227,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalFsWatchRequest,
     ) -> Result<(), ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        // Same confinement as read: the file must exist inside the location.
-        let read_loc = loc.clone();
-        let path = req.body.path.clone();
-        crate::fs::blocking_read(move || crate::fs::read(&read_loc, &read_loc.key, &path)).await?;
-        let location = oc_schema::types::LocationRef {
-            directory: loc.key.clone(),
-            workspace_id: ctx.location.workspace_id.clone(),
-        };
-        let file = oc_git::paths::resolve(std::path::Path::new(&loc.key), &req.body.path);
-        self.file_watch.watch(&location, &file).map_err(|error| {
-            ApiError::service_unavailable(error.to_string(), Some("filewatcher".into()))
-        })
+        self.experimental_fs_watch_inherent(ctx, req).await
     }
 
     async fn experimental_fs_unwatch(
@@ -2346,16 +1235,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalFsUnwatchRequest,
     ) -> Result<(), ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let location = oc_schema::types::LocationRef {
-            directory: loc.key.clone(),
-            workspace_id: ctx.location.workspace_id.clone(),
-        };
-        self.file_watch.unwatch(
-            &location,
-            &oc_git::paths::resolve(std::path::Path::new(&loc.key), &req.body.path),
-        );
-        Ok(())
+        self.experimental_fs_unwatch_inherent(ctx, req).await
     }
 
     // ---- command / skill / reference ----------------------------------------------------------
@@ -2363,48 +1243,25 @@ impl Backend for Engine {
     async fn command_list(
         &self,
         ctx: &RequestContext,
-        _req: CommandListRequest,
+        req: CommandListRequest,
     ) -> Result<Vec<CommandInfo>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        self.commands(&loc)
-            .await
-            .into_iter()
-            .map(|(name, (description, _))| {
-                let mut v = json!({"name": name});
-                if let Some(d) = description {
-                    v["description"] = json!(d);
-                }
-                from_json(v)
-            })
-            .collect()
+        self.command_list_inherent(ctx, req).await
     }
 
     async fn skill_list(
         &self,
         ctx: &RequestContext,
-        _req: SkillListRequest,
+        req: SkillListRequest,
     ) -> Result<Vec<SkillInfo>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let skills = self.skills(&loc).await;
-        skills
-            .iter()
-            .map(|s| from_json(crate::catalog::skill_json(s)))
-            .collect()
+        self.skill_list_inherent(ctx, req).await
     }
 
     async fn reference_list(
         &self,
         ctx: &RequestContext,
-        _req: ReferenceListRequest,
+        req: ReferenceListRequest,
     ) -> Result<Vec<ReferenceInfo>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        self.app
-            .plugins
-            .references(&loc.location, &self.app.global)
-            .await
-            .iter()
-            .map(|r| from_json(r.to_json()))
-            .collect()
+        self.reference_list_inherent(ctx, req).await
     }
 
     // ---- rpc ----------------------------------------------------------------------------------
@@ -2414,118 +1271,17 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: RpcCallRequest,
     ) -> Result<RpcOutput, ApiError> {
-        let (loc, booted) = self.locations.get_booting(&ctx.location.directory).await?;
-        // `Rpc.call` (server/src/handlers/rpc.ts); 2.2.7 no longer waits for the location's plugins. A call that
-        // boots the location runs before its built-in plugins activated and registered their RPCs
-        // (core/src/rpc.ts: no registration, `rpc.unavailable`).
-        let builtin = req.rpc_id == oc_core::goal::RPC_ID || req.rpc_id == oc_core::browser::RPC_ID;
-        if booted && builtin {
-            return Err(ApiError::rpc(
-                "rpc.unavailable".to_string(),
-                format!("RPC is unavailable: {}", req.rpc_id),
-                None,
-            ));
-        }
-        let location = oc_plugin::LocationRef::new(loc.key.clone());
-        let input = req
-            .body
-            .input
-            .clone()
-            .map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
-            .unwrap_or(Value::Null);
-        // The built-in goal plugin's RPC: its `get` answers `{"output": null}` for a session without a goal.
-        if req.rpc_id == oc_core::goal::RPC_ID
-            && self
-                .app
-                .plugins
-                .builtin_enabled(&loc.key, oc_core::goal::PLUGIN_ID)
-        {
-            return match oc_core::goal::rpc(&self.app.db, &req.method, &input) {
-                // Built directly: decoding would turn a `null` output into an absent one.
-                Ok(output) => Ok(RpcOutput {
-                    output: Some(output),
-                }),
-                Err((kind, message)) if kind == "rpc.internal" => {
-                    Err(ApiError::rpc_internal(kind, message))
-                }
-                Err((kind, message)) => Err(ApiError::rpc(kind, message, None)),
-            };
-        }
-        // The built-in browser plugin's RPC. `attach` stays pending while the desktop is attached; the
-        // request going away (the desktop disconnecting) drops this future, which detaches it.
-        if req.rpc_id == oc_core::browser::RPC_ID
-            && self
-                .app
-                .plugins
-                .builtin_enabled(&loc.key, oc_core::browser::PLUGIN_ID)
-        {
-            let at = oc_schema::types::LocationRef {
-                directory: loc.key.clone(),
-                workspace_id: ctx.location.workspace_id.clone(),
-            };
-            let tunnel_enabled = oc_config::flag::resolve(
-                &loc.location.entries,
-                oc_util::version::CHANNEL,
-                std::env::var("OPENCODE_FLAGS").ok().as_deref(),
-            )
-            .get("browser_stream_tunnel")
-            .is_some_and(|flag| flag.enabled);
-            return match self
-                .app
-                .plugins
-                .browsers
-                .call_with_tunnel_flag(
-                    &loc.key,
-                    &at,
-                    &req.method,
-                    input,
-                    Some(&oc_server::validate::schema_issue),
-                    tunnel_enabled,
-                )
-                .await
-            {
-                Ok(Value::Null) => from_json(json!({})),
-                Ok(output) => from_json(json!({ "output": output })),
-                Err(f) => Err(ApiError::rpc(f.kind, f.message, f.data)),
-            };
-        }
-        let result = match self.app.plugins.host() {
-            Some(host) => {
-                host.rpc_call(&location, &req.rpc_id, &req.method, input)
-                    .await
-            }
-            None => Err(oc_plugin::RpcFailure {
-                kind: "rpc.unavailable".into(),
-                message: format!("RPC is unavailable: {}", req.rpc_id),
-                data: None,
-            }),
-        };
-        match result {
-            Ok(Value::Null) => from_json(json!({})),
-            Ok(output) => from_json(json!({ "output": output })),
-            Err(f) if f.kind == "rpc.invalid_output" || f.kind == "rpc.internal" => {
-                Err(ApiError::rpc_internal(f.kind, f.message))
-            }
-            Err(f) => Err(ApiError::rpc(f.kind, f.message, f.data)),
-        }
+        self.rpc_call_inherent(ctx, req).await
     }
 
     // ---- events -------------------------------------------------------------------------------
 
     async fn event_subscribe(
         &self,
-        _ctx: &RequestContext,
-        _req: EventSubscribeRequest,
+        ctx: &RequestContext,
+        req: EventSubscribeRequest,
     ) -> Result<EventSubscription, ApiError> {
-        let rx = self.app.bus.subscribe();
-        let stream = futures::stream::unfold(rx, |mut rx| async move {
-            match rx.recv().await {
-                Ok(env) => Some((serde_json::to_value(&*env).unwrap_or(Value::Null), rx)),
-                // A lagging subscriber is dropped (volatile feed): end the response.
-                Err(_) => None,
-            }
-        });
-        Ok(EventSubscription::Stream(stream.boxed()))
+        self.event_subscribe_inherent(ctx, req).await
     }
 
     // ---- pty / shell / persistent pty (TODO(core)) --------------------------------------------
@@ -2533,17 +1289,9 @@ impl Backend for Engine {
     async fn pty_list(
         &self,
         ctx: &RequestContext,
-        _req: PtyListRequest,
+        req: PtyListRequest,
     ) -> Result<Vec<Pty>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let owned = self.pty_owner.lock().clone();
-        self.app
-            .ptys
-            .list()
-            .into_iter()
-            .filter(|p| owned.get(&p.id) == Some(&loc.key))
-            .map(conv)
-            .collect()
+        self.pty_list_inherent(ctx, req).await
     }
 
     async fn pty_create(
@@ -2551,30 +1299,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: PtyCreateRequest,
     ) -> Result<Pty, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let b = req.body;
-        // `{...body.env, ...PtyEnvironment.get()}` — the PTY environment contributes nothing locally.
-        let input = oc_core::pty::CreateInput {
-            command: b.command,
-            args: b.args,
-            cwd: b.cwd.filter(|c| !c.is_empty()),
-            title: b.title,
-            env: b.env.map(|e| e.into_iter().collect()),
-        };
-        let shell = oc_tools::shell::select::resolve(
-            oc_tools::shell::select::Priority::Config,
-            oc_config::fold::shell(&loc.location.entries),
-            Some(&self.app.global.bin),
-        );
-        let info = self
-            .app
-            .ptys
-            .create(input, &loc.key, &ctx.location.directory, &shell)
-            .map_err(|e| ApiError::defect(e.to_string()))?;
-        self.pty_owner
-            .lock()
-            .insert(info.id.clone(), loc.key.clone());
-        conv(info)
+        self.pty_create_inherent(ctx, req).await
     }
 
     async fn pty_get(&self, ctx: &RequestContext, req: PtyGetRequest) -> Result<Pty, ApiError> {
@@ -2587,19 +1312,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: PtyUpdateRequest,
     ) -> Result<Pty, ApiError> {
-        self.owned_pty(ctx, &req.pty_id).await?;
-        let size = req.body.size.map(|s| {
-            (
-                s.rows.clamp(1, u16::MAX as i64) as u16,
-                s.cols.clamp(1, u16::MAX as i64) as u16,
-            )
-        });
-        conv(
-            self.app
-                .ptys
-                .update(&req.pty_id, req.body.title, size)
-                .map_err(pty_error)?,
-        )
+        self.pty_update_inherent(ctx, req).await
     }
 
     async fn pty_remove(
@@ -2607,10 +1320,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: PtyRemoveRequest,
     ) -> Result<(), ApiError> {
-        self.owned_pty(ctx, &req.pty_id).await?;
-        self.app.ptys.remove(&req.pty_id).map_err(pty_error)?;
-        self.pty_owner.lock().remove(&req.pty_id);
-        Ok(())
+        self.pty_remove_inherent(ctx, req).await
     }
 
     async fn pty_connect(
@@ -2618,60 +1328,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: oc_server::PtyAttachRequest,
     ) -> Result<oc_server::PtyAttachment, ApiError> {
-        self.owned_pty(ctx, &req.pty_id).await?;
-        let mut attachment =
-            self.app
-                .ptys
-                .attach(&req.pty_id, req.cursor)
-                .map_err(|e| match e {
-                    oc_core::pty::PtyError::Exited(_) => ApiError::pty_exited(),
-                    other => pty_error(other),
-                })?;
-        let rx = std::mem::replace(&mut attachment.rx, tokio::sync::mpsc::unbounded_channel().1);
-        let replay = std::mem::take(&mut attachment.replay);
-        let cursor = attachment.cursor as i64;
-        let attachment = Arc::new(attachment);
-        let live = attachment.clone();
-        // Chunks queue until the socket has sent the replay; the first poll goes live.
-        let output = futures::stream::unfold((rx, Some(live)), |(mut rx, activate)| async move {
-            if let Some(a) = &activate {
-                a.activate();
-            }
-            match rx.recv().await {
-                Some(oc_core::pty::Chunk::Data(d)) => Some((d, (rx, None))),
-                Some(oc_core::pty::Chunk::End(_)) | None => None,
-            }
-        })
-        .boxed();
-        // `holdLocation`: the socket closes with 1012 when the PTY's location shuts down.
-        let owner = self
-            .pty_owner
-            .lock()
-            .get(&req.pty_id)
-            .cloned()
-            .unwrap_or_default();
-        let mut events = self.app.bus.subscribe();
-        let shutdown = futures::FutureExt::boxed(async move {
-            loop {
-                match events.recv().await {
-                    Ok(e)
-                        if e.kind == "location.shutdown"
-                            && e.location.as_ref().is_some_and(|l| l.directory == owner) =>
-                    {
-                        return;
-                    }
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(_) => futures::future::pending::<()>().await,
-                }
-            }
-        });
-        Ok(oc_server::PtyAttachment {
-            replay,
-            cursor,
-            output,
-            control: Arc::new(PtyHandle(attachment)),
-            shutdown: Some(shutdown),
-        })
+        self.pty_connect_inherent(ctx, req).await
     }
 
     async fn server_info(
@@ -2685,133 +1342,83 @@ impl Backend for Engine {
 
     async fn experimental_persistent_pty_read(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalPersistentPtyReadRequest,
     ) -> Result<Option<PersistentPtyReadResult>, ApiError> {
-        let pty = self.persistent().await;
-        pty.read(&req.session_id, req.lines)
+        self.experimental_persistent_pty_read_inherent(ctx, req)
             .await
-            .map_err(persistent_error)?
-            .map(conv)
-            .transpose()
     }
 
     async fn experimental_persistent_pty_list(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalPersistentPtyListRequest,
     ) -> Result<Vec<PersistentPtyInfo>, ApiError> {
-        let pty = self.persistent().await;
-        pty.list(Some(&req.session_id))
+        self.experimental_persistent_pty_list_inherent(ctx, req)
             .await
-            .map_err(persistent_error)?
-            .into_iter()
-            .map(conv)
-            .collect()
     }
 
     async fn experimental_persistent_pty_create(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalPersistentPtyCreateRequest,
     ) -> Result<PersistentPtyInfo, ApiError> {
-        let pty = self.persistent().await;
-        let input: oc_persistent_pty::types::CreateInput = conv(req.body)?;
-        conv(
-            pty.create(&req.session_id, input)
-                .await
-                .map_err(persistent_error)?,
-        )
+        self.experimental_persistent_pty_create_inherent(ctx, req)
+            .await
     }
 
     async fn experimental_persistent_pty_shutdown(
         &self,
-        _ctx: &RequestContext,
-        _req: ExperimentalPersistentPtyShutdownRequest,
+        ctx: &RequestContext,
+        req: ExperimentalPersistentPtyShutdownRequest,
     ) -> Result<(), ApiError> {
-        self.persistent()
+        self.experimental_persistent_pty_shutdown_inherent(ctx, req)
             .await
-            .shutdown()
-            .await
-            .map_err(persistent_error)
     }
 
     async fn experimental_persistent_pty_handoff(
         &self,
-        _ctx: &RequestContext,
-        _req: ExperimentalPersistentPtyHandoffRequest,
+        ctx: &RequestContext,
+        req: ExperimentalPersistentPtyHandoffRequest,
     ) -> Result<ExperimentalPersistentPtyHandoffResponse, ApiError> {
-        let handoff = self.prepare_pty_handoff().await.map_err(persistent_error)?;
-        Ok(ExperimentalPersistentPtyHandoffResponse {
-            handoff: handoff.map(conv).transpose()?,
-        })
+        self.experimental_persistent_pty_handoff_inherent(ctx, req)
+            .await
     }
 
     async fn experimental_persistent_pty_get(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalPersistentPtyGetRequest,
     ) -> Result<PersistentPtyInfo, ApiError> {
-        conv(
-            self.persistent()
-                .await
-                .get(&req.pty_id)
-                .await
-                .map_err(persistent_error)?,
-        )
+        self.experimental_persistent_pty_get_inherent(ctx, req)
+            .await
     }
 
     async fn experimental_persistent_pty_update(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalPersistentPtyUpdateRequest,
     ) -> Result<PersistentPtyInfo, ApiError> {
-        let pty = self.persistent().await;
-        if let Some(size) = &req.body.size {
-            pty.resize(
-                &req.pty_id,
-                size.cols.max(0) as u64,
-                size.rows.max(0) as u64,
-                req.body.attachment_id.as_deref(),
-            )
+        self.experimental_persistent_pty_update_inherent(ctx, req)
             .await
-            .map_err(persistent_error)?;
-        }
-        // `title` absent: no rename; a string sets the user title and null clears it.
-        match &req.body.title {
-            None => conv(pty.get(&req.pty_id).await.map_err(persistent_error)?),
-            Some(title) => conv(
-                pty.rename(&req.pty_id, title.as_deref())
-                    .await
-                    .map_err(persistent_error)?,
-            ),
-        }
     }
 
     async fn experimental_persistent_pty_remove(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalPersistentPtyRemoveRequest,
     ) -> Result<(), ApiError> {
-        self.persistent()
+        self.experimental_persistent_pty_remove_inherent(ctx, req)
             .await
-            .remove(&req.pty_id)
-            .await
-            .map_err(persistent_error)
     }
 
     async fn experimental_persistent_pty_snapshot(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalPersistentPtySnapshotRequest,
     ) -> Result<PersistentPtySnapshot, ApiError> {
-        conv(
-            self.persistent()
-                .await
-                .snapshot(&req.pty_id)
-                .await
-                .map_err(persistent_error)?,
-        )
+        self.experimental_persistent_pty_snapshot_inherent(ctx, req)
+            .await
     }
 
     async fn experimental_persistent_pty_connect(
@@ -2825,31 +1432,9 @@ impl Backend for Engine {
     async fn shell_list(
         &self,
         ctx: &RequestContext,
-        _req: ShellListRequest,
+        req: ShellListRequest,
     ) -> Result<Vec<ShellInfo>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        // Booting the location's Shell takes back the commands the daemon still runs for it.
-        let directory = loc.location.directory.to_string_lossy().into_owned();
-        self.shell()
-            .recover(
-                &directory,
-                ctx.location.workspace_id.as_deref(),
-                loc.project_id(),
-            )
-            .await;
-        let owned = self.shell_owner.lock().clone();
-        let shell = self.shell();
-        shell
-            .list()
-            .into_iter()
-            .filter(|s| match owned.get(&s.id) {
-                Some(owner) => owner == &loc.key,
-                None => shell
-                    .location_of(&s.id)
-                    .is_some_and(|l| l.directory == directory),
-            })
-            .map(conv)
-            .collect()
+        self.shell_list_inherent(ctx, req).await
     }
 
     async fn shell_create(
@@ -2857,55 +1442,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ShellCreateRequest,
     ) -> Result<ShellInfo, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let b = req.body;
-        let metadata: oc_schema::Metadata = b.metadata.map(conv).transpose()?.unwrap_or_default();
-        // Session environment when the command belongs to a session, else the process environment.
-        let session_env = metadata
-            .get("sessionID")
-            .and_then(Value::as_str)
-            .filter(|s| s.starts_with("ses"))
-            .and_then(|s| self.app.environments.lock().get(s).cloned());
-        let mut env: std::collections::HashMap<String, String> =
-            session_env.unwrap_or_else(|| std::env::vars().collect());
-        env.insert("TERM".into(), "xterm-256color".into());
-        env.insert("OPENCODE_TERMINAL".into(), "1".into());
-        let mut invocation = oc_tools::host::ShellInvocation {
-            command: b.command,
-            cwd: b
-                .cwd
-                .filter(|c| !c.is_empty())
-                .unwrap_or_else(|| loc.key.clone()),
-            timeout: b.timeout.unwrap_or(0).max(0) as u64,
-            shell: oc_tools::shell::select::resolve(
-                oc_tools::shell::select::Priority::Config,
-                oc_config::fold::shell(&loc.location.entries),
-                Some(&self.app.global.bin),
-            ),
-            env,
-        };
-        self.app
-            .plugins
-            .shell_before(&loc.key, &mut invocation)
-            .await
-            .map_err(ApiError::defect)?;
-        // Core errors become defects (500), like upstream's `Effect.orDie`.
-        let placement = oc_tools::shell::daemon::Placement {
-            project_id: loc.project_id().to_string(),
-            directory: loc.location.directory.to_string_lossy().into_owned(),
-            workspace_id: ctx.location.workspace_id.clone(),
-            tool_call: None,
-            waited: false,
-        };
-        let info = self
-            .shell()
-            .create(&invocation, metadata, &placement)
-            .await
-            .map_err(ApiError::defect)?;
-        self.shell_owner
-            .lock()
-            .insert(info.id.clone(), loc.key.clone());
-        conv(info)
+        self.shell_create_inherent(ctx, req).await
     }
 
     async fn shell_get(
@@ -2913,12 +1450,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ShellGetRequest,
     ) -> Result<ShellInfo, ApiError> {
-        self.owned_shell(ctx, &req.id).await?;
-        conv(
-            self.shell()
-                .get(&req.id)
-                .map_err(|_| ApiError::shell_not_found(&req.id))?,
-        )
+        self.shell_get_inherent(ctx, req).await
     }
 
     async fn shell_remove(
@@ -2926,12 +1458,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ShellRemoveRequest,
     ) -> Result<(), ApiError> {
-        // Missing is a no-op.
-        if self.owned_shell(ctx, &req.id).await.is_ok() {
-            let _ = self.shell().remove(&req.id);
-            self.shell_owner.lock().remove(&req.id);
-        }
-        Ok(())
+        self.shell_remove_inherent(ctx, req).await
     }
 
     async fn shell_output(
@@ -2939,218 +1466,67 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ShellOutputRequest,
     ) -> Result<ShellOutputData, ApiError> {
-        self.owned_shell(ctx, &req.id).await?;
-        let page = self
-            .shell()
-            .output(
-                &req.id,
-                req.cursor.map(|c| c.max(0) as u64),
-                req.limit.map(|l| l.max(0) as u64),
-            )
-            .map_err(|_| ApiError::shell_not_found(&req.id))?;
-        conv(page)
+        self.shell_output_inherent(ctx, req).await
     }
 
     // ---- worktree -----------------------------------------------------------------------------
 
     async fn worktree_create(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: WorktreeCreateRequest,
     ) -> Result<WorktreeInfo, ApiError> {
-        let b = req.body;
-        let configured = self.worktree_parent(&b.project_id).await;
-        let strategies = self.worktree_strategies(&b.project_id).await;
-        let dir = oc_core::worktree::create(
-            &self.app.bus,
-            &self.app.global,
-            &b.project_id,
-            b.from.as_deref(),
-            b.branch.as_deref(),
-            b.directory.as_deref().map(std::path::Path::new),
-            b.name.as_deref(),
-            configured.as_deref(),
-            &strategies,
-        )
-        .await
-        .map_err(worktree_error)?;
-        from_json(json!({"directory": dir.display().to_string()}))
+        self.worktree_create_inherent(ctx, req).await
     }
 
     async fn worktree_refresh(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: WorktreeRefreshRequest,
     ) -> Result<(), ApiError> {
-        let strategies = self.worktree_strategies(&req.body.project_id).await;
-        oc_core::worktree::refresh(&self.app.bus, &req.body.project_id, &strategies)
-            .await
-            .map_err(worktree_error)
+        self.worktree_refresh_inherent(ctx, req).await
     }
 
     async fn worktree_remove(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: WorktreeRemoveRequest,
     ) -> Result<(), ApiError> {
-        let b = req.body;
-        let strategies = self.worktree_strategies(&b.project_id).await;
-        oc_core::worktree::remove(
-            &self.app.bus,
-            &b.project_id,
-            &b.directory,
-            b.force,
-            &strategies,
-        )
-        .await
-        .map_err(worktree_error)
+        self.worktree_remove_inherent(ctx, req).await
     }
 
     async fn experimental_session_stats(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalSessionStatsRequest,
     ) -> Result<SessionStatsInfo, ApiError> {
-        let tz_name = req.timezone.clone().unwrap_or_else(|| "UTC".into());
-        let Some(timezone) = crate::stats::parse_timezone(&tz_name) else {
-            return Err(ApiError::invalid_request(format!(
-                "Invalid time zone: {tz_name}"
-            )));
-        };
-        // `NumberFromString` decodes unparsable input to NaN, which upstream's stats query turns into a
-        // defect (500 `UnknownError` with a ref).
-        if req.from.is_some_and(f64::is_nan) || req.to.is_some_and(f64::is_nan) {
-            return Err(ApiError::defect("stats range is NaN"));
-        }
-        let input = crate::stats::Input {
-            from: req.from.map(|f| f as i64),
-            to: req.to.map(|t| t as i64),
-            project: req.project,
-            timezone,
-            tools: match req.tools {
-                Some(ExperimentalSessionStatsTools::None) => crate::stats::ToolMode::None,
-                Some(ExperimentalSessionStatsTools::Detail) => crate::stats::ToolMode::Detail,
-                _ => crate::stats::ToolMode::Summary,
-            },
-        };
-        let db = self.app.db.clone();
-        let result = tokio::task::spawn_blocking(move || crate::stats::get(&db, input))
-            .await
-            .map_err(defect)?
-            .map_err(defect)?;
-        match result {
-            Ok(v) => from_json(v),
-            Err(_) => Err(ApiError::invalid_request(
-                "Stats range must end after it starts",
-            )),
-        }
+        self.experimental_session_stats_inherent(ctx, req).await
     }
 
     async fn worktree_list(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: WorktreeListRequest,
     ) -> Result<WorktreeList, ApiError> {
-        if oc_core::project::get(&self.app.bus, &req.project_id)
-            .map_err(defect)?
-            .is_none()
-        {
-            return Err(ApiError::project_not_found(req.project_id));
-        }
-        let rows: Vec<Value> = self
-            .app
-            .db
-            .with(|c| {
-                let mut s = c.prepare(
-                    "SELECT directory, strategy FROM worktree WHERE project_id = ? ORDER BY time_created DESC, directory ASC",
-                )?;
-
-                s
-                    .query_map([&req.project_id], |r| {
-                        let mut v = json!({"directory": r.get::<_, String>(0)?});
-                        if let Some(st) = r.get::<_, Option<String>>(1)? {
-                            v["strategy"] = json!(st);
-                        }
-                        Ok(v)
-                    })?
-                    .collect()
-            })
-            .map_err(defect)?;
-        rows.into_iter().map(from_json).collect()
+        self.worktree_list_inherent(ctx, req).await
     }
 
     // ---- vcs ----------------------------------------------------------------------------------
 
     async fn vcs_init(&self, ctx: &RequestContext, req: VcsInitRequest) -> Result<(), ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let provider = req.provider.unwrap_or_else(|| "git".into());
-        let directory = loc.project_directory().to_path_buf();
-        if !directory.is_dir() {
-            return Err(
-                ApiError::invalid_request("Project directory does not exist")
-                    .with_field("location"),
-            );
-        }
-        if loc.vcs().is_some() {
-            return Err(ApiError::conflict(
-                "Project already has version control",
-                Some(directory.display().to_string()),
-            ));
-        }
-        let registry = self.app.plugins.vcs(&loc.key, loc.vcs()).await;
-        let unavailable =
-            || ApiError::service_unavailable("VCS initialization failed", Some(provider.clone()));
-        match registry.get(&provider) {
-            Some(p) if !p.has_init() => return Err(ApiError::vcs_init_not_supported(provider)),
-            Some(p) => p
-                .init(&oc_core::vcs::Scope::of(&loc.location))
-                .await
-                .map_err(|_| unavailable())?,
-            None => {
-                return Err(
-                    ApiError::invalid_request("Unknown VCS provider").with_field("provider")
-                );
-            }
-        }
-        let resolved = oc_core::project::resolve_and_persist(&self.app.bus, &directory)
-            .await
-            .map_err(defect)?;
-        if resolved.vcs.is_none() {
-            return Err(ApiError::service_unavailable(
-                "VCS initialization failed",
-                Some(provider),
-            ));
-        }
-        self.locations.evict(&ctx.location.directory).await;
-        self.app
-            .bus
-            .publish("worktree.updated", json!({"projectID": resolved.id}), None);
-        Ok(())
+        self.vcs_init_inherent(ctx, req).await
     }
 
-    async fn vcs_get(
-        &self,
-        ctx: &RequestContext,
-        _req: VcsGetRequest,
-    ) -> Result<VcsInfo, ApiError> {
-        // The info of the last refresh (`current.info`); before the boot refresh, read it now.
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        match loc.vcs_state.cached() {
-            Some(info) => conv(info),
-            None => conv(crate::vcs_watch::info(&self.app, &loc).await),
-        }
+    async fn vcs_get(&self, ctx: &RequestContext, req: VcsGetRequest) -> Result<VcsInfo, ApiError> {
+        self.vcs_get_inherent(ctx, req).await
     }
 
     async fn vcs_base(
         &self,
         ctx: &RequestContext,
-        _req: VcsBaseRequest,
+        req: VcsBaseRequest,
     ) -> Result<Option<VcsBase>, ApiError> {
-        let vcs = self.vcs(ctx).await?;
-        match vcs.base().await {
-            Ok(b) => b.map(conv).transpose(),
-            Err(e) => Err(ApiError::service_unavailable(e.message, Some("vcs".into()))),
-        }
+        self.vcs_base_inherent(ctx, req).await
     }
 
     async fn vcs_status(
@@ -3167,14 +1543,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: VcsBranchListRequest,
     ) -> Result<VcsBranchList, ApiError> {
-        let vcs = self.vcs(ctx).await?;
-        let limit = req.limit.unwrap_or(50).clamp(0, 100) as u64;
-        Ok(vcs
-            .branches(&oc_git::vcs::BranchOptions {
-                search: req.search,
-                limit: Some(limit),
-            })
-            .await)
+        self.vcs_branch_list_inherent(ctx, req).await
     }
 
     async fn vcs_diff(
@@ -3182,42 +1551,17 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: VcsDiffRequest,
     ) -> Result<Vec<FileDiffInfo>, ApiError> {
-        let vcs = self.vcs(ctx).await?;
-        let mode = match req.mode {
-            VcsMode::Working => oc_git::vcs::Mode::Working,
-            VcsMode::Branch => oc_git::vcs::Mode::Branch,
-            VcsMode::Committed => oc_git::vcs::Mode::Committed,
-        };
-        let untracked = req.untracked.map(|untracked| match untracked {
-            VcsUntracked::Files => oc_git::vcs::UntrackedMode::Files,
-            VcsUntracked::Folders => oc_git::vcs::UntrackedMode::Folders,
-        });
-        match vcs
-            .diff(
-                mode,
-                req.context.map(|c| c.max(0) as u64),
-                req.base.as_deref(),
-                untracked,
-            )
-            .await
-        {
-            Ok(rows) => conv(rows),
-            Err(e) => Err(ApiError::service_unavailable(e.message, Some("vcs".into()))),
-        }
+        self.vcs_diff_inherent(ctx, req).await
     }
 
     // ---- debug / migration --------------------------------------------------------------------
 
     async fn debug_location_list(
         &self,
-        _ctx: &RequestContext,
-        _req: DebugLocationListRequest,
+        ctx: &RequestContext,
+        req: DebugLocationListRequest,
     ) -> Result<Vec<LocationPublicRef>, ApiError> {
-        self.locations
-            .keys()
-            .into_iter()
-            .map(|k| from_json(json!({"directory": k})))
-            .collect()
+        self.debug_location_list_inherent(ctx, req).await
     }
 
     async fn debug_location_evict(
@@ -3231,14 +1575,11 @@ impl Backend for Engine {
 
     async fn experimental_migration_v1_status(
         &self,
-        _ctx: &RequestContext,
-        _req: ExperimentalMigrationV1StatusRequest,
+        ctx: &RequestContext,
+        req: ExperimentalMigrationV1StatusRequest,
     ) -> Result<ExperimentalMigrationV1StatusResponse, ApiError> {
-        // V1 → V2 history import status (`V1Migration.status()`); the import itself starts with the server.
-        let status = oc_core::v1_import::Importer::global()
-            .status(&self.app.db)
-            .map_err(defect)?;
-        from_json(status.to_json())
+        self.experimental_migration_v1_status_inherent(ctx, req)
+            .await
     }
 
     // ---- websearch (TODO(core)) ---------------------------------------------------------------
@@ -3258,38 +1599,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: WebsearchQueryRequest,
     ) -> Result<WebSearchResponseEncoded, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let websearch = self.configure_websearch(&loc);
-        use oc_tools::websearch::WebSearchError as W;
-        match websearch
-            .query(
-                &req.body.query,
-                req.body.provider_id.as_deref(),
-                None,
-                &|_| {},
-            )
-            .await
-        {
-            Ok(r) => conv(r),
-            Err(W::ProviderRequired) => {
-                Err(ApiError::invalid_request("Web search provider is required")
-                    .with_kind("websearch_provider_required")
-                    .with_field("providerID"))
-            }
-            Err(W::ProviderNotFound(id)) => Err(ApiError::invalid_request(format!(
-                "Web search provider not found: {id}"
-            ))
-            .with_kind("websearch_provider_not_found")
-            .with_field("providerID")),
-            Err(W::Disabled) => {
-                Err(ApiError::invalid_request("Web search is disabled")
-                    .with_kind("websearch_disabled"))
-            }
-            Err(W::Request { provider_id, .. }) => Err(ApiError::service_unavailable(
-                format!("Web search request failed: {provider_id}"),
-                Some(provider_id),
-            )),
-        }
+        self.websearch_query_inherent(ctx, req).await
     }
 
     // ---- config -------------------------------------------------------------------------------
@@ -3306,19 +1616,9 @@ impl Backend for Engine {
     async fn experimental_flag_get(
         &self,
         ctx: &RequestContext,
-        _req: ExperimentalFlagGetRequest,
+        req: ExperimentalFlagGetRequest,
     ) -> Result<indexmap::IndexMap<String, bool>, ApiError> {
-        let loc = self.locations.get(&ctx.location.directory).await?;
-        let flags = oc_config::flag::resolve(
-            &loc.location.entries,
-            oc_util::version::CHANNEL,
-            std::env::var("OPENCODE_FLAGS").ok().as_deref(),
-        );
-        let mut result = indexmap::IndexMap::new();
-        if let Some(flag) = flags.get("full_codemode") {
-            result.insert("full_codemode".to_string(), flag.enabled);
-        }
-        Ok(result)
+        self.experimental_flag_get_inherent(ctx, req).await
     }
 
     async fn experimental_push_get(
@@ -3396,14 +1696,9 @@ impl Backend for Engine {
     async fn config_shells(
         &self,
         ctx: &RequestContext,
-        _req: ConfigShellsRequest,
+        req: ConfigShellsRequest,
     ) -> Result<Vec<ConfigShellOption>, ApiError> {
-        self.locations.get(&ctx.location.directory).await?;
-        let bin = self.app.global.bin.clone();
-        let items = tokio::task::spawn_blocking(move || crate::shells::list(&bin))
-            .await
-            .map_err(defect)?;
-        items.into_iter().map(from_json).collect()
+        self.config_shells_inherent(ctx, req).await
     }
 
     async fn experimental_config_update(
@@ -3411,26 +1706,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalConfigUpdateRequest,
     ) -> Result<(), ApiError> {
-        self.locations.get(&ctx.location.directory).await?;
-        let dir = self.app.global.config.clone();
-        let shell = req.body.shell;
-        tokio::task::spawn_blocking(move || oc_config::load::update_shell(&dir, shell.as_deref()))
-            .await
-            .map_err(defect)?
-            .map_err(defect)?;
-        // Reload every loaded location; core announces `config.updated` (which drops our cached
-        // services) when its configuration changed.
-        for key in self.locations.keys() {
-            match &self.runner {
-                Some(r) => {
-                    if let Err(e) = r.reload_location(&key).await {
-                        tracing::warn!(location = key, error = %e, "configuration reload failed");
-                    }
-                }
-                None => self.locations.forget(&key),
-            }
-        }
-        Ok(())
+        self.experimental_config_update_inherent(ctx, req).await
     }
 
     async fn experimental_space_write(
@@ -3494,75 +1770,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalMachineUpdateRequest,
     ) -> Result<MachineUpdateResult, ApiError> {
-        use oc_core::machine::{MachineError, MachinesError, UpdateState};
-
-        self.require_machines(ctx).await?;
-        let mode = req.body.mode.map(|mode| match mode {
-            MachineUpdateMode::Drain => oc_core::machine::UpdateMode::Drain,
-            MachineUpdateMode::Force => oc_core::machine::UpdateMode::Force,
-        });
-        let machine = req.name.clone();
-        let result = self
-            .app
-            .machines
-            .update(&machine, req.body.version.clone(), mode)
-            .await
-            .map_err(|e| match e {
-                MachinesError::NotFound { machine, .. } => crate::machine_files::machine_not_found(
-                    &machine,
-                    format!("No machine named {machine:?}."),
-                ),
-                MachinesError::Machine(e) => match e {
-                    MachineError::InvalidVersion { version } => ApiError::invalid_request(format!(
-                        "{version} is not a worker version. Use major.minor.patch, such as {}.",
-                        oc_core::machine::WORKER_VERSION
-                    ))
-                    .with_kind("invalid_version")
-                    .with_field("version"),
-                    MachineError::NotSent { .. } => ApiError::service_unavailable(
-                        format!(
-                            "{machine} is offline; its worker updates once it reconnects and is asked again."
-                        ),
-                        Some(machine.clone()),
-                    ),
-                    MachineError::Unknown { .. } => ApiError::service_unavailable(
-                        format!(
-                            "Lost connection to {machine}; the update may or may not have started."
-                        ),
-                        Some(machine.clone()),
-                    ),
-                    MachineError::UpdateTimeout { .. } => ApiError::service_unavailable(
-                        format!(
-                            "{machine}'s worker did not answer the update within {} seconds.",
-                            oc_core::machine::UPDATE_DEADLINE.as_secs()
-                        ),
-                        Some(machine.clone()),
-                    ),
-                    MachineError::UpdateFailed {
-                        reason, detail, ..
-                    } => ApiError::conflict(
-                        format!(
-                            "{machine}'s worker did not update: {}",
-                            detail.unwrap_or(reason)
-                        ),
-                        Some(machine.clone()),
-                    ),
-                    other => ApiError::defect(other.to_string()),
-                },
-                other => ApiError::defect(other.to_string()),
-            })?;
-        Ok(MachineUpdateResult {
-            machine,
-            version: result.version,
-            state: match result.state {
-                UpdateState::Downloading => MachineUpdateState::Downloading,
-                UpdateState::Draining => MachineUpdateState::Draining,
-                UpdateState::Restarting => MachineUpdateState::Restarting,
-                UpdateState::UpToDate => MachineUpdateState::UpToDate,
-            },
-            running_processes: result.running_processes.map(i64::from),
-            active_forwards: result.active_forwards.map(i64::from),
-        })
+        self.experimental_machine_update_inherent(ctx, req).await
     }
 
     // ---- experimental.machine.file -----------------------------------------------------------
@@ -3572,20 +1780,8 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalMachineFileTicketRequest,
     ) -> Result<MachineFileTicket, ApiError> {
-        // Upstream `parse` gates on machines being enabled before validating the path.
-        self.require_machines(ctx).await?;
-        crate::machine_files::split(&req.path)
-            .ok_or_else(|| crate::machine_files::not_a_machine_path(&req.path))?;
-        let Some(ticket) = ctx.auth.issue_file_ticket(&req.path) else {
-            return Ok(MachineFileTicket {
-                url: machine_file_url(&req.path, None),
-                expires: None,
-            });
-        };
-        Ok(MachineFileTicket {
-            url: machine_file_url(&req.path, Some(&ticket.ticket)),
-            expires: Some(ticket.expires as i64),
-        })
+        self.experimental_machine_file_ticket_inherent(ctx, req)
+            .await
     }
 
     async fn experimental_machine_file_read(
@@ -3593,54 +1789,7 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalMachineFileReadRequest,
     ) -> Result<oc_server::MachineFile, ApiError> {
-        if ctx.auth.required() {
-            if let Some(ticket) = req.ticket.as_deref() {
-                if !ctx.auth.verify_file_ticket(ticket, &req.path) {
-                    return Err(ApiError::unauthorized(
-                        "File ticket is invalid, expired or for another path",
-                    ));
-                }
-            } else if !ctx.auth.authorized_request(&ctx.query, &ctx.headers) {
-                return Err(ApiError::unauthorized("Authentication required"));
-            }
-        }
-        // Upstream `parse` (via `locate`) gates on machines enabled before path validation.
-        self.require_machines(ctx).await?;
-        let located =
-            crate::machine_files::locate(&self.app.machines, &self.app.workspaces, &req.path)
-                .await?;
-        let probe = located
-            .driver
-            .read(
-                &located.absolute,
-                Some(oc_core::environment::ReadRange {
-                    offset: 0,
-                    length: 1,
-                }),
-            )
-            .await
-            .map_err(|e| crate::machine_files::env_error(&located, &req.path, "File", e))?;
-        let (info, bytes) = located
-            .driver
-            .read(&located.absolute, None)
-            .await
-            .map_err(|e| crate::machine_files::env_error(&located, &req.path, "File", e))?;
-        if info.size != probe.0.size || info.mtime_ms != probe.0.mtime_ms {
-            return Err(ApiError::defect(format!(
-                "{} changed while it was read",
-                req.path
-            )));
-        }
-        let name = crate::machine_files::basename(&located.absolute);
-        let mime = mime_guess::from_path(&name)
-            .first_or_octet_stream()
-            .to_string();
-        Ok(oc_server::MachineFile {
-            name,
-            mime,
-            bytes: bytes.into(),
-            mtime_ms: (probe.0.mtime_ms > 0.0).then_some(probe.0.mtime_ms as i64),
-        })
+        self.experimental_machine_file_read_inherent(ctx, req).await
     }
 
     async fn experimental_machine_file_list(
@@ -3648,159 +1797,6 @@ impl Backend for Engine {
         ctx: &RequestContext,
         req: ExperimentalMachineFileListRequest,
     ) -> Result<Vec<MachineFileEntry>, ApiError> {
-        self.require_machines(ctx).await?;
-        let located =
-            crate::machine_files::locate(&self.app.machines, &self.app.workspaces, &req.path)
-                .await?;
-        let entries =
-            located.driver.list(&located.absolute).await.map_err(|e| {
-                crate::machine_files::env_error(&located, &req.path, "Directory", e)
-            })?;
-        let mut items: Vec<MachineFileEntry> = Vec::new();
-        for entry in &entries {
-            let Some(kind) = crate::machine_files::resolve_entry(&located, entry).await else {
-                continue;
-            };
-            if !matches!(
-                kind,
-                oc_core::environment::FileType::File | oc_core::environment::FileType::Directory
-            ) {
-                continue;
-            }
-            let path = crate::machine_files::join(&located.absolute, &entry.name, located.windows);
-            items.push(MachineFileEntry {
-                path: crate::machine_files::resource(&located.environment, &path, located.windows),
-                r#type: if kind == oc_core::environment::FileType::Directory {
-                    MachineFileEntryType::Directory
-                } else {
-                    MachineFileEntryType::File
-                },
-            });
-        }
-        items.sort_by(|a, b| {
-            let a_dir = a.r#type == MachineFileEntryType::Directory;
-            let b_dir = b.r#type == MachineFileEntryType::Directory;
-            b_dir.cmp(&a_dir).then_with(|| a.path.cmp(&b.path))
-        });
-        Ok(items)
-    }
-}
-
-#[cfg(test)]
-mod artifact_tests {
-    use super::*;
-
-    // `handlers/artifact.ts` `mapCommon`: each typed artifact failure as the routes report it.
-    #[test]
-    fn artifact_error_maps_to_protocol_tags() {
-        use oc_core::artifact::Error as E;
-        let disabled = artifact_error(E::Disabled);
-        assert_eq!(disabled.tag(), Some("ForbiddenError"));
-        assert_eq!(disabled.status().as_u16(), 403);
-
-        let missing = artifact_error(E::NotFound("art_1".into()));
-        assert_eq!(missing.tag(), Some("ArtifactNotFoundError"));
-        assert_eq!(missing.body()["artifactID"], "art_1");
-        assert_eq!(missing.status().as_u16(), 404);
-
-        let no_provider = artifact_error(E::ProviderNotFound("s3".into()));
-        assert_eq!(no_provider.tag(), Some("ProviderNotFoundError"));
-        assert_eq!(no_provider.body()["providerID"], "s3");
-        assert_eq!(no_provider.status().as_u16(), 404);
-
-        let invalid = artifact_error(E::Invalid {
-            reason: "nope".into(),
-            field: Some("provider"),
-        });
-        assert_eq!(invalid.tag(), Some("InvalidRequestError"));
-        assert_eq!(invalid.body()["kind"], "artifact_invalid");
-        assert_eq!(invalid.body()["field"], "provider");
-        assert_eq!(invalid.status().as_u16(), 400);
-
-        let provider = artifact_error(E::Provider {
-            provider_id: "cloudflare".into(),
-            message: Some("down".into()),
-        });
-        assert_eq!(provider.tag(), Some("ServiceUnavailableError"));
-        assert_eq!(provider.body()["service"], "cloudflare");
-        assert_eq!(provider.status().as_u16(), 503);
-
-        let session = artifact_error(E::SessionNotFound("ses_1".into()));
-        assert_eq!(session.tag(), Some("SessionNotFoundError"));
-
-        let file = artifact_error(E::FileMissing {
-            artifact_id: "art_1".into(),
-            path: "missing.js".into(),
-        });
-        assert_eq!(file.tag(), Some("FileNotFoundError"));
-        assert_eq!(file.body()["path"], "missing.js");
-
-        assert!(matches!(
-            artifact_error(E::Defect("boom".into())),
-            ApiError::Defect(_)
-        ));
-    }
-
-    // The providers op encodes through the generated `ArtifactProvider` type: audiences and
-    // defaultAudience are required there, so the core payload must carry them (op-1 fix).
-    #[test]
-    fn artifact_providers_payload_decodes_into_generated_provider() {
-        let payload = json!({
-            "id": "local",
-            "name": "Local",
-            "capabilities": ["static"],
-            "audiences": ["local"],
-            "defaultAudience": "local",
-            "default": true
-        });
-        let decoded: ArtifactProvider = from_json(payload.clone()).unwrap();
-        assert_eq!(decoded.default_audience, ArtifactVisibility::Local);
-        assert_eq!(decoded.audiences, vec![ArtifactVisibility::Local]);
-        // The pre-fix payload (no audiences) no longer has to decode — it must fail loudly
-        // instead of silently dropping the fields.
-        let legacy = json!({
-            "id": "local",
-            "name": "Local",
-            "capabilities": ["static"],
-            "default": true
-        });
-        assert!(from_json::<ArtifactProvider>(legacy).is_err());
-    }
-
-    // The get op encodes `Artifact.Content`: omitted and source ride along (op-4 fix).
-    #[test]
-    fn artifact_content_payload_decodes_with_omitted_and_source() {
-        let payload = json!({
-            "info": {
-                "id": "art_1",
-                "provider": "local",
-                "title": "Report",
-                "entry": "index.html",
-                "url": "/api/experimental/artifacts/art_1/view/",
-                "visibility": "local",
-                "time": { "created": 100, "updated": 200 }
-            },
-            "files": { "index.html": "<h1>v1</h1>" },
-            "omitted": { "data.json": 66560 },
-            "source": "snapshot"
-        });
-        let decoded: ArtifactContent = from_json(payload).unwrap();
-        assert_eq!(decoded.info.visibility, Some(ArtifactVisibility::Local));
-        assert_eq!(decoded.source, ArtifactContentSource::Snapshot);
-        assert_eq!(decoded.omitted.get("data.json"), Some(&66560.0));
-    }
-
-    // Create requests carry visibility through to the core input (backend wiring).
-    #[test]
-    fn artifact_create_input_carries_visibility() {
-        let payload = json!({
-            "title": "Shared",
-            "files": { "index.html": "<p>x</p>" },
-            "provider": "s3",
-            "visibility": "public"
-        });
-        let decoded: ArtifactCreateInput = from_json(payload).unwrap();
-        assert_eq!(decoded.visibility, Some(ArtifactVisibility::Public));
-        assert_eq!(decoded.provider.as_deref(), Some("s3"));
+        self.experimental_machine_file_list_inherent(ctx, req).await
     }
 }
