@@ -247,8 +247,8 @@ fn push_tools_section(lines: &mut Vec<String>, o: &Options, tools: &Value) {
             lines.push(String::new());
             lines.push(format!(
                 "{} finished calls · {} unfinished",
-                format_number(n(&tools, "/totals/succeeded") + n(&tools, "/totals/failed")),
-                format_number(n(&tools, "/totals/unfinished"))
+                format_number(n(tools, "/totals/succeeded") + n(tools, "/totals/failed")),
+                format_number(n(tools, "/totals/unfinished"))
             ));
             if more > 0 {
                 lines.push(format!(

@@ -16,7 +16,7 @@ use crate::object::{HIDDEN, Obj, ObjKind, define};
 use crate::value::Value;
 
 fn function_display_name(fn_obj: &Obj) -> String {
-    object::get_str(&fn_obj, "name")
+    object::get_str(fn_obj, "name")
         .ok()
         .and_then(|value| match value {
             Value::String(name) => Some(name.to_rust()),
@@ -289,7 +289,7 @@ impl Frame {
                 },
             );
         }
-        if !arrow && self.uses_arguments(&func) {
+        if !arrow && self.uses_arguments(func) {
             let arguments = Obj::new(Some(self.rt.builtins.object.clone()), ObjKind::Arguments);
             for (i, a) in args.iter().enumerate() {
                 define(&arguments, i.to_string().as_str(), a.clone(), object::DATA);

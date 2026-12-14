@@ -226,7 +226,7 @@ fn update_tool_file(item: &mut ToolContent, rules: &MediaRules) {
 /// The payload of a `data:...;base64,` URI (`/^data:[^,]*;base64,/i`).
 fn data_uri_base64(uri: &str) -> Option<&str> {
     let comma = uri.find(',')?;
-    let head = uri[..comma].as_bytes();
+    let head = &uri.as_bytes()[..comma];
     let is_base64 = head.len() >= 12
         && head[..5].eq_ignore_ascii_case(b"data:")
         && head[head.len() - 7..].eq_ignore_ascii_case(b";base64");

@@ -171,28 +171,26 @@ fn error_to_host(
     next: &mut dyn FnMut(&Value) -> JsResult<Option<HostValue>>,
 ) -> JsResult<HostValue> {
     Ok({
-        let name = coerce_to_string(&get(&o, &PropKey::str("name"))?).to_rust();
-        let message = match get(&o, &PropKey::str("message"))? {
+        let name = coerce_to_string(&get(o, &PropKey::str("name"))?).to_rust();
+        let message = match get(o, &PropKey::str("message"))? {
             Value::Undefined => String::new(),
             m => coerce_to_string(&m).to_rust(),
         };
         let mut cause = None;
         let mut fields = Vec::new();
         let mut names: Vec<String> = vec!["cause".into()];
-        for k in keys(&o) {
+        for k in keys(o) {
             let k = k.to_rust();
             if !names.contains(&k) {
                 names.push(k);
             }
         }
         for key in names {
-            if UNCROSSED.contains(&key.as_str())
-                || key == "message"
-                || !has(&o, &PropKey::str(&key))
+            if UNCROSSED.contains(&key.as_str()) || key == "message" || !has(o, &PropKey::str(&key))
             {
                 continue;
             }
-            let item = match next(&get(&o, &PropKey::str(&key))?) {
+            let item = match next(&get(o, &PropKey::str(&key))?) {
                 Ok(Some(v)) => v,
                 Ok(None) | Err(Thrown::Pending(_)) => continue,
                 Err(e) => return Err(e),
@@ -246,11 +244,11 @@ fn object_to_host(
 ) -> JsResult<HostValue> {
     Ok({
         let mut fields = Vec::new();
-        for key in keys(&o) {
+        for key in keys(o) {
             if key.eq_str("__proto__") {
                 continue;
             }
-            let item = get(&o, &PropKey::Str(key.clone()))?;
+            let item = get(o, &PropKey::Str(key.clone()))?;
             if let Some(item) = next(&item)? {
                 fields.push((key.to_rust(), item));
             }

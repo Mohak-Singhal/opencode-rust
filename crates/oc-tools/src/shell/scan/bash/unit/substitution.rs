@@ -47,7 +47,7 @@ pub(super) fn scan_zsh_subscript(
     ctx: &mut BashContext,
     commands: &mut Vec<CmdRef>,
     mode: Mode,
-    mut text: Option<&mut BashText>,
+    text: Option<&mut BashText>,
 ) -> R<usize> {
     let bracket = index + n;
     let mut subscript = BashText::default();
@@ -70,7 +70,7 @@ pub(super) fn scan_zsh_subscript(
     if bash_evaluates_expansion(&subscript, Evaluation::Arithmetic, ctx) {
         return Err(O::DynamicExecution);
     }
-    if let Some(text) = text.as_deref_mut() {
+    if let Some(text) = text {
         text.word.push_str(input.slice(index, bracket));
         text.word.push_str(&subscript.word);
         text.word.push(']');

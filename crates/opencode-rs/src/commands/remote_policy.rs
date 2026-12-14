@@ -46,11 +46,10 @@ pub(super) fn denies_remote_access(entries: &Value) -> bool {
     documents
         .filter(|entry| entry["type"] == "document")
         .flat_map(|entry| entry["info"]["policies"].as_array().into_iter().flatten())
-        .filter(|item| {
+        .rfind(|item| {
             item["action"] == "experimental.server.pair"
                 && item["resource"].as_str().is_some_and(matches_star)
         })
-        .last()
         .is_some_and(|item| item["effect"] == "deny")
 }
 

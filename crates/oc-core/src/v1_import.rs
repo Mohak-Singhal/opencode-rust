@@ -337,7 +337,7 @@ fn next_legacy_session(db: &Database) -> anyhow::Result<Option<NextSession>> {
         Some(MigrationState::Sessions { cursor }) => cursor,
         _ => None,
     };
-    Ok(db.with(|c| {
+    db.with(|c| {
         let sql = format!(
             "SELECT id, project_id, workspace_id, directory, path, time_updated,
                EXISTS (SELECT 1 FROM session_v2 WHERE session_v2.id = session.id) AS imported
@@ -364,7 +364,7 @@ fn next_legacy_session(db: &Database) -> anyhow::Result<Option<NextSession>> {
             Some(cursor) => c.query_row(&sql, [cursor], read),
         }
         .optional()
-    })?)
+    })
 }
 
 fn complete_migration(db: &Database) -> anyhow::Result<()> {

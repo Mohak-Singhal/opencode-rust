@@ -321,7 +321,7 @@ fn string_raw(rt: &Rt, site: Site, args: Vec<Value>) -> NResult {
 // ----- the String global -----
 
 fn string_locale_compare(v: &JsStr, args: &[Value]) -> JsResult<Value> {
-    let that = str_arg("localeCompare", &args, 0)?;
+    let that = str_arg("localeCompare", args, 0)?;
     let mut prefs = collator_locale(args.get(1))?;
     let mut options = CollatorOptions::default();
     if let Some(Value::Object(obj)) = args.get(2) {

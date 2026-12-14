@@ -398,7 +398,8 @@ fn model_compatibility(info: &ModelV1, disable_binding: bool) -> Option<Value> {
             .map(|f| json!({ "reasoningField": f })),
         _ => None,
     };
-    let compatibility = if disable_binding {
+
+    if disable_binding {
         let mut c = compatibility
             .and_then(|c| c.as_object().cloned())
             .unwrap_or_default();
@@ -406,8 +407,7 @@ fn model_compatibility(info: &ModelV1, disable_binding: bool) -> Option<Value> {
         Some(Value::Object(c))
     } else {
         compatibility
-    };
-    compatibility
+    }
 }
 
 fn model_cost(info: &ModelV1) -> Option<Value> {

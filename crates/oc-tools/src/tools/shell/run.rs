@@ -102,10 +102,10 @@ impl ShellTool {
         let timeout = output.base.timeout == Some(true);
         let error = timeout.then(|| result_messages(&output, Some(final_timeout)).join("\n\n"));
         let result = tool_result(output, Some(final_timeout));
-        return match error {
+        match error {
             Some(error) => Err(ToolError::with_cause(leaf, ErrorCause::Error(error))),
             None => Ok(result),
-        };
+        }
     }
 
     /// The call once its command started: starts its job, then moves it to the background or waits for it.

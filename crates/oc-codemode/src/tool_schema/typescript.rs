@@ -176,10 +176,10 @@ fn render_ref(s: &Map<String, Json>, nested: &Ctx, depth: usize, seen: &HashSet<
     }
     let mut seen2 = seen.clone();
     seen2.insert(name);
-    return intersection(vec![
+    intersection(vec![
         render(&def, nested, depth, &seen2),
         render(&without(s, &["$ref"]), nested, depth + 1, seen),
-    ]);
+    ])
 }
 
 fn render_alternatives(
@@ -218,10 +218,10 @@ fn render_alternatives(
     if members.iter().any(|m| m == "unknown") {
         return "unknown".into();
     }
-    return intersection(vec![
+    intersection(vec![
         members.join(" | "),
         render(&without(s, &["anyOf", "oneOf"]), nested, depth + 1, seen),
-    ]);
+    ])
 }
 
 fn render_object(
@@ -277,5 +277,5 @@ fn render_object(
     if let Some(t) = &index_type {
         lines.push(format!("{pad}[key: string]: {t},"));
     }
-    return format!("{{\n{}\n{}}}", lines.join("\n"), "  ".repeat(depth));
+    format!("{{\n{}\n{}}}", lines.join("\n"), "  ".repeat(depth))
 }

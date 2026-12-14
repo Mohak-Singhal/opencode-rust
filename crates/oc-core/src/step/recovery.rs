@@ -19,6 +19,8 @@ pub(super) struct Recoveries<'a> {
 }
 
 /// What `recover_or_retry` decided: a finished outcome, or the failure state the step continues with.
+// reason: a short-lived return value, matched once by the caller; boxing a variant would only add an allocation.
+#[allow(clippy::large_enum_variant)]
 pub(super) enum Recovery {
     Done(Outcome),
     Failed {

@@ -8,7 +8,7 @@ pub(super) fn check_string(
     schema: &Value,
     name: Option<&str>,
     v: &Value,
-    path: &mut Vec<Seg>,
+    path: &mut [Seg],
 ) -> Result<(), Issue> {
     let Some(s) = v.as_str() else {
         return Err(mismatch(path, schema, name));
@@ -79,7 +79,7 @@ pub(super) fn check_number(
     schema: &Value,
     name: Option<&str>,
     v: &Value,
-    path: &mut Vec<Seg>,
+    path: &mut [Seg],
 ) -> Result<(), Issue> {
     let Some(n) = v.as_f64() else {
         return Err(mismatch(path, schema, name));

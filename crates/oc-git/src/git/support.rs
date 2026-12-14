@@ -35,8 +35,6 @@ where
     }
 }
 
-/// `Git.OperationError`. `cause` is set when the failure did not come from Git's exit status
-
 pub(super) fn s(value: &str) -> String {
     value.to_string()
 }

@@ -233,13 +233,11 @@ impl Plugins {
         {
             let mut locations = self.locations.lock();
             // A location closed since the request has nothing to activate.
-            let Some(state) = locations.get_mut(&key).filter(|s| {
+            let state = locations.get_mut(&key).filter(|s| {
                 s.progress
                     .as_ref()
                     .is_some_and(|p| p.same_channel(&pending.progress))
-            }) else {
-                return None;
-            };
+            })?;
             let superseded = state.fingerprint.as_deref() != Some(fingerprint.as_str());
             let active =
                 state.loaded.as_deref() == Some(fingerprint.as_str()) && state.result.is_some();

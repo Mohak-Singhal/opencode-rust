@@ -100,7 +100,7 @@ impl HttpTransport {
     ) -> Result<Headers, McpError> {
         let mut headers = self.common_headers().await?;
         // Body-derived headers for modern enveloped requests.
-        if jsonrpc::is_request(&message)
+        if jsonrpc::is_request(message)
             && let Some(version) = message
                 .get("params")
                 .and_then(|p| p.get("_meta"))

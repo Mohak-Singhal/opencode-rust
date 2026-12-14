@@ -67,9 +67,8 @@ impl Browsers {
                 "Browser stream tunnel is disabled.",
             ));
         }
-        let attempt =
-            machine::select_attachment(&instance.machine.lock(), &session, &connection)
-                .ok_or_else(|| RpcFailure::unavailable("Browser attachment is unavailable."))?;
+        let attempt = machine::select_attachment(&instance.machine.lock(), session, connection)
+            .ok_or_else(|| RpcFailure::unavailable("Browser attachment is unavailable."))?;
         let handle = instance
             .attachments
             .lock()
@@ -101,7 +100,7 @@ impl Browsers {
         session: &str,
         connection: &str,
     ) -> Result<Value, RpcFailure> {
-        let handle = machine::select_attachment(&instance.machine.lock(), &session, &connection)
+        let handle = machine::select_attachment(&instance.machine.lock(), session, connection)
             .and_then(|attempt| instance.attachments.lock().get(&attempt).cloned())
             .ok_or_else(|| {
                 RpcFailure::unavailable(

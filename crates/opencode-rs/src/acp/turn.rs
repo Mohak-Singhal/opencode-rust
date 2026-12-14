@@ -232,7 +232,7 @@ fn fold_session_created(st: &mut TurnState, data: &Value, ctx: &Ctx) -> Folded {
     };
     st.children.insert(c.id.clone(), c.clone());
     st.open_children.insert(c.id.clone());
-    return (child_status(ctx, &c, "created", None), None);
+    (child_status(ctx, &c, "created", None), None)
 }
 
 /// An event of a child session: status changes for its execution, anything else becomes session output.

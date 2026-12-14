@@ -152,7 +152,7 @@ fn answer_external(field: &Value, message: &str) -> Result<Option<Value>, Flow> 
 fn answer_boolean(field: &Value, message: &str, required: bool) -> Result<Option<Value>, Flow> {
     if required {
         return Ok(Some(Value::Bool(ui::confirm(
-            &message,
+            message,
             field
                 .get("default")
                 .and_then(Value::as_bool)
@@ -170,7 +170,7 @@ fn answer_boolean(field: &Value, message: &str, required: bool) -> Result<Option
         None => "skip",
     };
     Ok(
-        match ui::select(&message, &choices, Some(initial))?.as_str() {
+        match ui::select(message, &choices, Some(initial))?.as_str() {
             "true" => Some(Value::Bool(true)),
             "false" => Some(Value::Bool(false)),
             _ => None,
@@ -206,7 +206,7 @@ fn answer_multiselect(field: &Value, message: &str, required: bool) -> Result<Op
         .filter_map(|v| v.as_str().map(String::from))
         .collect();
     let min_items = field.get("minItems").and_then(Value::as_u64).unwrap_or(0);
-    let values = ui::multiselect(&message, &choices, &initial, required || min_items > 0)?;
+    let values = ui::multiselect(message, &choices, &initial, required || min_items > 0)?;
     let mut selected: Vec<Value> = values
         .iter()
         .filter(|v| *v != CUSTOM)
@@ -271,7 +271,7 @@ fn answer_text(
             });
         }
         let v = ui::select(
-            &message,
+            message,
             &choices,
             field.get("default").and_then(Value::as_str),
         )?;
@@ -296,7 +296,7 @@ fn answer_text(
         },
         initial_value: default.as_deref(),
     };
-    let value = ui::text(&message, opts, &|v| validate_text(&f, v.unwrap_or("")))?;
+    let value = ui::text(message, opts, &|v| validate_text(&f, v.unwrap_or("")))?;
     if value.is_empty() && !required {
         return Ok(None);
     }

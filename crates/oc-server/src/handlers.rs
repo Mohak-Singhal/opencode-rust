@@ -88,7 +88,7 @@ async fn experimental_session_log(app: &App, call: &Call) -> Result<Response, Ap
 }
 
 async fn event_subscribe(app: &App, call: &Call) -> Result<Response, ApiError> {
-    let types = event_types(&call)?;
+    let types = event_types(call)?;
     let sub = app
         .backend
         .event_subscribe(&call.ctx, EventSubscribeRequest { location: None })
@@ -248,7 +248,7 @@ async fn fs_read(app: &App, call: &Call, uri: &Uri) -> Result<Response, ApiError
 
 async fn pty_connect_token(app: &App, call: &Call) -> Result<Response, ApiError> {
     let pty_id = call.path_str("ptyID", Some("^pty"))?;
-    check_ticket_request(app, &call, "Invalid PTY connect token request")?;
+    check_ticket_request(app, call, "Invalid PTY connect token request")?;
     app.backend
         .pty_get(
             &call.ctx,
@@ -273,7 +273,7 @@ async fn pty_connect_token(app: &App, call: &Call) -> Result<Response, ApiError>
 
 async fn persistent_pty_connect_token(app: &App, call: &Call) -> Result<Response, ApiError> {
     let pty_id = call.path_str("ptyID", Some("^pty"))?;
-    check_ticket_request(app, &call, "Invalid persistent PTY connect token request")?;
+    check_ticket_request(app, call, "Invalid persistent PTY connect token request")?;
     app.backend
         .experimental_persistent_pty_get(
             &call.ctx,

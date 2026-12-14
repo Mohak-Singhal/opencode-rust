@@ -355,7 +355,7 @@ impl Shared {
             "reasoning"
         };
         let ordinal = data.get("ordinal").cloned().unwrap_or(Value::Null);
-        let started = r.starts.get(&key(kind, key(&amid, &ordinal))).cloned();
+        let started = r.starts.get(&key(kind, key(amid, &ordinal))).cloned();
         let metadata = if kind == "reasoning" {
             data.get("native").cloned()
         } else {
@@ -371,7 +371,7 @@ impl Shared {
             r,
             kind,
             id,
-            &amid,
+            amid,
             ordinal.as_i64().unwrap_or(0),
             &text,
             metadata.as_ref(),
@@ -389,7 +389,7 @@ impl Shared {
             amid,
             ..
         } = *ev;
-        let k = key(&amid, data.get("id").and_then(Value::as_str).unwrap_or(""));
+        let k = key(amid, data.get("id").and_then(Value::as_str).unwrap_or(""));
         let current = r.tools.get(&k).cloned();
         let called = ty == "session.tool.called";
         let mut call = Map::new();
@@ -443,7 +443,7 @@ impl Shared {
             .to_string();
         let current = r
             .tools
-            .get(&key(&amid, &tid))
+            .get(&key(amid, &tid))
             .cloned()
             .unwrap_or_else(|| ToolState {
                 id: part_id(event_id),
@@ -519,7 +519,7 @@ impl Shared {
         self.tool(
             r,
             current.id.clone(),
-            &amid,
+            amid,
             &Value::Object(item),
             Value::Object(metadata),
             time,

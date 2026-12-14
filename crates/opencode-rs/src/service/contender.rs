@@ -394,9 +394,13 @@ pub async fn stop(file: &Path, pty: Pty) -> anyhow::Result<()> {
 
 fn alive(pid: u32) -> bool {
     #[cfg(unix)]
-    // SAFETY: kill(2) with signal 0 only checks that the process exists; it touches no Rust memory.
-    unsafe {
-        libc::kill(pid as i32, 0) == 0
+    {
+        // A pid that does not fit a positive `pid_t` would make kill(2) address a process group (or every process).
+        let Some(pid) = positive_pid(pid) else {
+            return false;
+        };
+        // SAFETY: kill(2) with signal 0 only checks that the process exists; it touches no Rust memory.
+        unsafe { libc::kill(pid, 0) == 0 }
     }
     #[cfg(not(unix))]
     {
@@ -407,12 +411,21 @@ fn alive(pid: u32) -> bool {
 
 fn signal(pid: u32, sig: i32) {
     #[cfg(unix)]
-    // SAFETY: kill(2) takes plain integers and touches no Rust memory.
-    unsafe {
-        libc::kill(pid as i32, sig);
+    if let Some(pid) = positive_pid(pid) {
+        // SAFETY: kill(2) takes plain integers and touches no Rust memory.
+        unsafe {
+            libc::kill(pid, sig);
+        }
     }
     #[cfg(not(unix))]
     let _ = (pid, sig);
+}
+
+/// `pid` as a single-process `pid_t`: `None` for 0 and for values above `i32::MAX`, which kill(2) would treat as a
+/// process group.
+#[cfg(unix)]
+fn positive_pid(pid: u32) -> Option<libc::pid_t> {
+    libc::pid_t::try_from(pid).ok().filter(|p| *p > 0)
 }
 
 async fn wait_stopped(pid: u32) -> bool {

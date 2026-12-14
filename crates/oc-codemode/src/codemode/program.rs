@@ -54,6 +54,9 @@ impl CodeMode {
     }
 
     /// Bind `this`, the standard globals, host bindings, extension globals and custom globals.
+    // reason: the error is the run's final `ExecResult`, returned to the caller unchanged; boxing it would add an
+    // allocation on every failed run for no benefit.
+    #[allow(clippy::result_large_err)]
     fn install_globals(&self, rt: &Rc<Interp>, global: &Env) -> Result<(), ExecResult> {
         // Program code has no receiver: top-level `this` is undefined, as in a module.
         global.set_binding(
@@ -64,7 +67,7 @@ impl CodeMode {
                 initialized: true,
             },
         );
-        for (name, value) in globals(&rt) {
+        for (name, value) in globals(rt) {
             global.set_binding(
                 Rc::from(name),
                 Binding {
@@ -75,7 +78,7 @@ impl CodeMode {
             );
         }
         for (name, value) in self.bindings.iter() {
-            let value = crate::data::from_json_value(&rt, value);
+            let value = crate::data::from_json_value(rt, value);
             global.set_binding(
                 Rc::from(name.as_str()),
                 Binding {
@@ -85,7 +88,7 @@ impl CodeMode {
                 },
             );
         }
-        let extension_globals = match crate::interp::extensions::extension_globals(&rt) {
+        let extension_globals = match crate::interp::extensions::extension_globals(rt) {
             Ok(values) => values,
             Err(e) => {
                 return Err(ExecResult::Failure {
@@ -107,7 +110,7 @@ impl CodeMode {
             );
         }
         if let Some(factory) = &self.globals {
-            for (name, value) in factory(&rt) {
+            for (name, value) in factory(rt) {
                 global.set_binding(
                     Rc::from(name.as_str()),
                     Binding {

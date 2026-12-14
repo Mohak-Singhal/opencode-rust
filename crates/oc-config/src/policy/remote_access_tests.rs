@@ -16,7 +16,7 @@ fn statement(resource: &str, effect: PolicyEffect, message: &str) -> Statement {
 fn a_deny_for_every_resource_turns_remote_access_off() {
     let deny = statement("*", PolicyEffect::Deny, "Blocked by configuration policy");
     assert_eq!(
-        remote_access_denied(&[deny.clone()]).as_deref(),
+        remote_access_denied(std::slice::from_ref(&deny)).as_deref(),
         Some("Blocked by configuration policy: remote access is turned off")
     );
     // The organization behind a Console document names itself.

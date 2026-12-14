@@ -24,10 +24,11 @@ fn invalid_option() -> AIError {
     AIError::invalid_request("Invalid Cohere Chat provider option `thinking`")
 }
 
+/// The `thinking` provider option: its type and its token budget.
+type ThinkingOption = (Option<String>, Option<f64>);
+
 /// Decode the `thinking` provider option into (type, token budget).
-fn decode_thinking_option(
-    request: &LLMRequest,
-) -> Result<Option<(Option<String>, Option<f64>)>, AIError> {
+fn decode_thinking_option(request: &LLMRequest) -> Result<Option<ThinkingOption>, AIError> {
     Ok(match request.po("thinking") {
         None => None,
         Some(v) => {

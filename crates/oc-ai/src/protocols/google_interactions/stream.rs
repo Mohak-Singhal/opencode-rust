@@ -499,7 +499,7 @@ impl Parser {
             usage,
             Some(pm),
         );
-        return Ok(Step::terminal(events));
+        Ok(Step::terminal(events))
     }
 }
 

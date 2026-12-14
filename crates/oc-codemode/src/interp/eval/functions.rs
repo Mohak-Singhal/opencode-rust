@@ -178,7 +178,7 @@ impl Frame {
                 } else {
                     &prototype
                 };
-                let function = self.create_function(&method_env, method, None);
+                let function = self.create_function(method_env, method, None);
                 match element.kind {
                     PropKind::Init => define(target, key, function, object::DATA),
                     PropKind::Get => object::define_js_accessor(target, key, Some(function), None),
@@ -204,7 +204,7 @@ impl Frame {
                     is_generator: false,
                     loc: element.loc,
                 });
-                let init = self.create_function(&method_env, &init, None);
+                let init = self.create_function(method_env, &init, None);
                 self.call(
                     init,
                     Value::Object(class_fn.clone()),
@@ -231,9 +231,9 @@ impl Frame {
                 loc: class.loc,
             });
             define(
-                &class_fn,
+                class_fn,
                 "[[instanceFields]]",
-                self.create_function(&method_env, &init, None),
+                self.create_function(method_env, &init, None),
                 HIDDEN,
             );
         }

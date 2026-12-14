@@ -142,6 +142,9 @@ pub fn normalize_with_recommended(input: &Object, recommended: bool) -> Vec<Snap
     normalize_with_options(input, recommended, false)
 }
 
+/// A provider's decoded models paired with their API routes, and its voice entries.
+type ProviderSources = (Vec<(SourceModel, Route)>, Vec<VoiceEntry>);
+
 /// Decode every model of a provider and pair it with its API route; also collect voice entries.
 /// None when any model fails to decode, has an unsupported type, or no model is routed.
 fn collect_sources(
@@ -150,7 +153,7 @@ fn collect_sources(
     recommended: bool,
     unknown: &mut IndexSet<String>,
     failed: &mut Vec<(String, String)>,
-) -> Option<(Vec<(SourceModel, Route)>, Vec<VoiceEntry>)> {
+) -> Option<ProviderSources> {
     let mut sources: Vec<(SourceModel, Route)> = vec![];
     let mut voices: Vec<VoiceEntry> = vec![];
     for (key, value) in item.models {
@@ -187,7 +190,7 @@ fn collect_sources(
         if !TYPES.contains(&model.kind.as_str()) {
             return None;
         }
-        if let Some(target) = route(&provider_id, &model, unknown, recommended) {
+        if let Some(target) = route(provider_id, &model, unknown, recommended) {
             sources.push((model, target));
         }
     }
@@ -209,8 +212,8 @@ fn expand_model(
 ) -> Option<()> {
     let base_cost = cost(model.cost.as_ref());
     let mut base = model_info(
-        &provider_id,
-        &defaults,
+        provider_id,
+        defaults,
         model.id.clone(),
         model,
         route,
@@ -281,8 +284,8 @@ fn expand_model(
             request_settings.insert("serviceTier".into(), json!(tier));
         }
         models.push(model_info(
-            &provider_id,
-            &defaults,
+            provider_id,
+            defaults,
             id,
             model,
             route,
@@ -314,8 +317,8 @@ fn expand_model(
             faster: mode != "standby" && mode != "flex",
         });
         models.push(model_info(
-            &provider_id,
-            &defaults,
+            provider_id,
+            defaults,
             format!("{}-{mode}", model.id),
             model,
             route,

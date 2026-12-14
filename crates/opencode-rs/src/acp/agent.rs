@@ -432,7 +432,7 @@ impl Agent {
     }
 
     fn authenticate(params: &Value) -> R<Value> {
-        let m = s(&params, "methodId");
+        let m = s(params, "methodId");
         if m != AUTH_METHOD_ID {
             return Err(AcpError::invalid_params(
                 format!("unknown auth method: {m}"),
@@ -474,7 +474,7 @@ impl Agent {
             params.get("additionalDirectories"),
         )?;
         let servers = Self::check_mcp(params.get("mcpServers"))?;
-        let session = self.get_session(s(&params, "sessionId"), &cwd).await?;
+        let session = self.get_session(s(params, "sessionId"), &cwd).await?;
         self.activate(&session, &dirs).await?;
         let dir = s(session.get("location").unwrap_or(&Value::Null), "directory").to_string();
         let (id, options, catalog) = self.attach(&session, &dir, &servers).await?;
@@ -498,7 +498,7 @@ impl Agent {
             params.get("additionalDirectories"),
         )?;
         let servers = Self::check_mcp(params.get("mcpServers"))?;
-        let session = self.get_session(s(&params, "sessionId"), &cwd).await?;
+        let session = self.get_session(s(params, "sessionId"), &cwd).await?;
         let forked = self
             .client
             .call(
@@ -599,7 +599,7 @@ impl Agent {
     }
 
     async fn session_delete(&self, params: &Value) -> R<Value> {
-        let id = s(&params, "sessionId").to_string();
+        let id = s(params, "sessionId").to_string();
         self.unprompted.lock().remove(&id);
         self.cancel_turn(&id, true).await;
         if id.starts_with("ses") {
@@ -622,7 +622,7 @@ impl Agent {
     }
 
     async fn session_close(&self, params: &Value) -> R<Value> {
-        let id = s(&params, "sessionId").to_string();
+        let id = s(params, "sessionId").to_string();
         if !self.cancel_turn(&id, true).await && id.starts_with("ses") {
             match self
                 .client
@@ -644,7 +644,7 @@ impl Agent {
     }
 
     async fn session_prompt(self: &Arc<Self>, params: &Value, request_id: &Value) -> R<Value> {
-        let id = s(&params, "sessionId").to_string();
+        let id = s(params, "sessionId").to_string();
         self.unprompted.lock().remove(&id);
         self.prompt_requests
             .lock()

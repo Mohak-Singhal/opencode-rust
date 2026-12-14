@@ -359,7 +359,13 @@ fn spawn_error(command: &str, error: &std::io::Error) -> McpError {
 
 #[cfg(unix)]
 fn send_signal(pid: Option<u32>, signal: Signal, _child: Option<&mut tokio::process::Child>) {
-    let Some(pid) = pid else { return };
+    // `-0` would signal our own process group and a pid above `i32::MAX` would wrap: only signal a real child group.
+    let Some(pid) = pid
+        .and_then(|p| libc::pid_t::try_from(p).ok())
+        .filter(|p| *p > 0)
+    else {
+        return;
+    };
     let sig = match signal {
         Signal::Term => libc::SIGTERM,
         Signal::Kill => libc::SIGKILL,
@@ -368,7 +374,7 @@ fn send_signal(pid: Option<u32>, signal: Signal, _child: Option<&mut tokio::proc
     // SAFETY: kill(2) takes plain integers and touches no Rust memory. The negative pid targets the process group
     // the child leads (it was spawned with setsid).
     unsafe {
-        libc::kill(-(pid as i32), sig);
+        libc::kill(-pid, sig);
     }
 }
 
