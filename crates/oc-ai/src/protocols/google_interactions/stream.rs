@@ -161,7 +161,10 @@ impl Parser {
             .clone();
         self.lifecycle.step_start(events);
         let id = self.block_id(index);
-        match step["type"].as_str().unwrap() {
+        match step["type"]
+            .as_str()
+            .expect("step type was checked to be a string")
+        {
             "thought" => {
                 let meta = self.meta(&step);
                 self.lifecycle.reasoning_start(events, &id, Some(meta));
@@ -274,7 +277,9 @@ impl Parser {
         };
         let step_type = step.get("type").and_then(Value::as_str).unwrap_or("");
         let id = self.block_id(index);
-        let dtype = delta["type"].as_str().unwrap();
+        let dtype = delta["type"]
+            .as_str()
+            .expect("delta type was checked to be a string");
         // A known delta must have its fields; an unknown one fails explicitly below, so new
         // output modalities never disappear from a successful response.
         let is_str = |v: Option<&Value>| v.map(Value::is_string).unwrap_or(false);
@@ -300,8 +305,14 @@ impl Parser {
                 if step_type == "model_output"
                     && delta.get("text").map(Value::is_string).unwrap_or(false) =>
             {
-                self.lifecycle
-                    .text_delta(events, &id, delta["text"].as_str().unwrap(), None);
+                self.lifecycle.text_delta(
+                    events,
+                    &id,
+                    delta["text"]
+                        .as_str()
+                        .expect("guard checked text is a string"),
+                    None,
+                );
             }
             "thought_summary"
                 if step_type == "thought"
@@ -314,7 +325,9 @@ impl Parser {
                 self.lifecycle.reasoning_delta(
                     events,
                     &id,
-                    delta["content"]["text"].as_str().unwrap(),
+                    delta["content"]["text"]
+                        .as_str()
+                        .expect("guard checked text is a string"),
                     None,
                 );
             }
@@ -326,7 +339,7 @@ impl Parser {
             {
                 let mut next = step.clone();
                 next.as_object_mut()
-                    .unwrap()
+                    .expect("steps with a type field are JSON objects")
                     .insert("signature".into(), delta["signature"].clone());
                 let meta = self.meta(&next);
                 if let Some(tool) = self.tools.tools.get_mut(&StreamKey::Index(index)) {
@@ -343,7 +356,9 @@ impl Parser {
             {
                 self.tools.append_existing(
                     index,
-                    delta["arguments"].as_str().unwrap(),
+                    delta["arguments"]
+                        .as_str()
+                        .expect("guard checked arguments is a string"),
                     "Interactions arguments without function call",
                     events,
                 )?;
@@ -405,7 +420,9 @@ impl Parser {
             .get("interaction")
             .filter(|i| i.get("status").map(Value::is_string).unwrap_or(false))
             .ok_or_else(|| self.invalid_event(event))?;
-        let status = interaction["status"].as_str().unwrap();
+        let status = interaction["status"]
+            .as_str()
+            .expect("status was checked to be a string");
         // `errors: [{code?, message?}]`
         let errors = match interaction.get("errors") {
             None => vec![],

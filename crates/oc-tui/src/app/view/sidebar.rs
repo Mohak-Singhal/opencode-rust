@@ -44,7 +44,11 @@ impl App {
                 m.kind == "assistant" && m.tokens.as_ref().is_some_and(|t| t.total() > 0.0)
             });
             if let Some(m) = last {
-                let tokens = m.tokens.as_ref().unwrap().total();
+                let tokens = m
+                    .tokens
+                    .as_ref()
+                    .expect("find() required tokens to be Some")
+                    .total();
                 lines.push(SLine::new(vec![s(
                     format!("{} tokens", locale::grouped(tokens as i64)),
                     t.text.muted,

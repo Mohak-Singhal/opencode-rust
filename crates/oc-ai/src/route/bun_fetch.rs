@@ -24,13 +24,14 @@ use bytes::Bytes;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use indexmap::IndexMap;
+use parking_lot::Mutex;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 const WORKER_SCRIPT: &str = include_str!("bun_fetch_worker.ts");
 const WORKER_BINARY: &str = "opencode-rs-bun-fetch-worker";
@@ -114,18 +115,18 @@ impl Worker {
         if self.dead.load(Ordering::SeqCst) {
             return false;
         }
-        matches!(self.child.lock().unwrap().try_wait(), Ok(None))
+        matches!(self.child.lock().try_wait(), Ok(None))
     }
 
     fn write_line(&self, line: &str) -> bool {
-        let mut stdin = self.stdin.lock().unwrap();
+        let mut stdin = self.stdin.lock();
         stdin.write_all(line.as_bytes()).is_ok()
             && stdin.write_all(b"\n").is_ok()
             && stdin.flush().is_ok()
     }
 
     fn abort(&self, id: u64) {
-        self.pending.lock().unwrap().remove(&id);
+        self.pending.lock().remove(&id);
         let line = serde_json::json!({ "id": id, "abort": true }).to_string();
         let _ = self.write_line(&line);
     }
@@ -147,7 +148,7 @@ impl Drop for AbortGuard {
 static WORKER: Mutex<Option<Arc<Worker>>> = Mutex::new(None);
 
 fn worker() -> Result<Arc<Worker>, String> {
-    let mut slot = WORKER.lock().unwrap();
+    let mut slot = WORKER.lock();
     if let Some(existing) = slot.as_ref()
         && existing.alive()
     {
@@ -248,7 +249,7 @@ fn reader_loop(worker: Arc<Worker>, stdout: ChildStdout) {
         let Some(id) = value.get("id").and_then(Value::as_u64) else {
             continue;
         };
-        let sender = worker.pending.lock().unwrap().get(&id).cloned();
+        let sender = worker.pending.lock().get(&id).cloned();
         let Some(sender) = sender else { continue };
         let message = match value.get("type").and_then(Value::as_str) {
             Some("response") => {
@@ -297,11 +298,11 @@ fn reader_loop(worker: Arc<Worker>, stdout: ChildStdout) {
             break;
         }
         if done {
-            worker.pending.lock().unwrap().remove(&id);
+            worker.pending.lock().remove(&id);
         }
     }
     worker.dead.store(true, Ordering::SeqCst);
-    worker.pending.lock().unwrap().clear();
+    worker.pending.lock().clear();
 }
 
 /// Send one request through the Bun worker and stream its body back. `headers` keep
@@ -319,7 +320,7 @@ pub async fn execute(
     })?;
     let id = worker.next_id.fetch_add(1, Ordering::SeqCst);
     let (tx, mut rx) = tokio::sync::mpsc::channel::<WorkerMsg>(32);
-    worker.pending.lock().unwrap().insert(id, tx);
+    worker.pending.lock().insert(id, tx);
     let request = serde_json::json!({
         "id": id,
         "method": method,
@@ -329,7 +330,7 @@ pub async fn execute(
     })
     .to_string();
     if !worker.write_line(&request) {
-        worker.pending.lock().unwrap().remove(&id);
+        worker.pending.lock().remove(&id);
         worker.dead.store(true, Ordering::SeqCst);
         return Err(BunError::Unavailable(
             "writing to the Bun fetch worker failed".into(),

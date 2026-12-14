@@ -294,7 +294,7 @@ pub fn web_search_provider_name(provider: Option<&Value>) -> String {
         return "OpenCode".into();
     }
     let mut c = p.chars();
-    let first = c.next().unwrap();
+    let first = c.next().expect("p is non-empty (filtered above)");
     format!("{}{}", first.to_uppercase(), c.as_str())
 }
 

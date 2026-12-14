@@ -8,10 +8,11 @@ mod sessions;
 mod workspace;
 
 use base64::Engine;
+use parking_lot::RwLock;
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 /// The experimental capability a client lists to read stored media as `media:<hash>` refs (`client/src/promise/media.ts`).
 const CAPABILITIES_HEADER: &str = "X-OpenCode-Capabilities";
@@ -88,14 +89,14 @@ impl Client {
         }
     }
 
-    fn conn(&self) -> std::sync::RwLockReadGuard<'_, Conn> {
-        self.conn.read().unwrap_or_else(|e| e.into_inner())
+    fn conn(&self) -> parking_lot::RwLockReadGuard<'_, Conn> {
+        self.conn.read()
     }
 
     /// Point this client and every clone of it at another server.
     pub fn set_endpoint(&self, endpoint: &Endpoint) {
         let next = Conn::new(&endpoint.url, endpoint.password.as_deref());
-        *self.conn.write().unwrap_or_else(|e| e.into_inner()) = next;
+        *self.conn.write() = next;
     }
 
     /// Current server base URL (no trailing slash).

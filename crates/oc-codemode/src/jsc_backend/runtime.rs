@@ -25,15 +25,19 @@ pub(super) struct Runtime {
 
 impl Runtime {
     pub(super) fn new() -> Result<Self, String> {
+        // SAFETY: a null global object asks JavaScriptCore for a default one; the returned context is checked for null below.
         let context = unsafe { JSGlobalContextCreate(ptr::null_mut()) };
         if context.is_null() {
             return Err("JavaScriptCore could not create a global context.".into());
         }
+        // SAFETY: `kJSClassDefinitionEmpty` is an immutable C constant of plain data; copying it out is a read.
         let mut definition = unsafe { kJSClassDefinitionEmpty };
         definition.callAsFunction = Some(call_native);
         definition.finalize = Some(finalize_native);
+        // SAFETY: `definition` is a live, fully initialized class definition whose callbacks have the signatures JavaScriptCore expects.
         let class = unsafe { JSClassCreate(&definition) };
         if class.is_null() {
+            // SAFETY: `context` was created above and is released exactly once on this error path, before the Runtime that would otherwise release it exists.
             unsafe { JSGlobalContextRelease(context) };
             return Err("JavaScriptCore could not create the host function class.".into());
         }
@@ -53,11 +57,13 @@ impl Runtime {
     }
 
     pub(super) fn global(&self) -> JSObjectRef {
+        // SAFETY: `self.context` is the live global context owned by this `Runtime` (released only in `Drop`); fetching its global object has no other preconditions.
         unsafe { objc2_javascript_core::JSContextGetGlobalObject(self.context as JSContextRef) }
     }
 
     pub(super) fn get(&self, object: JSObjectRef, name: &str) -> JSValueRef {
         let key = JsString::new(name).expect("static JavaScript property name");
+        // SAFETY: `self.context` is the live global context owned by this `Runtime` (released only in `Drop`), `object` is a JS object of that context, `key.0` is a live JsString, and a null exception pointer is allowed.
         unsafe {
             objc2_javascript_core::JSObjectGetProperty(
                 self.context as JSContextRef,
@@ -70,6 +76,7 @@ impl Runtime {
 
     pub(super) fn function(&self, bridge: Rc<Bridge>, target: Target) -> JSValueRef {
         let data = Box::new(FunctionData { bridge, target });
+        // SAFETY: `self.context` is the live global context owned by this `Runtime` (released only in `Drop`), `self.class` is the live class created in `new`, and the leaked `Box<FunctionData>` pointer is reclaimed by `finalize_native` when the object is collected.
         let object = unsafe {
             JSObjectMake(
                 self.context as JSContextRef,
@@ -90,6 +97,7 @@ impl Runtime {
     }
 
     pub(super) fn object(&self) -> JSObjectRef {
+        // SAFETY: `self.context` is the live global context owned by this `Runtime` (released only in `Drop`), and a null class and null private data request a plain object.
         unsafe {
             JSObjectMake(
                 self.context as JSContextRef,
@@ -107,6 +115,7 @@ impl Runtime {
     ) -> Result<(), String> {
         let key = JsString::new(key)?;
         let mut exception = ptr::null();
+        // SAFETY: `self.context` is the live global context owned by this `Runtime` (released only in `Drop`), `object` and `value` are JS refs of that context, `key.0` is a live JsString, and `exception` is a valid out-pointer.
         unsafe {
             JSObjectSetProperty(
                 self.context as JSContextRef,
@@ -129,6 +138,7 @@ impl Runtime {
     pub(super) fn json_value(&self, value: &Json) -> Result<JSValueRef, String> {
         let source = serde_json::to_string(value).map_err(|error| error.to_string())?;
         let source = JsString::new(&source)?;
+        // SAFETY: `self.context` is the live global context owned by this `Runtime` (released only in `Drop`), and `source.0` is a live JsString owned by `source`.
         let value = unsafe { JSValueMakeFromJSONString(self.context as JSContextRef, source.0) };
         if value.is_null() {
             Err("JavaScriptCore could not create a value from JSON.".into())
@@ -144,6 +154,7 @@ impl Runtime {
     pub(super) fn evaluate(&self, source: &str) -> Result<JSValueRef, String> {
         let source = JsString::new(source)?;
         let mut exception = ptr::null();
+        // SAFETY: `self.context` is the live global context owned by this `Runtime` (released only in `Drop`), `source.0` is a live JsString, and `exception` is a valid out-pointer.
         let value = unsafe {
             JSEvaluateScript(
                 self.context as JSContextRef,
@@ -174,6 +185,7 @@ pub(super) fn wrap_promise(
 ) -> Result<JSValueRef, String> {
     let mut argument = function;
     let mut exception = ptr::null();
+    // SAFETY: `context`, `wrapper` and `this_object` are refs of one live context supplied by the caller, `argument` is a live local matching the count of 1, and `exception` is a valid out-pointer.
     let wrapped = unsafe {
         JSObjectCallAsFunction(
             context,
@@ -193,6 +205,7 @@ pub(super) fn wrap_promise(
 
 impl Drop for Runtime {
     fn drop(&mut self) {
+        // SAFETY: `self.context` and `self.class` were created in `new` and are released exactly once, here.
         unsafe {
             JSGlobalContextRelease(self.context);
             JSClassRelease(self.class);
@@ -202,7 +215,9 @@ impl Drop for Runtime {
 
 pub(super) fn stringify_value(context: JSContextRef, value: JSValueRef) -> Result<String, String> {
     let mut exception = ptr::null();
+    // SAFETY: `context` is a live context supplied by the caller, `value` belongs to it, and `exception` is a valid out-pointer.
     let string = unsafe {
+        // reason: calls an API that its binding crate marks deprecated.
         #[allow(deprecated)]
         JSValueCreateJSONString(context, value, 0, &mut exception)
     };
@@ -210,9 +225,11 @@ pub(super) fn stringify_value(context: JSContextRef, value: JSValueRef) -> Resul
         return Err("JavaScriptCore could not serialize a result.".into());
     }
     let string = JsString(string);
+    // SAFETY: `string.0` is a live JSStringRef owned by the `JsString` wrapper.
     let capacity = unsafe { JSStringGetMaximumUTF8CStringSize(string.0) };
     let mut bytes = vec![0u8; capacity];
     let written =
+        // SAFETY: `bytes` is a live buffer of the maximum size the call may write, and the length passed is `bytes.len()`.
         unsafe { JSStringGetUTF8CString(string.0, bytes.as_mut_ptr().cast(), bytes.len()) };
     if written == 0 {
         return Err("JavaScriptCore could not encode a result as UTF-8.".into());
@@ -226,6 +243,7 @@ pub(super) struct JsString(pub(super) JSStringRef);
 impl JsString {
     pub(super) fn new(value: &str) -> Result<Self, String> {
         let value = CString::new(value).map_err(|error| error.to_string())?;
+        // SAFETY: `value` is a NUL-terminated CString that outlives the call.
         let string = unsafe { JSStringCreateWithUTF8CString(value.as_ptr()) };
         if string.is_null() {
             Err("JavaScriptCore could not allocate a script string.".into())
@@ -237,6 +255,7 @@ impl JsString {
 
 impl Drop for JsString {
     fn drop(&mut self) {
+        // SAFETY: the string was created by `JSStringCreateWithUTF8CString` and is released exactly once, here.
         unsafe { JSStringRelease(self.0) };
     }
 }

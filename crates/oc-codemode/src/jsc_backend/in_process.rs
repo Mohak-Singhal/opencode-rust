@@ -153,6 +153,7 @@ fn install_tools(
                 Ok(value) => value,
                 Err(error) => return Err(error),
             };
+            // SAFETY: `runtime.context` is live, `namespace` is a JS object of it, `key.0` is a live JsString, and a null exception pointer is allowed.
             let child = unsafe {
                 objc2_javascript_core::JSObjectGetProperty(
                     runtime.context as JSContextRef,
@@ -161,6 +162,7 @@ fn install_tools(
                     ptr::null_mut(),
                 )
             };
+            // SAFETY: `runtime.context` is live and `child` was just returned by it.
             let child_object = if unsafe {
                 JSValueIsUndefined(runtime.context as JSContextRef, child)
             } {
@@ -418,11 +420,14 @@ fn settle_extension_completion(
         ),
     };
     let mut arguments = [
+        // SAFETY: `runtime.context` is live; making a number has no other preconditions.
         unsafe { JSValueMakeNumber(runtime.context as JSContextRef, completion.id as f64) },
+        // SAFETY: `runtime.context` is live; making a boolean has no other preconditions.
         unsafe { JSValueMakeBoolean(runtime.context as JSContextRef, ok) },
         value,
     ];
     let mut exception = ptr::null();
+    // SAFETY: `runtime.context` is live, `bridge.native_promise_settler` and `bridge.global` are objects of it, `arguments` holds `arguments.len()` initialized refs, and `exception` is a valid out-pointer.
     let settled = unsafe {
         JSObjectCallAsFunction(
             runtime.context as JSContextRef,

@@ -74,12 +74,15 @@ impl Kind {
 
     /// `stripPathSuffix`: the API suffix removed from the configured path to find the server root.
     fn suffix(self) -> &'static regex::Regex {
-        static LMSTUDIO: once_cell::sync::Lazy<regex::Regex> =
-            once_cell::sync::Lazy::new(|| regex::Regex::new(r"/(?:api/)?v1$").unwrap());
-        static OLLAMA: once_cell::sync::Lazy<regex::Regex> =
-            once_cell::sync::Lazy::new(|| regex::Regex::new(r"/(?:v1|api)$").unwrap());
-        static DEFAULT: once_cell::sync::Lazy<regex::Regex> =
-            once_cell::sync::Lazy::new(|| regex::Regex::new(r"/v1$").unwrap());
+        static LMSTUDIO: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
+            regex::Regex::new(r"/(?:api/)?v1$").expect("constant regex pattern is valid")
+        });
+        static OLLAMA: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
+            regex::Regex::new(r"/(?:v1|api)$").expect("constant regex pattern is valid")
+        });
+        static DEFAULT: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
+            regex::Regex::new(r"/v1$").expect("constant regex pattern is valid")
+        });
         match self {
             Kind::LmStudio => &LMSTUDIO,
             Kind::Ollama => &OLLAMA,

@@ -2470,6 +2470,7 @@ dependencies = [
  "num-traits",
  "objc2-javascript-core",
  "oc-util",
+ "parking_lot",
  "rand 0.9.5",
  "regex",
  "regress",

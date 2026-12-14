@@ -48,7 +48,10 @@ impl Runtime {
             && last.part_id == commit.part_id
             && last.tool == commit.tool
         {
-            *self.local_rows.last_mut().unwrap() = commit;
+            *self
+                .local_rows
+                .last_mut()
+                .expect("local_rows.last() was Some above") = commit;
             return;
         }
         self.local_rows.push(commit);

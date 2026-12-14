@@ -23,13 +23,17 @@ use crate::host::{
     ToolInvocation,
 };
 
+// SAFETY: JavaScriptCore calls this finalizer once per collected object of the class created in `Runtime::new`, with that object as `object`. Callers must pass such an object.
 pub(super) unsafe extern "C-unwind" fn finalize_native(object: JSObjectRef) {
+    // SAFETY: `object` is the live object being finalized; its private data was set by `JSObjectMake` to a leaked `Box<FunctionData>` or null.
     let data = unsafe { JSObjectGetPrivate(object) } as *mut FunctionData;
     if !data.is_null() {
+        // SAFETY: the pointer came from `Box::into_raw` in `Runtime::function` or `host_to_js` and is freed only here, once, when the object is finalized.
         drop(unsafe { Box::from_raw(data) });
     }
 }
 
+// SAFETY: JavaScriptCore calls this as the class `callAsFunction` hook with a live `context`, the called `function` object, and `argument_count` valid refs behind `arguments`. Callers must uphold that contract.
 pub(super) unsafe extern "C-unwind" fn call_native(
     context: JSContextRef,
     function: JSObjectRef,
@@ -38,10 +42,13 @@ pub(super) unsafe extern "C-unwind" fn call_native(
     arguments: *mut JSValueRef,
     exception: *mut JSValueRef,
 ) -> JSValueRef {
+    // SAFETY: `function` is a live object of the host class, so its private data is a `FunctionData` pointer or null.
     let data = unsafe { JSObjectGetPrivate(function) } as *mut FunctionData;
     if data.is_null() {
+        // SAFETY: `context` is the live context JavaScriptCore passed to this callback; making an undefined value has no other preconditions.
         return unsafe { JSValueMakeUndefined(context) };
     }
+    // SAFETY: `data` is non-null and points to the `FunctionData` boxed for this object, which stays alive while the object is being called.
     let data = unsafe { &*data };
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         call_bridge(context, data, argument_count, arguments)
@@ -49,23 +56,32 @@ pub(super) unsafe extern "C-unwind" fn call_native(
         Ok(Ok(value)) => value,
         Ok(Err(message)) => {
             let text = CString::new(message)
-                .unwrap_or_else(|_| CString::new("Host call failed.").unwrap());
+                .unwrap_or_else(|_| CString::new("Host call failed.").expect("the literal has no NUL byte"));
+            // SAFETY: `text` is a NUL-terminated CString that outlives the call.
             let js_string = unsafe { JSStringCreateWithUTF8CString(text.as_ptr()) };
+            // SAFETY: `context` is the live context JavaScriptCore passed to this callback, and `js_string` was just created and is still live.
             let value = unsafe { JSValueMakeString(context, js_string) };
+            // SAFETY: `js_string` was created above and is released exactly once, here.
             unsafe { JSStringRelease(js_string) };
             if !exception.is_null() {
+                // SAFETY: JavaScriptCore passes `exception` as a valid out-pointer, or null; the null case is checked above.
                 unsafe { *exception = value };
             }
+            // SAFETY: `context` is the live context JavaScriptCore passed to this callback; making an undefined value has no other preconditions.
             unsafe { JSValueMakeUndefined(context) }
         }
         Err(_) => {
             if !exception.is_null() {
+                // SAFETY: the C string literal is NUL-terminated and static.
                 let text = unsafe {
                     JSStringCreateWithUTF8CString(c"JavaScriptCore host callback failed.".as_ptr())
                 };
+                // SAFETY: `context` is the live context JavaScriptCore passed to this callback, `text` was just created, and `exception` was checked non-null above.
                 unsafe { *exception = JSValueMakeString(context, text) };
+                // SAFETY: `text` was created above and is released exactly once, here.
                 unsafe { JSStringRelease(text) };
             }
+            // SAFETY: `context` is the live context JavaScriptCore passed to this callback; making an undefined value has no other preconditions.
             unsafe { JSValueMakeUndefined(context) }
         }
     }
@@ -160,6 +176,7 @@ fn call_tool(
     bridge.tools.host.tool_after(&invocation, &call_result);
     match result {
         Ok(Some(value)) => json_to_js(context, &value),
+        // SAFETY: `context` is the live context JavaScriptCore passed to this callback; making an undefined value has no other preconditions.
         Ok(None) => Ok(unsafe { JSValueMakeUndefined(context) }),
         Err(ToolCallError::Failure(message)) => Err(message),
         Err(ToolCallError::InvalidOutput(message)) => {
@@ -213,6 +230,7 @@ fn call_search(
     bridge.tools.host.tool_after(&invocation, &call_result);
     match result {
         Ok(Some(value)) => json_to_js(context, &value),
+        // SAFETY: `context` is the live context JavaScriptCore passed to this callback; making an undefined value has no other preconditions.
         Ok(None) => Ok(unsafe { JSValueMakeUndefined(context) }),
         Err(message) => Err(message),
     }
@@ -259,7 +277,9 @@ fn call_console(
 ) -> Result<JSValueRef, String> {
     let mut values = Vec::with_capacity(argument_count);
     for index in 0..argument_count {
+        // SAFETY: JavaScriptCore passes `arguments` as an array of `argument_count` valid refs, and the loop index is below the count.
         let value = unsafe { *arguments.add(index) };
+        // SAFETY: `context` is the live context JavaScriptCore passed to this callback, and `value` was read from the arguments of the same call.
         if unsafe { JSValueIsUndefined(context, value) } {
             values.push("undefined".to_string());
             continue;
@@ -293,6 +313,7 @@ fn call_console(
         stdout.write_all(b"\n").map_err(|error| error.to_string())?;
         stdout.flush().map_err(|error| error.to_string())?;
     }
+    // SAFETY: `context` is the live context JavaScriptCore passed to this callback; making an undefined value has no other preconditions.
     Ok(unsafe { JSValueMakeUndefined(context) })
 }
 
@@ -308,7 +329,9 @@ fn call_input(
     if argument_count != 1 {
         return Err(format!("Tool '{name}' expects at most one input object."));
     }
+    // SAFETY: `argument_count == 1` was checked above, so `arguments` points to one valid ref.
     let argument = unsafe { *arguments };
+    // SAFETY: `context` is the live context JavaScriptCore passed to this callback, and `argument` was read from the arguments of the same call.
     if unsafe { JSValueIsUndefined(context, argument) } {
         Ok(None)
     } else {
@@ -330,6 +353,7 @@ fn call_extension(
 ) -> Result<JSValueRef, String> {
     let mut host_args = Vec::with_capacity(argument_count);
     for index in 0..argument_count {
+        // SAFETY: JavaScriptCore passes `arguments` as an array of `argument_count` valid refs, and the loop index is below the count.
         let value = unsafe { *arguments.add(index) };
         host_args.push(js_to_host(context, value)?);
     }
@@ -337,8 +361,10 @@ fn call_extension(
         let id = bridge.next_rpc_id.get();
         bridge.next_rpc_id.set(id.wrapping_add(1));
         bridge.pending_extensions.borrow_mut().insert(id);
+        // SAFETY: `context` is the live context JavaScriptCore passed to this callback; making a number has no other preconditions.
         let mut id_value = unsafe { JSValueMakeNumber(context, id as f64) };
         let mut exception = ptr::null();
+        // SAFETY: `context` is the live context JavaScriptCore passed to this callback; `bridge.pending_creator` and `bridge.global` are objects of that context kept by the bridge, `id_value` is a live local matching the count of 1, and `exception` is a valid out-pointer.
         let promise = unsafe {
             JSObjectCallAsFunction(
                 context,

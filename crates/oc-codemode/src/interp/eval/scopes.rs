@@ -91,7 +91,7 @@ impl Frame {
             ));
         };
         let vars = scope.vars.borrow();
-        let b = vars.get(name).unwrap();
+        let b = vars.get(name).expect("the scope was found because it holds this name");
         if !b.initialized {
             return Err(reference_error_at(
                 format!("Cannot access '{name}' before initialization."),
@@ -115,7 +115,7 @@ impl Frame {
             ));
         };
         let mut vars = scope.vars.borrow_mut();
-        let b = vars.get_mut(name).unwrap();
+        let b = vars.get_mut(name).expect("the scope was found because it holds this name");
         if !b.initialized {
             return Err(reference_error_at(
                 format!("Cannot access '{name}' before initialization."),

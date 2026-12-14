@@ -25,7 +25,7 @@ fn allocate_proportional(widths: &[usize], target: usize, min: usize) -> Vec<usi
         .filter(|(_, w)| **w > 0)
         .map(|(i, w)| (i, *w, weights[i]))
         .collect();
-    active.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
+    active.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
     if active.len() == n && capacity.iter().all(|c| *c == capacity[0]) {
         let shared = available / n;
         let rem = available % n;

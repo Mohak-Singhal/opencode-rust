@@ -137,7 +137,7 @@ impl Config {
             if !obj.is_object() {
                 *obj = Value::Object(Map::new());
             }
-            let map = obj.as_object_mut().unwrap();
+            let map = obj.as_object_mut().expect("obj was just made an object");
             if keys.len() == 1 {
                 match value {
                     Some(v) => {

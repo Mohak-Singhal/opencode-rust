@@ -261,6 +261,7 @@ pub fn create_sequence_placement_plan(
     )
 }
 
+// reason: many independent inputs; kept as a flat parameter list like its callers.
 #[allow(clippy::too_many_arguments)]
 fn create_sequence_placement_plan_impl(
     diagram: &SequenceDiagram,
@@ -312,8 +313,8 @@ fn create_sequence_placement_plan_impl(
             SequenceStep::Note(note) => {
                 let ix = get_indexes(idx, &note.over);
                 if !ix.is_empty() {
-                    let cx = (centers[*ix.iter().min().unwrap() as usize]
-                        + centers[*ix.iter().max().unwrap() as usize])
+                    let cx = (centers[*ix.iter().min().expect("ix is non-empty") as usize]
+                        + centers[*ix.iter().max().expect("ix is non-empty") as usize])
                         / 2;
                     let lines = note_label_lines(&note.label);
                     let w = label_lines_width(&lines);

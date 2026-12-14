@@ -9,7 +9,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 fn header_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> = LazyLock::new(|| FancyRegex::new(r"(?i)^gantt$").unwrap());
+    static R: LazyLock<FancyRegex> =
+        LazyLock::new(|| FancyRegex::new(r"(?i)^gantt$").expect("constant regex pattern is valid"));
     &R
 }
 fn directive_re() -> &'static FancyRegex {
@@ -17,18 +18,21 @@ fn directive_re() -> &'static FancyRegex {
         FancyRegex::new(
             r"(?i)^(title|dateFormat|axisFormat|tickInterval|excludes|todayMarker)\s+(.+)$",
         )
-        .unwrap()
+        .expect("constant regex pattern is valid")
     });
     &R
 }
 fn section_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^section(?:\s+(.+))?$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^section(?:\s+(.+))?$").expect("constant regex pattern is valid")
+    });
     &R
 }
 fn accessibility_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^acc(?:Title|Descr)(?::|\s|$)").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^acc(?:Title|Descr)(?::|\s|$)")
+            .expect("constant regex pattern is valid")
+    });
     &R
 }
 
@@ -70,7 +74,7 @@ pub fn parse_mermaid_gantt_diagram(content: &str) -> Result<GanttDiagram, Mermai
             continue;
         }
         if FancyRegex::new(r"(?i)^accDescr\s*\{$")
-            .unwrap()
+            .expect("constant regex pattern is valid")
             .is_match(&line)
             .unwrap_or(false)
         {
@@ -106,16 +110,25 @@ pub fn parse_mermaid_gantt_diagram(content: &str) -> Result<GanttDiagram, Mermai
                     "Gantt section cannot be empty",
                 ));
             };
-            section = Some(GanttSection {
+            let new_section = GanttSection {
                 label: strip_mermaid_quotes(label.as_str()),
-            });
-            entries.push(GanttEntry::Section(section.clone().unwrap()));
+            };
+            entries.push(GanttEntry::Section(new_section.clone()));
+            section = Some(new_section);
             continue;
         }
         if let Ok(Some(dm)) = directive_re().captures(&line) {
-            let name_raw = dm.get(1).unwrap().as_str();
+            let name_raw = dm
+                .get(1)
+                .expect("capture group is mandatory in the pattern")
+                .as_str();
             let name = name_raw.to_ascii_lowercase();
-            let value = dm.get(2).unwrap().as_str().trim().to_string();
+            let value = dm
+                .get(2)
+                .expect("capture group is mandatory in the pattern")
+                .as_str()
+                .trim()
+                .to_string();
             match name.as_str() {
                 "title" => title = Some(strip_mermaid_quotes(&value)),
                 "dateformat" => date_format = value,
@@ -215,7 +228,7 @@ fn parse_start(
     line: usize,
     src: &str,
 ) -> Result<i64, MermaidSyntaxError> {
-    let after_re = FancyRegex::new(r"(?i)^after\s+").unwrap();
+    let after_re = FancyRegex::new(r"(?i)^after\s+").expect("constant regex pattern is valid");
     if !after_re.is_match(value).unwrap_or(false) {
         return parse_date(value, format, line, src);
     }
@@ -236,10 +249,20 @@ fn parse_end(
     line: usize,
     src: &str,
 ) -> Result<i64, MermaidSyntaxError> {
-    let re = FancyRegex::new(r"(?i)^(\d+(?:\.\d+)?)\s*(ms|s|m|h|d|w)$").unwrap();
+    let re = FancyRegex::new(r"(?i)^(\d+(?:\.\d+)?)\s*(ms|s|m|h|d|w)$")
+        .expect("constant regex pattern is valid");
     if let Ok(Some(m)) = re.captures(value) {
-        let n: f64 = m.get(1).unwrap().as_str().parse().unwrap_or(0.0);
-        let unit = m.get(2).unwrap().as_str().to_ascii_lowercase();
+        let n: f64 = m
+            .get(1)
+            .expect("capture group is mandatory in the pattern")
+            .as_str()
+            .parse()
+            .unwrap_or(0.0);
+        let unit = m
+            .get(2)
+            .expect("capture group is mandatory in the pattern")
+            .as_str()
+            .to_ascii_lowercase();
         let mult: i64 = match unit.as_str() {
             "ms" => 1,
             "s" => 1_000,
@@ -248,7 +271,7 @@ fn parse_end(
             "d" => 86_400_000,
             _ => 604_800_000,
         };
-        return Ok(start + (n * mult as f64) as i64);
+        return Ok(start.saturating_add((n * mult as f64) as i64));
     }
     parse_date(value, format, line, src)
 }
@@ -260,17 +283,16 @@ pub fn parse_date(
     src: &str,
 ) -> Result<i64, MermaidSyntaxError> {
     let numeric: Option<f64> = value.parse().ok();
-    if format == "s" && numeric.is_some_and(|n| n.is_finite()) {
-        return Ok((numeric.unwrap() * 1000.0) as i64);
+    if let Some(n) = numeric.filter(|n| n.is_finite()) {
+        if format == "s" || format == "X" {
+            return Ok((n * 1000.0) as i64);
+        }
+        if format == "x" {
+            return Ok(n as i64);
+        }
     }
-    if format == "X" && numeric.is_some_and(|n| n.is_finite()) {
-        return Ok((numeric.unwrap() * 1000.0) as i64);
-    }
-    if format == "x" && numeric.is_some_and(|n| n.is_finite()) {
-        return Ok(numeric.unwrap() as i64);
-    }
-    let re =
-        FancyRegex::new(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$").unwrap();
+    let re = FancyRegex::new(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$")
+        .expect("constant regex pattern is valid");
     if let Ok(Some(m)) = re.captures(value)
         && ["YYYY-MM-DD", "YYYY-MM-DD HH:mm", "YYYY-MM-DD HH:mm:ss"].contains(&format)
     {

@@ -34,7 +34,8 @@ pub(super) fn probe_palette(
         .unwrap_or(stdin.as_raw_fd());
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut data: Vec<u8> = Vec::new();
-    let da1 = regex::bytes::Regex::new(r"\x1b\[\?[0-9;]*c").unwrap();
+    let da1 =
+        regex::bytes::Regex::new(r"\x1b\[\?[0-9;]*c").expect("constant regex pattern is valid");
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -45,11 +46,13 @@ pub(super) fn probe_palette(
             events: libc::POLLIN,
             revents: 0,
         };
+        // SAFETY: `pfd` is a live local pollfd and nfds is 1, so poll reads and writes one valid struct.
         let r = unsafe { libc::poll(&mut pfd, 1, remaining.as_millis() as i32) };
         if r <= 0 {
             break;
         }
         let mut buf = [0u8; 8192];
+        // SAFETY: `buf` is a live 8192-byte local and the length passed is `buf.len()`; `fd` is open for the whole function (stdin or `tty`, which outlives the loop).
         let n = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
         if n <= 0 {
             break;
@@ -65,7 +68,8 @@ pub(super) fn probe_palette(
         palette: vec![None; 256],
         ..Default::default()
     };
-    let re = regex::Regex::new(r"\x1b\](4;(\d+)|10|11);([^\x07\x1b]+)(?:\x07|\x1b\\)").unwrap();
+    let re = regex::Regex::new(r"\x1b\](4;(\d+)|10|11);([^\x07\x1b]+)(?:\x07|\x1b\\)")
+        .expect("constant regex pattern is valid");
     for c in re.captures_iter(&text) {
         let Some(hex) = crate::terminal::parse_rgb(&c[3]) else {
             continue;

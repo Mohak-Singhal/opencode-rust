@@ -188,7 +188,7 @@ impl Footer {
         if let Some(last) = self.queue.last()
             && let Some(merged) = coalesce_progress_commit(last, &commit)
         {
-            *self.queue.last_mut().unwrap() = merged;
+            *self.queue.last_mut().expect("queue.last() was Some above") = merged;
             return;
         }
         self.queue.push(commit);

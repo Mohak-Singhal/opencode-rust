@@ -136,6 +136,7 @@ fn draw_transition_row(
     paint(grid, &cells, y);
 }
 
+// reason: many independent inputs; kept as a flat parameter list like its callers.
 #[allow(clippy::too_many_arguments)]
 fn draw_commit_row(
     grid: &mut GitGraphGrid,

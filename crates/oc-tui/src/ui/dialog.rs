@@ -56,7 +56,12 @@ pub fn fuzzy(needle: &str, hay: &str) -> Option<f64> {
         return Some(1.0 - 0.001 * (h.len() - n.len()) as f64 / h.len() as f64);
     }
     if let Some(i) = h.find(&n) {
-        let word_start = i == 0 || !h[..i].chars().last().unwrap().is_alphanumeric();
+        let word_start = i == 0
+            || !h[..i]
+                .chars()
+                .last()
+                .expect("i > 0 here so the prefix is non-empty")
+                .is_alphanumeric();
         return Some(if word_start { 0.9 } else { 0.8 } - 0.0001 * i as f64);
     }
     // Subsequence with gap penalty.

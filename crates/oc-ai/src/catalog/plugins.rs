@@ -322,7 +322,8 @@ pub fn azure_websocket_capable(provider: &ProviderInfo) -> bool {
         return true;
     };
     static AZURE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
-        regex::Regex::new(r"(?i)^https://[^/]+\.openai\.azure\.com(?:/|$)").unwrap()
+        regex::Regex::new(r"(?i)^https://[^/]+\.openai\.azure\.com(?:/|$)")
+            .expect("constant regex pattern is valid")
     });
     AZURE.is_match(base)
 }

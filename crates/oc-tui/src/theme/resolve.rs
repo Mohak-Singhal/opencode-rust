@@ -144,7 +144,8 @@ pub fn resolve_document(doc: &Value, mode: Mode) -> anyhow::Result<Theme> {
 pub fn parse_document(input: &Value, name: &str) -> anyhow::Result<Value> {
     let wrap = |e: anyhow::Error| {
         let msg = e.to_string();
-        let re = regex::Regex::new(r#"got ("[^"]*"|\S+)"#).unwrap();
+        let re =
+            regex::Regex::new(r#"got ("[^"]*"|\S+)"#).expect("constant regex pattern is valid");
         let value = re
             .captures(&msg)
             .map(|c| c[1].to_string())

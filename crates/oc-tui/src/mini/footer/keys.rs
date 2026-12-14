@@ -364,7 +364,7 @@ impl Footer {
         if self.panel.is_some() {
             let d = self.panel_data();
             let th = self.term_height;
-            let mut panel = self.panel.take().unwrap();
+            let mut panel = self.panel.take().expect("panel checked is_some above");
             let out = panel.key(&d, th, s);
             self.panel = Some(panel);
             match out {

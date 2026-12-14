@@ -513,7 +513,7 @@ impl AsyncFromSync {
     }
 
     async fn call(&self, method: Value, args: Vec<Value>, label: &str) -> JsResult<Step> {
-        let custom = self.custom.as_ref().unwrap();
+        let custom = self.custom.as_ref().expect("call() is only used for custom iterators");
         let called = call_value(
             &super::rt(),
             &method,
@@ -532,7 +532,7 @@ impl AsyncFromSync {
     async fn close_sync(&self, rt: &Rt) -> JsResult<()> {
         match &self.custom {
             Some(custom) => close_iterator(rt, custom, self.node, self.site()).await,
-            None => self.builtin.as_ref().unwrap().close().await,
+            None => self.builtin.as_ref().expect("without a custom iterator the builtin one is set").close().await,
         }
     }
 
@@ -547,7 +547,7 @@ impl AsyncFromSync {
             "next" => {
                 // IteratorNext passes the value `next` received, when it received one.
                 let step = match &self.custom {
-                    None => self.builtin.as_ref().unwrap().next().await?,
+                    None => self.builtin.as_ref().expect("without a custom iterator the builtin one is set").next().await?,
                     Some(custom) => {
                         self.call(custom.next.clone(), args, "Iterator next() result")
                             .await?

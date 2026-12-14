@@ -135,7 +135,7 @@ impl Frame {
         let iterator = if asynchronous && !custom.as_ref().is_some_and(|c| c.asynchronous) {
             iteration::async_from_sync(&self.rt, builtin, custom, Some(node))
         } else {
-            custom.unwrap()
+            custom.expect("the condition above means a custom iterator is present")
         };
         let mut kind = ReqKind::Next;
         let mut input = Value::Undefined;

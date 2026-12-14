@@ -221,7 +221,10 @@ impl SubagentTracker {
         if !self.admit(&sid) {
             return vec![];
         }
-        let child = self.children.get_mut(&sid).unwrap();
+        let child = self
+            .children
+            .get_mut(&sid)
+            .expect("admit() inserted the child");
         Self::apply_meta(child, pending.as_ref());
         if event.kind == "session.tool.success" && running {
             child.status = SubagentStatus::Running;
@@ -284,7 +287,10 @@ impl SubagentTracker {
         if !self.admit(&sid) {
             return;
         }
-        let child = self.children.get_mut(&sid).unwrap();
+        let child = self
+            .children
+            .get_mut(&sid)
+            .expect("admit() inserted the child");
         Self::apply_meta(child, Some(&tool.input));
         if child.status == SubagentStatus::Running {
             let still = running && active.get(&sid).is_some();

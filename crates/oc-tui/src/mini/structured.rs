@@ -66,7 +66,8 @@ fn digits(n: usize) -> usize {
 /// `PatchDiff`'s `gutter.minDigits` (OpenTUI 0.7): hunks and split sides share one width, the digits of the last
 /// line any hunk header's range reaches on either side.
 fn min_digits(patch: &str) -> usize {
-    let re = regex::Regex::new(r"(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@").unwrap();
+    let re = regex::Regex::new(r"(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+        .expect("constant regex pattern is valid");
     let mut max: i64 = 1;
     for c in re.captures_iter(patch) {
         let n = |i: usize, default: i64| {
@@ -168,7 +169,8 @@ struct Hunk {
 
 /// `splitPatchHunks` + `parsePatch` (jsdiff) for the unified view.
 fn hunks(patch: &str) -> Vec<Hunk> {
-    let re = regex::Regex::new(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@.*$").unwrap();
+    let re = regex::Regex::new(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@.*$")
+        .expect("constant regex pattern is valid");
     let mut out: Vec<Hunk> = Vec::new();
     let (mut old, mut new) = (0usize, 0usize);
     let multi = patch.lines().filter(|l| re.is_match(l)).count() > 1;

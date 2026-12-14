@@ -143,8 +143,9 @@ fn pro(model: &ModelInfo) -> bool {
 
 /// `apiID.match(/^gpt-(\d+)(?:\.(\d+))?/)` as `(major, minor)`, `minor` 0 when absent.
 fn gpt_version(api_id: &str) -> Option<(f64, f64)> {
-    static VERSION: once_cell::sync::Lazy<regex::Regex> =
-        once_cell::sync::Lazy::new(|| regex::Regex::new(r"^gpt-(\d+)(?:\.(\d+))?").unwrap());
+    static VERSION: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
+        regex::Regex::new(r"^gpt-(\d+)(?:\.(\d+))?").expect("constant regex pattern is valid")
+    });
     let captures = VERSION.captures(api_id)?;
     let major = captures[1].parse::<f64>().ok()?;
     let minor = captures

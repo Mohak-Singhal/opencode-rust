@@ -421,7 +421,7 @@ pub fn decode_aws_message(message: &[u8]) -> Result<AwsMessage, String> {
         ));
     }
     let headers_start = 12;
-    let headers_end = headers_start + headers_len;
+    let headers_end = headers_start.saturating_add(headers_len);
     if headers_end > total - 4 {
         return Err("Invalid headers length".into());
     }

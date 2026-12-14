@@ -65,7 +65,8 @@ pub fn blend_color(
     }
 }
 pub fn blend_color_some(from: DiagramRgba, to: DiagramRgba, amount: f64) -> DiagramRgba {
-    blend_color(Some(from), Some(to), amount).unwrap()
+    blend_color(Some(from), Some(to), amount)
+        .expect("blend_color returns Some when both inputs are Some")
 }
 pub fn colors_equal(l: Option<DiagramRgba>, r: Option<DiagramRgba>) -> bool {
     l == r

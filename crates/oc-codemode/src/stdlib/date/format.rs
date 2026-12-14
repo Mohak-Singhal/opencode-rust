@@ -131,7 +131,7 @@ pub(crate) fn locale_has_cldr_data(locale: &Locale) -> bool {
     };
     let dt = DateTime::<FixedOffset>::from_naive_utc_and_offset(
         sample,
-        FixedOffset::east_opt(0).unwrap(),
+        FixedOffset::east_opt(0).expect("a zero offset is valid"),
     );
     fmt.format(&dt).write_to_string().as_ref() != "M03"
 }

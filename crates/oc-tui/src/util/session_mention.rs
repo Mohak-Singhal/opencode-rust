@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 /// JavaScript's is ASCII.
 static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?<![A-Za-z0-9_/:@-])(?:@session:)?(ses_[A-Za-z0-9]{26})(?![A-Za-z0-9_/-])")
-        .unwrap()
+        .expect("constant regex pattern is valid")
 });
 
 /// One mention: the session ID, the matched text (with any `@session:` prefix) and its byte range.

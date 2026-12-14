@@ -23,12 +23,17 @@ impl Parser {
                     // /^\[([lr]?)\]/
                     let rest = self.slice(self.position, self.chars.len());
                     if let Some(m) = fancy_regex::Regex::new(r"^\[([lr]?)\]")
-                        .unwrap()
+                        .expect("constant regex pattern is valid")
                         .captures(&rest)
                         .ok()
                         .flatten()
                     {
-                        self.position += m.get(0).unwrap().as_str().chars().count();
+                        self.position += m
+                            .get(0)
+                            .expect("group 0 is the whole match")
+                            .as_str()
+                            .chars()
+                            .count();
                         let g = m.get(1).map(|x| x.as_str()).unwrap_or("");
                         if g == "l" {
                             align = Some(NumeratorAlign::Left);

@@ -52,7 +52,13 @@ impl Stroke {
         // Symbols typed with shift (e.g. `?`) arrive with or without the modifier depending on the
         // terminal protocol; treat them as equivalent.
 
-        self.name.chars().count() == 1 && !self.name.chars().next().unwrap().is_ascii_alphanumeric()
+        self.name.chars().count() == 1
+            && !self
+                .name
+                .chars()
+                .next()
+                .expect("name has exactly one char")
+                .is_ascii_alphanumeric()
     }
 
     pub fn is_char(&self) -> Option<char> {
@@ -144,7 +150,8 @@ fn named_alias(name: &str) -> String {
 
 /// Expand whole-word aliases (`enter`, `esc`, `pgdown`, `pgup`).
 fn expand_aliases(s: &str) -> String {
-    let re = regex::Regex::new(r"(?i)(^|[+,\s>])(enter|esc|pgdown|pgup)($|[+,\s<])").unwrap();
+    let re = regex::Regex::new(r"(?i)(^|[+,\s>])(enter|esc|pgdown|pgup)($|[+,\s<])")
+        .expect("constant regex pattern is valid");
     let mut out = s.to_string();
     // Apply repeatedly to handle adjacent matches.
     loop {
@@ -169,7 +176,9 @@ fn expand_aliases(s: &str) -> String {
 /// Parse a single (comma-free) key string into a sequence.
 fn f_key_regex() -> &'static regex::Regex {
     static RX: OnceLock<regex::Regex> = OnceLock::new();
-    RX.get_or_init(|| regex::Regex::new(r"^f([1-9][0-9]?)").unwrap())
+    RX.get_or_init(|| {
+        regex::Regex::new(r"^f([1-9][0-9]?)").expect("constant regex pattern is valid")
+    })
 }
 
 pub fn parse_sequence(input: &str) -> Result<Sequence, String> {

@@ -225,8 +225,10 @@ impl MediaAsset {
     }
 }
 
-static DATA_URL: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?s)^data:([^;,]+)(?:;[^,]*)*;base64,(.*)$").unwrap());
+static DATA_URL: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?s)^data:([^;,]+)(?:;[^,]*)*;base64,(.*)$")
+        .expect("constant regex pattern is valid")
+});
 
 /// `Media.parseDataUrl`.
 pub fn parse_data_url(value: &str) -> Option<MediaAsset> {

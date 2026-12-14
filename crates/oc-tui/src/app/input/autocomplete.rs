@@ -405,7 +405,10 @@ impl App {
             return true;
         }
         if is("prompt.clear") {
-            let ac = self.autocomplete.take().unwrap();
+            let ac = self
+                .autocomplete
+                .take()
+                .expect("prompt.clear is only bound while autocomplete is open");
             if ac.mode == "command" {
                 let end = self.editor.cursor;
                 self.editor.delete_range(ac.index, end);

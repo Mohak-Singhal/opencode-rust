@@ -339,6 +339,7 @@ pub(super) struct SourceModel {
     pub(super) reasoning: ConfigReasoning,
     pub(super) temperature: Option<bool>,
     /// `capabilities.service_tier` (decoded for its shape; the speeds that read it are opt-in).
+    // reason: decoded for its shape only; nothing reads the value yet.
     #[allow(dead_code)]
     pub(super) service_tier: Option<Vec<String>>,
     pub(super) recommended_api: Option<String>,

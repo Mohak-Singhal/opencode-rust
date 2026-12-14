@@ -64,7 +64,10 @@ pub fn handle_key(d: &mut Dialog, s: &Stroke, kb: &Keybinds) -> Outcome {
         Body::Text(td)
             if td.buttons.is_some() && matches!(name, "left" | "right" | "tab" | "return") =>
         {
-            let b = td.buttons.as_mut().unwrap();
+            let b = td
+                .buttons
+                .as_mut()
+                .expect("match guard checked buttons is Some");
             match name {
                 "return" => return Outcome::Key(format!("button:{}", b.active)),
                 "left" => b.step(-1),

@@ -55,7 +55,8 @@ fn task_result(output: &str) -> Option<String> {
     if output.trim().is_empty() {
         return None;
     }
-    let re = regex::Regex::new(r"<task_result>\s*([\s\S]*?)\s*</task_result>").unwrap();
+    let re = regex::Regex::new(r"<task_result>\s*([\s\S]*?)\s*</task_result>")
+        .expect("constant regex pattern is valid");
     if let Some(m) = re.captures(output) {
         let v = m[1].trim().to_string();
         return if v.is_empty() { None } else { Some(v) };

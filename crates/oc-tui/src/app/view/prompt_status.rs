@@ -186,7 +186,11 @@ impl App {
             .find(|m| m.kind == "assistant" && m.tokens.as_ref().is_some_and(|t| t.total() > 0.0));
         let mut out = Vec::new();
         if let Some(m) = last {
-            let tokens = m.tokens.as_ref().unwrap().total();
+            let tokens = m
+                .tokens
+                .as_ref()
+                .expect("find() required tokens to be Some")
+                .total();
             let mr = m.model.clone().unwrap_or_default();
             let ctx = self
                 .models_ref()

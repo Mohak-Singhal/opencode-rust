@@ -94,9 +94,12 @@ fn document_format(mime: &str) -> Option<&'static str> {
     })
 }
 
-static EXT: Lazy<Regex> = Lazy::new(|| Regex::new(r"\.[^.]*$").unwrap());
-static NAME_CHARS: Lazy<Regex> = Lazy::new(|| Regex::new(r"[^a-zA-Z0-9 ()\[\]-]").unwrap());
-static SPACES: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
+static EXT: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\.[^.]*$").expect("constant regex pattern is valid"));
+static NAME_CHARS: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"[^a-zA-Z0-9 ()\[\]-]").expect("constant regex pattern is valid"));
+static SPACES: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\s+").expect("constant regex pattern is valid"));
 
 fn document_name(filename: Option<&str>, names: &mut HashSet<String>) -> String {
     let base = EXT.replace(filename.unwrap_or(""), "").to_string();
@@ -203,7 +206,10 @@ fn append_user(messages: &mut Vec<Value>, content: Vec<Value>) {
     if let Some(last) = messages.last_mut()
         && last.get("role").and_then(Value::as_str) == Some("user")
     {
-        last["content"].as_array_mut().unwrap().extend(content);
+        last["content"]
+            .as_array_mut()
+            .expect("user messages are built with a content array")
+            .extend(content);
         return;
     }
     messages.push(json!({"role": "user", "content": content}));
@@ -364,7 +370,7 @@ pub(super) fn lower_messages(
             {
                 last["content"]
                     .as_array_mut()
-                    .unwrap()
+                    .expect("user messages are built with a content array")
                     .append(&mut pending_images);
             }
             pending_images.clear();
@@ -404,7 +410,7 @@ pub(super) fn lower_messages(
     {
         last["content"]
             .as_array_mut()
-            .unwrap()
+            .expect("user messages are built with a content array")
             .append(&mut pending_images);
     }
     Ok(messages)

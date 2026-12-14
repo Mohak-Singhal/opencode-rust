@@ -39,7 +39,11 @@ impl ResponsesParser {
                 let phase = if phase.is_none()
                     && self.message.as_ref().map(|m| m.0 == id).unwrap_or(false)
                 {
-                    self.message.as_ref().unwrap().1.clone()
+                    self.message
+                        .as_ref()
+                        .expect("message was checked to be Some")
+                        .1
+                        .clone()
                 } else {
                     phase
                 };
@@ -281,7 +285,11 @@ impl ResponsesParser {
         let active = self.message.as_ref().map(|m| m.0 == id).unwrap_or(false);
         let item_phase = message_phase(item.get("phase"));
         let phase = if item_phase.is_none() && active {
-            self.message.as_ref().unwrap().1.clone()
+            self.message
+                .as_ref()
+                .expect("message was checked to be Some")
+                .1
+                .clone()
         } else {
             item_phase
         };

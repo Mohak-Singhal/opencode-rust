@@ -369,7 +369,10 @@ fn button_rows(opts: &[PermOption], bw: usize) -> Vec<Vec<(PermOption, usize)>> 
             button_rows.push(vec![]);
             x = 0;
         }
-        button_rows.last_mut().unwrap().push((*o, x));
+        button_rows
+            .last_mut()
+            .expect("button_rows always holds at least one row")
+            .push((*o, x));
         x += w + 1;
     }
     button_rows

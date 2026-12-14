@@ -435,7 +435,7 @@ fn lower_assistant(
                 }
                 o.insert(
                     "encrypted_content".into(),
-                    json!(c.encrypted.clone().unwrap()),
+                    json!(c.encrypted.clone().expect("encrypted was checked above")),
                 );
                 input.push(Value::Object(o));
             }
@@ -504,11 +504,13 @@ fn lower_reasoning(
         vec![json!({"type": "summary_text", "text": r.text})]
     };
     if let Some(existing) = id.as_ref().and_then(|i| reasoning_index.get(i)).copied() {
-        let item = input[existing].as_object_mut().unwrap();
+        let item = input[existing]
+            .as_object_mut()
+            .expect("reasoning_index points at an object item we pushed");
         item.get_mut("summary")
-            .unwrap()
+            .expect("reasoning items are created with a summary")
             .as_array_mut()
-            .unwrap()
+            .expect("summary is an array")
             .extend(summary);
         if let Some(Value::String(s)) = &encrypted {
             item.insert("encrypted_content".into(), json!(s));

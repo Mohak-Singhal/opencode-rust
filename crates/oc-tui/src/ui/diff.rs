@@ -29,7 +29,8 @@ pub struct Hunk {
 
 /// Parse a unified diff into hunks (split at `@@` headers).
 pub fn parse(patch: &str) -> Vec<Hunk> {
-    let re = regex::Regex::new(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@").unwrap();
+    let re = regex::Regex::new(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+        .expect("constant regex pattern is valid");
     let mut hunks: Vec<Hunk> = Vec::new();
     let (mut old, mut new) = (0usize, 0usize);
     for line in patch.lines() {
@@ -92,7 +93,8 @@ fn digits(n: usize) -> usize {
 /// The gutter's `minDigits` (`PatchDiff`, OpenTUI 0.7 `gutter`): the digits of the last line any hunk
 /// header's range reaches on either side, so hunks and split sides line up.
 pub fn header_digits(hunks: &[Hunk]) -> usize {
-    let re = regex::Regex::new(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@").unwrap();
+    let re = regex::Regex::new(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+        .expect("constant regex pattern is valid");
     let mut max: i64 = 1;
     for h in hunks {
         if let Some(c) = re.captures(&h.header) {

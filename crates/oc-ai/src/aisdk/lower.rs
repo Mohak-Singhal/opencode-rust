@@ -359,8 +359,10 @@ fn tool_result_part(part: &ToolResultPart) -> Vec<Value> {
     vec![with_provider_options(o, part.provider_metadata.as_ref())]
 }
 
-static DATA_URL: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?s)^data:[^;,]+(?:;[^,]*)*;base64,(.*)$").unwrap());
+static DATA_URL: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?s)^data:[^;,]+(?:;[^,]*)*;base64,(.*)$")
+        .expect("constant regex pattern is valid")
+});
 
 /// `messageValue`.
 fn message_value(value: &Value) -> String {

@@ -129,11 +129,16 @@ pub fn footer_lines(
                 .map(|row| SLine::new(clip(&row, w)))
                 .collect();
         }
-        let last_w = left.last().unwrap().iter().map(Seg::width).sum::<usize>();
+        let last_w = left
+            .last()
+            .expect("left always holds at least one row")
+            .iter()
+            .map(Seg::width)
+            .sum::<usize>();
         let first_w = right[0].iter().map(Seg::width).sum::<usize>();
         if last_w + first_w < w {
             let right_row = right.remove(0);
-            let row = left.last_mut().unwrap();
+            let row = left.last_mut().expect("left always holds at least one row");
             let used = row.iter().map(Seg::width).sum::<usize>();
             row.push(pad(w.saturating_sub(used + first_w)));
             row.extend(right_row);

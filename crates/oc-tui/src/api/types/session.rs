@@ -120,7 +120,7 @@ impl SessionInfo {
             regex::Regex::new(
                 r"^(New session|Child session) - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$",
             )
-            .unwrap()
+            .expect("constant regex pattern is valid")
         });
         match self.title.as_deref() {
             None | Some("") => (if self.parent_id.is_some() {

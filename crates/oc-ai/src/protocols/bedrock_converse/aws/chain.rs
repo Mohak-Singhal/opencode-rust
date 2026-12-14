@@ -205,16 +205,20 @@ fn resolve_profile_data<'a>(
     Box::pin(async move {
         let data = profiles.get(&name);
         if !visited.is_empty() && is_static(data) {
-            return Ok(static_identity(data.unwrap()));
+            return Ok(static_identity(
+                data.expect("is_static implies the profile exists"),
+            ));
         }
         if assume_role_recursive || is_assume_role(data) {
             return resolve_assume_role(init, name, profiles, visited).await;
         }
         if is_static(data) {
-            return Ok(static_identity(data.unwrap()));
+            return Ok(static_identity(
+                data.expect("is_static implies the profile exists"),
+            ));
         }
         if has(data, "web_identity_token_file") && has(data, "role_arn") {
-            let data = data.unwrap();
+            let data = data.expect("profile existence was checked above");
             let session_name = data
                 .get("role_session_name")
                 .cloned()
@@ -466,7 +470,9 @@ async fn web_identity(
     role_arn: &str,
     session_name: Option<String>,
 ) -> Result<Identity, ProviderError> {
-    let bytes = std::fs::read(file).map_err(|e| ProviderError::stop(fs_error(&e, "open", file)))?;
+    let bytes = tokio::fs::read(file)
+        .await
+        .map_err(|e| ProviderError::stop(fs_error(&e, "open", file)))?;
     let token: String = bytes.iter().map(|b| (b & 0x7f) as char).collect();
     let session_name = session_name.unwrap_or_else(|| {
         format!(

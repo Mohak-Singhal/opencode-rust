@@ -311,7 +311,10 @@ pub fn create_state_diagram_layout(
         .max(0);
     let mut y = 0i32;
     for rank in &rank_keys {
-        let states = by_rank.get(rank).unwrap().clone();
+        let states = by_rank
+            .get(rank)
+            .expect("ranks come from by_rank keys")
+            .clone();
         let row_h = states
             .iter()
             .map(|s| sizes[&s.id].height)
@@ -319,7 +322,10 @@ pub fn create_state_diagram_layout(
             .unwrap_or(0);
         let mut x = 0i32;
         for s in &states {
-            let sz = sizes.get(&s.id).unwrap().clone();
+            let sz = sizes
+                .get(&s.id)
+                .expect("sizes has an entry for every state")
+                .clone();
             let top = y + (row_h - sz.height) / 2;
             let left = if states.len() == 1 {
                 single_center - sz.width / 2

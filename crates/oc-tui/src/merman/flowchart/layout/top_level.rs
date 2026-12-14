@@ -50,6 +50,7 @@ fn top_level_of(sg_by_id: &HashMap<String, FlowchartSubgraph>, id: &str) -> Stri
     }
     cur.map(|s| s.id.clone()).unwrap_or_else(|| id.to_string())
 }
+// reason: many independent inputs; kept as a flat parameter list like its callers.
 #[allow(clippy::too_many_arguments)]
 fn move_top_item(
     item: &TopItem,
@@ -119,6 +120,7 @@ fn min_sg_edge_gap(
     r
 }
 
+// reason: many independent inputs; kept as a flat parameter list like its callers.
 #[allow(clippy::too_many_arguments)]
 fn ensure_sg_clearance(
     diagram: &FlowchartDiagram,

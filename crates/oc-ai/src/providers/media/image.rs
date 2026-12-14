@@ -193,7 +193,8 @@ fn azure(model_id: &str, s: &mut Settings) -> Result<ImageModel> {
     ))
 }
 
-static GPT_IMAGE: Lazy<Regex> = Lazy::new(|| Regex::new(r"gpt-image|chatgpt-image").unwrap());
+static GPT_IMAGE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"gpt-image|chatgpt-image").expect("constant regex pattern is valid"));
 
 fn openai_compatible(model_id: &str, s: &mut Settings) -> Result<ImageModel> {
     let api_key = s.string("apiKey");
@@ -210,7 +211,7 @@ fn openai_compatible(model_id: &str, s: &mut Settings) -> Result<ImageModel> {
         json!({ "response_format": "b64_json" })
             .as_object()
             .cloned()
-            .unwrap()
+            .expect("json! object literal")
     });
     let rest = take_rest(s);
     let po = crate::json::merge_records(&[defaults.as_ref(), Some(&rest)]);
@@ -263,7 +264,8 @@ fn openrouter(model_id: &str, s: &mut Settings) -> Result<ImageModel> {
     ))
 }
 
-static GROK: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(spacexai|xai)/").unwrap());
+static GROK: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^(spacexai|xai)/").expect("constant regex pattern is valid"));
 
 /// The gateway passes `size` through to most image models, but Grok ignores it and renders 1024x1024; it only
 /// reads sizing from `providerOptions.xai`.
@@ -285,7 +287,7 @@ fn vercel_sizing(request: &ImageRequest) -> Option<Object> {
         json!({ "providerOptions": { "xai": xai } })
             .as_object()
             .cloned()
-            .unwrap(),
+            .expect("json! object literal"),
     )
 }
 

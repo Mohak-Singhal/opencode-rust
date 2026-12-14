@@ -21,11 +21,15 @@ where
     grid.for_each_run_keyed(
         |cell| Some(key_of(cell)),
         &mut |run| {
-            lines.borrow_mut().last_mut().unwrap().push(StyledRun {
-                text: run.text,
-                style: run.style,
-                attributes: None,
-            })
+            lines
+                .borrow_mut()
+                .last_mut()
+                .expect("lines always holds at least one line")
+                .push(StyledRun {
+                    text: run.text,
+                    style: run.style,
+                    attributes: None,
+                })
         },
         &mut || lines.borrow_mut().push(Vec::new()),
         RunKeyMode::Keyed,

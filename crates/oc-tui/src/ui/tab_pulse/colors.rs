@@ -27,6 +27,7 @@ impl Rgbf {
     }
 }
 
+// reason: many independent inputs; kept as a flat parameter list like its callers.
 #[allow(clippy::too_many_arguments)]
 pub fn blend_tab_pulse_color(
     background: Rgbf,

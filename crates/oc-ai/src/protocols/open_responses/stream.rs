@@ -290,7 +290,9 @@ impl ResponsesParser {
             };
             mint(prefix)
         });
-        item.as_object_mut().unwrap().insert("id".into(), json!(id));
+        if let Some(o) = item.as_object_mut() {
+            o.insert("id".into(), json!(id));
+        }
         item
     }
 

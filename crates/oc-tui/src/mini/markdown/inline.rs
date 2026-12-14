@@ -14,10 +14,12 @@ pub(super) fn style_bare_urls(
     ranges: &[(usize, usize)],
     st: &MdStyle,
 ) -> Vec<StyledChunk> {
-    static PREFIX: once_cell::sync::Lazy<regex::Regex> =
-        once_cell::sync::Lazy::new(|| regex::Regex::new(r"(?i)https?://").unwrap());
-    static BARE: once_cell::sync::Lazy<regex::Regex> =
-        once_cell::sync::Lazy::new(|| regex::Regex::new(r#"(?i)https?://[^\s<>"`]+"#).unwrap());
+    static PREFIX: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
+        regex::Regex::new(r"(?i)https?://").expect("constant regex pattern is valid")
+    });
+    static BARE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
+        regex::Regex::new(r#"(?i)https?://[^\s<>"`]+"#).expect("constant regex pattern is valid")
+    });
     if !PREFIX.is_match(content) {
         return chunks;
     }
@@ -86,7 +88,10 @@ pub(super) fn style_bare_urls(
                 url = &url[..d - start];
                 continue;
             }
-            let last = url.chars().last().unwrap();
+            let last = url
+                .chars()
+                .last()
+                .expect("url is non-empty inside the loop");
             if last == ')' && close > open {
                 close -= 1;
             } else if !".,!?;:]}'".contains(last) {

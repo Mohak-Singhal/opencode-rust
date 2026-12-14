@@ -142,7 +142,9 @@ pub enum NumeratorAlign {
 
 pub fn row_node(body: Vec<MathNode>) -> MathNode {
     if body.len() == 1 {
-        body.into_iter().next().unwrap()
+        body.into_iter()
+            .next()
+            .expect("body has exactly one element")
     } else {
         MathNode::Row(body)
     }

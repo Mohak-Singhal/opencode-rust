@@ -10,23 +10,28 @@ use fancy_regex::Regex as FancyRegex;
 use std::sync::LazyLock;
 
 fn header_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^timeline(?:\s+(TD|LR))?$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^timeline(?:\s+(TD|LR))?$").expect("constant regex pattern is valid")
+    });
     &R
 }
 fn title_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^title(?:\s+(.+))?$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^title(?:\s+(.+))?$").expect("constant regex pattern is valid")
+    });
     &R
 }
 fn section_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^section(?:\s+(.+))?$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^section(?:\s+(.+))?$").expect("constant regex pattern is valid")
+    });
     &R
 }
 fn accessibility_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^acc(?:Title|Descr)(?::|\s|$)").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^acc(?:Title|Descr)(?::|\s|$)")
+            .expect("constant regex pattern is valid")
+    });
     &R
 }
 
@@ -64,7 +69,7 @@ pub fn parse_mermaid_timeline_diagram(
             continue;
         }
         if FancyRegex::new(r"(?i)^accDescr\s*\{$")
-            .unwrap()
+            .expect("constant regex pattern is valid")
             .is_match(&line)
             .unwrap_or(false)
         {

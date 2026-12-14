@@ -158,13 +158,17 @@ pub fn render_grid_styled_text(
     grid.for_each_run_keyed(
         |cell| Some(format!("{:?}:{:?}", cell.style, cell.metadata.attributes)),
         &mut |run| {
-            lines.borrow_mut().last_mut().unwrap().push(StyledTextRun {
-                fg: run.style.map(|s| colors.color_for(s)),
-                bg: bg_for(run.style),
-                text: run.text,
-                style: run.style,
-                attributes: run.cell.metadata.attributes,
-            })
+            lines
+                .borrow_mut()
+                .last_mut()
+                .expect("lines always holds at least one line")
+                .push(StyledTextRun {
+                    fg: run.style.map(|s| colors.color_for(s)),
+                    bg: bg_for(run.style),
+                    text: run.text,
+                    style: run.style,
+                    attributes: run.cell.metadata.attributes,
+                })
         },
         &mut || lines.borrow_mut().push(Vec::new()),
         RunKeyMode::Keyed,

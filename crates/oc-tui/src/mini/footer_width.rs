@@ -99,7 +99,10 @@ fn action(id: GroupId, value: &Action, expanded: bool) -> Group {
 /// `footerStatuslinePolicy(input)`.
 pub fn footer_statusline_policy(input: &StatusInput) -> Layout {
     let identity = |cells: Option<usize>| {
-        let (name, variant) = input.model.clone().unwrap();
+        let (name, variant) = input
+            .model
+            .clone()
+            .expect("statusline policy is only used with a model");
         let ellipsis = if input.mono { "..." } else { "\u{2026}" };
         let text = match cells {
             Some(c) if sw(&name) > c + sw(ellipsis) => {

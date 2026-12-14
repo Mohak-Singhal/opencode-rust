@@ -129,7 +129,7 @@ impl Footer {
                 if self.panel.is_some() {
                     let d = self.panel_data();
                     let th = self.term_height;
-                    let mut panel = self.panel.take().unwrap();
+                    let mut panel = self.panel.take().expect("panel checked is_some above");
                     panel.sync(&d, th);
                     cursor = Some(panel.render(&mut buf, y, width, th, &theme, &d, mono));
                     self.panel = Some(panel);

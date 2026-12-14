@@ -8,6 +8,7 @@ use crate::ui::transcript::{RCtx, block, block_inner, pad, s};
 use crate::util::locale;
 use ratatui::style::Style;
 
+// reason: many independent inputs; kept as a flat parameter list like its callers.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::ui::transcript) fn shell_display(
     ctx: &RCtx,

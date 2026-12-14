@@ -96,10 +96,26 @@ pub fn diagram_bounds_from_bounds(bounds: &[DiagramBounds]) -> Option<DiagramBou
     if bounds.is_empty() {
         return None;
     }
-    let left = bounds.iter().map(|b| b.left).min().unwrap();
-    let top = bounds.iter().map(|b| b.top).min().unwrap();
-    let right = bounds.iter().map(|b| b.left + b.width).max().unwrap();
-    let bottom = bounds.iter().map(|b| b.top + b.height).max().unwrap();
+    let left = bounds
+        .iter()
+        .map(|b| b.left)
+        .min()
+        .expect("bounds is non-empty");
+    let top = bounds
+        .iter()
+        .map(|b| b.top)
+        .min()
+        .expect("bounds is non-empty");
+    let right = bounds
+        .iter()
+        .map(|b| b.left + b.width)
+        .max()
+        .expect("bounds is non-empty");
+    let bottom = bounds
+        .iter()
+        .map(|b| b.top + b.height)
+        .max()
+        .expect("bounds is non-empty");
     Some(diagram_bounds_from_rect(
         left,
         top,
@@ -112,10 +128,26 @@ pub fn diagram_bounds_from_points(points: &[Point]) -> Option<DiagramBounds> {
     if points.is_empty() {
         return None;
     }
-    let left = points.iter().map(|p| p.x).min().unwrap();
-    let top = points.iter().map(|p| p.y).min().unwrap();
-    let right = points.iter().map(|p| p.x).max().unwrap();
-    let bottom = points.iter().map(|p| p.y).max().unwrap();
+    let left = points
+        .iter()
+        .map(|p| p.x)
+        .min()
+        .expect("points is non-empty");
+    let top = points
+        .iter()
+        .map(|p| p.y)
+        .min()
+        .expect("points is non-empty");
+    let right = points
+        .iter()
+        .map(|p| p.x)
+        .max()
+        .expect("points is non-empty");
+    let bottom = points
+        .iter()
+        .map(|p| p.y)
+        .max()
+        .expect("points is non-empty");
     Some(diagram_bounds_from_rect(
         left,
         top,

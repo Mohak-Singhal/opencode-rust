@@ -163,7 +163,10 @@ pub(super) fn create_horizontal_layout(
         .collect();
     fallback.sort_by_key(|s| ranks.get(&s.id).copied().unwrap_or(0));
     for state in &fallback {
-        let size = sizes.get(&state.id).unwrap().clone();
+        let size = sizes
+            .get(&state.id)
+            .expect("sizes has an entry for every state")
+            .clone();
         let top = baseline_y + 5;
         let rank = ranks.get(&state.id).copied().unwrap_or(bounds.len() as i32);
         let mut left = rank * (size.width + default_gap);
@@ -349,15 +352,38 @@ pub fn expand_composite_bounds_for_internal_transitions(
         if occupied.is_empty() {
             continue;
         }
-        let left = bound
-            .left
-            .min(occupied.iter().map(|p| p.x).min().unwrap() - 1);
-        let top = bound
-            .top
-            .min(occupied.iter().map(|p| p.y).min().unwrap() - 1);
-        let right = (bound.left + bound.width).max(occupied.iter().map(|p| p.x).max().unwrap() + 2);
-        let bottom =
-            (bound.top + bound.height).max(occupied.iter().map(|p| p.y).max().unwrap() + 2);
+        let left = bound.left.min(
+            occupied
+                .iter()
+                .map(|p| p.x)
+                .min()
+                .expect("occupied is non-empty")
+                - 1,
+        );
+        let top = bound.top.min(
+            occupied
+                .iter()
+                .map(|p| p.y)
+                .min()
+                .expect("occupied is non-empty")
+                - 1,
+        );
+        let right = (bound.left + bound.width).max(
+            occupied
+                .iter()
+                .map(|p| p.x)
+                .max()
+                .expect("occupied is non-empty")
+                + 2,
+        );
+        let bottom = (bound.top + bound.height).max(
+            occupied
+                .iter()
+                .map(|p| p.y)
+                .max()
+                .expect("occupied is non-empty")
+                + 2,
+        );
         bound.left = left;
         bound.top = top;
         bound.width = right - left;

@@ -227,7 +227,7 @@ pub fn parse_float(units: &[u16]) -> f64 {
     if len == 0 {
         return f64::NAN;
     }
-    let text = std::str::from_utf8(&prefix[..len]).unwrap();
+    let text = std::str::from_utf8(&prefix[..len]).expect("the prefix is ASCII");
     match text {
         "Infinity" | "+Infinity" => f64::INFINITY,
         "-Infinity" => f64::NEG_INFINITY,
@@ -281,7 +281,7 @@ pub fn parse_int(units: &[u16], radix: f64) -> f64 {
     let value = if r == 10 {
         let text: String = digits
             .iter()
-            .map(|d| char::from_digit(*d, 10).unwrap())
+            .map(|d| char::from_digit(*d, 10).expect("digits were parsed in radix 10"))
             .collect();
         text.parse::<f64>().unwrap_or(f64::NAN)
     } else {
@@ -451,7 +451,7 @@ fn shortest_digits(x: f64) -> (String, i32) {
     let mut buffer = ryu_js::Buffer::new();
     let text = buffer.format(x);
     let (mantissa, exp) = match text.split_once('e') {
-        Some((m, e)) => (m, e.parse::<i32>().unwrap()),
+        Some((m, e)) => (m, e.parse::<i32>().expect("ryu_js exponents are small integers")),
         None => (text, 0),
     };
     let (int_part, frac_part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
@@ -559,7 +559,7 @@ pub fn to_radix_string(value: f64, radix: u32) -> String {
         let mut odd = false;
         if radix & 1 == 1 {
             for c in int_big.to_str_radix(radix).bytes() {
-                odd ^= ((c as char).to_digit(36).unwrap() & 1) == 1;
+                odd ^= ((c as char).to_digit(36).expect("to_str_radix emits base-36 digits") & 1) == 1;
             }
         }
         loop {

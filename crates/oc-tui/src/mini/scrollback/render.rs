@@ -47,7 +47,6 @@ pub(super) fn static_body(commit: &StreamCommit, body: EntryBody, spaced: usize)
 
 /// The fitted size of a scrollback image (`writeImage`'s `getFittedSize`): at most the terminal width and the
 /// rows above the footer and caption, and (with a known pixel size) no more cells than the image has pixels.
-#[allow(clippy::too_many_arguments)]
 pub fn scrollback_image_size(
     caps: &crate::graphics::Caps,
     term: (u16, u16),

@@ -51,7 +51,9 @@ fn lower_system_update(contents: &mut Vec<Value>, message: &Message) -> Result<(
         .map(|c| c.get("role").and_then(Value::as_str) == Some("user") && !has_function_response(c))
         .unwrap_or(false);
     if merge {
-        let last = contents.last_mut().unwrap();
+        let last = contents
+            .last_mut()
+            .expect("merge implies contents is non-empty");
         match last.get_mut("parts").and_then(Value::as_array_mut) {
             Some(parts) => parts.push(json!({"text": part.text})),
             None => *last = json!({"role": "user", "parts": [{"text": part.text}]}),
@@ -93,7 +95,10 @@ fn lower_model_message(message: &Message, key: &str, omit_ids: bool) -> Result<V
             ContentPart::Media(m) => {
                 let lowered = media_part("Gemini", &m.media)?;
                 parts.push(with_sig(
-                    lowered.as_object().unwrap().clone(),
+                    lowered
+                        .as_object()
+                        .expect("media_part returns an object")
+                        .clone(),
                     signature(m.provider_metadata.as_ref(), key),
                 ));
             }
@@ -189,9 +194,11 @@ fn lower_tool_results(
         .map(|c| c.get("role").and_then(Value::as_str) == Some("user") && has_function_response(c))
         .unwrap_or(false);
     if merge {
-        contents.last_mut().unwrap()["parts"]
+        contents
+            .last_mut()
+            .expect("merge implies contents is non-empty")["parts"]
             .as_array_mut()
-            .unwrap()
+            .expect("function response contents carry a parts array")
             .extend(parts);
     } else {
         contents.push(json!({"role": "user", "parts": parts}));

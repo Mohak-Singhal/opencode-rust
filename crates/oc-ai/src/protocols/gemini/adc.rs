@@ -211,7 +211,7 @@ impl Adc {
         if guard.is_none() {
             *guard = Some(load(&self.ctx).await);
         }
-        match guard.as_mut().unwrap() {
+        match guard.as_mut().expect("guard was filled just above") {
             Ok(client) => {
                 let token = client.access_token(&self.ctx).await?;
                 if token.is_empty() {

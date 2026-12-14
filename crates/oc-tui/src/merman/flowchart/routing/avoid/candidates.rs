@@ -208,7 +208,6 @@ pub(super) fn route_via_bus(
 
 /// A self loop leaving `start`, turning at the bus corner `(bx, by)`, and entering `end`.
 /// `x_first` loops reach the vertical bus first; the others reach the horizontal bus first.
-#[allow(clippy::too_many_arguments)]
 fn corner_loop(
     route: &FlowchartEdgeRoute,
     from: &FlowchartEndpointBounds,

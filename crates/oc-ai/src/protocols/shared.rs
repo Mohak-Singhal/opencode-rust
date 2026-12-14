@@ -606,7 +606,7 @@ static CLAUDE_VERSION: Lazy<Regex> = Lazy::new(|| {
     Regex::new(
         r"(?:^|[./])claude-(?P<family>[a-z]+)-(?P<major>\d+)(?:[.-](?P<minor>\d{1,2}))?(?:$|[-:@])",
     )
-    .unwrap()
+    .expect("constant regex pattern is valid")
 });
 
 /// `claudeVersion(id)`. Note JS regex backtracking: the optional minor group may be skipped so the

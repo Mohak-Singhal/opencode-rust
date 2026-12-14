@@ -133,7 +133,6 @@ fn helper(rt: &Rt, pull: Pull, close: Close) -> Value {
 
 /// GetIteratorDirect is deferred until the helper is pulled. This matches the v2.4.2 host, which permits creating
 /// helpers from objects with an invalid `next` property and throws only when the helper is consumed.
-#[allow(dead_code)]
 struct DeferredDirectCursor {
     rt: Rt,
     value: Value,

@@ -307,7 +307,10 @@ impl Split {
         let next_surface = if next_split == 0 {
             0
         } else if viewport_return {
-            pending.unwrap().target_top_line - 1
+            pending
+                .expect("viewport_return implies a pending split")
+                .target_top_line
+                - 1
         } else if pending_return || (shrinking && source_surface > 0) {
             source_surface
         } else if shrinking {
@@ -319,7 +322,9 @@ impl Split {
         };
         let target_top = next_surface + 1;
         let scroll_lines = if viewport_return {
-            pending.unwrap().scroll_lines
+            pending
+                .expect("viewport_return implies a pending split")
+                .scroll_lines
         } else if next_split > 0 && !pending_return {
             source_output.saturating_sub(next_output)
         } else {

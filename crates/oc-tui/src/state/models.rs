@@ -83,7 +83,7 @@ impl ModelPrefs {
         if !current.is_object() {
             current = json!({});
         }
-        for (k, v) in patch.as_object().unwrap() {
+        for (k, v) in patch.as_object().into_iter().flatten() {
             current[k] = v.clone();
         }
         let _ = crate::util::paths::write_atomic(

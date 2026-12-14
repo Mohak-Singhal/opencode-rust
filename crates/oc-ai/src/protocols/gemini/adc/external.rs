@@ -78,7 +78,7 @@ impl External {
         let workforce_pool_user_project = opt_str(json, "workforce_pool_user_project");
         if workforce_pool_user_project.is_some()
             && !regex::Regex::new(WORKFORCE_AUDIENCE)
-                .unwrap()
+                .expect("constant regex pattern is valid")
                 .is_match(&audience)
         {
             return Err(
@@ -150,7 +150,7 @@ impl External {
         }
         Ok(
             regex::Regex::new(r"serviceAccounts/([^:]+):generateAccessToken$")
-                .unwrap()
+                .expect("constant regex pattern is valid")
                 .captures(url)
                 .map(|c| c[1].to_string()),
         )

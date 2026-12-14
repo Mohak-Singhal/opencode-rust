@@ -30,7 +30,7 @@ pub fn render_timeline_styled(
             lines
                 .borrow_mut()
                 .last_mut()
-                .unwrap()
+                .expect("lines always holds at least one line")
                 .push(TimelineStyledRun {
                     fg: run.style.map(|s| colors.color_for(s)),
                     text: run.text,

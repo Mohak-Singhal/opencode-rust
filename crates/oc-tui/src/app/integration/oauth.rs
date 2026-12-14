@@ -371,7 +371,7 @@ impl App {
                 }
             }
             "c" => {
-                let re = regex::Regex::new(OAUTH_CODE).unwrap();
+                let re = regex::Regex::new(OAUTH_CODE).expect("constant regex pattern is valid");
                 let value = re
                     .find(s(&attempt, "instructions"))
                     .map(|m| m.as_str().to_string())

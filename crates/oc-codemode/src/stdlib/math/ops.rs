@@ -3,6 +3,7 @@
 use crate::number::{to_int32, to_uint32};
 
 mod libm {
+    // SAFETY: these are libm functions that take and return plain `f64` values with no pointers or preconditions, so they are declared `safe`.
     unsafe extern "C" {
         pub safe fn acos(x: f64) -> f64;
         pub safe fn acosh(x: f64) -> f64;

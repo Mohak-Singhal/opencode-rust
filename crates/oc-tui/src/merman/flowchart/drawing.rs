@@ -315,7 +315,10 @@ fn draw_routed_edge(grid: &mut FlowchartGrid, route: &FlowchartEdgeRoute) {
         CornerStyle::Rounded,
         ls,
     );
-    let end = *route.points.last().unwrap();
+    let end = *route
+        .points
+        .last()
+        .expect("routes always have at least one point");
     if !route.edge.no_arrowhead {
         grid.set_cell(
             end.x,

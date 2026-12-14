@@ -241,7 +241,10 @@ impl Lexer {
                 continue;
             }
             // Infinite-loop guard: consume one character as text.
-            let c = src.chars().next().unwrap();
+            let c = src
+                .chars()
+                .next()
+                .expect("src is non-empty in the tokenizer loop");
             tokens.push(Token {
                 kind: Kind::Text {
                     text: c.to_string(),

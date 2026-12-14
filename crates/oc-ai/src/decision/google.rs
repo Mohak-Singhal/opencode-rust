@@ -39,12 +39,12 @@ fn input_part(
         DecisionPart::Text(text) => Ok(json!({ "type": "text", "text": text })
             .as_object()
             .cloned()
-            .unwrap()),
+            .expect("json! object literal")),
         // Google reads every text block as text; JSON is serialized so its keys are never parsed as content blocks.
         DecisionPart::Json(value) => Ok(json!({ "type": "text", "text": encode(value) })
             .as_object()
             .cloned()
-            .unwrap()),
+            .expect("json! object literal")),
         DecisionPart::Media { media, .. } => media_part(request, media, resolution),
     }
 }
@@ -211,7 +211,9 @@ impl DecisionProtocol for GoogleDecisions {
         if !valid {
             return Err(invalid(format!("{NAME} returned an invalid response")));
         }
-        let answers = value["answers"].as_object().unwrap();
+        let Some(answers) = value["answers"].as_object() else {
+            return Err(invalid(format!("{NAME} returned an invalid response")));
+        };
         let names: Vec<&str> = request
             .questions
             .iter()
@@ -227,9 +229,17 @@ impl DecisionProtocol for GoogleDecisions {
             .iter()
             .map(|q| {
                 let name = q.get("name").and_then(Value::as_str).unwrap_or_default();
-                to_answer(q, answers[name].as_object().unwrap())
+                let answer = answers
+                    .get(name)
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| {
+                        invalid(format!(
+                            "{NAME} answers do not match the requested questions"
+                        ))
+                    })?;
+                Ok(to_answer(q, answer))
             })
-            .collect();
+            .collect::<Result<_, AIError>>()?;
         let usage_raw = value.get("usage").and_then(Value::as_object);
         let usage = usage_raw.map(|u| {
             let input = u.get("total_input_tokens").and_then(Value::as_f64);

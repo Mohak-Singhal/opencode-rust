@@ -32,7 +32,7 @@ impl Impersonated {
             return Err(format!("Target principal is too long: {url}"));
         }
         let target = regex::Regex::new(r"([^/]+):(generateAccessToken|generateIdToken)$")
-            .unwrap()
+            .expect("constant regex pattern is valid")
             .captures(&url)
             .map(|c| c[1].to_string())
             .ok_or_else(|| format!("Cannot extract target principal from {url}"))?;

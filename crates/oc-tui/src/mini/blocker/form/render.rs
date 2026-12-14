@@ -31,6 +31,7 @@ pub(super) struct View<'a> {
 }
 
 impl FormBody {
+    // reason: many independent inputs; kept as a flat parameter list like its callers.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,

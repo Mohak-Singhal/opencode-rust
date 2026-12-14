@@ -347,11 +347,11 @@ pub fn quote_units(units: &[u16], out: &mut String) {
             c if c < 0x20 => out.push_str(&format!("\\u{c:04x}")),
             0xD800..=0xDBFF if i + 1 < units.len() && (0xDC00..=0xDFFF).contains(&units[i + 1]) => {
                 let cp = 0x10000 + (((c as u32) - 0xD800) << 10) + ((units[i + 1] as u32) - 0xDC00);
-                out.push(char::from_u32(cp).unwrap());
+                out.push(char::from_u32(cp).expect("a surrogate pair combines to a valid scalar value"));
                 i += 1;
             }
             0xD800..=0xDFFF => out.push_str(&format!("\\u{c:04x}")),
-            c => out.push(char::from_u32(c as u32).unwrap()),
+            c => out.push(char::from_u32(c as u32).expect("lone surrogates were handled by the arm above")),
         }
         i += 1;
     }
@@ -368,7 +368,8 @@ pub fn marked_string(units: &[u16]) -> String {
         match r {
             Ok(c) => out.push(c),
             Err(e) => out.push(
-                char::from_u32(MARK_BASE + (e.unpaired_surrogate() as u32 - 0xD800)).unwrap(),
+                char::from_u32(MARK_BASE + (e.unpaired_surrogate() as u32 - 0xD800))
+                    .expect("MARK_BASE plus a surrogate offset is a private-use scalar value"),
             ),
         }
     }

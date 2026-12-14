@@ -419,9 +419,15 @@ pub fn to_response(
         .iter()
         .map(|q| {
             let name = q.get("name").and_then(Value::as_str).unwrap_or_default();
-            to_answer(q, answers[name].as_object().unwrap())
+            let answer = answers
+                .get(name)
+                .and_then(Value::as_object)
+                .ok_or_else(|| {
+                    invalid("System One answers do not match the requested questions".into())
+                })?;
+            Ok(to_answer(q, answer))
         })
-        .collect();
+        .collect::<Result<_, AIError>>()?;
     let usage_raw = data.get("usage").and_then(Value::as_object);
     let usage = usage_raw.map(|u| {
         let input = u.get("input_tokens").and_then(Value::as_f64);
@@ -595,7 +601,10 @@ fn decode_with(
     let data = unwrap(&value)
         .filter(|d| valid_response(d))
         .ok_or_else(|| invalid(format!("{name} returned an invalid response")))?;
-    to_response(data.as_object().unwrap(), request, metadata_key, &invalid)
+    let data = data
+        .as_object()
+        .ok_or_else(|| invalid(format!("{name} returned an invalid response")))?;
+    to_response(data, request, metadata_key, &invalid)
 }
 
 /// The System One protocol with a body shape: `system-one` (media in assets), Baseten's `baseten-system-one`

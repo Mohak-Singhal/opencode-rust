@@ -307,10 +307,10 @@ impl Fetcher<'_> {
         updated.insert("refreshToken".into(), json!(refresh_token));
         let path = self.token_path();
         if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+            let _ = tokio::fs::create_dir_all(dir).await;
         }
         let text = serde_json::to_string_pretty(&updated).unwrap_or_default();
-        std::fs::write(&path, text).map_err(|e| {
+        tokio::fs::write(&path, text).await.map_err(|e| {
             service_error(format!(
                 "Error: {}",
                 super::chain::fs_error(&e, "open", &path.to_string_lossy())

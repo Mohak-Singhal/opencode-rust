@@ -138,7 +138,11 @@ pub fn tree_rows(files: &[FileDiff]) -> Vec<TreeRow> {
             let mut name = name.clone();
             let mut c = child;
             while c.files.is_empty() && c.dirs.len() == 1 {
-                let (n, next) = c.dirs.iter().next().unwrap();
+                let (n, next) = c
+                    .dirs
+                    .iter()
+                    .next()
+                    .expect("loop condition checked dirs.len() == 1");
                 name = format!("{name}/{n}");
                 c = next;
             }

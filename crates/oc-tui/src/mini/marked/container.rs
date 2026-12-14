@@ -55,7 +55,10 @@ impl Lexer {
             match tokens.last().map(|t| t.kind.clone()) {
                 Some(Kind::Code { .. }) => break,
                 Some(Kind::Blockquote { .. }) => {
-                    let old = tokens.last().unwrap().clone();
+                    let old = tokens
+                        .last()
+                        .expect("last token matched Some above")
+                        .clone();
                     let new_text = format!("{}\n{}", old.raw, lines.join("\n"));
                     let new_token = self.blockquote(&new_text)?;
                     raw = format!("{}{}", &raw[..raw.len() - old.raw.len()], new_token.raw);
@@ -65,11 +68,14 @@ impl Lexer {
                         &text[..text.len().saturating_sub(old_text)],
                         new_token.text().unwrap_or_default()
                     );
-                    *tokens.last_mut().unwrap() = new_token;
+                    *tokens.last_mut().expect("last token matched Some above") = new_token;
                     break;
                 }
                 Some(Kind::List { .. }) => {
-                    let old = tokens.last().unwrap().clone();
+                    let old = tokens
+                        .last()
+                        .expect("last token matched Some above")
+                        .clone();
                     let new_text = format!("{}\n{}", old.raw, lines.join("\n"));
                     let new_token = self.list(&new_text)?;
                     raw = format!("{}{}", &raw[..raw.len() - old.raw.len()], new_token.raw);
@@ -82,7 +88,7 @@ impl Lexer {
                         .split('\n')
                         .map(|s| s.to_string())
                         .collect();
-                    *tokens.last_mut().unwrap() = new_token;
+                    *tokens.last_mut().expect("last token matched Some above") = new_token;
                     continue;
                 }
                 _ => {}

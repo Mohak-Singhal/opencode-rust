@@ -478,7 +478,7 @@ fn lower_assistant_content(
                         "Compaction state must be replayed to its originating provider and API",
                     ));
                 }
-                content.push(json!({"type": "compaction", "content": c.text.clone().unwrap()}));
+                content.push(json!({"type": "compaction", "content": c.text.clone().expect("compaction text was checked above")}));
             }
             ContentPart::Text(t) => {
                 if t.text.trim().is_empty() {
@@ -596,9 +596,11 @@ fn lower_tool_message(
         })
         .unwrap_or(false);
     if merge {
-        messages.last_mut().unwrap()["content"]
+        messages
+            .last_mut()
+            .expect("merge implies messages is non-empty")["content"]
             .as_array_mut()
-            .unwrap()
+            .expect("tool result messages carry a content array")
             .extend(content);
     } else {
         messages.push(json!({"role": "user", "content": content}));

@@ -172,7 +172,12 @@ impl MistralParser {
             });
             self.next_content += 1;
         }
-        let id = self.active.as_ref().unwrap().id.clone();
+        let id = self
+            .active
+            .as_ref()
+            .expect("active was set just above")
+            .id
+            .clone();
         self.lifecycle.text_delta(events, &id, text, None);
     }
 
@@ -191,7 +196,7 @@ impl MistralParser {
         }
         let units = thinking_units(part.get("thinking"));
         let text = thinking_text(&units);
-        let active = self.active.as_mut().unwrap();
+        let active = self.active.as_mut().expect("active was set just above");
         active.units.extend(units);
         let mut thinking = active.thinking.clone().unwrap_or_default();
         // decoded part order: type, text?, thinking?, rest

@@ -47,9 +47,9 @@ fn lower_messages(request: &LLMRequest) -> Result<Vec<Value>, AIError> {
                     .and_then(Value::as_str)
                     == Some(step_type)
             {
-                steps.last_mut().unwrap()["content"]
+                steps.last_mut().expect("last() matched above")["content"]
                     .as_array_mut()
-                    .unwrap()
+                    .expect("steps are built with a content array")
                     .push(content);
             } else {
                 steps.push(json!({"type": step_type, "content": [content]}));

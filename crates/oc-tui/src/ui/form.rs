@@ -143,10 +143,16 @@ pub fn validate(f: &Value, value: Option<&Value>) -> Option<String> {
                     TextIssue::TooShort(n) => format!("Must be at least {} characters", n as i64),
                     TextIssue::TooLong(n) => format!("Must be at most {} characters", n as i64),
                     TextIssue::PatternMismatch => {
-                        format!("Must match pattern: {}", f["pattern"].as_str().unwrap())
+                        format!(
+                            "Must match pattern: {}",
+                            f["pattern"].as_str().unwrap_or_default()
+                        )
                     }
                     TextIssue::InvalidPattern => {
-                        format!("Invalid pattern: {}", f["pattern"].as_str().unwrap())
+                        format!(
+                            "Invalid pattern: {}",
+                            f["pattern"].as_str().unwrap_or_default()
+                        )
                     }
                     TextIssue::Email => "Expected an email address".into(),
                     TextIssue::Uri => "Expected a URL".into(),

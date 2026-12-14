@@ -367,6 +367,7 @@ fn configure_worker_cpu_limit(command: &mut Command, soft_limit_seconds: u64) {
     let soft_limit = soft_limit_seconds as libc::rlim_t;
     let hard_limit = soft_limit.saturating_add(1);
     // Set the limit before sandbox-exec starts so the restriction is inherited by the worker.
+    // SAFETY: `pre_exec` runs between fork and exec; the closure only calls `setrlimit`, which is async-signal-safe and does not allocate.
     unsafe {
         command.pre_exec(move || {
             let limit = libc::rlimit {

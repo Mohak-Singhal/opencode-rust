@@ -346,7 +346,7 @@ impl<'a> Scanner<'a, '_> {
         if member.is_none() || !is_call {
             return (member, Members::Fixed(vec![None]));
         }
-        let call = call.unwrap();
+        let call = call.expect("is_call implies call is Some");
         let (value, parent, index) = value_use(call, &self.ancestors, len - 3);
         if parent.is_some_and(|p| kind(p) == "ExpressionStatement") {
             return (member, Members::Fixed(Vec::new()));

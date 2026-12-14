@@ -371,7 +371,6 @@ pub fn native_future(f: impl std::future::Future<Output = JsResult<Value>> + 'st
     NResult::future(f)
 }
 
-#[allow(dead_code)]
 fn _assert_hashmap(_: HashMap<u8, u8>) {}
 
 /// A call of the tool at `path` (see `Evaluator::create_tool_call_promise`).

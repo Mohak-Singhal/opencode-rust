@@ -424,7 +424,7 @@ impl<'a> Spec<'a> {
             return Ok(Ok(None));
         }
         let schema = if outcomes.len() == 1 {
-            outcomes.pop().unwrap()
+            outcomes.pop().expect("outcomes has exactly one element")
         } else {
             json!({ "anyOf": outcomes })
         };

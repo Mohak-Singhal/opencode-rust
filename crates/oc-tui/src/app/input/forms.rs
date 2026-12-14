@@ -34,7 +34,10 @@ impl App {
             && (F::kind(&fields[0]) == "boolean"
                 || (F::kind(&fields[0]) == "string" && F::options(&fields[0]).is_some()));
         let tabs = if single { 1 } else { fields.len() + 1 };
-        let ui = self.form_ui.as_mut().unwrap();
+        let ui = self
+            .form_ui
+            .as_mut()
+            .expect("form_ui is set while a form is open");
         let tab = ui.tab.min(tabs - 1);
         let field = fields.get(tab).cloned();
         let review = field.is_none();
@@ -43,7 +46,7 @@ impl App {
         // Editing a textual field or custom answer.
         let textual = field.as_ref().is_some_and(F::textual);
         if textual || ui.editing {
-            let f = field.clone().unwrap();
+            let f = field.clone().expect("textual implies field is Some");
             match s.name.as_str() {
                 "tab" => {
                     let commit = commit_text(&f, &ui.text);
@@ -137,7 +140,7 @@ impl App {
             }
             return true;
         }
-        let f = field.unwrap();
+        let f = field.expect("field is Some past the textual and editing branch");
         if F::kind(&f) == "external" {
             match s.name.as_str() {
                 "return" => {
@@ -233,8 +236,17 @@ impl App {
                 }
             }
             "escape" => self.form_cancel(&form, loc.as_ref()),
-            n if n.len() == 1 && n.chars().next().unwrap().is_ascii_digit() && n != "0" => {
-                let i = n.parse::<usize>().unwrap() - 1;
+            n if n.len() == 1
+                && n.chars()
+                    .next()
+                    .expect("guard checked n.len() == 1")
+                    .is_ascii_digit()
+                && n != "0" =>
+            {
+                let i = n
+                    .parse::<usize>()
+                    .expect("guard checked n is one ASCII digit and not 0")
+                    - 1;
                 if i < count.min(9) {
                     ui.row = i;
                     if activate(ui, i) {
