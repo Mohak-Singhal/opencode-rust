@@ -3,9 +3,7 @@
 
 use std::path::PathBuf;
 
-use crate::schema::{
-    Entry, Experimental, Info, ModelSelection, Provider, ToolOutput, Warming, WebSearch,
-};
+use crate::schema::{Entry, Experimental, Info, ModelSelection, ToolOutput, Warming, WebSearch};
 
 mod agents;
 mod mcp;

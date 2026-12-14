@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use crate::schema::{Capabilities, Cost, CostCache, Entry, Provider, ProviderModel, Variant};
 
-use super::{documents, model};
+use super::documents;
 
 /// `configuredProviders`: every `(id, provider)` from all documents in order.
 pub fn configured_providers(entries: &[Entry]) -> Vec<(&String, &Provider)> {
