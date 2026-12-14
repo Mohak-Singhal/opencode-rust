@@ -319,32 +319,7 @@ fn from_host_with(
             message,
             cause,
             fields,
-        } => {
-            let t = ErrorType::from_name(name).unwrap_or(ErrorType::Error);
-            let copied = create_error_value(b.error(t), Some(message));
-            if let Some(c) = cause
-                && let Ok(v) = next(c, &format!("{label}.cause"))
-            {
-                define(&copied, "cause", v, HIDDEN);
-            }
-            for (k, v) in fields {
-                if UNCROSSED.contains(&k.as_str()) || matches!(v, HostValue::Function(_)) {
-                    continue;
-                }
-                match next(v, &format!("{label}.{k}")) {
-                    Ok(v) => define_data(&copied, k.as_str(), v),
-                    Err(Thrown::Pending(_)) => continue,
-                    Err(e) => return Err(e),
-                }
-            }
-            // v2.4.2 host Error copies expose plain Error: message stack text, including
-            // the nested cause. This is non-enumerable, as the original host stack is.
-            if rt.compatibility == crate::codemode::CompatibilityProfile::OpenCodeV242 {
-                let stack = error_to_string(&copied);
-                define(&copied, "stack", Value::str(&stack), HIDDEN);
-            }
-            Value::Object(copied)
-        }
+        } => error_from_host(rt, label, name, message, cause, fields, &next)?,
         HostValue::Url(href) => crate::stdlib::url::url_value(rt, href)?,
         HostValue::SearchParams(pairs) => {
             crate::stdlib::url::search_params_value(rt, pairs.clone())
@@ -371,35 +346,9 @@ fn from_host_with(
                 ObjKind::Set(std::cell::RefCell::new(data)),
             ))
         }
-        HostValue::Array(items) => {
-            if items.len() > MAX_ARRAY_LENGTH {
-                return Err(range_error(format!(
-                    "{label} produced an array of {} items; at most {MAX_ARRAY_LENGTH} can cross.",
-                    items.len()
-                )));
-            }
-            let mut out = Vec::with_capacity(items.len());
-            for (i, item) in items.iter().enumerate() {
-                out.push(next(item, &format!("{label}[{i}]"))?);
-            }
-            Value::Object(Obj::array(&b.array, out))
-        }
+        HostValue::Array(items) => array_from_host(rt, label, items, &next)?,
         HostValue::SparseArray { length, entries } => {
-            if *length > MAX_ARRAY_LENGTH {
-                return Err(range_error(format!(
-                    "{label} produced an array of {length} items; at most {MAX_ARRAY_LENGTH} can cross."
-                )));
-            }
-            let mut out = vec![None; *length];
-            for (i, item) in entries {
-                if *i >= *length {
-                    return Err(type_error(format!(
-                        "{label} produced an invalid sparse array index {i}."
-                    )));
-                }
-                out[*i] = Some(next(item, &format!("{label}[{i}]"))?);
-            }
-            Value::Object(Obj::array_holes(&b.array, out))
+            sparse_array_from_host(rt, label, *length, entries, &next)?
         }
         HostValue::GetterThrows(thrown) => {
             // Copying an object field invokes the host getter. Preserve the
@@ -416,28 +365,125 @@ fn from_host_with(
             }
             Value::Object(copied)
         }
-        HostValue::Live(props) => {
-            let copied = Obj::ordinary(&b.object);
-            for (key, property) in props {
-                let (key, path): (PropKey, String) = match key {
-                    HostKey::String(k) => (PropKey::str(k), format!("{label}.{k}")),
-                    HostKey::AsyncIterator => (
-                        PropKey::Sym(Sym::AsyncIterator),
-                        format!("{label}[Symbol.asyncIterator]"),
-                    ),
-                };
-                match property {
-                    HostProperty::Value(v) => define_data(&copied, key, next(v, &path)?),
-                    HostProperty::Getter(read) => {
-                        let read = read.clone();
-                        let getter: Getter =
-                            std::rc::Rc::new(move |_| from_host(&super::rt(), &read(), &path, 0));
-                        define_accessor(&copied, key, Some(getter), None);
-                    }
+        HostValue::Live(props) => live_from_host(rt, label, props, &next)?,
+    })
+}
+
+fn error_from_host(
+    rt: &Rt,
+    label: &str,
+    name: &str,
+    message: &str,
+    cause: &Option<Box<HostValue>>,
+    fields: &[(String, HostValue)],
+    next: &dyn Fn(&HostValue, &str) -> JsResult<Value>,
+) -> JsResult<Value> {
+    let b = &rt.builtins;
+    Ok({
+        let t = ErrorType::from_name(name).unwrap_or(ErrorType::Error);
+        let copied = create_error_value(b.error(t), Some(message));
+        if let Some(c) = cause
+            && let Ok(v) = next(c, &format!("{label}.cause"))
+        {
+            define(&copied, "cause", v, HIDDEN);
+        }
+        for (k, v) in fields {
+            if UNCROSSED.contains(&k.as_str()) || matches!(v, HostValue::Function(_)) {
+                continue;
+            }
+            match next(v, &format!("{label}.{k}")) {
+                Ok(v) => define_data(&copied, k.as_str(), v),
+                Err(Thrown::Pending(_)) => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        // v2.4.2 host Error copies expose plain Error: message stack text, including
+        // the nested cause. This is non-enumerable, as the original host stack is.
+        if rt.compatibility == crate::codemode::CompatibilityProfile::OpenCodeV242 {
+            let stack = error_to_string(&copied);
+            define(&copied, "stack", Value::str(&stack), HIDDEN);
+        }
+        Value::Object(copied)
+    })
+}
+
+fn array_from_host(
+    rt: &Rt,
+    label: &str,
+    items: &[HostValue],
+    next: &dyn Fn(&HostValue, &str) -> JsResult<Value>,
+) -> JsResult<Value> {
+    let b = &rt.builtins;
+    Ok({
+        if items.len() > MAX_ARRAY_LENGTH {
+            return Err(range_error(format!(
+                "{label} produced an array of {} items; at most {MAX_ARRAY_LENGTH} can cross.",
+                items.len()
+            )));
+        }
+        let mut out = Vec::with_capacity(items.len());
+        for (i, item) in items.iter().enumerate() {
+            out.push(next(item, &format!("{label}[{i}]"))?);
+        }
+        Value::Object(Obj::array(&b.array, out))
+    })
+}
+
+fn sparse_array_from_host(
+    rt: &Rt,
+    label: &str,
+    length: usize,
+    entries: &[(usize, HostValue)],
+    next: &dyn Fn(&HostValue, &str) -> JsResult<Value>,
+) -> JsResult<Value> {
+    let b = &rt.builtins;
+    Ok({
+        if length > MAX_ARRAY_LENGTH {
+            return Err(range_error(format!(
+                "{label} produced an array of {length} items; at most {MAX_ARRAY_LENGTH} can cross."
+            )));
+        }
+        let mut out = vec![None; length];
+        for (i, item) in entries {
+            if *i >= length {
+                return Err(type_error(format!(
+                    "{label} produced an invalid sparse array index {i}."
+                )));
+            }
+            out[*i] = Some(next(item, &format!("{label}[{i}]"))?);
+        }
+        Value::Object(Obj::array_holes(&b.array, out))
+    })
+}
+
+fn live_from_host(
+    rt: &Rt,
+    label: &str,
+    props: &[(HostKey, HostProperty)],
+    next: &dyn Fn(&HostValue, &str) -> JsResult<Value>,
+) -> JsResult<Value> {
+    let b = &rt.builtins;
+    Ok({
+        let copied = Obj::ordinary(&b.object);
+        for (key, property) in props {
+            let (key, path): (PropKey, String) = match key {
+                HostKey::String(k) => (PropKey::str(k), format!("{label}.{k}")),
+                HostKey::AsyncIterator => (
+                    PropKey::Sym(Sym::AsyncIterator),
+                    format!("{label}[Symbol.asyncIterator]"),
+                ),
+            };
+            match property {
+                HostProperty::Value(v) => define_data(&copied, key, next(v, &path)?),
+                HostProperty::Getter(read) => {
+                    let read = read.clone();
+                    let getter: Getter =
+                        std::rc::Rc::new(move |_| from_host(&super::rt(), &read(), &path, 0));
+                    define_accessor(&copied, key, Some(getter), None);
                 }
             }
-            Value::Object(copied)
         }
+        Value::Object(copied)
     })
 }
 
