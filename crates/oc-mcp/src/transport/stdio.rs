@@ -365,6 +365,8 @@ fn send_signal(pid: Option<u32>, signal: Signal, _child: Option<&mut tokio::proc
         Signal::Kill => libc::SIGKILL,
     };
     // The child leads its own process group: signal the whole group so descendants go too.
+    // SAFETY: kill(2) takes plain integers and touches no Rust memory. The negative pid targets the process group
+    // the child leads (it was spawned with setsid).
     unsafe {
         libc::kill(-(pid as i32), sig);
     }
