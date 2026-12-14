@@ -8,7 +8,7 @@ use crate::keymap::Keybinds;
 use crate::mini::footer::{Footer, FooterOptions};
 use crate::mini::splash;
 use crate::mini::split::Split;
-use crate::mini::types::{ModelSel, RunPrompt};
+use crate::mini::types::{MiniSettings, ModelSel, RunPrompt};
 use crate::mini::variant::format_model_label;
 use crate::mini::verbosity::resolve_mini_settings;
 use crossterm::event::{
@@ -21,7 +21,7 @@ use futures::StreamExt;
 use std::collections::VecDeque;
 use std::io::{IsTerminal, Read, Write};
 use std::time::Instant;
-use tokio::sync::mpsc::unbounded_channel;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 impl Runtime {
     /// The exit sequence (`close()` in the lifecycle).
@@ -71,30 +71,10 @@ impl Runtime {
 
 /// Run `opencode-rs mini` until exit. Returns the process exit code.
 pub async fn run_mini(opts: TuiOptions, mini: MiniOptions) -> anyhow::Result<i32> {
-    if !std::io::stdout().is_terminal() {
-        return Ok(fail("opencode-rs mini requires a TTY stdout"));
-    }
-    if mini.replay_limit.is_some_and(|n| n <= 0) {
-        return Ok(fail("--replay-limit must be a positive integer"));
-    }
-    if opts.fork && opts.session.is_none() && !opts.continue_last {
-        return Ok(fail("--fork requires --continue or --session"));
-    }
-    let mut initial_input = opts.prompt.clone().filter(|p| !p.is_empty());
-    if !std::io::stdin().is_terminal() {
-        let mut piped = String::new();
-        let _ = std::io::stdin().read_to_string(&mut piped);
-        initial_input = merge_input(Some(&piped), opts.prompt.as_deref());
-        #[cfg(unix)]
-        if std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open("/dev/tty")
-            .is_err()
-        {
-            return Ok(fail("opencode-rs mini requires a controlling terminal for input"));
-        }
-    }
+    let initial_input = match preflight(&opts, &mini) {
+        Ok(input) => input,
+        Err(msg) => return Ok(fail(msg)),
+    };
     let config = crate::config::Config::load();
     let settings = resolve_mini_settings(config.get("mini"));
     let directory = opts.directory.clone();
@@ -108,47 +88,19 @@ pub async fn run_mini(opts: TuiOptions, mini: MiniOptions) -> anyhow::Result<i32
     {
         return Ok(fail("opencode-rs mini requires a controlling terminal for input"));
     }
-    crate::restore::arm(crate::restore::PASTE);
-    enable_raw_mode()?;
-    let cursor_row = crossterm::cursor::position()
-        .map(|(_, r)| r as u32 + 1)
-        .unwrap_or(0);
-    let mut caps = crate::graphics::Caps::from_env(&|k| std::env::var(k).ok());
-    let colors = if settings.mono {
-        None
-    } else {
-        probe_palette(1000, &mut caps)
-    };
-    let kitty = !settings.mono && crate::keyboard_enhancement_supported();
-    let mut out = std::io::stdout();
-    out.write_all(b"\x1b[?2004h")?;
-    if kitty {
-        crate::restore::arm(crate::restore::PASTE | crate::restore::KITTY);
-        execute!(
-            out,
-            PushKeyboardEnhancementFlags(
-                KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-                    | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
-            )
-        )?;
-    }
-    out.flush()?;
+    let TerminalSetup {
+        cursor_row,
+        mut caps,
+        colors,
+        kitty,
+    } = setup_terminal(&settings)?;
     let (w, h) = crossterm::terminal::size().unwrap_or((80, 24));
     let (theme, _, _) = resolve_theme(&config, &directory, colors.as_ref(), settings.mono);
     let mut split = Split::new(w as u32, h as u32, FOOTER_HEIGHT as u32, cursor_row);
     caps.measured = (w, h);
     split.caps = caps;
     let animations = config.animations();
-    let label = {
-        let home = super::super::util::home_dir();
-        if directory == home {
-            "~".to_string()
-        } else if !home.is_empty() && directory.starts_with(&format!("{home}/")) {
-            format!("~{}", &directory[home.len()..])
-        } else {
-            directory.clone()
-        }
-    };
+    let label = home_relative(&directory);
     let startup = (settings.splash && !settings.mono && animations)
         .then(|| (opts.version.clone(), label.clone()));
     if settings.splash && startup.is_none() {
@@ -160,17 +112,7 @@ pub async fn run_mini(opts: TuiOptions, mini: MiniOptions) -> anyhow::Result<i32
             &theme.splash,
         ));
     }
-    let model = opts.model.as_deref().and_then(|m| {
-        let base = m.split('#').next().unwrap_or(m);
-        base.split_once('/').map(|(p, id)| ModelSel {
-            provider_id: p.into(),
-            model_id: id.into(),
-        })
-    });
-    let variant = opts
-        .model
-        .as_deref()
-        .and_then(|m| m.split_once('#').map(|x| x.1.to_string()));
+    let (model, variant) = model_arg(opts.model.as_deref());
     let keybinds = Keybinds::new(
         config.get("keybinds"),
         config.leader_timeout(),
@@ -263,87 +205,197 @@ pub async fn run_mini(opts: TuiOptions, mini: MiniOptions) -> anyhow::Result<i32
     rt.set_title(None);
     rt.frame();
     rt.start_session();
-    let mut events = EventStream::new();
-    loop {
-        rt.frame();
-        if rt.done {
-            break;
-        }
-        if let Some(value) = rt.pending_editor.take() {
-            rt.open_editor(value);
-            continue;
-        }
-        if !rt.queue_started && !rt.session_id.is_empty() {
-            rt.queue_started = true;
-            let input = rt.initial_input.take().unwrap_or_default();
-            rt.submit(RunPrompt::text(input));
-        }
-        if let Some(a) = rt.active.as_ref()
-            && a.prompt.shell
-            && a.done
-            && a.shell_deadline.is_some_and(|d| Instant::now() >= d)
-        {
-            if let Some(t) = rt.transport.as_mut() {
-                t.shell_wait = None;
-            }
-            rt.finish_turn();
-            continue;
-        }
-        let wake = [
-            rt.footer.next_wake(),
-            rt.resize_at,
-            rt.active.as_ref().and_then(|a| a.shell_deadline),
-        ]
-        .into_iter()
-        .flatten()
-        .min();
-        let sleep = async {
-            match wake {
-                Some(t) => tokio::time::sleep_until(tokio::time::Instant::from_std(t)).await,
-                None => std::future::pending::<()>().await,
-            }
-        };
-        tokio::select! {
-            ev = events.next() => match ev {
-                Some(Ok(ev)) => rt.on_terminal(ev),
-                Some(Err(_)) | None => {
-                    rt.footer.close();
-                }
-            },
-            m = rx.recv() => {
-                if let Some(m) = m {
-                    rt.on_msg(m);
-                    while let Ok(m) = rx.try_recv() {
-                        rt.on_msg(m);
-                    }
-                }
-            },
-            _ = sleep => {
-                if rt.resize_at.is_some_and(|t| Instant::now() >= t) {
-                    rt.resize_at = None;
-                    rt.resize_replay();
-                }
-            }
-        }
-    }
+    rt.event_loop(&mut rx).await;
     if let Some(h) = rt.connect_task.take() {
         h.abort();
     }
     rt.close();
-    let mut out = std::io::stdout();
-    if kitty {
-        let _ = execute!(out, PopKeyboardEnhancementFlags);
-    }
-    let _ = out.write_all(b"\x1b[?2004l");
-    if !rt.wrote_exit {
-        let _ = out.write_all(b"\n");
-    }
-    let _ = out.flush();
-    let _ = disable_raw_mode();
-    crate::restore::disarm();
+    restore_terminal(kitty, rt.wrote_exit);
     if let Some(e) = rt.fatal.take() {
         eprintln!("\x1b[91m\x1b[1mError: \x1b[0m{e}");
         return Ok(1);
     }
     Ok(0)
+}
+
+/// Argument and terminal checks; reads piped stdin. Returns the initial prompt input, or the error to report.
+fn preflight(opts: &TuiOptions, mini: &MiniOptions) -> Result<Option<String>, &'static str> {
+    if !std::io::stdout().is_terminal() {
+        return Err("opencode-rs mini requires a TTY stdout");
+    }
+    if mini.replay_limit.is_some_and(|n| n <= 0) {
+        return Err("--replay-limit must be a positive integer");
+    }
+    if opts.fork && opts.session.is_none() && !opts.continue_last {
+        return Err("--fork requires --continue or --session");
+    }
+    let mut initial_input = opts.prompt.clone().filter(|p| !p.is_empty());
+    if !std::io::stdin().is_terminal() {
+        let mut piped = String::new();
+        let _ = std::io::stdin().read_to_string(&mut piped);
+        initial_input = merge_input(Some(&piped), opts.prompt.as_deref());
+        #[cfg(unix)]
+        if std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/tty")
+            .is_err()
+        {
+            return Err("opencode-rs mini requires a controlling terminal for input");
+        }
+    }
+    Ok(initial_input)
+}
+
+/// What [`setup_terminal`] found out about the terminal.
+struct TerminalSetup {
+    cursor_row: u32,
+    caps: crate::graphics::Caps,
+    colors: Option<crate::theme::TerminalColors>,
+    kitty: bool,
+}
+
+/// Raw mode, the startup cursor row, the palette probe, bracketed paste and the kitty keyboard flags.
+fn setup_terminal(settings: &MiniSettings) -> anyhow::Result<TerminalSetup> {
+    crate::restore::arm(crate::restore::PASTE);
+    enable_raw_mode()?;
+    let cursor_row = crossterm::cursor::position()
+        .map(|(_, r)| r as u32 + 1)
+        .unwrap_or(0);
+    let mut caps = crate::graphics::Caps::from_env(&|k| std::env::var(k).ok());
+    let colors = if settings.mono {
+        None
+    } else {
+        probe_palette(1000, &mut caps)
+    };
+    let kitty = !settings.mono && crate::keyboard_enhancement_supported();
+    let mut out = std::io::stdout();
+    out.write_all(b"\x1b[?2004h")?;
+    if kitty {
+        crate::restore::arm(crate::restore::PASTE | crate::restore::KITTY);
+        execute!(
+            out,
+            PushKeyboardEnhancementFlags(
+                KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                    | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
+            )
+        )?;
+    }
+    out.flush()?;
+    Ok(TerminalSetup {
+        cursor_row,
+        caps,
+        colors,
+        kitty,
+    })
+}
+
+/// Undo [`setup_terminal`]: keyboard flags, bracketed paste, the final newline and raw mode.
+fn restore_terminal(kitty: bool, wrote_exit: bool) {
+    let mut out = std::io::stdout();
+    if kitty {
+        let _ = execute!(out, PopKeyboardEnhancementFlags);
+    }
+    let _ = out.write_all(b"\x1b[?2004l");
+    if !wrote_exit {
+        let _ = out.write_all(b"\n");
+    }
+    let _ = out.flush();
+    let _ = disable_raw_mode();
+    crate::restore::disarm();
+}
+
+/// `directory` with the home directory shown as `~`.
+fn home_relative(directory: &str) -> String {
+    let home = super::super::util::home_dir();
+    if directory == home {
+        "~".to_string()
+    } else if !home.is_empty() && directory.starts_with(&format!("{home}/")) {
+        format!("~{}", &directory[home.len()..])
+    } else {
+        directory.to_string()
+    }
+}
+
+/// `--model provider/id#variant` split into the model and the variant.
+fn model_arg(arg: Option<&str>) -> (Option<ModelSel>, Option<String>) {
+    let model = arg.and_then(|m| {
+        let base = m.split('#').next().unwrap_or(m);
+        base.split_once('/').map(|(p, id)| ModelSel {
+            provider_id: p.into(),
+            model_id: id.into(),
+        })
+    });
+    let variant = arg.and_then(|m| m.split_once('#').map(|x| x.1.to_string()));
+    (model, variant)
+}
+
+impl Runtime {
+    /// Frames, timers, terminal input and runtime messages until the runtime is done.
+    async fn event_loop(&mut self, rx: &mut UnboundedReceiver<Msg>) {
+        let rt = self;
+        let mut events = EventStream::new();
+        loop {
+            rt.frame();
+            if rt.done {
+                break;
+            }
+            if let Some(value) = rt.pending_editor.take() {
+                rt.open_editor(value);
+                continue;
+            }
+            if !rt.queue_started && !rt.session_id.is_empty() {
+                rt.queue_started = true;
+                let input = rt.initial_input.take().unwrap_or_default();
+                rt.submit(RunPrompt::text(input));
+            }
+            if let Some(a) = rt.active.as_ref()
+                && a.prompt.shell
+                && a.done
+                && a.shell_deadline.is_some_and(|d| Instant::now() >= d)
+            {
+                if let Some(t) = rt.transport.as_mut() {
+                    t.shell_wait = None;
+                }
+                rt.finish_turn();
+                continue;
+            }
+            let wake = [
+                rt.footer.next_wake(),
+                rt.resize_at,
+                rt.active.as_ref().and_then(|a| a.shell_deadline),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
+            let sleep = async {
+                match wake {
+                    Some(t) => tokio::time::sleep_until(tokio::time::Instant::from_std(t)).await,
+                    None => std::future::pending::<()>().await,
+                }
+            };
+            tokio::select! {
+                ev = events.next() => match ev {
+                    Some(Ok(ev)) => rt.on_terminal(ev),
+                    Some(Err(_)) | None => {
+                        rt.footer.close();
+                    }
+                },
+                m = rx.recv() => {
+                    if let Some(m) = m {
+                        rt.on_msg(m);
+                        while let Ok(m) = rx.try_recv() {
+                            rt.on_msg(m);
+                        }
+                    }
+                },
+                _ = sleep => {
+                    if rt.resize_at.is_some_and(|t| Instant::now() >= t) {
+                        rt.resize_at = None;
+                        rt.resize_replay();
+                    }
+                }
+            }
+        }
+    }
 }
