@@ -172,22 +172,24 @@ fn path_claim(
     })
 }
 
+type NoteConnector = super::super::note::StateDiagramNoteConnector;
+
 fn outside_note_placement(
     space: &SpatialIndex,
     note: &StateNote,
     index: usize,
     target: &StateDiagramBoxBounds,
     size: &StateSize,
-) -> Result<
-    (
-        StateDiagramNoteBounds,
-        super::super::note::StateDiagramNoteConnector,
-    ),
-    String,
-> {
-    let search = create_state_search_space(space, |_| 0);
-    let top = search.max_y + 4;
-    let owner = format!("note:{index}:outside");
+) -> Result<(StateDiagramNoteBounds, NoteConnector), String> {
+    let o = OutsideNote {
+        space,
+        note,
+        index,
+        target,
+        size,
+        search: create_state_search_space(space, |_| 0),
+        owner: format!("note:{index}:outside"),
+    };
     let positions = [
         note.position,
         if note.position == NotePositionSide::Left {
@@ -196,36 +198,91 @@ fn outside_note_placement(
             NotePositionSide::Left
         },
     ];
-    let free =
-        |space: &SpatialIndex, bound: &StateDiagramNoteBounds, pts: &[DiagramPoint]| -> bool {
-            let body = spatial_rect_claim(
-                &format!("{owner}:body"),
-                &owner,
-                SpatialRole::Body,
-                &bound.rect(),
-            );
-            let conn = spatial_path_claim(
-                &format!("{owner}:connector"),
-                &owner,
-                SpatialRole::Boundary,
-                pts,
-            );
-            let (Ok(body), Ok(conn)) = (body, conn) else {
-                return false;
-            };
-            let pol = crate::merman::core::spatial::SpatialCollisionPolicy {
-                clearance: crate::merman::core::spatial::SpatialClearancePolicy::uniform(1),
-                ..Default::default()
-            };
-            space.is_free(&body, &pol).unwrap_or(false)
-                && space.is_free(&conn, &Default::default()).unwrap_or(false)
-        };
     for position in positions {
-        let mut aligned_note = note.clone();
+        if let Some(found) = o.aligned(position) {
+            return Ok(found);
+        }
+        if let Some(found) = o.side_rail(position) {
+            return Ok(found);
+        }
+    }
+    for vertical_below in [true, false] {
+        if let Some(found) = o.vertical_rail(vertical_below) {
+            return Ok(found);
+        }
+    }
+    Err(format!(
+        "State {} has no exterior note corridor",
+        note.target
+    ))
+}
+
+/// Search state for placing one note outside the diagram's occupied area.
+struct OutsideNote<'a> {
+    space: &'a SpatialIndex,
+    note: &'a StateNote,
+    index: usize,
+    target: &'a StateDiagramBoxBounds,
+    size: &'a StateSize,
+    search: StateSearchSpace,
+    owner: String,
+}
+
+impl OutsideNote<'_> {
+    /// Whether the note body (with clearance 1) and its connector path are free.
+    fn free(&self, bound: &StateDiagramNoteBounds, pts: &[DiagramPoint]) -> bool {
+        let owner = &self.owner;
+        let body = spatial_rect_claim(
+            &format!("{owner}:body"),
+            owner,
+            SpatialRole::Body,
+            &bound.rect(),
+        );
+        let conn = spatial_path_claim(
+            &format!("{owner}:connector"),
+            owner,
+            SpatialRole::Boundary,
+            pts,
+        );
+        let (Ok(body), Ok(conn)) = (body, conn) else {
+            return false;
+        };
+        let pol = crate::merman::core::spatial::SpatialCollisionPolicy {
+            clearance: crate::merman::core::spatial::SpatialClearancePolicy::uniform(1),
+            ..Default::default()
+        };
+        self.space.is_free(&body, &pol).unwrap_or(false)
+            && self
+                .space
+                .is_free(&conn, &Default::default())
+                .unwrap_or(false)
+    }
+
+    /// `bound` with `conn`, when both are free.
+    fn accept(
+        &self,
+        bound: &StateDiagramNoteBounds,
+        conn: NoteConnector,
+    ) -> Option<(StateDiagramNoteBounds, NoteConnector)> {
+        if !self.free(bound, &conn.points) {
+            return None;
+        }
+        let mut b = bound.clone();
+        b.connector = Some(conn.clone());
+        Some((b, conn))
+    }
+
+    /// The note beside the diagram at the target's height, with a straight connector.
+    fn aligned(
+        &self,
+        position: NotePositionSide,
+    ) -> Option<(StateDiagramNoteBounds, NoteConnector)> {
+        let (target, size, search) = (self.target, self.size, &self.search);
+        let mut aligned_note = self.note.clone();
         aligned_note.position = position;
         let aligned = create_note_bound(
             &aligned_note,
-            index,
+            self.index,
             if position == NotePositionSide::Left {
                 search.min_x - size.width - 4
             } else {
@@ -246,7 +303,7 @@ fn outside_note_placement(
         } else {
             target.left + target.width
         };
-        let aligned_conn = super::super::note::StateDiagramNoteConnector {
+        let aligned_conn = NoteConnector {
             connector_y: aligned_cy,
             points: vec![
                 DiagramPoint {
@@ -259,21 +316,26 @@ fn outside_note_placement(
                 },
             ],
         };
-        if free(space, &aligned, &aligned_conn.points) {
-            let mut b = aligned;
-            b.connector = Some(aligned_conn.clone());
-            return Ok((b, aligned_conn));
-        }
+        self.accept(&aligned, aligned_conn)
+    }
+
+    /// The note below the diagram on `position`'s side, reached over a vertical side rail.
+    fn side_rail(
+        &self,
+        position: NotePositionSide,
+    ) -> Option<(StateDiagramNoteBounds, NoteConnector)> {
+        let (target, size, search) = (self.target, self.size, &self.search);
+        let top = search.max_y + 4;
         let rail_x = if position == NotePositionSide::Left {
             search.min_x - 2
         } else {
             search.max_x + 2
         };
-        let mut bound_note = note.clone();
+        let mut bound_note = self.note.clone();
         bound_note.position = position;
         let bound = create_note_bound(
             &bound_note,
-            index,
+            self.index,
             if position == NotePositionSide::Left {
                 rail_x - size.width - 2
             } else {
@@ -331,18 +393,23 @@ fn outside_note_placement(
                 x: note_x,
                 y: connector_y,
             });
-            let conn = super::super::note::StateDiagramNoteConnector {
+            let conn = NoteConnector {
                 connector_y,
-                points: pts.clone(),
+                points: pts,
             };
-            if free(space, &bound, &pts) {
-                let mut b = bound.clone();
-                b.connector = Some(conn.clone());
-                return Ok((b, conn));
+            if let Some(found) = self.accept(&bound, conn) {
+                return Some(found);
             }
         }
+        None
     }
-    for vertical_below in [true, false] {
+
+    /// The note beside the diagram, reached over a horizontal rail below (or above) it.
+    fn vertical_rail(
+        &self,
+        vertical_below: bool,
+    ) -> Option<(StateDiagramNoteBounds, NoteConnector)> {
+        let (note, target, size, search) = (self.note, self.target, self.size, &self.search);
         let rail_y = if vertical_below {
             search.max_y + 2
         } else {
@@ -350,7 +417,7 @@ fn outside_note_placement(
         };
         let bound = create_note_bound(
             note,
-            index,
+            self.index,
             if note.position == NotePositionSide::Left {
                 search.min_x - size.width - 4
             } else {
@@ -415,21 +482,16 @@ fn outside_note_placement(
                 x: note_x,
                 y: connector_y,
             });
-            let conn = super::super::note::StateDiagramNoteConnector {
+            let conn = NoteConnector {
                 connector_y,
-                points: pts.clone(),
+                points: pts,
             };
-            if free(space, &bound, &pts) {
-                let mut b = bound.clone();
-                b.connector = Some(conn.clone());
-                return Ok((b, conn));
+            if let Some(found) = self.accept(&bound, conn) {
+                return Some(found);
             }
         }
+        None
     }
-    Err(format!(
-        "State {} has no exterior note corridor",
-        note.target
-    ))
 }
 
 pub(super) fn place_notes(
