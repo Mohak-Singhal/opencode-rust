@@ -59,15 +59,30 @@ impl Handoff {
     }
 }
 
-/// `server-process.ts:48-58`: read and delete `OPENCODE_PTY_HANDOFF`. Invalid JSON logs
-/// `Ignoring invalid PTY restart handoff; persistent terminals will start fresh`.
-///
-/// Mutates the process environment; call during startup before spawning threads that read it.
-pub fn take_from_env() -> Option<Handoff> {
+static INHERITED: std::sync::OnceLock<std::sync::Mutex<Option<Handoff>>> =
+    std::sync::OnceLock::new();
+
+fn inherited_slot() -> &'static std::sync::Mutex<Option<Handoff>> {
+    INHERITED.get_or_init(|| {
+        let inherited = std::env::var(ENV).ok();
+        std::sync::Mutex::new(parse_inherited(inherited.as_deref()))
+    })
+}
+
+/// Capture and remove the inherited handoff before starting concurrent runtime threads.
+pub fn capture_from_env() {
     let inherited = std::env::var(ENV).ok();
-    // SAFETY: documented requirement — called during single-threaded startup.
+    // SAFETY: the CLI calls this before creating its Tokio runtime; no other thread reads the environment.
     unsafe { std::env::remove_var(ENV) };
-    parse_inherited(inherited.as_deref())
+    let _ = INHERITED.set(std::sync::Mutex::new(parse_inherited(inherited.as_deref())));
+}
+
+/// Return the inherited handoff once. The read-only fallback for library embedders is cached too.
+pub fn take_from_env() -> Option<Handoff> {
+    inherited_slot()
+        .lock()
+        .ok()
+        .and_then(|mut handoff| handoff.take())
 }
 
 /// Decoding half of [`take_from_env`] (no env mutation).

@@ -27,16 +27,26 @@ Mapping rules (see README "Generated types"):
   * `{}` / `not`                   -> `serde_json::Value`
 """
 
+import difflib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from collections import OrderedDict
+
+ARGS = sys.argv[1:]
+CHECK_ONLY = "--check" in ARGS
+ARGS = [arg for arg in ARGS if arg != "--check"]
+if len(ARGS) > 2:
+    raise SystemExit("usage: gen.py [--check] [openapi.json] [generated.rs]")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-SPEC_PATH = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "assets", "openapi.json")
-OUT_PATH = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "..", "src", "generated.rs")
+SPEC_PATH = ARGS[0] if ARGS else os.path.join(ROOT, "assets", "openapi.json")
+OUT_PATH = ARGS[1] if len(ARGS) > 1 else os.path.join(HERE, "..", "src", "generated.rs")
 
 spec = json.load(open(SPEC_PATH), object_pairs_hook=OrderedDict)
 SCHEMAS = spec["components"]["schemas"]
@@ -1152,14 +1162,45 @@ w("}")
 w("")
 
 text = "\n".join(out)
-with open(OUT_PATH, "w") as f:
-    f.write(text)
-# Format the output so `cargo fmt --check` passes on the generated file.
-import shutil
-import subprocess
 
-if shutil.which("rustfmt"):
-    subprocess.run(["rustfmt", "--edition", "2024", str(OUT_PATH)], check=False)
+
+def formatted_source(source):
+    rustfmt = shutil.which("rustfmt")
+    if not rustfmt:
+        raise SystemExit("rustfmt is required for deterministic generated-file checking")
+    with tempfile.TemporaryDirectory() as directory:
+        candidate = os.path.join(directory, "generated.rs")
+        with open(candidate, "w") as f:
+            f.write(source)
+        subprocess.run([rustfmt, "--edition", "2024", candidate], check=True)
+        with open(candidate) as f:
+            return f.read()
+
+
+if CHECK_ONLY:
+    expected = formatted_source(text)
+    try:
+        with open(OUT_PATH) as f:
+            actual = f.read()
+    except FileNotFoundError:
+        actual = ""
+    if actual != expected:
+        print(f"stale generated file: {OUT_PATH}", file=sys.stderr)
+        diff = difflib.unified_diff(
+            actual.splitlines(), expected.splitlines(),
+            fromfile=OUT_PATH, tofile="regenerated",
+            lineterm="", n=2,
+        )
+        for line in list(diff)[:80]:
+            print(line, file=sys.stderr)
+        raise SystemExit(1)
+    print(f"generated file is up to date: {OUT_PATH}")
 else:
-    print("warning: rustfmt not found; generated file left unformatted", file=sys.stderr)
-print(f"wrote {OUT_PATH}: {len(g.items)} types, {len(g.lits)} literals, {len(op_infos)} operations")
+    with open(OUT_PATH, "w") as f:
+        f.write(text)
+    rustfmt = shutil.which("rustfmt")
+    if rustfmt:
+        subprocess.run([rustfmt, "--edition", "2024", OUT_PATH], check=True)
+    else:
+        print("warning: rustfmt not found; generated file left unformatted", file=sys.stderr)
+    print(f"wrote {OUT_PATH}: {len(g.items)} types, {len(g.lits)} literals, {len(op_infos)} operations")

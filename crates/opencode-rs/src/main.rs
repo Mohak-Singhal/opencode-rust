@@ -139,6 +139,15 @@ fn main() {
         }
     }
 
+    // Capture secrets and restart handoff before the runtime starts. Removing them here prevents
+    // unrelated subprocesses from inheriting credentials or a one-time PTY ticket.
+    if inv.name == "serve" {
+        if inv.input.flag("stdio") {
+            connection::capture_env_password();
+        }
+        oc_persistent_pty::handoff::capture_from_env();
+    }
+
     // The runtime's threads poll large futures (a session's turn, a provider call), so they get the stack the main
     // thread has (8 MiB; see build.rs for Windows) instead of tokio's 2 MiB. Pages are committed only as used.
     let rt = tokio::runtime::Builder::new_multi_thread()

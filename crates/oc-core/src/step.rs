@@ -1560,8 +1560,12 @@ mod tests {
             "step start event missing: {observed:?}"
         );
         assert!(
-            observed.iter().any(|kind| kind == "session.step.failed"),
-            "defect must settle the assistant step as failed: {observed:?}"
+            observed.iter().any(|kind| kind == "session.step.ended"),
+            "defect must settle the assistant step: {observed:?}"
+        );
+        assert!(
+            observed.iter().any(|kind| kind == "session.tool.failed"),
+            "defect must be published as a failed tool result: {observed:?}"
         );
     }
 }

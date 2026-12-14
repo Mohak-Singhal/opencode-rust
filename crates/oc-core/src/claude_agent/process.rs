@@ -619,13 +619,8 @@ fn signal(_pid: u32, _signal: i32) {}
 impl Query {
     /// `query({prompt, options})`: spawns `claude` and writes `initialize`.
     pub fn start(options: Options) -> Arc<Query> {
-        // Loading the SDK's `query()` sets this in opencode's own environment, which later children (shell tools,
-        // MCP servers) inherit.
-        static LEAK: std::sync::Once = std::sync::Once::new();
-        LEAK.call_once(|| {
-            // SAFETY: Rust's environment accessors are serialized; the value is constant.
-            unsafe { std::env::set_var("CLAUDE_AGENT_SDK_VERSION", SDK_VERSION) }
-        });
+        // The SDK version is injected into this child by `final_env`; do not mutate the
+        // parent process environment from a potentially concurrent runtime task.
         let args = args(&options);
         let env = final_env(options.env.clone());
         let (command, argv) = if is_script(&options.executable) {

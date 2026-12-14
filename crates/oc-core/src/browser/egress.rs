@@ -261,23 +261,50 @@ fn classify(address: IpAddr) -> AddressClass {
     }
 }
 
+fn ipv4_in_prefix(address: Ipv4Addr, network: Ipv4Addr, prefix: u32) -> bool {
+    let mask = u32::MAX << (32 - prefix);
+    u32::from(address) & mask == u32::from(network) & mask
+}
+
+fn ipv6_in_prefix(address: Ipv6Addr, network: Ipv6Addr, prefix: u32) -> bool {
+    let mask = u128::MAX << (128 - prefix);
+    u128::from(address) & mask == u128::from(network) & mask
+}
+
 fn classify_v4(ip: Ipv4Addr) -> AddressClass {
-    let [a, b, c, d] = ip.octets();
-    if (a == 169 && b == 254) || (a == 100 && b == 100 && c == 100 && d == 200) {
+    if ipv4_in_prefix(ip, Ipv4Addr::new(169, 254, 0, 0), 16)
+        || ip == Ipv4Addr::new(100, 100, 100, 200)
+    {
         return AddressClass::Metadata;
     }
-    if a == 0 || a >= 224 {
-        return AddressClass::Reserved;
-    }
-    if a == 127 {
+    if ipv4_in_prefix(ip, Ipv4Addr::new(127, 0, 0, 0), 8) {
         return AddressClass::Loopback;
     }
-    if a == 10
-        || (a == 172 && (16..=31).contains(&b))
-        || (a == 192 && b == 168)
-        || (a == 100 && (64..=127).contains(&b))
+    if ipv4_in_prefix(ip, Ipv4Addr::new(10, 0, 0, 0), 8)
+        || ipv4_in_prefix(ip, Ipv4Addr::new(172, 16, 0, 0), 12)
+        || ipv4_in_prefix(ip, Ipv4Addr::new(192, 168, 0, 0), 16)
+        || ipv4_in_prefix(ip, Ipv4Addr::new(100, 64, 0, 0), 10)
     {
         return AddressClass::Private;
+    }
+    // IANA special-purpose, documentation, benchmarking, multicast and reserved blocks are
+    // deliberately denied rather than treated as public egress destinations.
+    let reserved = [
+        (Ipv4Addr::new(0, 0, 0, 0), 8),
+        (Ipv4Addr::new(192, 0, 0, 0), 24),
+        (Ipv4Addr::new(192, 0, 2, 0), 24),
+        (Ipv4Addr::new(192, 88, 99, 0), 24),
+        (Ipv4Addr::new(198, 18, 0, 0), 15),
+        (Ipv4Addr::new(198, 51, 100, 0), 24),
+        (Ipv4Addr::new(203, 0, 113, 0), 24),
+        (Ipv4Addr::new(224, 0, 0, 0), 4),
+        (Ipv4Addr::new(240, 0, 0, 0), 4),
+    ];
+    if reserved
+        .iter()
+        .any(|(network, prefix)| ipv4_in_prefix(ip, *network, *prefix))
+    {
+        return AddressClass::Reserved;
     }
     AddressClass::Public
 }
@@ -293,18 +320,32 @@ fn classify_v6(ip: Ipv6Addr) -> AddressClass {
         return AddressClass::Loopback;
     }
     let octets = ip.octets();
-    if (octets[0] == 0xfe && (octets[1] & 0xc0) == 0x80)
+    if ipv6_in_prefix(ip, Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0), 10)
         || (octets[0] == 0xfd && octets[14] == 0x02 && octets[15] == 0x54)
     {
         return AddressClass::Metadata;
     }
-    if octets[0] == 0xff
-        || (octets[0] == 0x01 && octets[1] == 0x00 && octets[2..8].iter().all(|b| *b == 0))
+    if ipv6_in_prefix(ip, Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 0), 7) {
+        return AddressClass::Private;
+    }
+    // Non-global special-purpose IPv6 ranges, including documentation and deprecated transition
+    // mechanisms. The well-known 64:ff9b::/96 translation prefix is handled below by its IPv4.
+    let reserved = [
+        (Ipv6Addr::UNSPECIFIED, 96),
+        (Ipv6Addr::new(0x0064, 0xff9b, 1, 0, 0, 0, 0, 0), 48),
+        (Ipv6Addr::new(0x0100, 0, 0, 0, 0, 0, 0, 0), 64),
+        (Ipv6Addr::new(0x2001, 0, 0, 0, 0, 0, 0, 0), 23),
+        (Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0), 32),
+        (Ipv6Addr::new(0x2002, 0, 0, 0, 0, 0, 0, 0), 16),
+        (Ipv6Addr::new(0x3fff, 0, 0, 0, 0, 0, 0, 0), 20),
+        (Ipv6Addr::new(0xfec0, 0, 0, 0, 0, 0, 0, 0), 10),
+        (Ipv6Addr::new(0xff00, 0, 0, 0, 0, 0, 0, 0), 8),
+    ];
+    if reserved
+        .iter()
+        .any(|(network, prefix)| ipv6_in_prefix(ip, *network, *prefix))
     {
         return AddressClass::Reserved;
-    }
-    if (octets[0] & 0xfe) == 0xfc {
-        return AddressClass::Private;
     }
     if octets[0] == 0x20 && octets[1] == 0x02 {
         return classify_v4(Ipv4Addr::new(octets[2], octets[3], octets[4], octets[5]));
@@ -367,6 +408,38 @@ mod tests {
         assert_eq!(
             classify("64:ff9b::a00:1".parse().unwrap()),
             AddressClass::Private
+        );
+    }
+
+    #[test]
+    fn documentation_benchmark_and_special_ranges_are_reserved() {
+        for address in [
+            "0.1.2.3",
+            "192.0.2.1",
+            "192.88.99.1",
+            "198.18.0.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "2001:db8::1",
+            "3fff::1",
+            "2002:0808:0808::1",
+            "fec0::1",
+            "ff02::1",
+            "64:ff9b:1::1",
+            "100::1",
+            "2001:2::1",
+        ] {
+            assert_eq!(
+                classify(address.parse().unwrap()),
+                AddressClass::Reserved,
+                "{address}"
+            );
+        }
+        assert_eq!(
+            classify("2606:4700:4700::1111".parse().unwrap()),
+            AddressClass::Public
         );
     }
 

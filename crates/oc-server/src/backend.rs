@@ -236,7 +236,7 @@ pub struct SkillFileRequest {
 }
 
 /// A file to stream (the server implements ETag / Last-Modified / Range).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct FsFile {
     pub size: u64,
     /// Modification time, epoch ms.
@@ -246,9 +246,12 @@ pub struct FsFile {
 }
 
 /// Where the bytes of an [`FsFile`] come from.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum FsSource {
+    /// A path-backed source used by immutable blob storage.
     Path(PathBuf),
+    /// A file opened and confinement-checked by the backend before crossing into HTTP serving.
+    Open(std::fs::File),
     Bytes(Bytes),
 }
 

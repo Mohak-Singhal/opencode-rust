@@ -97,6 +97,38 @@ pub(super) fn render(app: &mut App, w: u16, h: u16) -> Vec<String> {
         .collect()
 }
 
+fn normalize_submit_frame(lines: &[String]) -> String {
+    lines
+        .iter()
+        .map(|line| {
+            let mut line = line.clone();
+            if line.starts_with("     Build · Claude Sonnet 4.5 · ") {
+                let separator = " · ";
+                let first = line.find(separator).expect("provider separator");
+                let second = line[first + separator.len()..]
+                    .find(separator)
+                    .map(|i| i + first + separator.len())
+                    .expect("model separator");
+                let third = line[second + separator.len()..]
+                    .find(separator)
+                    .map(|i| i + second + separator.len())
+                    .expect("elapsed separator");
+                line.replace_range(second + separator.len()..third, "<elapsed>");
+            }
+            for marker in ["Writing… (", "Waiting for Claude Sonnet 4.5… ("] {
+                if let Some(index) = line.find(marker) {
+                    line.truncate(index);
+                    line.push_str(marker);
+                    line.push_str("<volatile>)");
+                    break;
+                }
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn contains(lines: &[String], needle: &str) -> bool {
     lines.iter().any(|l| l.contains(needle))
 }
@@ -668,7 +700,11 @@ fn queued_submit_renders_pending_row_then_clears_on_delivery() {
     let pending = a.store.pending.get(&sid).cloned().unwrap_or_default();
     assert_eq!(pending.len(), 1, "one queued prompt admitted: {pending:?}");
     let lines = render(&mut a, 80, 18);
-    println!("H7_PENDING_FRAME\n{}", lines.join("\n"));
+    assert_eq!(
+        format!("{}\n", normalize_submit_frame(&lines)),
+        include_str!("goldens/queued-submit-pending.txt"),
+        "queued-submit pending frame changed"
+    );
     assert!(
         contains(&lines, "next prompt"),
         "queued prompt renders as a pending row while streaming:\n{}",
@@ -687,7 +723,11 @@ fn queued_submit_renders_pending_row_then_clears_on_delivery() {
         "pending row cleared on delivery"
     );
     let lines = render(&mut a, 80, 18);
-    println!("H7_DELIVERED_FRAME\n{}", lines.join("\n"));
+    assert_eq!(
+        format!("{}\n", normalize_submit_frame(&lines)),
+        include_str!("goldens/queued-submit-delivered.txt"),
+        "queued-submit delivered frame changed"
+    );
     assert!(
         contains(&lines, "next prompt"),
         "delivered prompt is a transcript user message:\n{}",

@@ -38,6 +38,19 @@
       }
     },
     {
+      "name": "wait-shell-ready",
+      "request": {
+        "method": "GET",
+        "path": "/api/experimental/persistent-pty/{{ptyID}}/snapshot",
+        "location": true
+      },
+      "poll": {
+        "path": "$.data.info.output.tail",
+        "min": 1,
+        "timeoutMs": 20000
+      }
+    },
+    {
       "name": "mint-ticket",
       "request": {
         "method": "POST",

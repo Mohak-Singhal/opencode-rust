@@ -214,8 +214,14 @@ pub fn parse_range(header: &str, size: u64) -> Range {
 
 /// Serve a file with validators and range support, as a download of `path` (the requested path).
 pub async fn serve(method: &Method, headers: &HeaderMap, file: FsFile, path: &str) -> Response {
-    let etag = etag(file.size, file.mtime_ms);
-    let last_modified = file.mtime_ms.map(http_date);
+    let FsFile {
+        size,
+        mtime_ms,
+        mime,
+        source,
+    } = file;
+    let etag = etag(size, mtime_ms);
+    let last_modified = mtime_ms.map(http_date);
     let validators = |h: &mut HeaderMap| {
         h.insert(
             header::CACHE_CONTROL,
@@ -233,7 +239,7 @@ pub async fn serve(method: &Method, headers: &HeaderMap, file: FsFile, path: &st
     if is_not_modified(headers, &etag, last_modified.as_deref()) {
         let mut res = StatusCode::NOT_MODIFIED.into_response();
         validators(res.headers_mut());
-        download(res.headers_mut(), path, &file.mime);
+        download(res.headers_mut(), path, &mime);
         return res;
     }
     let range_header = if method == Method::GET {
@@ -249,7 +255,7 @@ pub async fn serve(method: &Method, headers: &HeaderMap, file: FsFile, path: &st
                 last_modified.as_deref(),
             ) =>
         {
-            parse_range(r, file.size)
+            parse_range(r, size)
         }
         _ => Range::Full,
     };
@@ -263,16 +269,16 @@ pub async fn serve(method: &Method, headers: &HeaderMap, file: FsFile, path: &st
         res.extensions_mut().insert(crate::webui::Bodiless);
         let h = res.headers_mut();
         h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-        if let Ok(v) = HeaderValue::from_str(&format!("bytes */{}", file.size)) {
+        if let Ok(v) = HeaderValue::from_str(&format!("bytes */{}", size)) {
             h.insert(header::CONTENT_RANGE, v);
         }
         return res;
     }
     let (status, offset, length) = match range {
         Range::Partial { start, end } => (StatusCode::PARTIAL_CONTENT, start, end - start + 1),
-        _ => (StatusCode::OK, 0, file.size),
+        _ => (StatusCode::OK, 0, size),
     };
-    let body = match body(&file.source, offset, length).await {
+    let body = match body(source, offset, length).await {
         Ok(b) => b,
         Err(e) => {
             return crate::error::ApiError::defect(format!("fs.read failed to open file: {e}"))
@@ -282,11 +288,11 @@ pub async fn serve(method: &Method, headers: &HeaderMap, file: FsFile, path: &st
     let mut res = (status, body).into_response();
     let h = res.headers_mut();
     validators(h);
-    download(h, path, &file.mime);
+    download(h, path, &mime);
     h.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     if let Range::Partial { start, end } = range
-        && let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{end}/{}", file.size))
+        && let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{end}/{size}"))
     {
         h.insert(header::CONTENT_RANGE, v);
     }
@@ -427,7 +433,7 @@ pub async fn serve_blob_content(
         Range::Partial { start, end } => (StatusCode::PARTIAL_CONTENT, start, end - start + 1),
         _ => (StatusCode::OK, 0, blob.bytes),
     };
-    let body = match body(&FsSource::Path(blob.path.clone()), offset, length).await {
+    let body = match body(FsSource::Path(blob.path.clone()), offset, length).await {
         Ok(b) => b,
         Err(e) => {
             return crate::error::ApiError::defect(format!("blob.get failed to open file: {e}"))
@@ -446,7 +452,7 @@ pub async fn serve_blob_content(
     res
 }
 
-async fn body(source: &FsSource, offset: u64, length: u64) -> std::io::Result<Body> {
+async fn body(source: FsSource, offset: u64, length: u64) -> std::io::Result<Body> {
     if length == 0 {
         return Ok(Body::empty());
     }
@@ -458,6 +464,12 @@ async fn body(source: &FsSource, offset: u64, length: u64) -> std::io::Result<Bo
         }
         FsSource::Path(p) => {
             let mut f = tokio::fs::File::open(p).await?;
+            f.seek(std::io::SeekFrom::Start(offset)).await?;
+            let reader = f.take(length);
+            Ok(Body::from_stream(tokio_util_stream(reader)))
+        }
+        FsSource::Open(file) => {
+            let mut f = tokio::fs::File::from_std(file);
             f.seek(std::io::SeekFrom::Start(offset)).await?;
             let reader = f.take(length);
             Ok(Body::from_stream(tokio_util_stream(reader)))
@@ -730,7 +742,7 @@ mod tests {
     /// `serve` (fs.read / workspace files): weak ETag from size+mtime, `If-Modified-Since` 304, range.
     #[tokio::test]
     async fn fs_file_serves_validators_and_range() {
-        let file = FsFile {
+        let make_file = || FsFile {
             size: 10,
             mtime_ms: Some(1_760_000_000_000),
             mime: "text/plain".to_string(),
@@ -741,7 +753,7 @@ mod tests {
         let res = serve(
             &Method::GET,
             &headers(&[("if-modified-since", &lm)]),
-            file.clone(),
+            make_file(),
             "/tmp/note.txt",
         )
         .await;
@@ -751,12 +763,39 @@ mod tests {
         let res = serve(
             &Method::GET,
             &headers(&[("range", "bytes=4-6")]),
-            file,
+            make_file(),
             "/tmp/note.txt",
         )
         .await;
         assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(header(&res, "content-range"), Some("bytes 4-6/10"));
         assert_eq!(body_text(res).await, "456");
+    }
+
+    #[tokio::test]
+    async fn fs_file_streams_from_the_already_open_handle() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("note.txt");
+        std::fs::write(&path, b"0123456789").unwrap();
+        let opened = std::fs::File::open(&path).unwrap();
+        let file = FsFile {
+            size: 10,
+            mtime_ms: None,
+            mime: "text/plain".to_string(),
+            source: FsSource::Open(opened),
+        };
+        // Replacing the pathname after the backend opened it must not redirect this response.
+        std::fs::rename(&path, dir.path().join("replaced.txt")).unwrap();
+        std::fs::write(&path, b"XXXXXXXXXX").unwrap();
+        let res = serve(
+            &Method::GET,
+            &headers(&[("range", "bytes=2-5")]),
+            file,
+            "/tmp/note.txt",
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(header(&res, "content-range"), Some("bytes 2-5/10"));
+        assert_eq!(body_text(res).await, "2345");
     }
 }

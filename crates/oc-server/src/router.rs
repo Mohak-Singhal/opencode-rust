@@ -21,8 +21,36 @@ use crate::error::ApiError;
 use crate::generated::{OPS, Op, OpMeta, Scope};
 use crate::location::request_ref;
 
-/// Maximum accepted request body.
-const BODY_LIMIT: usize = 512 * 1024 * 1024;
+/// Maximum accepted body for binary uploads and JSON operations carrying file-rich payloads.
+const LARGE_BODY_LIMIT: usize = 512 * 1024 * 1024;
+/// Ordinary JSON APIs do not need the upload-sized limit; retain room for large metadata and prompts.
+const JSON_BODY_LIMIT: usize = 64 * 1024 * 1024;
+const BODY_BUDGET_UNIT_BYTES: usize = 1024 * 1024;
+const BODY_BUDGET_UNITS: usize = LARGE_BODY_LIMIT / BODY_BUDGET_UNIT_BYTES;
+/// Bounds aggregate buffered request bodies, including while handlers process them.
+static BODY_BUDGET: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(BODY_BUDGET_UNITS);
+
+fn body_limit(operation: Op) -> usize {
+    if matches!(
+        operation,
+        Op::ExperimentalBlobCreate
+            | Op::ExperimentalFsWrite
+            | Op::ExperimentalSessionImport
+            | Op::SessionPrompt
+            | Op::SessionCommand
+            | Op::ExperimentalGenerateImage
+            | Op::ExperimentalGenerateVideoCreate
+            | Op::ExperimentalArtifactsCreate
+    ) {
+        LARGE_BODY_LIMIT
+    } else {
+        JSON_BODY_LIMIT
+    }
+}
+
+fn body_budget_units(limit: usize) -> u32 {
+    limit.div_ceil(BODY_BUDGET_UNIT_BYTES) as u32
+}
 
 /// A decoded-enough request: raw path params, query pairs, headers and body.
 pub(crate) struct Call {
@@ -32,6 +60,8 @@ pub(crate) struct Call {
     pub headers: HeaderMap,
     pub method: Method,
     pub body: Bytes,
+    // Keep the aggregate-memory reservation for as long as the buffered body is alive.
+    _body_permit: Option<tokio::sync::SemaphorePermit<'static>>,
 }
 
 static PATTERNS: LazyLock<Mutex<HashMap<&'static str, Regex>>> =
@@ -510,7 +540,25 @@ async fn handle_op(app: Arc<App>, meta: &'static OpMeta, req: Request) -> Respon
     } else {
         None
     };
-    let body = match axum::body::to_bytes(body, BODY_LIMIT).await {
+    let limit = body_limit(meta.op);
+    if parts
+        .headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_some_and(|length| length > limit as u64)
+    {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+    let body_permit = if method_has_body(&parts.method) {
+        match BODY_BUDGET.try_acquire_many(body_budget_units(limit)) {
+            Ok(permit) => Some(permit),
+            Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        }
+    } else {
+        None
+    };
+    let body = match axum::body::to_bytes(body, limit).await {
         Ok(b) => b,
         Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
     };
@@ -533,6 +581,7 @@ async fn handle_op(app: Arc<App>, meta: &'static OpMeta, req: Request) -> Respon
         headers: parts.headers,
         method: parts.method,
         body,
+        _body_permit: body_permit,
     };
     if let Err(e) = check_scope(&app, meta, &call) {
         return e.into_response();
@@ -551,6 +600,25 @@ async fn handle_op(app: Arc<App>, meta: &'static OpMeta, req: Request) -> Respon
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_body_limits_preserve_file_payloads_and_bound_ordinary_json() {
+        for operation in [
+            Op::ExperimentalBlobCreate,
+            Op::ExperimentalFsWrite,
+            Op::ExperimentalSessionImport,
+            Op::SessionPrompt,
+            Op::SessionCommand,
+            Op::ExperimentalGenerateImage,
+            Op::ExperimentalGenerateVideoCreate,
+            Op::ExperimentalArtifactsCreate,
+        ] {
+            assert_eq!(body_limit(operation), LARGE_BODY_LIMIT, "{operation:?}");
+        }
+        assert_eq!(body_limit(Op::SessionUpdate), JSON_BODY_LIMIT);
+        assert_eq!(body_budget_units(JSON_BODY_LIMIT), 64);
+        assert_eq!(body_budget_units(LARGE_BODY_LIMIT), 512);
+    }
 
     #[test]
     fn js_numbers() {

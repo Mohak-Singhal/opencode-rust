@@ -41,8 +41,17 @@ pub fn read(loc: &Loc, key: &str, input: &str) -> Result<FsFile, ApiError> {
     if !paths::contains(&root, &real) {
         return Err(missing());
     }
-    let meta = std::fs::metadata(&real).map_err(|_| missing())?;
+    // Open the already-canonicalized target now, while the confinement decision is in scope.
+    // The HTTP layer receives this handle rather than reopening a path after the check.
+    let file = std::fs::File::open(&real).map_err(|_| missing())?;
+    let meta = file.metadata().map_err(|_| missing())?;
     if !meta.is_file() {
+        return Err(missing());
+    }
+    // Re-resolve after opening to catch a path component or final symlink being redirected
+    // between the first canonicalization and open. Streaming uses the opened handle below.
+    let opened_path = oc_util::fs::canonicalize(&real).map_err(|_| missing())?;
+    if !paths::contains(&root, &opened_path) {
         return Err(missing());
     }
     let mtime_ms = meta
@@ -53,8 +62,8 @@ pub fn read(loc: &Loc, key: &str, input: &str) -> Result<FsFile, ApiError> {
     Ok(FsFile {
         size: meta.len(),
         mtime_ms,
-        mime: mime_type(&real),
-        source: FsSource::Path(real),
+        mime: mime_type(&opened_path),
+        source: FsSource::Open(file),
     })
 }
 

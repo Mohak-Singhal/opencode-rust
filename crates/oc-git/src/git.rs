@@ -19,6 +19,14 @@ use crate::patch::{self, Patch};
 use crate::paths::resolve_git_path;
 use crate::process::{self, RunOptions, RunResult};
 
+mod fingerprint;
+mod pack_index;
+mod path_batch;
+
+pub use fingerprint::fingerprint;
+pub use pack_index::pack_index_object_ids;
+pub use path_batch::{can_batch_restore, path_groups};
+
 /// Included from `$GIT_DIR/config` via `include.path`; OpenCode owns this file entirely.
 pub const SNAPSHOT_CONFIG_FILE: &str = "opencode.gitconfig";
 pub const SNAPSHOT_CONFIG_INCLUDE: &str = "[include]\n\tpath = opencode.gitconfig\n";
@@ -177,126 +185,6 @@ impl CommandError {
 }
 
 /// `stamp`: `<type>:<ino>:<size>:<mtime ms>` of a path, or `missing`.
-fn stamp(target: &Path) -> String {
-    let Ok(info) = std::fs::metadata(target) else {
-        return s("missing");
-    };
-    let kind = if info.is_file() {
-        "File"
-    } else if info.is_dir() {
-        "Directory"
-    } else {
-        "Other"
-    };
-    #[cfg(unix)]
-    let ino = {
-        use std::os::unix::fs::MetadataExt;
-        info.ino().to_string()
-    };
-    #[cfg(not(unix))]
-    let ino = String::new();
-    format!("{kind}:{ino}:{}:{}", info.len(), mtime_ms(&info))
-}
-
-fn read_text(target: &Path) -> Option<String> {
-    std::fs::read_to_string(target).ok()
-}
-
-static GITDIR_LINE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?m)^gitdir:\s*(.+)$").unwrap());
-
-/// `repo.fingerprint`. Covers linked worktrees (gitdir file + commondir), HEAD and the ref it
-/// points at, loose/packed/reftable refs, repository/worktree/global/XDG/system config, and the
-/// cached `opencode` project id, so external `git init`, a first commit or `git remote` edits
-/// change the stamp.
-pub fn fingerprint(dot_git: &Path) -> Option<String> {
-    let dot = std::fs::metadata(dot_git).ok()?;
-    if !dot.is_file() && !dot.is_dir() {
-        return None;
-    }
-    let git_file = if dot.is_file() {
-        let text = read_text(dot_git)?;
-        Some(
-            GITDIR_LINE
-                .captures(&text)?
-                .get(1)?
-                .as_str()
-                .trim()
-                .to_string(),
-        )
-    } else {
-        None
-    };
-    let git_dir = match git_file.filter(|file| !file.is_empty()) {
-        Some(file) => {
-            let resolved = crate::paths::resolve(dot_git.parent().unwrap_or(Path::new("/")), &file);
-            oc_util::fs::canonicalize(&resolved).unwrap_or(resolved)
-        }
-        None => dot_git.to_path_buf(),
-    };
-    let common_dir = match read_text(&git_dir.join("commondir")).map(|text| text.trim().to_string())
-    {
-        Some(commondir) if !commondir.is_empty() => {
-            let resolved = crate::paths::resolve(&git_dir, &commondir);
-            oc_util::fs::canonicalize(&resolved).unwrap_or(resolved)
-        }
-        _ => git_dir.clone(),
-    };
-    let head = read_text(&git_dir.join("HEAD"))?.trim().to_string();
-    let reference = head
-        .strip_prefix("ref:")
-        .map(|rest| rest.trim().to_string());
-    let env = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
-    let home = env("HOME").map(PathBuf::from).unwrap_or_default();
-    let nosystem = ["1", "true", "yes", "on"].contains(
-        &std::env::var("GIT_CONFIG_NOSYSTEM")
-            .unwrap_or_default()
-            .to_lowercase()
-            .as_str(),
-    );
-    let mut files = vec![
-        git_dir.join("HEAD"),
-        common_dir.join("config"),
-        common_dir.join("config.worktree"),
-        git_dir.join("config.worktree"),
-        common_dir.join("packed-refs"),
-        common_dir.join("reftable").join("tables.list"),
-        common_dir.join("opencode"),
-    ];
-    if let Some(reference) = &reference {
-        files.push(common_dir.join(reference));
-        files.push(git_dir.join(reference));
-    }
-    files.push(
-        env("GIT_CONFIG_GLOBAL")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".gitconfig")),
-    );
-    files.push(
-        env("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".config"))
-            .join("git")
-            .join("config"),
-    );
-    if !nosystem {
-        files.push(
-            env("GIT_CONFIG_SYSTEM")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/etc/gitconfig")),
-        );
-    }
-    let stamps: Vec<String> = std::iter::once(dot_git)
-        .chain(files.iter().map(PathBuf::as_path))
-        .map(stamp)
-        .collect();
-    let parts: Vec<String> = [p(&git_dir), p(&common_dir), head]
-        .into_iter()
-        .chain(files.iter().map(|file| p(file)))
-        .chain(stamps)
-        .collect();
-    Some(parts.join("\0"))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WorktreeKind {
@@ -599,82 +487,6 @@ impl Drop for TempDirGuard {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-/// Paths whose restore operations commute: none inside another, and every segment printable
-/// ASCII that no platform rewrites.
-pub fn can_batch_restore(files: &[String]) -> bool {
-    let canonical = files.iter().all(|file| {
-        file.split('/').all(|part| {
-            !part.is_empty()
-                && part.bytes().all(|b| (0x20..=0x7e).contains(&b))
-                && !part.contains(['\\', ':'])
-                && !part.ends_with(['.', ' '])
-        })
-    });
-    if !canonical {
-        return false;
-    }
-    let folded: HashSet<String> = files.iter().map(|f| f.to_lowercase()).collect();
-    if folded.len() != files.len() {
-        return false;
-    }
-    files.iter().all(|file| {
-        let lower = file.to_lowercase();
-        let parts: Vec<&str> = lower.split('/').collect();
-        (1..parts.len()).all(|index| !folded.contains(&parts[..index].join("/")))
-    })
-}
-
-/// Object IDs from a version 2 pack index; `None` for version 1 indexes and for packs with
-/// 64-bit offsets, whose hash length this size check cannot derive.
-pub fn pack_index_object_ids(bytes: &[u8]) -> Option<Vec<String>> {
-    let u32_at = |offset: usize| u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap());
-    if bytes.len() < 1032 || u32_at(0) != 0xff74_4f63 || u32_at(4) != 2 {
-        return None;
-    }
-    let count = u32_at(8 + 255 * 4) as i64;
-    let numerator = bytes.len() as i64 - 1032 - 8 * count;
-    if numerator < 0 || numerator % (count + 2) != 0 {
-        return None;
-    }
-    let hash = (numerator / (count + 2)) as usize;
-    if hash != 20 && hash != 32 {
-        return None;
-    }
-    Some(
-        (0..count as usize)
-            .map(|index| {
-                let start = 1032 + index * hash;
-                bytes[start..start + hash]
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect()
-            })
-            .collect(),
-    )
-}
-
-/// Groups sorted like Git's output, each fitting the argument budget (3 extra per path for quoting).
-pub fn path_groups(paths: &[String]) -> Vec<Vec<String>> {
-    let mut sorted = paths.to_vec();
-    sorted.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
-    let mut groups: Vec<Vec<String>> = Vec::new();
-    let mut length = 0usize;
-    for file in sorted {
-        let cost = js_len(&file) + 3;
-        match groups.last_mut() {
-            Some(current) if length + cost <= ARGUMENT_BUDGET => {
-                current.push(file);
-                length += cost;
-            }
-            _ => {
-                groups.push(vec![file]);
-                length = cost;
-            }
-        }
-    }
-    groups
 }
 
 impl Git {
@@ -2589,123 +2401,7 @@ fn sweep_temporary_packs(directory: &Path) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn assert_send<T: Send>(_: &T) {}
-
-    #[test]
-    fn service_futures_are_send() {
-        let git = Git::new();
-        let repo = Repository {
-            worktree: "/x".into(),
-            git_directory: "/y".into(),
-            common_directory: "/y".into(),
-        };
-        let input = CaptureInput {
-            repository: repo.clone(),
-            scopes: vec![],
-            ignores: None,
-            maximum_untracked_file_bytes: None,
-        };
-        assert_send(&git.capture(&input));
-        assert_send(&git.restore(&repo, &[]));
-        assert_send(&git.pack(&repo));
-        assert_send(&git.tree_diff(&repo, &DiffInput::default()));
-        assert_send(&git.refresh(&repo, ".", None, None));
-    }
-
-    #[test]
-    fn batch_restore_rules() {
-        let v = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(can_batch_restore(&v(&["a.txt", "dir/b.txt"])));
-        assert!(!can_batch_restore(&v(&["dir", "dir/b.txt"])));
-        assert!(!can_batch_restore(&v(&["A.txt", "a.txt"])));
-        assert!(!can_batch_restore(&v(&["caf\u{e9}.txt"])));
-        assert!(!can_batch_restore(&v(&["trailing."])));
-        assert!(!can_batch_restore(&v(&["a:b"])));
-    }
-
-    #[test]
-    fn groups_sorted_and_budgeted() {
-        let paths: Vec<String> = vec!["b".into(), "a".into(), "c".into()];
-        assert_eq!(
-            path_groups(&paths),
-            vec![vec!["a".to_string(), "b".into(), "c".into()]]
-        );
-        let many: Vec<String> = (0..30_000)
-            .map(|i| format!("missing/{i:06}/{}.txt", "x".repeat(80)))
-            .collect();
-        let groups = path_groups(&many);
-        assert!(groups.len() > 1);
-        assert!(
-            groups
-                .iter()
-                .all(|g| g.iter().map(|p| p.len() + 3).sum::<usize>() <= ARGUMENT_BUDGET)
-        );
-        assert_eq!(groups.iter().map(Vec::len).sum::<usize>(), 30_000);
-    }
-
-    #[test]
-    fn parses_v2_pack_index() {
-        let count = 2u32;
-        let mut bytes = Vec::new();
-        bytes.extend(0xff74_4f63u32.to_be_bytes());
-        bytes.extend(2u32.to_be_bytes());
-        for i in 0..256u32 {
-            bytes.extend((if i < 0x11 { 0 } else { count }).to_be_bytes());
-        }
-        bytes.extend([0x11u8; 20]);
-        bytes.extend([0x22u8; 20]);
-        bytes.extend(vec![0u8; 8 * count as usize]);
-        bytes.extend([0u8; 40]);
-        let ids = pack_index_object_ids(&bytes).unwrap();
-        assert_eq!(ids, vec!["11".repeat(20), "22".repeat(20)]);
-        assert!(pack_index_object_ids(&bytes[..bytes.len() - 1]).is_none());
-    }
-
-    #[test]
-    fn snapshot_config_is_byte_identical() {
-        assert_eq!(
-            SNAPSHOT_CONFIG,
-            "[core]\n\tautocrlf = false\n\tlongpaths = true\n\tsymlinks = true\n\tfsmonitor = false\n\tuntrackedCache = true\n\t# A split index cannot name its shared file once manyFiles skips index checksums.\n\tsplitIndex = false\n[feature]\n\tmanyFiles = true\n[index]\n\tversion = 4\n\tthreads = true\n"
-        );
-    }
-}
+mod tests;
 
 #[cfg(test)]
-mod retry_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn retries_git_exits_twice_and_only_when_enabled() {
-        let failing = |cause: Option<&str>| OperationError {
-            operation: Operation::WriteTree,
-            message: "fail".into(),
-            directory: None,
-            cause: cause.map(String::from),
-        };
-        for (retry, cause, attempts) in
-            [(true, None, 3), (false, None, 1), (true, Some("spawn"), 1)]
-        {
-            let mut count = 0;
-            let result: Result<(), _> = retry_concurrent_object_write(retry, || {
-                count += 1;
-                let error = failing(cause);
-                async move { Err(error) }
-            })
-            .await;
-            assert!(result.is_err());
-            assert_eq!(count, attempts, "retry {retry}, cause {cause:?}");
-        }
-        let mut count = 0;
-        let result = retry_concurrent_object_write(true, || {
-            count += 1;
-            let ok = count == 2;
-            let error = failing(None);
-            async move { if ok { Ok(7) } else { Err(error) } }
-        })
-        .await;
-        assert_eq!(result.unwrap(), 7);
-    }
-}
+mod retry_tests;

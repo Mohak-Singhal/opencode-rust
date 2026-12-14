@@ -1,0 +1,18 @@
+
+     Build · Claude Sonnet 4.5 · <elapsed> · 3000.0 tok/s
+
+     Streaming reply
+
+  ┃
+  ┃  next prompt
+  ┃
+
+  ⋯ Writing… (<volatile>)
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Claude Sonnet 4.5 Anthropic
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   [⋯] esc interrupt                       12.3K (6%) · $0.12  ctrl+p commands
+

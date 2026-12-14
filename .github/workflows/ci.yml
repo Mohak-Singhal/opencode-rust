@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: rustfmt, clippy
       - uses: oven-sh/setup-bun@v2
@@ -39,6 +39,8 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Dependency audit
         run: cargo audit
+      - name: Generated API freshness
+        run: python3 crates/oc-server/codegen/gen.py --check
       - name: Parity inventory
         run: node scripts/parity-inventory.mjs
       - name: CodeMode worker dependencies (live Bun tests)
@@ -57,7 +59,7 @@ jobs:
         os: [macos-14, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.0
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
@@ -68,6 +70,9 @@ jobs:
                   target/build-target/release/opencode-rs-codemode-bun-worker \
                   target/build-target/release/opencode-rs-bun-fetch-worker
           file target/build-target/release/opencode-rs
+      - name: macOS workspace tests
+        if: runner.os == 'macOS'
+        run: cargo test --locked --workspace
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:

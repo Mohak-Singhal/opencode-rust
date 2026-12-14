@@ -38,22 +38,26 @@ pub struct Standalone {
 
 impl Standalone {
     /// `Standalone.start()`
-    pub fn start(global_cwd: &std::path::Path) -> anyhow::Result<(Standalone, Endpoint)> {
+    pub fn start(
+        global_cwd: &std::path::Path,
+        client: Option<&str>,
+    ) -> anyhow::Result<(Standalone, Endpoint)> {
         let password = oc_server::service::generate_password();
         let exe = service::self_exe();
         let mut cmd = std::process::Command::new(&exe);
         cmd.args(["serve", "--stdio", "--port", "0"])
             .current_dir(global_cwd)
-            .env("OPENCODE_PASSWORD", &password)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(
-                if std::env::var("OPENCODE_PRINT_LOGS").as_deref() == Ok("1") {
-                    Stdio::inherit()
-                } else {
-                    Stdio::null()
-                },
-            );
+            .env("OPENCODE_PASSWORD", &password);
+        if let Some(client) = client {
+            cmd.env("OPENCODE_CLIENT", client);
+        }
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(
+            if std::env::var("OPENCODE_PRINT_LOGS").as_deref() == Ok("1") {
+                Stdio::inherit()
+            } else {
+                Stdio::null()
+            },
+        );
         let mut child = cmd.spawn()?;
         let label: Vec<u16> = format!("child {} running: {exe} serve --stdio --port 0", child.id())
             .encode_utf16()
@@ -169,11 +173,28 @@ pub fn startup_dir() -> std::path::PathBuf {
         .clone()
 }
 
+static ENV_PASSWORD: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// Capture credentials before the async runtime starts, then remove them from inherited child environments.
+pub fn capture_env_password() {
+    let password = std::env::var("OPENCODE_PASSWORD")
+        .ok()
+        .or_else(|| std::env::var("OPENCODE_SERVER_PASSWORD").ok());
+    // SAFETY: called by main before the Tokio runtime starts; no other thread reads the environment.
+    unsafe {
+        std::env::remove_var("OPENCODE_PASSWORD");
+        std::env::remove_var("OPENCODE_SERVER_PASSWORD");
+    }
+    let _ = ENV_PASSWORD.set(password);
+}
+
 /// `Env.password`
 pub fn env_password() -> Option<String> {
-    std::env::var("OPENCODE_PASSWORD")
-        .ok()
-        .or_else(|| std::env::var("OPENCODE_SERVER_PASSWORD").ok())
+    ENV_PASSWORD.get().cloned().unwrap_or_else(|| {
+        std::env::var("OPENCODE_PASSWORD")
+            .ok()
+            .or_else(|| std::env::var("OPENCODE_SERVER_PASSWORD").ok())
+    })
 }
 
 /// `Env.session()`: the process environment minus the server passwords.
@@ -245,7 +266,7 @@ pub async fn resolve(global: &Global, args: Args<'_>) -> anyhow::Result<Resolved
     }
     let config = ServiceConfig::new(global);
     if standalone || config.read().disabled == Some(true) {
-        let (child, endpoint) = Standalone::start(&startup_dir())?;
+        let (child, endpoint) = Standalone::start(&startup_dir(), None)?;
         return Ok(Resolved {
             endpoint,
             service: None,
@@ -264,7 +285,7 @@ pub async fn resolve(global: &Global, args: Args<'_>) -> anyhow::Result<Resolved
                 standalone: None,
             }),
             None => {
-                let (child, endpoint) = Standalone::start(&startup_dir())?;
+                let (child, endpoint) = Standalone::start(&startup_dir(), None)?;
                 Ok(Resolved {
                     endpoint,
                     service: None,

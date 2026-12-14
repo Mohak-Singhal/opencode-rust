@@ -4,7 +4,7 @@
 use indexmap::IndexMap;
 use oc_config::schema::Command;
 use oc_config::sources::{self, Skill};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::locations::Loc;
 
@@ -22,19 +22,7 @@ pub async fn skills(
     plugins.skills(&loc.location, global, version).await
 }
 
-/// `Skill.Info` JSON.
-pub fn skill_json(skill: &Skill) -> Value {
-    let mut v = json!({"id": skill.id, "name": skill.name});
-    if let Some(d) = &skill.description {
-        v["description"] = json!(d);
-    }
-    if let Some(a) = skill.autoinvoke {
-        v["autoinvoke"] = json!(a);
-    }
-    v["path"] = json!(skill.path.display().to_string());
-    v["content"] = json!(skill.content);
-    v
-}
+pub use oc_core::plugins::skill_json;
 
 /// A registered command.
 pub enum CommandDef {

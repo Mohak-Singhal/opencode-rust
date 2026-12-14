@@ -29,7 +29,7 @@ pub struct ServerOptions {
     pub hostname: String,
     /// `Some(p)` binds exactly (`0` = ephemeral); `None` tries 4096 and counts up while busy.
     pub port: Option<u16>,
-    /// Server password; `None`/empty = unauthenticated mode.
+    /// Server password; `None`/empty is allowed only for literal loopback bindings.
     pub password: Option<String>,
     /// Extra allowed CORS origins (`--cors`).
     pub cors: Vec<String>,
@@ -466,7 +466,27 @@ impl RouterHandle {
     }
 }
 
+fn validate_auth_binding(hostname: &str, password: Option<&str>) -> anyhow::Result<()> {
+    let authenticated = password.is_some_and(|password| !password.is_empty());
+    if authenticated {
+        return Ok(());
+    }
+
+    // Only literal loopback IPs are safe for unauthenticated mode. Hostnames such as
+    // "localhost" are deliberately rejected because their resolution is environment-dependent.
+    let host = hostname.trim_start_matches('[').trim_end_matches(']');
+    let loopback = host
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|address| address.is_loopback());
+    anyhow::ensure!(
+        loopback,
+        "Unauthenticated server binding is restricted to loopback addresses; configure a non-empty password to bind to {hostname}"
+    );
+    Ok(())
+}
+
 fn make_app(backend: Arc<dyn Backend>, opts: &ServerOptions) -> anyhow::Result<App> {
+    validate_auth_binding(&opts.hostname, opts.password.as_deref())?;
     let version = if opts.version.is_empty() {
         "unknown".to_string()
     } else {
@@ -497,9 +517,9 @@ pub async fn serve(
     backend: Arc<dyn Backend>,
     opts: ServerOptions,
 ) -> anyhow::Result<RunningServer> {
+    let app = Arc::new(make_app(backend.clone(), &opts)?);
     let listener = bind(&opts.hostname, opts.port).await?;
     let addr = listener.local_addr()?;
-    let app = Arc::new(make_app(backend.clone(), &opts)?);
     let urls = connection_urls(&opts.hostname, addr.port());
     let url = format_url(
         opts.hostname.trim_start_matches('[').trim_end_matches(']'),
@@ -550,6 +570,37 @@ mod tests {
         ) -> Result<Box<dyn crate::backend::MachineLinkSession>, crate::error::ApiError> {
             panic!("machine-link WebSocket is not used by NoopBackend tests")
         }
+    }
+
+    #[test]
+    fn unauthenticated_binding_requires_literal_loopback_ip() {
+        assert!(validate_auth_binding("127.0.0.1", None).is_ok());
+        assert!(validate_auth_binding("::1", None).is_ok());
+        assert!(validate_auth_binding("[::1]", Some("secret")).is_ok());
+        assert!(validate_auth_binding("0.0.0.0", None).is_err());
+        assert!(validate_auth_binding("::", None).is_err());
+        assert!(validate_auth_binding("localhost", None).is_err());
+        assert!(validate_auth_binding("192.168.1.10", Some("secret")).is_ok());
+        assert!(validate_auth_binding("0.0.0.0", Some("secret")).is_ok());
+        assert!(validate_auth_binding("127.0.0.1", Some("")).is_ok());
+    }
+
+    #[test]
+    fn router_rejects_unauthenticated_non_loopback_binding() {
+        let options = ServerOptions {
+            hostname: "0.0.0.0".into(),
+            ..ServerOptions::default()
+        };
+        assert!(router(Arc::new(NoopBackend), &options).is_err());
+    }
+
+    #[tokio::test]
+    async fn serve_rejects_unauthenticated_non_loopback_before_binding() {
+        let options = ServerOptions {
+            hostname: "0.0.0.0".into(),
+            ..ServerOptions::default()
+        };
+        assert!(serve(Arc::new(NoopBackend), options).await.is_err());
     }
 
     #[test]

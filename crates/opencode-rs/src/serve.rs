@@ -69,25 +69,7 @@ async fn wait_for_signal() {
 }
 
 pub async fn run(global: &Global, opts: Options) -> anyhow::Result<i32> {
-    // `OPENCODE_PTY_HANDOFF` (published by the client that stopped the previous service) is
-    // consumed at boot by the backend (`oc_persistent_pty::handoff::take_from_env()`); here it is
-    // only validated so an unusable ticket is dropped with upstream's warning.
-    if let Ok(handoff) = std::env::var("OPENCODE_PTY_HANDOFF") {
-        let valid = serde_json::from_str::<serde_json::Value>(&handoff)
-            .ok()
-            .is_some_and(|v| {
-                v.get("directory").is_some_and(|x| x.is_string())
-                    && v.get("instanceID").is_some_and(|x| x.is_string())
-                    && v.get("ticket").is_some_and(|x| x.is_string())
-                    && v.get("expiresAt").is_some_and(|x| x.is_number())
-            });
-        if !valid {
-            unsafe { std::env::remove_var("OPENCODE_PTY_HANDOFF") };
-            tracing::warn!(
-                "Ignoring invalid PTY restart handoff; persistent terminals will start fresh"
-            );
-        }
-    }
+    // The inherited PTY handoff was captured and removed by main before the runtime started.
     let port = match opts.port {
         Some(p) if !(0..=65_535).contains(&p) => anyhow::bail!("Invalid port: {p}"),
         Some(p) => Some(p as u16),
@@ -112,12 +94,6 @@ async fn run_plain(
     web_ui: WebUiSource,
 ) -> anyhow::Result<i32> {
     let environment = crate::connection::env_password();
-    if mode == Mode::Stdio {
-        unsafe {
-            std::env::remove_var("OPENCODE_PASSWORD");
-            std::env::remove_var("OPENCODE_SERVER_PASSWORD");
-        }
-    }
     let password = match &environment {
         Some(p) if !p.is_empty() => p.clone(),
         Some(_) => anyhow::bail!("Missing server password"),
