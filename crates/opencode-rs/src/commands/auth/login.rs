@@ -1,7 +1,20 @@
 //! `auth login` (`handlers/auth/login.ts`): the integration picker, command and OAuth login flows,
 //! and the OAuth flow `mcp auth` shares.
 
-use super::*;
+use std::time::Duration;
+
+use oc_util::Global;
+use serde_json::{Value, json};
+
+use super::form::answer_form;
+use super::{
+    Flow, arr, connect_methods, connections, handle_prompt_errors, load_integrations,
+    require_interactive, resolve_integration, resolve_method, s,
+};
+use crate::cli::parse::Input;
+use crate::client::{Client, Req};
+use crate::commands::{cwd, server_args};
+use crate::{connection, ui};
 
 const PRIORITY: &[&str] = &[
     "opencode-go",

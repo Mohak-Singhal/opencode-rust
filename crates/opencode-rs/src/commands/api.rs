@@ -1,7 +1,16 @@
 //! `models`, `reload` and `api`: listing models, reloading the server and raw API calls by
 //! operation.
 
-use super::*;
+use oc_util::Global;
+use serde_json::Value;
+
+use super::debug::wait_for_plugins;
+use super::{cwd, server_args};
+use crate::cli::parse::Input;
+use crate::client::Req;
+use crate::connection;
+use crate::connection::Mismatch;
+use crate::term::{EOL, write_stderr, write_stdout};
 
 pub(super) async fn models(global: &Global, input: &Input) -> anyhow::Result<i32> {
     let server = connection::resolve(global, server_args(input)).await?;

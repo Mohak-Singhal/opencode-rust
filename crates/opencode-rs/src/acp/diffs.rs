@@ -1,7 +1,12 @@
 //! File diffs for permission requests and completed edit/patch calls (`acp/permission.ts`:
 //! `withCompletedDiffs`, `permissionPreviews`).
 
-use super::*;
+use oc_tools::jsdiff;
+use oc_tools::patch::Hunk;
+use serde_json::{Value, json};
+
+use super::protocol::{absolutize, s};
+use super::tools::{canonical, patch_hunks};
 
 /// A `{type: "diff", path, oldText, newText}` tool-call content item.
 fn diff_item(path: &str, old_text: Option<&str>, new_text: &str) -> Value {

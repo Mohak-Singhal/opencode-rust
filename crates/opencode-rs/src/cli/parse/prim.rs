@@ -1,6 +1,8 @@
 //! Primitive value parsing (`Primitive.ts`): booleans, numbers, choices and server URLs.
 
-use super::*;
+use indexmap::IndexMap;
+
+use crate::cli::spec::{IntCheck, Prim};
 
 pub const TRUE_LITERALS: &[&str] = &["true", "yes", "on", "1", "y"];
 pub const FALSE_LITERALS: &[&str] = &["false", "no", "off", "0", "n"];

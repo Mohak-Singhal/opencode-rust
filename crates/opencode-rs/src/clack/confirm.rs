@@ -1,6 +1,6 @@
 //! The `confirm` prompt (`core/src/prompts/confirm.ts`, `prompts/src/confirm.ts`).
 
-use super::*;
+use super::{Ctx, Kind, S_BAR, S_BAR_END, S_RADIO_ACTIVE, S_RADIO_INACTIVE, State, symbol};
 
 pub struct Confirm {
     pub message: String,

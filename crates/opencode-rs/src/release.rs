@@ -18,13 +18,8 @@
 //! restarts the background service). A local build (one not made from a release tag) never checks, as upstream's
 //! `local` channel doesn't, and only a newer release counts (upstream offers any other version).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
-
-use oc_config::schema::UpdatePolicy;
-use oc_util::Global;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 mod archive;
 mod check;
@@ -33,12 +28,12 @@ mod github;
 mod replace;
 mod version;
 
-pub use archive::*;
-pub use check::*;
-pub use error::*;
-pub use github::*;
-pub use replace::*;
-pub use version::*;
+pub use archive::{PLATFORM, unsupported_platform};
+pub use check::{Outcome, apply, check, disabled_by_env, run};
+pub use error::UpgradeError;
+pub use github::fetch;
+pub use replace::{check_writable, cleanup_old, executable, install};
+pub use version::{Installed, Version};
 
 /// The GitHub API base of opencode-rs's repository.
 pub const API: &str = "https://api.github.com/repos/sphinxid/opencode-rs";

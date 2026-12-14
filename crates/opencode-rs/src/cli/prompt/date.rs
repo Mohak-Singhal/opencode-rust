@@ -1,6 +1,10 @@
 //! The `Date` prompt: a minimal JS `Date`, the date mask parts and their key handling.
 
-use super::*;
+use super::number::{js_number, js_parse_int};
+use super::{
+    Action, Handlers, Theme, UserInput, ansi, clear_output_with_error, js_len, render_error,
+    render_prompt, reset_line, separate_symbol, split_lines,
+};
 
 /// A JS `Date` in local time: milliseconds since the epoch, edited through the local-time setters.
 #[cfg_attr(not(test), allow(dead_code))]

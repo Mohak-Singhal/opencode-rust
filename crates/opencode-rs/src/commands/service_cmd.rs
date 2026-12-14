@@ -1,7 +1,14 @@
 //! `service start/status/stop/restart/get/set/unset`: managing the background service and its
 //! config.
 
-use super::*;
+use oc_util::Global;
+
+use super::pair::set_remote;
+use super::pretty;
+use crate::cli::parse::Input;
+use crate::service;
+use crate::service::{Pty, ServiceConfig};
+use crate::term::{EOL, write_stdout};
 
 pub(super) async fn service_start(global: &Global) -> anyhow::Result<i32> {
     let endpoint = service::ensure(&ServiceConfig::new(global).options(false), None).await?;

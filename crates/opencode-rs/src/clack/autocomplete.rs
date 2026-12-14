@@ -1,7 +1,10 @@
 //! The `autocomplete` prompt (`core/src/prompts/autocomplete.ts`) and upstream's integration picker
 //! (`cli/src/ui/integration-picker.ts`) built on it.
 
-use super::*;
+use super::keys::Key;
+use super::select::{Opt, limit_options};
+use super::text::input_with_cursor;
+use super::{Ctx, Kind, S_BAR, S_BAR_END, S_RADIO_ACTIVE, S_RADIO_INACTIVE, State, symbol};
 
 /// `AutocompletePrompt` state (single selection) over options identified by their values.
 pub struct AutoState {

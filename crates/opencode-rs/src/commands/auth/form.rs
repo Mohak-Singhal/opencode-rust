@@ -1,7 +1,10 @@
 //! Answering an integration's input form (`form.ts`): field visibility, validation and the
 //! prompts or `--input` values for each field.
 
-use super::*;
+use serde_json::{Map, Value};
+
+use super::{Flow, arr, require_interactive, s};
+use crate::ui;
 
 fn active(field: &Value, answer: &Map<String, Value>) -> bool {
     if s(field, "type") == "external" {

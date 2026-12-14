@@ -1,7 +1,10 @@
 //! Tool calls as ACP updates (`acp/tool.ts`): kinds, titles, locations, raw input and the
 //! pending/running/completed/error tool-call updates.
 
-use super::*;
+use oc_tools::patch::Hunk;
+use serde_json::{Map, Value, json};
+
+use super::protocol::{absolutize, s};
 
 pub(super) fn canonical(name: &str) -> String {
     let n = name.to_lowercase();

@@ -1,7 +1,11 @@
 //! Prompt content (`acp/content.ts`, `acp/prompt.ts`): turning ACP content blocks into the
 //! server's prompt parts.
 
-use super::*;
+use base64::Engine;
+use serde_json::{Value, json};
+
+use super::AcpError;
+use super::protocol::{Catalog, R, s};
 
 fn filename_from_uri(uri: &str) -> Option<String> {
     if uri.is_empty() || uri.starts_with("data:") {

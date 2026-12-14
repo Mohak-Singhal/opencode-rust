@@ -1,6 +1,8 @@
 //! Unit tests for the lexer and parser.
 
+use super::prim::{PVal, parse_prim};
 use super::*;
+use crate::cli::spec::IntCheck;
 
 fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()

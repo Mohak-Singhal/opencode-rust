@@ -1,7 +1,7 @@
 //! The `text` and `password` prompts (`core/src/prompts/text.ts`, `password.ts`, `prompts/src/text.ts`,
 //! `password.ts`).
 
-use super::*;
+use super::{Ctx, Kind, Pc, S_BAR, S_BAR_END, S_PASSWORD_MASK, State, symbol};
 
 pub type Validate<'a> = &'a dyn Fn(Option<&str>) -> Option<String>;
 

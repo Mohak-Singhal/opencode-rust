@@ -1,6 +1,13 @@
 //! Probing a registered service (`service-probe.ts`) and discovering a usable endpoint.
 
-use super::*;
+use std::path::Path;
+use std::time::Duration;
+
+use oc_server::service::{Registration, read_registration};
+use serde_json::Value;
+
+use super::PROBE_TIMEOUT;
+use crate::client::Endpoint;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum State {

@@ -1,7 +1,21 @@
 //! Starting the service (`service-contender.ts`): contenders racing to register, [`ensure`], and
 //! stopping or terminating a running service.
 
-use super::*;
+use std::io::Read;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use indexmap::IndexMap;
+use oc_server::service::{Registration, read_registration};
+
+use super::config::EnsureOptions;
+use super::probe::{State, matches_version, registered};
+use super::pty_handoff::{pty_clear, pty_complete, pty_environment, pty_prepare};
+use super::{
+    ENSURE_LIMIT, MAX_SPAWN_DELAY, POLL, PROBE_TIMEOUT, SPAWN_DELAY, STOP_ATTEMPTS, STOP_POLL,
+};
+use crate::client::Endpoint;
 
 const STDERR_LIMIT: usize = 8 * 1024;
 

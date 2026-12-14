@@ -1,5 +1,10 @@
 //! Unit tests for the ACP agent: event folding, replay, forms and the JSON-RPC loop.
 
+use super::content::prepare;
+use super::elicitation::{form_answer, form_schema, permission_params};
+use super::protocol::{Change, Selection, available_commands, config_options, resolve_change};
+use super::turn::pending;
+use super::turn::{Child, Ctx, Out, Tracked, fold, inherit, project_child};
 use super::*;
 
 fn catalog() -> Catalog {

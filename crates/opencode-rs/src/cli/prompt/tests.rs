@@ -1,5 +1,8 @@
 //! Unit tests for the prompts, driven through `ScriptTerminal`.
 
+use super::date::make_date_parts;
+use super::number::js_round;
+use super::number::{js_parse_float, js_parse_int};
 use super::*;
 
 fn plain() -> Theme {

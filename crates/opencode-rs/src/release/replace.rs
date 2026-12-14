@@ -1,6 +1,15 @@
 //! Replacing the running executable with a downloaded, sanity-checked binary.
 
-use super::*;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use oc_util::Global;
+
+use super::archive::download;
+use super::error::UpgradeError;
+use super::github::Release;
+use super::version::Version;
+use super::{CHECK_INTERVAL, RELEASES};
 
 /// The real path of the running executable.
 pub fn executable() -> Result<PathBuf, UpgradeError> {

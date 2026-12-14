@@ -8,8 +8,6 @@
 //! Everything here is pure: prompts take parsed keypresses and return the bytes to write, so the
 //! frames can be compared byte for byte with recorded clack output. `ui.rs` drives them on a TTY.
 
-use std::sync::LazyLock;
-
 mod autocomplete;
 mod confirm;
 mod keys;
@@ -18,13 +16,13 @@ mod select;
 mod text;
 mod wrap;
 
-pub use autocomplete::*;
-pub use confirm::*;
-pub use keys::*;
-use line::*;
-pub use select::*;
-pub use text::*;
-pub use wrap::*;
+pub use autocomplete::{Autocomplete, IntegrationChoice, IntegrationPicker};
+pub use confirm::Confirm;
+pub use keys::{Key, parse_keys};
+use line::Line;
+pub use select::{MultiSelect, Opt, Select};
+pub use text::{Password, Text};
+pub use wrap::wrap;
 
 // ---------------------------------------------------------------------------------------------
 // picocolors 1.1.1

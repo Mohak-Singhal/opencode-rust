@@ -1,6 +1,9 @@
 //! The background jobs a prompt started: which are still pending and how they are projected.
 
-use super::*;
+use serde_json::{Value, json};
+
+use super::Shared;
+use crate::client::{ClientError, Req};
 
 impl Shared {
     /// The jobs this prompt started (older ones belong to someone else), or `[]` while one of their wakes is

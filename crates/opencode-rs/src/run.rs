@@ -7,13 +7,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use base64::Engine;
-use futures::FutureExt;
 use oc_util::Global;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use crate::cli::parse::Input;
-use crate::client::{Client, ClientError, EventStream, Req};
 use crate::connection::{self, Args};
 use crate::term::{EOL, write_stderr, write_stdout};
 
@@ -185,8 +183,8 @@ mod shared;
 mod target;
 mod tool_display;
 
-use target::*;
-pub use tool_display::*;
+use target::{Outcome, Phase, Prompt, ToolState, execute};
+pub use tool_display::{canonical_tool_name, read_display_text};
 
 /// `opencode run`. A stop signal (SIGINT/SIGTERM) cancels the run's Session and background jobs; the run then
 /// returns and `main` exits 130 or 143.

@@ -13,22 +13,18 @@
 //! 2.3.0). The next prompt takes over the follower's children.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, Write};
+use std::io::BufRead;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::AtomicI64;
 use std::time::Duration;
 
-use base64::Engine;
 use oc_util::Global;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
-use tokio::sync::{mpsc, oneshot, watch};
-
-use oc_tools::jsdiff;
-use oc_tools::patch::Hunk;
+use tokio::sync::{mpsc, watch};
 
 use crate::cli::parse::Input;
-use crate::client::{Client, ClientError, EventStream, Req};
+use crate::client::Client;
 use crate::connection::Standalone;
 
 const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
@@ -332,13 +328,12 @@ mod protocol;
 mod tools;
 mod turn;
 
-use content::*;
-use diffs::*;
-use elicitation::*;
-use events::*;
-use protocol::*;
-use tools::*;
-use turn::*;
+use content::file_chunk;
+use diffs::with_completed_diffs;
+use events::watch_events;
+use protocol::{Attached, Caps, Catalog, Conn, TurnCtl, s};
+use tools::{completed_update, error_update, pending_tool_call, running_update};
+use turn::TurnState;
 
 pub async fn run(global: &Global, input: &Input) -> anyhow::Result<i32> {
     if input.flag("login") {

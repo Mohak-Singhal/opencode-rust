@@ -1,6 +1,12 @@
 //! Looking up releases with the GitHub API.
 
-use super::*;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use super::error::{UpgradeError, error_detail};
+use super::version::Version;
+use super::{RELEASES, Source};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asset {

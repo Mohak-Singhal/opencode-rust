@@ -1,6 +1,6 @@
 //! Terminal backends for [`run`]: the real TTY and a scripted one for tests.
 
-use super::*;
+use super::{Terminal, UserInput, should_quit};
 
 use std::collections::VecDeque;
 

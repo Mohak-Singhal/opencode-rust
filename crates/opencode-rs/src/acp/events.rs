@@ -1,6 +1,12 @@
 //! Selection and catalog event subscription (`acp/sessions.ts`, `acp/catalog.ts`).
 
-use super::*;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use super::Agent;
+use super::protocol::{Selection, available_commands, config_options, fs_resolve, s};
 
 pub(super) async fn watch_events(agent: Arc<Agent>) {
     let Ok(mut stream) = agent.client.subscribe().await else {
