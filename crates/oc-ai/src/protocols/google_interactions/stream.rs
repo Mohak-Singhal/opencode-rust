@@ -131,7 +131,7 @@ impl Parser {
         match kind {
             "step.start" => self.on_step_start(event, index, &mut events)?,
             "step.delta" => self.on_step_delta(event, index, &mut events)?,
-            "step.stop" => self.on_step_stop(index, &mut events)?,
+            "step.stop" => self.on_step_stop(event, index, &mut events)?,
             // Google may add stream event types: unknown ones are ignored, while a malformed known
             // one still fails.
             "interaction.status_update" => {
@@ -360,6 +360,7 @@ impl Parser {
 
     fn on_step_stop(
         &mut self,
+        event: &Value,
         index: Option<i64>,
         events: &mut Vec<LLMEvent>,
     ) -> Result<(), AIError> {

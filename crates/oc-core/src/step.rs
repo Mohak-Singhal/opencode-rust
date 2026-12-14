@@ -468,7 +468,7 @@ async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
     })
 }
 
-fn new_publisher(input: &Input<'_>, start_snapshot: &StartSnapshot) -> Publisher {
+fn new_publisher(input: &Input<'_>, start_snapshot: &StartSnapshot) -> Arc<Publisher> {
     Publisher::new(
         input.bus.clone(),
         PubInput {
@@ -548,7 +548,7 @@ fn llm_failure_of(
 /// Streams the provider response into the publisher and forks a tool execution per local call.
 async fn drive_provider_stream(
     ctx: &StreamCtx<'_>,
-    publisher: &Publisher,
+    publisher: &Arc<Publisher>,
     stream_cancel: CancellationToken,
     terminal_tool: &CancellationToken,
     state: &mut StreamState,
@@ -622,7 +622,10 @@ async fn drive_provider_stream(
 }
 
 /// Publishes the `Stop` step finish that ends a model turn a terminal tool accepted.
-async fn publish_terminal_finish(publisher: &Publisher, step_index: u32) -> Result<(), AIError> {
+async fn publish_terminal_finish(
+    publisher: &Arc<Publisher>,
+    step_index: u32,
+) -> Result<(), AIError> {
     let reason = oc_ai::types::FinishReasonDetails::new(FinishReason::Stop);
     publisher
         .publish(&LLMEvent::StepFinish {
@@ -647,7 +650,7 @@ async fn publish_terminal_finish(publisher: &Publisher, step_index: u32) -> Resu
 /// Builds the (not yet started) execution of one local tool call.
 fn fork_tool_run(
     ctx: &StreamCtx<'_>,
-    publisher: &Publisher,
+    publisher: &Arc<Publisher>,
     terminal_tool: &CancellationToken,
     id: &str,
     name: &str,
@@ -710,7 +713,7 @@ fn fork_tool_run(
 
 /// Publishes a settled call's terminal event; the returned run carries only what the join needs.
 fn publish_tool_result(
-    p: &Publisher,
+    p: &Arc<Publisher>,
     call_id: &str,
     call_name: &str,
     run: ToolRun,
@@ -801,7 +804,7 @@ async fn recover_before_output(
     session_id: &str,
     model: &ModelRef,
     sends_empty_signature: bool,
-    publisher: &Publisher,
+    publisher: &Arc<Publisher>,
     provider_failure: Option<&AIError>,
     overflow: &mut Option<LLMEvent>,
     recoveries: Recoveries<'_>,
@@ -913,7 +916,7 @@ async fn decide_retry(
 
 /// Fails each declined call with the user's answer, or the shutdown notice when the location closed.
 fn fail_declined_calls(
-    publisher: &Publisher,
+    publisher: &Arc<Publisher>,
     location_closed: &Arc<dyn Fn() -> bool + Send + Sync>,
     declines: &[(String, Option<String>)],
 ) -> anyhow::Result<()> {
@@ -932,7 +935,7 @@ fn fail_declined_calls(
 
 /// Settles the calls and assistant message the step left open (interruption, defect, missing results).
 async fn fail_unsettled_calls(
-    publisher: &Publisher,
+    publisher: &Arc<Publisher>,
     recorded: &StepRecord,
     llm_error: &Option<SessionError>,
     stream_ok: bool,
@@ -977,7 +980,7 @@ async fn publish_step_end(
     cost: &[Cost],
     snapshots: &Option<Arc<dyn Snapshotter>>,
     start_snapshot: &StartSnapshot,
-    publisher: &Publisher,
+    publisher: &Arc<Publisher>,
     record: &StepRecord,
 ) -> Result<(), StepError> {
     let start = start_snapshot.clone().await;

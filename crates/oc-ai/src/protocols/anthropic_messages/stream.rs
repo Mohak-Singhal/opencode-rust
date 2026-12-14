@@ -636,9 +636,7 @@ impl Parser {
             (Some(t), None) => t.into(),
             _ => "Anthropic Messages stream error".into(),
         };
-        return Err(classify_provider_failure(
-            ProviderFailure::new(message).raw_body(encode(event)),
-        ));
+        classify_provider_failure(ProviderFailure::new(message).raw_body(encode(event)))
     }
 }
 

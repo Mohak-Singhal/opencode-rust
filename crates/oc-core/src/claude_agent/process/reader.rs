@@ -186,7 +186,7 @@ impl Query {
     }
 
     /// A `result` message: remember its error text and end the run, or wait for the session to go idle.
-    fn on_result(&self, message: &Value, subtype: &str, text: &mut ResultText) {
+    fn on_result(self: &Arc<Self>, message: &Value, subtype: &str, text: &mut ResultText) {
         let is_error = message.get("is_error").is_some_and(oc_ai::json::truthy);
         let error_text = if is_error {
             if subtype == "success" {
