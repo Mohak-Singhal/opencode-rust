@@ -223,12 +223,8 @@ impl RepositoryCache {
             }
             _ => false,
         };
-        if !reuse && tokio::fs::try_exists(local_path).await.unwrap_or(false) {
-            let removed = match tokio::fs::symlink_metadata(local_path).await {
-                Ok(meta) if meta.is_dir() => tokio::fs::remove_dir_all(local_path).await,
-                _ => tokio::fs::remove_file(local_path).await,
-            };
-            removed.map_err(|e| cache_operation("remove stale cache", local_path, e))?;
+        if !reuse {
+            remove_stale_cache(local_path).await?;
         }
 
         let now = now_ms();
@@ -261,85 +257,13 @@ impl RepositoryCache {
                 .map_err(|e| cache_operation("record refresh attempt", local_path, e))?;
 
             if status == Status::Cloned {
-                self.git
-                    .clone_repository(CloneInput {
-                        remote: input.reference.remote.clone(),
-                        directory: local_path.to_path_buf(),
-                        branch: branch_input.map(str::to_string),
-                        depth: None,
-                    })
-                    .await
-                    .map_err(|e| CacheError::CloneFailed {
-                        repository: repository.clone(),
-                        message: e.message,
-                    })?;
+                self.clone_into_cache(input, branch_input, local_path, &repository)
+                    .await?;
             }
 
             if status == Status::Refreshed {
-                let Some(existing) = &existing else {
-                    return Err(CacheError::FetchFailed {
-                        repository,
-                        message: "Repository is unavailable".to_string(),
-                    });
-                };
-                self.git.fetch_remotes(existing, None).await.map_err(|e| {
-                    CacheError::FetchFailed {
-                        repository: repository.clone(),
-                        message: e.message,
-                    }
-                })?;
-                if let Some(branch) = branch_input {
-                    self.git
-                        .fetch_branch(
-                            existing,
-                            FetchBranchInput {
-                                remote: None,
-                                branch: branch.to_string(),
-                                force: None,
-                            },
-                        )
-                        .await
-                        .map_err(|e| CacheError::FetchFailed {
-                            repository: repository.clone(),
-                            message: e.message,
-                        })?;
-                }
-                // Checking out the tracked ref before resetting keeps the checkout self-healing.
-                let branch = match branch_input {
-                    Some(branch) => Some(branch.to_string()),
-                    None => self.git.default_remote_branch(existing, None).await,
-                };
-                if let Some(branch) = &branch {
-                    self.git
-                        .checkout_remote_branch(
-                            existing,
-                            CheckoutInput {
-                                remote: None,
-                                branch: branch.clone(),
-                                reset: None,
-                            },
-                        )
-                        .await
-                        .map_err(|e| CacheError::CheckoutFailed {
-                            repository: repository.clone(),
-                            branch: branch.clone(),
-                            message: e.message,
-                        })?;
-                }
-                let target = match branch {
-                    Some(branch) => Some(branch),
-                    None => self.git.branch(existing).await,
-                };
-                let revision = target
-                    .map(|t| format!("origin/{t}"))
-                    .unwrap_or_else(|| "HEAD".to_string());
-                self.git
-                    .reset_hard(existing, &revision)
-                    .await
-                    .map_err(|e| CacheError::ResetFailed {
-                        repository: repository.clone(),
-                        message: e.message,
-                    })?;
+                self.refresh_checkout(existing.as_ref(), branch_input, &repository)
+                    .await?;
             }
         }
 
@@ -361,4 +285,113 @@ impl RepositoryCache {
             branch,
         })
     }
+
+    async fn clone_into_cache(
+        &self,
+        input: &EnsureInput,
+        branch_input: Option<&str>,
+        local_path: &Path,
+        repository: &str,
+    ) -> Result<(), CacheError> {
+        self.git
+            .clone_repository(CloneInput {
+                remote: input.reference.remote.clone(),
+                directory: local_path.to_path_buf(),
+                branch: branch_input.map(str::to_string),
+                depth: None,
+            })
+            .await
+            .map_err(|e| CacheError::CloneFailed {
+                repository: repository.to_string(),
+                message: e.message,
+            })?;
+        Ok(())
+    }
+
+    /// Fetches, checks out the tracked branch and hard-resets an existing cache checkout.
+    async fn refresh_checkout(
+        &self,
+        existing: Option<&crate::git::Repository>,
+        branch_input: Option<&str>,
+        repository: &str,
+    ) -> Result<(), CacheError> {
+        let Some(existing) = existing else {
+            return Err(CacheError::FetchFailed {
+                repository: repository.to_string(),
+                message: "Repository is unavailable".to_string(),
+            });
+        };
+        self.git
+            .fetch_remotes(existing, None)
+            .await
+            .map_err(|e| CacheError::FetchFailed {
+                repository: repository.to_string(),
+                message: e.message,
+            })?;
+        if let Some(branch) = branch_input {
+            self.git
+                .fetch_branch(
+                    existing,
+                    FetchBranchInput {
+                        remote: None,
+                        branch: branch.to_string(),
+                        force: None,
+                    },
+                )
+                .await
+                .map_err(|e| CacheError::FetchFailed {
+                    repository: repository.to_string(),
+                    message: e.message,
+                })?;
+        }
+        // Checking out the tracked ref before resetting keeps the checkout self-healing.
+        let branch = match branch_input {
+            Some(branch) => Some(branch.to_string()),
+            None => self.git.default_remote_branch(existing, None).await,
+        };
+        if let Some(branch) = &branch {
+            self.git
+                .checkout_remote_branch(
+                    existing,
+                    CheckoutInput {
+                        remote: None,
+                        branch: branch.clone(),
+                        reset: None,
+                    },
+                )
+                .await
+                .map_err(|e| CacheError::CheckoutFailed {
+                    repository: repository.to_string(),
+                    branch: branch.clone(),
+                    message: e.message,
+                })?;
+        }
+        let target = match branch {
+            Some(branch) => Some(branch),
+            None => self.git.branch(existing).await,
+        };
+        let revision = target
+            .map(|t| format!("origin/{t}"))
+            .unwrap_or_else(|| "HEAD".to_string());
+        self.git
+            .reset_hard(existing, &revision)
+            .await
+            .map_err(|e| CacheError::ResetFailed {
+                repository: repository.to_string(),
+                message: e.message,
+            })?;
+        Ok(())
+    }
+}
+
+/// Removes a cache path that exists but does not hold the expected checkout.
+async fn remove_stale_cache(local_path: &Path) -> Result<(), CacheError> {
+    if tokio::fs::try_exists(local_path).await.unwrap_or(false) {
+        let removed = match tokio::fs::symlink_metadata(local_path).await {
+            Ok(meta) if meta.is_dir() => tokio::fs::remove_dir_all(local_path).await,
+            _ => tokio::fs::remove_file(local_path).await,
+        };
+        removed.map_err(|e| cache_operation("remove stale cache", local_path, e))?;
+    }
+    Ok(())
 }
