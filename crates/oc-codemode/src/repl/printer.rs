@@ -182,43 +182,14 @@ fn print_stmt(stmt: &Stmt) -> Result<String, String> {
             discriminant,
             cases,
             ..
-        } => {
-            let mut out = format!("switch ({}) {{", print_expr(discriminant)?);
-            for case in cases {
-                match &case.test {
-                    Some(t) => out.push_str(&format!("case {}:", print_expr(t)?)),
-                    None => out.push_str("default:"),
-                }
-                for s in &case.consequent {
-                    out.push_str(&print_stmt(s)?);
-                }
-            }
-            out.push('}');
-            out
-        }
+        } => print_switch(discriminant, cases)?,
         Stmt::Throw { argument, .. } => format!("throw {};", print_expr(argument)?),
         Stmt::Try {
             block,
             handler,
             finalizer,
             ..
-        } => {
-            let mut out = format!("try {}", print_block(block)?);
-            if let Some(h) = handler {
-                match &h.param {
-                    Some(p) => out.push_str(&format!(
-                        " catch ({}) {}",
-                        print_pat(p)?,
-                        print_block(&h.body)?
-                    )),
-                    None => out.push_str(&format!(" catch {}", print_block(&h.body)?)),
-                }
-            }
-            if let Some(fin) = finalizer {
-                out.push_str(&format!(" finally {}", print_block(fin)?));
-            }
-            out
-        }
+        } => print_try(block, handler, finalizer)?,
         Stmt::While { test, body, .. } => {
             format!(
                 "while ({}) {}",
@@ -239,27 +210,7 @@ fn print_stmt(stmt: &Stmt) -> Result<String, String> {
             update,
             body,
             ..
-        } => {
-            let init_s = match init {
-                None => String::new(),
-                Some(crate::ast::ForInit::Var(d)) => print_var_decl(d)?,
-                Some(crate::ast::ForInit::Expr(e)) => print_expr(e)?,
-            };
-            let test_s = test
-                .as_ref()
-                .map(print_expr)
-                .transpose()?
-                .unwrap_or_default();
-            let upd_s = update
-                .as_ref()
-                .map(print_expr)
-                .transpose()?
-                .unwrap_or_default();
-            format!(
-                "for ({init_s}; {test_s}; {upd_s}) {}",
-                print_stmt_as_block(body)?
-            )
-        }
+        } => print_for(init, test, update, body)?,
         Stmt::ForIn {
             left, right, body, ..
         } => {
@@ -296,6 +247,72 @@ fn print_stmt(stmt: &Stmt) -> Result<String, String> {
         Stmt::Unsupported { .. } => {
             return Err("unsupported syntax cannot be persisted in a REPL snapshot".into());
         }
+    })
+}
+
+fn print_switch(discriminant: &Expr, cases: &[crate::ast::SwitchCase]) -> Result<String, String> {
+    let mut out = format!("switch ({}) {{", print_expr(discriminant)?);
+    for case in cases {
+        match &case.test {
+            Some(t) => out.push_str(&format!("case {}:", print_expr(t)?)),
+            None => out.push_str("default:"),
+        }
+        for s in &case.consequent {
+            out.push_str(&print_stmt(s)?);
+        }
+    }
+    out.push('}');
+    Ok(out)
+}
+
+fn print_try(
+    block: &crate::ast::Block,
+    handler: &Option<crate::ast::CatchClause>,
+    finalizer: &Option<crate::ast::Block>,
+) -> Result<String, String> {
+    let mut out = format!("try {}", print_block(block)?);
+    if let Some(h) = handler {
+        match &h.param {
+            Some(p) => out.push_str(&format!(
+                " catch ({}) {}",
+                print_pat(p)?,
+                print_block(&h.body)?
+            )),
+            None => out.push_str(&format!(" catch {}", print_block(&h.body)?)),
+        }
+    }
+    if let Some(fin) = finalizer {
+        out.push_str(&format!(" finally {}", print_block(fin)?));
+    }
+    Ok(out)
+}
+
+fn print_for(
+    init: &Option<crate::ast::ForInit>,
+    test: &Option<Expr>,
+    update: &Option<Expr>,
+    body: &Stmt,
+) -> Result<String, String> {
+    Ok({
+        let init_s = match init {
+            None => String::new(),
+            Some(crate::ast::ForInit::Var(d)) => print_var_decl(d)?,
+            Some(crate::ast::ForInit::Expr(e)) => print_expr(e)?,
+        };
+        let test_s = test
+            .as_ref()
+            .map(print_expr)
+            .transpose()?
+            .unwrap_or_default();
+        let upd_s = update
+            .as_ref()
+            .map(print_expr)
+            .transpose()?
+            .unwrap_or_default();
+        format!(
+            "for ({init_s}; {test_s}; {upd_s}) {}",
+            print_stmt_as_block(body)?
+        )
     })
 }
 
@@ -431,61 +448,8 @@ fn print_expr(expr: &Expr) -> Result<String, String> {
         Expr::Ident(i) => i.name.to_string(),
         Expr::Lit(l) => print_lit(l)?,
         Expr::This(_) => "this".into(),
-        Expr::Array { elements, .. } => {
-            let mut parts = Vec::new();
-            for e in elements {
-                use crate::ast::ExprOrSpread;
-                match e {
-                    None => parts.push(String::new()),
-                    Some(ExprOrSpread::Expr(x)) => parts.push(print_expr(x)?),
-                    Some(ExprOrSpread::Spread { argument, .. }) => {
-                        parts.push(format!("...{}", print_expr(argument)?));
-                    }
-                }
-            }
-            format!("[{}]", parts.join(", "))
-        }
-        Expr::Object { properties, .. } => {
-            let mut parts = Vec::new();
-            for member in properties {
-                use crate::ast::PropKind;
-                match member {
-                    ObjectMember::Spread { argument, .. } => {
-                        parts.push(format!("...{}", print_expr(argument)?));
-                    }
-                    ObjectMember::Prop(p) => {
-                        let key = print_ast_prop_key(&p.key)?;
-                        if p.method || matches!(p.kind, PropKind::Get | PropKind::Set) {
-                            let Expr::Function(f) = &p.value else {
-                                return Err("method without function body in REPL printer".into());
-                            };
-                            let params: Vec<String> =
-                                f.params.iter().map(print_pat).collect::<Result<_, _>>()?;
-                            let body = match &f.body {
-                                FunctionBody::Block(b) => print_block(b)?,
-                                FunctionBody::Expr(e) => {
-                                    format!("{{ return {}; }}", print_expr(e)?)
-                                }
-                            };
-                            let kw = match p.kind {
-                                PropKind::Get => "get ",
-                                PropKind::Set => "set ",
-                                PropKind::Init => "",
-                            };
-                            parts.push(format!(
-                                "{kw}{key}({params}) {body}",
-                                params = params.join(", ")
-                            ));
-                        } else if p.shorthand {
-                            parts.push(key);
-                        } else {
-                            parts.push(format!("{key}: {}", print_expr(&p.value)?));
-                        }
-                    }
-                }
-            }
-            format!("{{{}}}", parts.join(", "))
-        }
+        Expr::Array { elements, .. } => print_array(elements)?,
+        Expr::Object { properties, .. } => print_object(properties)?,
         Expr::Function(f) => format!("({})", print_function(f)?),
         Expr::Class(_) => {
             return Err("classes cannot be persisted in a REPL snapshot yet".into());
@@ -618,4 +582,61 @@ fn print_expr(expr: &Expr) -> Result<String, String> {
             return Err("unsupported syntax cannot be persisted in a REPL snapshot".into());
         }
     })
+}
+
+fn print_array(elements: &[Option<crate::ast::ExprOrSpread>]) -> Result<String, String> {
+    let mut parts = Vec::new();
+    for e in elements {
+        use crate::ast::ExprOrSpread;
+        match e {
+            None => parts.push(String::new()),
+            Some(ExprOrSpread::Expr(x)) => parts.push(print_expr(x)?),
+            Some(ExprOrSpread::Spread { argument, .. }) => {
+                parts.push(format!("...{}", print_expr(argument)?));
+            }
+        }
+    }
+    Ok(format!("[{}]", parts.join(", ")))
+}
+
+fn print_object(properties: &[ObjectMember]) -> Result<String, String> {
+    let mut parts = Vec::new();
+    for member in properties {
+        use crate::ast::PropKind;
+        match member {
+            ObjectMember::Spread { argument, .. } => {
+                parts.push(format!("...{}", print_expr(argument)?));
+            }
+            ObjectMember::Prop(p) => {
+                let key = print_ast_prop_key(&p.key)?;
+                if p.method || matches!(p.kind, PropKind::Get | PropKind::Set) {
+                    let Expr::Function(f) = &p.value else {
+                        return Err("method without function body in REPL printer".into());
+                    };
+                    let params: Vec<String> =
+                        f.params.iter().map(print_pat).collect::<Result<_, _>>()?;
+                    let body = match &f.body {
+                        FunctionBody::Block(b) => print_block(b)?,
+                        FunctionBody::Expr(e) => {
+                            format!("{{ return {}; }}", print_expr(e)?)
+                        }
+                    };
+                    let kw = match p.kind {
+                        PropKind::Get => "get ",
+                        PropKind::Set => "set ",
+                        PropKind::Init => "",
+                    };
+                    parts.push(format!(
+                        "{kw}{key}({params}) {body}",
+                        params = params.join(", ")
+                    ));
+                } else if p.shorthand {
+                    parts.push(key);
+                } else {
+                    parts.push(format!("{key}: {}", print_expr(&p.value)?));
+                }
+            }
+        }
+    }
+    Ok(format!("{{{}}}", parts.join(", ")))
 }
