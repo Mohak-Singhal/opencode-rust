@@ -441,7 +441,7 @@ impl Engine {
     }
 
     /// Config command run as a subagent: child session + background `SubagentJob`.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // reason: mirrors the upstream call shape; a parameter struct would touch every caller
     async fn subagent_command(
         &self,
         loc: &crate::locations::Loc,

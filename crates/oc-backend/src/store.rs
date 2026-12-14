@@ -219,7 +219,6 @@ pub fn messages_with_refs(
 /// Blob metadata by hash (`SessionBlob.Meta`).
 pub type MediaMeta = std::collections::HashMap<String, oc_storage::stored::Meta>;
 
-#[allow(clippy::too_many_arguments)]
 fn messages_read<T: Default>(
     db: &Database,
     session: &str,

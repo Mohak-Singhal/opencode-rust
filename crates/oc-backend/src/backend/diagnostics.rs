@@ -16,6 +16,7 @@ use crate::util::{defect, from_json};
 /// Linux KiB); the JS-heap fields have no Rust equivalent and read 0.
 pub(super) fn process_memory_usage() -> DebugHeapDumpResponseMemory {
     #[cfg(unix)]
+    // SAFETY: `ru` is a zeroed plain-C struct that getrusage fills in; it is only read when the call returns 0.
     let rss = unsafe {
         let mut ru = std::mem::zeroed::<libc::rusage>();
         if libc::getrusage(libc::RUSAGE_SELF, &mut ru) == 0 {
