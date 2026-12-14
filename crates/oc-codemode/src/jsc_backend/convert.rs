@@ -12,7 +12,7 @@ use objc2_javascript_core::{
 use serde_json::{Value as Json, json};
 
 use super::natives::host_error_text;
-use super::runtime::{JsString, stringify_value, wrap_promise};
+use super::runtime::{JsString, Protected, stringify_value, wrap_promise};
 use super::{Bridge, FunctionData, Target};
 use crate::host::{HostKey, HostProperty, HostValue};
 
@@ -230,9 +230,14 @@ pub(super) fn host_to_js(
             Ok(object as JSValueRef)
         }
         HostValue::Array(values) => {
+            // Each converted element lives only in this Vec until the array exists: protect them so converting later
+            // elements cannot let the collector free earlier ones.
+            let mut kept = Protected::new(context);
             let mut values = values
                 .into_iter()
-                .map(|value| host_to_js(context, bridge, extension, name, value))
+                .map(|value| {
+                    host_to_js(context, bridge, extension, name, value).map(|v| kept.keep(v))
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             let mut exception = ptr::null();
             // SAFETY: `context` is the live context this conversion was called with; `values` is a live Vec whose pointer and length describe `values.len()` initialized refs, and `exception` is a valid out-pointer.
@@ -248,9 +253,11 @@ pub(super) fn host_to_js(
         HostValue::SparseArray { length, entries } => {
             // SAFETY: `context` is the live context this conversion was called with; making an undefined value has no other preconditions.
             let mut values = vec![unsafe { JSValueMakeUndefined(context) }; length];
+            // As for `Array`: keep converted entries alive until the array holds them.
+            let mut kept = Protected::new(context);
             for (index, value) in entries {
                 if index < length {
-                    values[index] = host_to_js(context, bridge, extension, name, value)?;
+                    values[index] = kept.keep(host_to_js(context, bridge, extension, name, value)?);
                 }
             }
             let mut exception = ptr::null();

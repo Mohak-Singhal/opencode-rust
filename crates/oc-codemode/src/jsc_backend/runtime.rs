@@ -51,6 +51,9 @@ impl Runtime {
             "(() => { globalThis.__opencode_rs_pending = new Map(); globalThis.__opencode_rs_make_pending = id => new Promise((resolve, reject) => __opencode_rs_pending.set(id, {resolve, reject})); globalThis.__opencode_rs_settle_pending = (id, result) => { const p = __opencode_rs_pending.get(id); if (!p) return; __opencode_rs_pending.delete(id); if (result.ok) p.resolve(result.has_value ? result.value : undefined); else { const e = new Error(result.error || 'Host call failed.'); if (result.name) e.name = result.name; if (result.kind) e.__opencode_rs_kind = result.kind; p.reject(e); } }; globalThis.__opencode_rs_settle_native = (id, ok, value) => { const p = __opencode_rs_pending.get(id); if (!p) return; __opencode_rs_pending.delete(id); if (ok) p.resolve(value); else p.reject(value); }; return (fn) => (...args) => { try { return Promise.resolve(fn(...args)); } catch (error) { return Promise.reject(error); } }; })()",
         )?;
         runtime.promise_wrapper = wrapper as JSObjectRef;
+        // The wrapper is reachable only through this field, which JavaScriptCore's collector cannot see: keep it alive
+        // until `Drop`.
+        protect(runtime.context as JSContextRef, wrapper);
         runtime.native_promise_settler =
             runtime.get(runtime.global(), "__opencode_rs_settle_native") as JSObjectRef;
         Ok(runtime)
@@ -205,10 +208,68 @@ pub(super) fn wrap_promise(
 
 impl Drop for Runtime {
     fn drop(&mut self) {
+        if !self.promise_wrapper.is_null() {
+            unprotect(
+                self.context as JSContextRef,
+                self.promise_wrapper as JSValueRef,
+            );
+        }
         // SAFETY: `self.context` and `self.class` were created in `new` and are released exactly once, here.
         unsafe {
             JSGlobalContextRelease(self.context);
             JSClassRelease(self.class);
+        }
+    }
+}
+
+/// Keep `value` alive until a matching [`unprotect`]. JavaScriptCore's collector scans the native stack but not Rust
+/// heap memory, so a value held only in a struct field or a `Vec` must be protected.
+pub(super) fn protect(context: JSContextRef, value: JSValueRef) {
+    // reason: the binding crate renamed this to a method on its `JSValue` type, which needs crate features this
+    // backend does not enable.
+    #[allow(deprecated)]
+    // SAFETY: `context` is a live context and `value` belongs to it; protecting only bumps a GC root count.
+    unsafe {
+        objc2_javascript_core::JSValueProtect(context, value)
+    }
+}
+
+/// Undo one [`protect`] of `value`.
+pub(super) fn unprotect(context: JSContextRef, value: JSValueRef) {
+    // reason: as for `protect`.
+    #[allow(deprecated)]
+    // SAFETY: `context` is a live context and `value` was protected once by `protect` in that context.
+    unsafe {
+        objc2_javascript_core::JSValueUnprotect(context, value)
+    }
+}
+
+/// Values protected for the lifetime of this guard (see [`protect`]); unprotected on drop, including on early return.
+pub(super) struct Protected {
+    context: JSContextRef,
+    values: Vec<JSValueRef>,
+}
+
+impl Protected {
+    pub(super) fn new(context: JSContextRef) -> Self {
+        Self {
+            context,
+            values: Vec::new(),
+        }
+    }
+
+    /// Protect `value` and return it.
+    pub(super) fn keep(&mut self, value: JSValueRef) -> JSValueRef {
+        protect(self.context, value);
+        self.values.push(value);
+        value
+    }
+}
+
+impl Drop for Protected {
+    fn drop(&mut self) {
+        for value in self.values.drain(..) {
+            unprotect(self.context, value);
         }
     }
 }
