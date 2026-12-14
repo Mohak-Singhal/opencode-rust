@@ -74,20 +74,7 @@ impl App {
         // Create the session first when on home.
         let (sid, created) = match sid {
             Some(s) => (s, false),
-            None => {
-                let id = crate::util::session_id();
-                let location = LocationRef {
-                    directory: self.location_dir(),
-                    workspace_id: None,
-                };
-                self.store.admit_session(
-                    &id,
-                    location.clone(),
-                    Some(agent.id.clone()),
-                    model_ref.clone(),
-                );
-                (id, true)
-            }
+            None => (self.admit_new_session(&agent, model_ref.clone()), true),
         };
         let c = self.client.clone();
         let agent_id = agent.id.clone();
@@ -95,16 +82,7 @@ impl App {
         let session_model = self.store.session(&sid).and_then(|s| s.model.clone());
         let env = self.opts.environment.clone();
         let dir = self.location_dir();
-        // Server command?
-        let server_cmd = trimmed.strip_prefix('/').and_then(|r| {
-            let name = r.split_whitespace().next().unwrap_or("");
-            self.loc()
-                .and_then(|l| l.commands.clone())
-                .unwrap_or_default()
-                .into_iter()
-                .find(|c| c.name == name)
-                .map(|c| (c.name, r[name.len()..].trim().to_string()))
-        });
+        let server_cmd = self.server_command(&trimmed);
         let msg_id = crate::util::message_id();
         if !shell && server_cmd.is_none() {
             self.store.admit_prompt_files(
@@ -167,6 +145,31 @@ impl App {
         if created {
             self.navigate(Route::Session(sid_nav));
         }
+    }
+
+    /// Admits a new session at the current location for a prompt sent from home; returns its id.
+    fn admit_new_session(&mut self, agent: &AgentInfo, model: Option<ModelRef>) -> String {
+        let id = crate::util::session_id();
+        let location = LocationRef {
+            directory: self.location_dir(),
+            workspace_id: None,
+        };
+        self.store
+            .admit_session(&id, location.clone(), Some(agent.id.clone()), model);
+        id
+    }
+
+    /// `(name, args)` when the prompt is `/name args` for a server command of this location.
+    fn server_command(&self, trimmed: &str) -> Option<(String, String)> {
+        trimmed.strip_prefix('/').and_then(|r| {
+            let name = r.split_whitespace().next().unwrap_or("");
+            self.loc()
+                .and_then(|l| l.commands.clone())
+                .unwrap_or_default()
+                .into_iter()
+                .find(|c| c.name == name)
+                .map(|c| (c.name, r[name.len()..].trim().to_string()))
+        })
     }
 
     /// Runs a `/name args` command that takes arguments; true when the prompt was one (handled).
