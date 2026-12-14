@@ -4,7 +4,7 @@ use super::collisions::{
     label_intersects_bounds, label_intersects_frame, label_intersects_labels,
     label_intersects_route_paths, rect_of, shortest,
 };
-use super::frame::side_for_outside_point;
+use super::frame::{flowchart_source_connector, side_for_outside_point};
 use super::paths::endpoint_side_point;
 use super::{EndpointsMap, PortRole, ROUTING_CANDIDATE_BUDGET};
 use crate::merman::core::geometry::{Axis, DiagramBounds, Point, Side, segment_between};

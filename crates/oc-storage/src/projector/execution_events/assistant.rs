@@ -95,7 +95,6 @@ pub(super) fn project(r: &Run<'_>) -> anyhow::Result<()> {
             })
         })?,
         _ => project_part(r)?,
-        _ => {}
     }
     Ok(())
 }
