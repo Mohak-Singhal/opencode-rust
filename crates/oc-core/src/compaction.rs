@@ -287,12 +287,24 @@ fn json_encode(v: &Value) -> String {
     oc_ai::json::encode(v)
 }
 
-fn estimate_media(mime: &str) -> u64 {
+/// Gemini spends about 300 tokens a second on video and 32 on audio, so each token is about 500 or 650 base64
+/// characters (v2.4.6 compaction.ts, #68645).
+const VIDEO_BASE64_PER_TOKEN: u64 = 500;
+const AUDIO_BASE64_PER_TOKEN: u64 = 650;
+
+/// `estimateMedia(mime, base64Length)`: audio and video are counted by their size; a video costs at least what one
+/// frame, an image, does.
+pub(crate) fn estimate_media(mime: &str, base64_len: usize) -> u64 {
     let t = mime.to_lowercase();
+    let len = base64_len as u64;
     if t.starts_with("image/") {
         IMAGE_TOKEN_ESTIMATE
     } else if t == "application/pdf" {
         PDF_TOKEN_ESTIMATE
+    } else if t.starts_with("video/") {
+        IMAGE_TOKEN_ESTIMATE.max(len.div_ceil(VIDEO_BASE64_PER_TOKEN))
+    } else if t.starts_with("audio/") {
+        len.div_ceil(AUDIO_BASE64_PER_TOKEN)
     } else {
         0
     }
@@ -307,14 +319,16 @@ pub fn estimate_part(part: &ContentPart) -> u64 {
         ContentPart::Effort(_) => 0,
         ContentPart::Text(t) => token_estimate(&t.text),
         ContentPart::Reasoning(r) => token_estimate(&r.text),
-        ContentPart::Media(m) => estimate_media(&m.media.media_type()),
+        ContentPart::Media(m) => {
+            estimate_media(&m.media.media_type(), crate::prompt::encoded_len(&m.media))
+        }
         ContentPart::ToolCall(c) => token_estimate(&format!("{}{}", c.name, json_encode(&c.input))),
         ContentPart::ToolResult(r) => match &r.result {
             ToolResultValue::Content(items) => items
                 .iter()
                 .map(|c| match c {
                     LlmToolContent::Text { text } => token_estimate(text),
-                    LlmToolContent::File { mime, .. } => estimate_media(mime),
+                    LlmToolContent::File { mime, uri, .. } => estimate_media(mime, uri.len()),
                 })
                 .sum(),
             ToolResultValue::Json(v) | ToolResultValue::Text(v) | ToolResultValue::Error(v) => {
@@ -1374,6 +1388,7 @@ impl Run<'_> {
                         None => return Err(failure("provider.error", &message)),
                         Some("context-overflow") => Some(FailureClassification::ContextOverflow),
                         Some("payload-too-large") => Some(FailureClassification::PayloadTooLarge),
+                        Some("media-limit") => Some(FailureClassification::MediaLimit),
                         Some(_) => None,
                     };
                     return Err(Fail::Ai(AIError::new(
@@ -1614,7 +1629,9 @@ impl Run<'_> {
             };
             let error = crate::errors::from_ai(&cause);
             let too_large = cause.classification() == Some(FailureClassification::PayloadTooLarge);
-            if too_large && unchanged {
+            // v2.4.6 compaction.ts:713-716: a media-count rejection of the unchanged request also retries as text.
+            let media_limit = cause.classification() == Some(FailureClassification::MediaLimit);
+            if (too_large || media_limit) && unchanged {
                 as_text = true;
                 continue;
             }
@@ -1792,7 +1809,11 @@ impl Run<'_> {
                     event: SessionEvent::CompactionEnded {
                         session_id: self.session_id.clone(),
                         reason: self.trigger.reason(),
-                        model: Some(self.model.model_ref()),
+                        model: Some(stamped_model(
+                            res.native.is_some(),
+                            self.model,
+                            &self.loaded.resolved,
+                        )),
                         native: res.native,
                         text: res.text,
                         cost,
@@ -1804,6 +1825,20 @@ impl Run<'_> {
                 Ok(CompactOutcome::Completed)
             }
         }
+    }
+}
+
+/// A window replays only on the model it is stamped with. One a hook supplied for a summary was not written by the
+/// compaction agent's model, so it belongs to the session's model (v2.4.6 compaction.ts:343-346, #68836).
+fn stamped_model(
+    native: bool,
+    compaction: &ResolvedModel,
+    session: &ResolvedModel,
+) -> oc_schema::types::ModelRef {
+    if native {
+        session.model_ref()
+    } else {
+        compaction.model_ref()
     }
 }
 

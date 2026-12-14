@@ -43,6 +43,18 @@ pub fn bounded_output(text: &str) -> String {
     format!("{}…", &text[..end])
 }
 
+/// v2.4.6 `fix(core): explain oversized automation return values` (#68973, `automation/code.ts:255-261`): logs can
+/// be cut too, so only a value replaced by Code Mode's truncation notice means the result was lost.
+pub(crate) fn oversized_value_error(value: &serde_json::Value, truncated: bool) -> Option<String> {
+    let notice =
+        format!("exceeds the {MAX_OUTPUT_BYTES}-byte output limit; return a smaller value]");
+    (truncated && value.as_str().is_some_and(|v| v.ends_with(&notice))).then(|| {
+        format!(
+            "The automation's return value exceeded the {MAX_OUTPUT_BYTES}-byte output limit; return a smaller value"
+        )
+    })
+}
+
 /// `handoffOutput(delivery, logs?)`: keeps the delivery visible first, including when the logs use the entire byte
 /// budget.
 pub fn handoff_output(delivery: &str, logs: Option<&str>) -> String {
@@ -599,8 +611,16 @@ async fn run_once(
             error: error.message,
             output: output(logs.as_ref()),
         }),
-        ExecResult::Success { value, logs, .. } => {
+        ExecResult::Success {
+            value,
+            logs,
+            truncated,
+            ..
+        } => {
             let output = output(logs.as_ref());
+            if let Some(error) = oversized_value_error(&value, truncated) {
+                return Ok(Outcome::Failed { error, output });
+            }
             match decode_result(&value) {
                 Err(failure) => Ok(Outcome::Failed {
                     error: format!(
@@ -616,6 +636,30 @@ async fn run_once(
                 }),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod oversized_value_tests {
+    use super::*;
+
+    #[test]
+    fn a_truncated_return_value_fails_with_an_explanation() {
+        let cut = serde_json::json!(
+            "abc [result truncated: 40000 bytes exceeds the 32768-byte output limit; return a smaller value]"
+        );
+        assert_eq!(
+            oversized_value_error(&cut, true).as_deref(),
+            Some(
+                "The automation's return value exceeded the 32768-byte output limit; return a smaller value"
+            )
+        );
+        // Only logs were cut: the value is intact.
+        assert_eq!(
+            oversized_value_error(&serde_json::json!({"done": true}), true),
+            None
+        );
+        assert_eq!(oversized_value_error(&cut, false), None);
     }
 }
 

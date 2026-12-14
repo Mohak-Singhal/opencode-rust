@@ -49,6 +49,7 @@ pub mod machine;
 pub mod mcp;
 pub mod mcp_events;
 pub mod mcp_skills;
+pub mod media_limit;
 pub mod model_transport;
 pub mod models;
 pub mod openai;
@@ -96,3 +97,19 @@ pub mod wildcard;
 pub mod workspace;
 pub mod worktree;
 pub mod yields;
+
+/// Gate H7: provider-stream defect/sibling settlement against upstream `session/runner/step.ts`.
+#[cfg(test)]
+mod step_settlement_tests;
+
+#[cfg(test)]
+mod media_limit_tests;
+
+#[cfg(test)]
+mod step_media_recovery_tests;
+
+#[cfg(test)]
+mod coordinator_settle_tests;
+
+#[cfg(test)]
+mod compaction_media_estimate_tests;

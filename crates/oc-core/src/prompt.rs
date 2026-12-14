@@ -233,13 +233,16 @@ fn unsupported_media(
 }
 
 /// A media item as `replaceMedia` hands it to its callback.
-struct MediaItem<'a> {
-    mime: String,
-    name: Option<&'a str>,
+pub(crate) struct MediaItem<'a> {
+    pub(crate) mime: String,
+    pub(crate) name: Option<&'a str>,
 }
 
 /// `replaceMedia`: replaces media parts, and the file items of tool results, with the returned text.
-fn replace_media(messages: &mut [Message], mut replace: impl FnMut(&MediaItem) -> Option<String>) {
+pub(crate) fn replace_media(
+    messages: &mut [Message],
+    mut replace: impl FnMut(&MediaItem) -> Option<String>,
+) {
     for msg in messages.iter_mut() {
         for part in msg.content.iter_mut() {
             match part {
@@ -283,7 +286,7 @@ pub fn unsupported_parts(messages: &mut [Message], capabilities_input: &[String]
 }
 
 /// Remote and provider-referenced media carry no local payload and never count toward the inline budget.
-fn encoded_len(m: &oc_ai::media::MediaAsset) -> usize {
+pub(crate) fn encoded_len(m: &oc_ai::media::MediaAsset) -> usize {
     match &m.source {
         oc_ai::media::MediaSource::Base64 { data, .. } => data.len(),
         oc_ai::media::MediaSource::Bytes { data, .. } => data.len().div_ceil(3) * 4,

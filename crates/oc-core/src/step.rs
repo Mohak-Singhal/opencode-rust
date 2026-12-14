@@ -89,6 +89,9 @@ pub enum Outcome {
     },
     RecoverFull,
     Compacted,
+    /// Learned media bounds were tightened after a `media-limit` or `payload-too-large` rejection before durable
+    /// output: the retry sends fewer media items (v2.4.6 `step.ts` `TrimMedia`).
+    TrimMedia,
     /// The route rejected a thinking block sent back with an empty signature: requiring signatures makes the next
     /// attempt drop them.
     RequireSignature,
@@ -146,6 +149,10 @@ pub struct Input<'a> {
     pub web_socket: Option<Arc<dyn oc_ai::route::websocket::ChannelExecutor>>,
     /// Runner-owned overflow recovery (compaction); returns whether it succeeded.
     pub recover_overflow: Box<dyn FnOnce() -> futures::future::BoxFuture<'a, bool> + Send + 'a>,
+    /// Tightens learned media bounds after a `media-limit` or `payload-too-large` rejection before durable output;
+    /// returns whether the retry will send less (`recoverMedia`, v2.4.6).
+    pub recover_media:
+        Option<Box<dyn FnOnce(AIError) -> futures::future::BoxFuture<'a, bool> + Send + 'a>>,
     /// Records that the route rejects empty thinking signatures, so the retry drops unsigned thinking.
     pub recover_signature: Box<dyn FnOnce() -> futures::future::BoxFuture<'a, bool> + Send + 'a>,
     /// The request replays a thinking block with an empty signature (`ThinkingSignature.sendsEmptySignature`).
@@ -531,11 +538,32 @@ async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
         stream_failure.clone()
     };
 
+    // ---- media recovery (v2.4.6 step.ts:243-257) ----
+    let media_failure = provider_failure.as_ref().filter(|f| {
+        matches!(
+            f.classification(),
+            Some(FailureClassification::MediaLimit | FailureClassification::PayloadTooLarge)
+        )
+    });
+    if !publisher.record().output_started
+        && let (Some(failure), Some(recover)) = (media_failure, input.recover_media)
+        && recover(failure.clone()).await
+    {
+        tracing::warn!(
+            sessionID = %input.session_id,
+            kind = failure.classification().map(|c| c.as_str()).unwrap_or_default(),
+            message = %failure.message,
+            "provider rejected request media; trimming older media and retrying"
+        );
+        return Ok(Outcome::TrimMedia);
+    }
+
     // ---- overflow recovery ----
     let overflow_failure = overflow.is_some()
-        || provider_failure
-            .as_ref()
-            .is_some_and(AIError::is_context_overflow);
+        || provider_failure.as_ref().is_some_and(|f| {
+            f.is_context_overflow()
+                || f.classification() == Some(FailureClassification::PayloadTooLarge)
+        });
     if !publisher.record().output_started && overflow_failure && (input.recover_overflow)().await {
         tracing::warn!(sessionID = %input.session_id, "provider rejected the request as too long; compacting");
         return Ok(Outcome::Compacted);
@@ -587,7 +615,17 @@ async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
         return Ok(Outcome::RecoverFull);
     }
     let retry = match (&llm_failure, &llm_error) {
-        (Some(f), Some(_)) if !f.is_context_overflow() => {
+        // Overflow, body-size and media-count rejections recover by compaction or trimming, never by a retry
+        // (v2.4.6 step.ts:331-337).
+        (Some(f), Some(_))
+            if !f.is_context_overflow()
+                && !matches!(
+                    f.classification(),
+                    Some(
+                        FailureClassification::PayloadTooLarge | FailureClassification::MediaLimit
+                    )
+                ) =>
+        {
             let retryable =
                 f.is_retryable() || (recorded.output_started && is_interrupted_stream(f));
             match (
@@ -746,13 +784,14 @@ async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
         }
         return Err(StepError::Declined);
     }
-    // A tool defect remains fatal even when every sibling completed before the join
-    // observed it. Do not make defect propagation depend on whether cancellation
-    // happened to interrupt another tool.
-    if let Some(d) = tool_defect {
-        return Err(StepError::Defect(anyhow::anyhow!(d)));
-    }
+    // Upstream re-raises a tool defect only when the step also interrupted a tool
+    // (`if (tools.interrupted && tools.failure) return yield* Effect.failCause(tools.failure)`,
+    // v2.4.6 step.ts:418). A defect that interrupted nothing has already failed its own call
+    // with `toSessionError(defect)` above, and the step settles normally (step.ts:419-424).
     if tools_interrupted {
+        if let Some(d) = tool_defect {
+            return Err(StepError::Defect(anyhow::anyhow!(d)));
+        }
         return Err(StepError::Interrupted);
     }
     if let Some(f) = record.failure {
@@ -1438,7 +1477,7 @@ mod tests {
         }
     }
 
-    /// End-to-end H7 proof using a local OpenAI-compatible SSE endpoint and the real attempt pipeline.
+    /// End-to-end provider-stream run: a defect that lands after its sibling completed.
     #[tokio::test]
     async fn provider_stream_defect_is_reported_after_sibling_completion() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1525,15 +1564,23 @@ mod tests {
             http_hook: None,
             web_socket: None,
             recover_overflow: Box::new(|| async { false }.boxed()),
+            recover_media: None,
             recover_signature: Box::new(|| async { false }.boxed()),
             sends_empty_signature: false,
         })
         .await;
 
         server.await.unwrap();
+        // Upstream v2.4.6 step.ts:418-424: a defect that interrupted no sibling fails its own call and the
+        // step completes (see `step_settlement_tests` for the exact event order).
         assert!(
-            matches!(result, Err(StepError::Defect(_))),
-            "expected streamed defect, got {}",
+            matches!(
+                result,
+                Ok(Outcome::Completed {
+                    needs_continuation: true
+                })
+            ),
+            "expected a completed step, got {}",
             if result.is_ok() { "Ok" } else { "Err" }
         );
         let mut started = runner.started.lock().unwrap().clone();
