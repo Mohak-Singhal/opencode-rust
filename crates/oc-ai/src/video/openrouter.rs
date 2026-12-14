@@ -21,6 +21,7 @@ pub struct OpenRouterVideo;
 #[derive(Debug, Deserialize)]
 struct StartResponse {
     id: String,
+    // reason: decoded to validate the response shape; only `id` is read.
     #[allow(dead_code)]
     status: Option<String>,
 }
@@ -33,7 +34,6 @@ struct Usage {
 
 #[derive(Debug, Deserialize)]
 struct Job {
-    #[allow(dead_code)]
     id: Option<String>,
     generation_id: Option<String>,
     status: String,

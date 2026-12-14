@@ -182,6 +182,7 @@ impl Reader {
         }
     }
 
+    // reason: one-off nested type used once; a named alias would not clarify it.
     #[allow(clippy::type_complexity)]
     fn frame(&self) -> Result<Option<(bool, bool, bool, u8, Vec<u8>, usize)>, ProtocolError> {
         let b = &self.buf;

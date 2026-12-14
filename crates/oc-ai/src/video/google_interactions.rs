@@ -26,6 +26,7 @@ struct Content {
     data: Option<String>,
     uri: Option<String>,
     mime_type: Option<String>,
+    // reason: decoded to validate the response shape; the text is never read.
     #[allow(dead_code)]
     text: Option<String>,
 }
