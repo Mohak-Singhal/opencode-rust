@@ -152,27 +152,113 @@ fn commit_item(
     }
 }
 
-pub(super) fn attribute_epoch(
-    items: &[EpochItem],
-    prompt: &ResolvedPrompt,
-    top_items: i64,
-) -> Attribution {
-    let top_items = top_items.max(0) as usize;
-    let mut buckets: Vec<(BucketID, MutBucket)> = Vec::new();
-    let ensure = |buckets: &mut Vec<(BucketID, MutBucket)>, id: BucketID| -> usize {
-        match bucket_pos(buckets, id) {
-            Some(pos) => pos,
-            None => {
-                buckets.push((id, MutBucket::default()));
-                buckets.len() - 1
+/// The buckets being filled, and the categories and largest item of the step being committed.
+struct Tally {
+    buckets: Vec<(BucketID, MutBucket)>,
+    merged: HashMap<String, usize>,
+    pending: Vec<(BucketID, i64)>,
+    top: (i64, String),
+    seq_counter: i64,
+}
+
+impl Tally {
+    fn new() -> Self {
+        Tally {
+            buckets: Vec::new(),
+            merged: HashMap::new(),
+            pending: Vec::new(),
+            top: (-1i64, String::new()),
+            seq_counter: 0,
+        }
+    }
+
+    fn commit(&mut self, ev: &EpochItem, tokens: i64) {
+        commit_item(
+            &mut self.buckets,
+            &mut self.merged,
+            &mut self.pending,
+            &mut self.top,
+            &mut self.seq_counter,
+            ev,
+            tokens,
+        );
+    }
+
+    /// Commits a step's pending wire items, scaled to the step's prompt delta when their estimates are within 0.3x
+    /// to 3x of it (the last item takes the remainder), else at their estimates.
+    fn commit_step(&mut self, pending_evs: &[&EpochItem], is_first: bool, delta: i64) {
+        let est_sum: i64 = pending_evs
+            .iter()
+            .map(|e| match e {
+                EpochItem::Wire { part, .. } => part.tokens,
+                _ => 0,
+            })
+            .sum();
+        let ratio = if !is_first && delta > 0 && est_sum > 0 {
+            delta as f64 / est_sum as f64
+        } else {
+            1.0
+        };
+        let use_delta = !is_first && delta > 0 && est_sum > 0 && (0.3..=3.0).contains(&ratio);
+        let mut rem = delta;
+        let count = pending_evs.len();
+        for (idx, pe) in pending_evs.iter().enumerate() {
+            let tok = if use_delta {
+                if idx == count - 1 {
+                    rem.max(0)
+                } else {
+                    match pe {
+                        EpochItem::Wire { part, .. } => {
+                            (part.tokens as f64 * ratio + 0.5).floor() as i64
+                        }
+                        _ => 0,
+                    }
+                }
+            } else {
+                match pe {
+                    EpochItem::Wire { part, .. } => part.tokens,
+                    _ => 0,
+                }
+            };
+            rem -= tok;
+            self.commit(pe, tok);
+        }
+    }
+
+    /// The category that took the most of the step, else the baseline for a first step with a system prompt.
+    fn primary(&self, baseline: bool) -> Option<BucketID> {
+        let mut primary: Option<BucketID> = None;
+        let mut best: i64 = -1;
+        for (cat, tok) in &self.pending {
+            if *tok > best {
+                primary = Some(*cat);
+                best = *tok;
             }
         }
-    };
+        if primary.is_none() && baseline {
+            primary = Some(BucketID::Baseline);
+        }
+        primary
+    }
+}
+
+fn ensure_bucket(buckets: &mut Vec<(BucketID, MutBucket)>, id: BucketID) -> usize {
+    match bucket_pos(buckets, id) {
+        Some(pos) => pos,
+        None => {
+            buckets.push((id, MutBucket::default()));
+            buckets.len() - 1
+        }
+    }
+}
+
+/// The resolved system prompt's slices and the tool definitions, ahead of any message.
+fn seed_prompt_buckets(buckets: &mut Vec<(BucketID, MutBucket)>, prompt: &ResolvedPrompt) {
     for (i, s) in prompt.system.iter().enumerate() {
         if s.tokens <= 0 {
             continue;
         }
-        let pos = ensure(&mut buckets, s.category);
+        let pos = ensure_bucket(buckets, s.category);
         let b = &mut buckets[pos].1;
         b.tokens += s.tokens;
         b.count += 1;
@@ -190,7 +276,7 @@ pub(super) fn attribute_epoch(
         let chars = tools_len(&prompt.tools);
         let tokens = estimate_tokens(chars, 3.5);
         if tokens > 0 {
-            let pos = ensure(&mut buckets, BucketID::CmCatalog);
+            let pos = ensure_bucket(buckets, BucketID::CmCatalog);
             let b = &mut buckets[pos].1;
             b.tokens += tokens;
             b.count += 1;
@@ -205,17 +291,75 @@ pub(super) fn attribute_epoch(
             });
         }
     }
+}
+
+/// A shrinking prompt dropped earlier reasoning: scales the reasoning bucket down by the shortfall.
+fn shrink_reasoning(buckets: &mut [(BucketID, MutBucket)], delta: i64) {
+    if let Some((_, rsn)) = buckets.iter_mut().find(|(b, _)| *b == BucketID::Reasoning)
+        && rsn.tokens > 0
+    {
+        let keep = (rsn.tokens + delta).max(0);
+        let scale = keep as f64 / rsn.tokens as f64;
+        rsn.tokens = keep;
+        for it in rsn.items.iter_mut() {
+            it.tokens = (it.tokens as f64 * scale + 0.5).floor() as i64;
+        }
+        rsn.items.retain(|it| it.tokens > 0);
+        rsn.count = rsn.items.len() as i64;
+    }
+}
+
+/// The non-empty buckets, largest first, each with its `top_items` largest items.
+fn build_buckets(buckets: Vec<(BucketID, MutBucket)>, top_items: usize) -> Vec<Bucket> {
+    let mut built: Vec<Bucket> = buckets
+        .into_iter()
+        .filter(|(_, b)| b.tokens > 0)
+        .map(|(id, b)| {
+            let mut items: Vec<BucketItem> = b
+                .items
+                .iter()
+                .map(|it| BucketItem {
+                    id: it.id.clone(),
+                    label: it.label.clone(),
+                    tokens: it.tokens,
+                    chars: it.chars,
+                    r#ref: it.r#ref.clone(),
+                    in_tok: (id == BucketID::Codemode && it.in_tok > 0).then_some(it.in_tok),
+                    out_tok: (id == BucketID::Codemode && it.out_tok > 0).then_some(it.out_tok),
+                })
+                .collect();
+            items.sort_by_key(|i| std::cmp::Reverse(i.tokens));
+            items.truncate(top_items);
+            Bucket {
+                id,
+                tokens: b.tokens,
+                count: b.count,
+                items,
+                in_tok: (id == BucketID::Codemode && b.in_tok > 0).then_some(b.in_tok),
+                out_tok: (id == BucketID::Codemode && b.out_tok > 0).then_some(b.out_tok),
+            }
+        })
+        .collect();
+    built.sort_by_key(|b| std::cmp::Reverse(b.tokens));
+    built
+}
+
+pub(super) fn attribute_epoch(
+    items: &[EpochItem],
+    prompt: &ResolvedPrompt,
+    top_items: i64,
+) -> Attribution {
+    let top_items = top_items.max(0) as usize;
+    let mut tally = Tally::new();
+    seed_prompt_buckets(&mut tally.buckets, prompt);
 
     let last_idx = items
         .iter()
         .rposition(|e| matches!(e, EpochItem::Step { .. }));
     let upto = last_idx.map(|i| i + 1).unwrap_or(items.len());
-    let mut merged: HashMap<String, usize> = HashMap::new();
     let mut steps: Vec<Step> = Vec::new();
-    let mut pending: Vec<(BucketID, i64)> = Vec::new();
     let mut pending_evs: Vec<&EpochItem> = Vec::new();
     let mut dims: Vec<MediaDim> = Vec::new();
-    let mut top = (-1i64, String::new());
     let mut prev_prompt: Option<i64> = None;
     let mut last_cache = (0i64, 0i64, 0i64);
     let mut tot_in: i64 = 0;
@@ -224,7 +368,6 @@ pub(super) fn attribute_epoch(
     let mut misses: i64 = 0;
     let mut media_count: i64 = 0;
     let mut media_bytes: i64 = 0;
-    let mut seq_counter: i64 = 0;
 
     for ev in &items[..upto] {
         match ev {
@@ -256,79 +399,13 @@ pub(super) fn attribute_epoch(
                 } else {
                     ev_prompt - prev_prompt.unwrap()
                 };
-                if !is_first
-                    && delta < 0
-                    && let Some((_, rsn)) =
-                        buckets.iter_mut().find(|(b, _)| *b == BucketID::Reasoning)
-                    && rsn.tokens > 0
-                {
-                    let keep = (rsn.tokens + delta).max(0);
-                    let scale = keep as f64 / rsn.tokens as f64;
-                    rsn.tokens = keep;
-                    for it in rsn.items.iter_mut() {
-                        it.tokens = (it.tokens as f64 * scale + 0.5).floor() as i64;
-                    }
-                    rsn.items.retain(|it| it.tokens > 0);
-                    rsn.count = rsn.items.len() as i64;
+                if !is_first && delta < 0 {
+                    shrink_reasoning(&mut tally.buckets, delta);
                 }
-                let est_sum: i64 = pending_evs
-                    .iter()
-                    .map(|e| match e {
-                        EpochItem::Wire { part, .. } => part.tokens,
-                        _ => 0,
-                    })
-                    .sum();
-                let ratio = if !is_first && delta > 0 && est_sum > 0 {
-                    delta as f64 / est_sum as f64
-                } else {
-                    1.0
-                };
-                let use_delta =
-                    !is_first && delta > 0 && est_sum > 0 && (0.3..=3.0).contains(&ratio);
-                let mut rem = delta;
-                let count = pending_evs.len();
-                for (idx, pe) in pending_evs.iter().enumerate() {
-                    let tok = if use_delta {
-                        if idx == count - 1 {
-                            rem.max(0)
-                        } else {
-                            match pe {
-                                EpochItem::Wire { part, .. } => {
-                                    (part.tokens as f64 * ratio + 0.5).floor() as i64
-                                }
-                                _ => 0,
-                            }
-                        }
-                    } else {
-                        match pe {
-                            EpochItem::Wire { part, .. } => part.tokens,
-                            _ => 0,
-                        }
-                    };
-                    rem -= tok;
-                    commit_item(
-                        &mut buckets,
-                        &mut merged,
-                        &mut pending,
-                        &mut top,
-                        &mut seq_counter,
-                        pe,
-                        tok,
-                    );
-                }
-                let mut primary: Option<BucketID> = None;
-                let mut best: i64 = -1;
-                for (cat, tok) in &pending {
-                    if *tok > best {
-                        primary = Some(*cat);
-                        best = *tok;
-                    }
-                }
-                if primary.is_none() && is_first && !prompt.system.is_empty() {
-                    primary = Some(BucketID::Baseline);
-                }
+                tally.commit_step(&pending_evs, is_first, delta);
+                let primary = tally.primary(is_first && !prompt.system.is_empty());
                 let label = take_utf16(
-                    &top.1.if_empty(if is_first {
+                    &std::mem::take(&mut tally.top.1).if_empty(if is_first {
                         "initial request".into()
                     } else {
                         "continuation".into()
@@ -359,9 +436,9 @@ pub(super) fn attribute_epoch(
                 }
                 prev_prompt = Some(*ev_prompt);
                 last_cache = (*input, *cache_read, *cache_write);
-                pending.clear();
+                tally.pending.clear();
                 pending_evs = Vec::new();
-                top = (-1, String::new());
+                tally.top = (-1, String::new());
             }
         }
     }
@@ -372,49 +449,11 @@ pub(super) fn attribute_epoch(
                 EpochItem::Wire { part, .. } => part.tokens,
                 _ => 0,
             };
-            commit_item(
-                &mut buckets,
-                &mut merged,
-                &mut pending,
-                &mut top,
-                &mut seq_counter,
-                pe,
-                tok,
-            );
+            tally.commit(pe, tok);
         }
     }
 
-    let mut built: Vec<Bucket> = buckets
-        .into_iter()
-        .filter(|(_, b)| b.tokens > 0)
-        .map(|(id, b)| {
-            let mut items: Vec<BucketItem> = b
-                .items
-                .iter()
-                .map(|it| BucketItem {
-                    id: it.id.clone(),
-                    label: it.label.clone(),
-                    tokens: it.tokens,
-                    chars: it.chars,
-                    r#ref: it.r#ref.clone(),
-                    in_tok: (id == BucketID::Codemode && it.in_tok > 0).then_some(it.in_tok),
-                    out_tok: (id == BucketID::Codemode && it.out_tok > 0).then_some(it.out_tok),
-                })
-                .collect();
-            items.sort_by_key(|i| std::cmp::Reverse(i.tokens));
-            items.truncate(top_items);
-            Bucket {
-                id,
-                tokens: b.tokens,
-                count: b.count,
-                items,
-                in_tok: (id == BucketID::Codemode && b.in_tok > 0).then_some(b.in_tok),
-                out_tok: (id == BucketID::Codemode && b.out_tok > 0).then_some(b.out_tok),
-            }
-        })
-        .collect();
-    built.sort_by_key(|b| std::cmp::Reverse(b.tokens));
-
+    let built = build_buckets(tally.buckets, top_items);
     let steps = if steps.len() > 200 {
         steps.split_off(steps.len() - 200)
     } else {
