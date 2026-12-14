@@ -510,22 +510,7 @@ fn render(schema: &Json, ctx: &Ctx, depth: usize, seen: &HashSet<String>) -> Str
         ctx
     };
     if is_truthy(s.get("$ref")) {
-        let name = s.get("$ref").and_then(ref_name);
-        let Some(name) = name else {
-            return "unknown".into();
-        };
-        let Some(def) = nested.definitions.get(&name).cloned() else {
-            return "unknown".into();
-        };
-        if seen.contains(&name) {
-            return "unknown".into();
-        }
-        let mut seen2 = seen.clone();
-        seen2.insert(name);
-        return intersection(vec![
-            render(&def, nested, depth, &seen2),
-            render(&without(s, &["$ref"]), nested, depth + 1, seen),
-        ]);
+        return render_ref(s, nested, depth, seen);
     }
     if let Some(c) = s.get("const") {
         return render_literal(c);
@@ -547,39 +532,7 @@ fn render(schema: &Json, ctx: &Ctx, depth: usize, seen: &HashSet<String>) -> Str
         some => some,
     };
     if let Some(alternatives) = alternatives {
-        let mut items: Vec<Json> = match alternatives {
-            Json::Array(a) => a.clone(),
-            _ => Vec::new(),
-        };
-        if items.iter().any(|i| type_str(obj(i)) == Some("number")) {
-            items.retain(|i| !effect_number_sentinel(obj(i)));
-        }
-        if items.iter().any(|i| type_str(obj(i)) == Some("number"))
-            && items
-                .iter()
-                .all(|i| type_str(obj(i)) == Some("number") || effect_number_sentinel(obj(i)))
-        {
-            return "number".into();
-        }
-        if items.len() == 2
-            && type_str(obj(&items[0])) == Some("object")
-            && !obj(&items[0]).contains_key("properties")
-            && type_str(obj(&items[1])) == Some("array")
-            && !obj(&items[1]).contains_key("items")
-        {
-            return "{}".into();
-        }
-        let members: Vec<String> = items
-            .iter()
-            .map(|i| render(i, nested, depth + 1, seen))
-            .collect();
-        if members.iter().any(|m| m == "unknown") {
-            return "unknown".into();
-        }
-        return intersection(vec![
-            members.join(" | "),
-            render(&without(s, &["anyOf", "oneOf"]), nested, depth + 1, seen),
-        ]);
+        return render_alternatives(alternatives, s, nested, depth, seen);
     }
     if let Some(all) = s.get("allOf")
         && is_truthy(Some(all))
@@ -618,59 +571,129 @@ fn render(schema: &Json, ctx: &Ctx, depth: usize, seen: &HashSet<String>) -> Str
         _ => {}
     }
     if type_str(s) == Some("object") || is_truthy(s.get("properties")) {
-        let required: HashSet<String> = match s.get("required") {
-            Some(Json::Array(r)) => r
-                .iter()
-                .filter_map(|x| x.as_str().map(String::from))
-                .collect(),
-            _ => HashSet::new(),
-        };
-        let empty = Map::new();
-        let props = match s.get("properties") {
-            Some(Json::Object(p)) => p,
-            _ => &empty,
-        };
-        let properties = js_entries(props);
-        let index_type = match s.get("additionalProperties") {
-            Some(ap @ Json::Object(_)) => Some(render(ap, nested, depth + 1, seen)),
-            _ => None,
-        };
-        let field = |name: &String, value: &Json| {
-            format!(
-                "{}{}: {}",
-                render_key(name),
-                if required.contains(name) { "" } else { "?" },
-                render(value, nested, depth + 1, seen)
-            )
-        };
-        if !ctx.pretty {
-            let mut fields: Vec<String> = properties.iter().map(|(n, v)| field(n, v)).collect();
-            if let Some(t) = &index_type {
-                fields.push(format!("[key: string]: {t}"));
-            }
-            return if fields.is_empty() {
-                "{}".into()
-            } else {
-                format!("{{ {} }}", fields.join("; "))
-            };
-        }
-        if properties.is_empty() && index_type.is_none() {
-            return "{}".into();
-        }
-        let pad = "  ".repeat(depth + 1);
-        let mut lines: Vec<String> = properties
-            .iter()
-            .map(|(n, v)| format!("{}{}{},", jsdoc(v, &pad), pad, field(n, v)))
-            .collect();
-        if let Some(t) = &index_type {
-            lines.push(format!("{pad}[key: string]: {t},"));
-        }
-        return format!("{{\n{}\n{}}}", lines.join("\n"), "  ".repeat(depth));
+        return render_object(s, nested, depth, seen);
     }
     if is_effect_empty_struct(schema) {
         return "{}".into();
     }
     "unknown".into()
+}
+
+fn render_ref(s: &Map<String, Json>, nested: &Ctx, depth: usize, seen: &HashSet<String>) -> String {
+    let name = s.get("$ref").and_then(ref_name);
+    let Some(name) = name else {
+        return "unknown".into();
+    };
+    let Some(def) = nested.definitions.get(&name).cloned() else {
+        return "unknown".into();
+    };
+    if seen.contains(&name) {
+        return "unknown".into();
+    }
+    let mut seen2 = seen.clone();
+    seen2.insert(name);
+    return intersection(vec![
+        render(&def, nested, depth, &seen2),
+        render(&without(s, &["$ref"]), nested, depth + 1, seen),
+    ]);
+}
+
+fn render_alternatives(
+    alternatives: &Json,
+    s: &Map<String, Json>,
+    nested: &Ctx,
+    depth: usize,
+    seen: &HashSet<String>,
+) -> String {
+    let mut items: Vec<Json> = match alternatives {
+        Json::Array(a) => a.clone(),
+        _ => Vec::new(),
+    };
+    if items.iter().any(|i| type_str(obj(i)) == Some("number")) {
+        items.retain(|i| !effect_number_sentinel(obj(i)));
+    }
+    if items.iter().any(|i| type_str(obj(i)) == Some("number"))
+        && items
+            .iter()
+            .all(|i| type_str(obj(i)) == Some("number") || effect_number_sentinel(obj(i)))
+    {
+        return "number".into();
+    }
+    if items.len() == 2
+        && type_str(obj(&items[0])) == Some("object")
+        && !obj(&items[0]).contains_key("properties")
+        && type_str(obj(&items[1])) == Some("array")
+        && !obj(&items[1]).contains_key("items")
+    {
+        return "{}".into();
+    }
+    let members: Vec<String> = items
+        .iter()
+        .map(|i| render(i, nested, depth + 1, seen))
+        .collect();
+    if members.iter().any(|m| m == "unknown") {
+        return "unknown".into();
+    }
+    return intersection(vec![
+        members.join(" | "),
+        render(&without(s, &["anyOf", "oneOf"]), nested, depth + 1, seen),
+    ]);
+}
+
+fn render_object(
+    s: &Map<String, Json>,
+    nested: &Ctx,
+    depth: usize,
+    seen: &HashSet<String>,
+) -> String {
+    let required: HashSet<String> = match s.get("required") {
+        Some(Json::Array(r)) => r
+            .iter()
+            .filter_map(|x| x.as_str().map(String::from))
+            .collect(),
+        _ => HashSet::new(),
+    };
+    let empty = Map::new();
+    let props = match s.get("properties") {
+        Some(Json::Object(p)) => p,
+        _ => &empty,
+    };
+    let properties = js_entries(props);
+    let index_type = match s.get("additionalProperties") {
+        Some(ap @ Json::Object(_)) => Some(render(ap, nested, depth + 1, seen)),
+        _ => None,
+    };
+    let field = |name: &String, value: &Json| {
+        format!(
+            "{}{}: {}",
+            render_key(name),
+            if required.contains(name) { "" } else { "?" },
+            render(value, nested, depth + 1, seen)
+        )
+    };
+    if !nested.pretty {
+        let mut fields: Vec<String> = properties.iter().map(|(n, v)| field(n, v)).collect();
+        if let Some(t) = &index_type {
+            fields.push(format!("[key: string]: {t}"));
+        }
+        return if fields.is_empty() {
+            "{}".into()
+        } else {
+            format!("{{ {} }}", fields.join("; "))
+        };
+    }
+    if properties.is_empty() && index_type.is_none() {
+        return "{}".into();
+    }
+    let pad = "  ".repeat(depth + 1);
+    let mut lines: Vec<String> = properties
+        .iter()
+        .map(|(n, v)| format!("{}{}{},", jsdoc(v, &pad), pad, field(n, v)))
+        .collect();
+    if let Some(t) = &index_type {
+        lines.push(format!("{pad}[key: string]: {t},"));
+    }
+    return format!("{{\n{}\n{}}}", lines.join("\n"), "  ".repeat(depth));
 }
 
 /// `jsonSchemaToTypeScript`
