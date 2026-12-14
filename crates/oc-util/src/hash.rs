@@ -1,3 +1,5 @@
+//! Hex digests (`util/src/hash.ts`): SHA-1 for fast content keys and SHA-256.
+
 use sha1::Digest as _;
 
 /// `Hash.fast`: SHA-1 hex digest.

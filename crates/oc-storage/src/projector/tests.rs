@@ -1,3 +1,5 @@
+//! Unit tests for the projector: message insertion with parts, revert summaries and rollback of a failed commit.
+
 use super::*;
 
 /// `insertMessage` (2.2.7): an assistant message inserted with content keeps an empty envelope and writes its

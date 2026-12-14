@@ -1,3 +1,6 @@
+//! The process-wide SQLite connection (`core/src/database/sqlite.ts`): opening, owner-only permissions and
+//! serialized access through closures and transactions.
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
