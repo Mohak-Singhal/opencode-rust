@@ -240,7 +240,7 @@ pub(super) fn line_grammar(fields: &[OptionField], rules: &[String], format: &Fr
         )),
         Freeform::Lark { grammar, .. } => {
             let renamed = regex::Regex::new(r"(?m)^([ \t]*)start([ \t]*:)")
-                .unwrap()
+                .expect("constant regex pattern is valid")
                 .replace(grammar, "${1}fb_start${2}")
                 .to_string();
             lines.push(renamed);

@@ -70,8 +70,9 @@ fn typed(
 // zai-chat
 // ---------------------------------------------------------------------------------------------
 
-static GLM: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)(?:^|/)glm-(\d+)(?:\.(\d+))?(?:-|$)").unwrap());
+static GLM: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:^|/)glm-(\d+)(?:\.(\d+))?(?:-|$)").expect("constant regex pattern is valid")
+});
 
 fn supports_tool_streaming(model_id: &str) -> bool {
     GLM.captures(model_id)
@@ -385,7 +386,7 @@ impl Protocol for VeniceChat {
                             .and_then(|c| venice_meta(c, "thoughtSignature"))
                         {
                             call.as_object_mut()
-                                .unwrap()
+                                .expect("tool calls are JSON objects")
                                 .insert("thought_signature".into(), json!(sig));
                         }
                     }

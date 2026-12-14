@@ -64,7 +64,7 @@ impl VideoProtocol for H3Video {
             Some(a) => Some(a),
         };
         let mut body = json!({"model":r.model.id,"content":content});
-        let obj = body.as_object_mut().unwrap();
+        let obj = body.as_object_mut().expect("json! object literal");
         if let Some(x) = r.duration {
             obj.insert("duration".into(), json!(x));
         }
@@ -163,7 +163,7 @@ impl VideoProtocol for HailuoVideo {
         }
         let subjects:Vec<Value>=r.references.iter().map(|a|Ok(json!({"type":"character","image":[media::media_reference(a,None,"MiniMax Hailuo Video")?.value()]}))).collect::<Result<_,AIError>>()?;
         let mut b = json!({"model":r.model.id,"prompt":r.prompt});
-        let o = b.as_object_mut().unwrap();
+        let o = b.as_object_mut().expect("json! object literal");
         if let Some(a) = &r.start {
             o.insert(
                 "first_frame_image".into(),

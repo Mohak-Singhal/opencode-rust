@@ -274,7 +274,7 @@ fn expand_model(
             body = Some(
                 json!({"additionalModelRequestFields":{"service_tier": tier}})
                     .as_object()
-                    .unwrap()
+                    .expect("json! object literal")
                     .clone(),
             );
         } else {
@@ -335,7 +335,6 @@ fn expand_model(
 
 /// One provider's normalization: models.dev entry -> snapshot, or None when the
 /// provider is skipped (subscription-only, undecodable, or no routed models).
-#[allow(clippy::too_many_arguments)]
 fn process_provider(
     value: &Value,
     recommended: bool,

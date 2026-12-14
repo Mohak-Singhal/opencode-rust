@@ -550,12 +550,13 @@ pub(super) fn lower_messages(
                                 json!({"role": "user", "content": format!("{prev}\n{}", part.text)})
                             }
                         };
-                        *messages.last_mut().unwrap() = replacement;
+                        *messages.last_mut().expect("last message was matched above") = replacement;
                     }
                     Some(Value::Array(prev)) => {
                         let mut content = prev.clone();
                         content.push(text_content(&part.text, cc));
-                        *messages.last_mut().unwrap() = json!({"role": "user", "content": content});
+                        *messages.last_mut().expect("last message was matched above") =
+                            json!({"role": "user", "content": content});
                     }
                     _ => messages.push(match cc {
                         Some(cc) => {

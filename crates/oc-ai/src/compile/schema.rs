@@ -73,7 +73,10 @@ fn enum_type(values: &[Value]) -> Option<Value> {
         return Some(Value::String(types[0].into()));
     }
     if types.len() == 2 && types.contains(&"null") {
-        let non_null = types.iter().find(|t| **t != "null").unwrap();
+        let non_null = types
+            .iter()
+            .find(|t| **t != "null")
+            .expect("types has exactly one non-null entry");
         return Some(Value::Array(vec![
             Value::String((*non_null).into()),
             Value::String("null".into()),
@@ -86,7 +89,10 @@ fn tuple_items_schema(items: &[Value]) -> Value {
     let projected: Vec<Value> = items.iter().map(moonshot_node).collect();
     match projected.len() {
         0 => Value::Object(Object::new()),
-        1 => projected.into_iter().next().unwrap(),
+        1 => projected
+            .into_iter()
+            .next()
+            .expect("projected has exactly one element"),
         _ => {
             let mut o = Object::new();
             o.insert("anyOf".into(), Value::Array(projected));
@@ -309,7 +315,7 @@ fn cut_loops(schema: &Value, target: &str, safe: bool) -> Value {
                     Value::Object(
                         value
                             .as_object()
-                            .unwrap()
+                            .expect("is_object was checked in the branch condition")
                             .iter()
                             .map(|(name, child)| {
                                 (
@@ -327,7 +333,7 @@ fn cut_loops(schema: &Value, target: &str, safe: bool) -> Value {
                     Value::Object(
                         value
                             .as_object()
-                            .unwrap()
+                            .expect("is_object was checked in the branch condition")
                             .iter()
                             .map(|(n, c)| (n.clone(), cut_loops(c, target, safe)))
                             .collect(),
@@ -357,7 +363,7 @@ pub fn gemini_schema(schema: &Object) -> Object {
                 Value::Object(
                     value
                         .as_object()
-                        .unwrap()
+                        .expect("is_object was checked before this branch")
                         .iter()
                         .map(|(name, def)| {
                             (

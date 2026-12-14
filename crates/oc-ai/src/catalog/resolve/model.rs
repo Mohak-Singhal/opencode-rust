@@ -40,7 +40,8 @@ pub fn with_variant(model: &ModelInfo, variant: Option<&str>) -> Result<ModelInf
     Ok(out)
 }
 
-static PLACEHOLDER: Lazy<Regex> = Lazy::new(|| Regex::new(r"\$\{([^}]+)\}").unwrap());
+static PLACEHOLDER: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\$\{([^}]+)\}").expect("constant regex pattern is valid"));
 
 fn unresolved(model: &ModelInfo, base_url: &str) -> Option<ResolveError> {
     let mut variables: Vec<String> = vec![];

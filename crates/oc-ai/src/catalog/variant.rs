@@ -215,16 +215,24 @@ struct ClaudeInfo {
 }
 
 static FAMILY_FIRST: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(?:claude-)?(opus|sonnet|haiku|fable|mythos)-(\d+)(?:[.-](\d+))?").unwrap()
+    Regex::new(r"(?i)(?:claude-)?(opus|sonnet|haiku|fable|mythos)-(\d+)(?:[.-](\d+))?")
+        .expect("constant regex pattern is valid")
 });
 static VERSION_FIRST: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)claude-(\d+)(?:[.-](\d+))?-(opus|sonnet|haiku|fable|mythos)").unwrap()
+    Regex::new(r"(?i)claude-(\d+)(?:[.-](\d+))?-(opus|sonnet|haiku|fable|mythos)")
+        .expect("constant regex pattern is valid")
 });
-static GLM_VERSION: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"glm-?(\d+)(?:(?:[.-]|p)(\d+))?").unwrap());
-static MINIMAX_M2: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)minimax[-.]?m2(?:[.-]|$)").unwrap());
-static KIMI_K2: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)kimi[-.]?k2").unwrap());
-static KIMI_K27_CODE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)kimi[-.]?k2[.-]7-code").unwrap());
+static GLM_VERSION: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"glm-?(\d+)(?:(?:[.-]|p)(\d+))?").expect("constant regex pattern is valid")
+});
+static MINIMAX_M2: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)minimax[-.]?m2(?:[.-]|$)").expect("constant regex pattern is valid")
+});
+static KIMI_K2: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)kimi[-.]?k2").expect("constant regex pattern is valid"));
+static KIMI_K27_CODE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)kimi[-.]?k2[.-]7-code").expect("constant regex pattern is valid")
+});
 
 fn number(s: Option<&str>) -> Option<f64> {
     s.and_then(|s| s.parse::<f64>().ok())

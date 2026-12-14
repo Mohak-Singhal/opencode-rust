@@ -16,9 +16,11 @@ pub type Sections = IndexMap<String, Section>;
 const SECTION_TYPES: [&str; 3] = ["profile", "sso-session", "services"];
 
 static PREFIX_KEY: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"^([A-Za-z0-9_-]+)\s(["']?)([A-Za-z0-9_\-@+.%:/]+)(["']?)$"#).unwrap()
+    Regex::new(r#"^([A-Za-z0-9_-]+)\s(["']?)([A-Za-z0-9_\-@+.%:/]+)(["']?)$"#)
+        .expect("constant regex pattern is valid")
 });
-static COMMENT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(^|\s)[;#]").unwrap());
+static COMMENT: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(^|\s)[;#]").expect("constant regex pattern is valid"));
 
 /// `parseIni`. `Err` for a section named `__proto__` (the whole file is then ignored).
 pub fn parse_ini(text: &str) -> Result<Sections, String> {

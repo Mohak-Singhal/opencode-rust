@@ -15,7 +15,8 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::{Value, json};
 
-static NOVA2: Lazy<Regex> = Lazy::new(|| Regex::new(r"\bamazon\.nova-2-").unwrap());
+static NOVA2: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\bamazon\.nova-2-").expect("constant regex pattern is valid"));
 
 fn http_body_path<'a>(request: &'a LLMRequest, path: &[&str]) -> Option<&'a Value> {
     let body = request.http.as_ref()?.body.as_ref()?;

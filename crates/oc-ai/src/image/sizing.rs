@@ -57,7 +57,8 @@ pub fn is_requested(shape: Shape<'_>) -> bool {
     shape.aspect.is_some() || shape.resolution.is_some()
 }
 
-static TIER: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^(\d+(?:\.\d+)?)k$").unwrap());
+static TIER: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)^(\d+(?:\.\d+)?)k$").expect("constant regex pattern is valid"));
 
 /// `1K` is 1, `2K` is 2, `0.5K` is 0.5; anything else is not a tier.
 pub fn tier(resolution: &str) -> Option<f64> {

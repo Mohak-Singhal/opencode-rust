@@ -305,7 +305,9 @@ impl GeminiParser {
             return Ok(());
         }
         if is_text {
-            let text = obj["text"].as_str().unwrap();
+            let text = obj["text"]
+                .as_str()
+                .expect("is_text implies text is a string");
             if text.is_empty() {
                 return Ok(());
             }
@@ -315,7 +317,10 @@ impl GeminiParser {
                     self.reasoning_id = Some(format!("reasoning-{}", self.next_reasoning));
                     self.next_reasoning += 1;
                 }
-                let id = self.reasoning_id.clone().unwrap();
+                let id = self
+                    .reasoning_id
+                    .clone()
+                    .expect("reasoning_id was set just above");
                 let meta = self.sig_meta(&sig);
                 self.lifecycle.reasoning_delta(events, &id, text, meta);
                 return Ok(());
@@ -325,7 +330,7 @@ impl GeminiParser {
                 self.text_id = Some(format!("text-{}", self.next_text));
                 self.next_text += 1;
             }
-            let id = self.text_id.clone().unwrap();
+            let id = self.text_id.clone().expect("text_id was set just above");
             let meta = self.sig_meta(&self.text_sig);
             self.lifecycle.text_delta(events, &id, text, meta);
             self.text_sig = None;

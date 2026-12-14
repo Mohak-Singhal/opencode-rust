@@ -148,9 +148,11 @@ pub fn adapter() -> Adapter {
     }
 }
 
-static GPT_MAJOR: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)(?:^|/)gpt-(\d+)(?:\.\d+)?(?:-|$)").unwrap());
-static IMAGE_SIZE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\d+)x(\d+)$").unwrap());
+static GPT_MAJOR: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:^|/)gpt-(\d+)(?:\.\d+)?(?:-|$)").expect("constant regex pattern is valid")
+});
+static IMAGE_SIZE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^(\d+)x(\d+)$").expect("constant regex pattern is valid"));
 
 pub fn supports_effort_updates(request: &LLMRequest) -> bool {
     if request.po("contextManagement").is_some() {
@@ -564,5 +566,4 @@ pub fn route() -> Route {
     .channel(Some(channel()))
 }
 
-#[allow(dead_code)]
 fn _unused(_: OpenResponses) {}

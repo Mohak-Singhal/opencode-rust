@@ -50,8 +50,9 @@ enum Sizes {
     Listed(Vec<Size>),
 }
 
-static GPT_IMAGE_1: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^(gpt-image-1|chatgpt-image)").unwrap());
+static GPT_IMAGE_1: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"^(gpt-image-1|chatgpt-image)").expect("constant regex pattern is valid")
+});
 
 fn sizes(model: &str) -> Sizes {
     let id = &model[model.rfind('/').map(|i| i + 1).unwrap_or(0)..];
@@ -247,7 +248,7 @@ impl ImageProtocol for OpenAIImages {
                 obj! { "model" => request.model.id.clone(), "prompt" => request.prompt.clone() };
             append_fields(
                 &mut form,
-                base.as_object().unwrap(),
+                base.as_object().expect("obj! builds an object"),
                 Some(&fields),
                 RESERVED_FORM_FIELDS,
                 None,

@@ -122,7 +122,7 @@ impl Executable {
             }
         };
         let parts: Vec<String> = regex::Regex::new(r#"(?:[^\s"]+|"[^"]*")+"#)
-            .unwrap()
+            .expect("constant regex pattern is valid")
             .find_iter(&command)
             .map(|m| {
                 let s = m.as_str();
@@ -245,7 +245,7 @@ impl Executable {
             }
             response = Some(self.run(ctx, vars).await?);
         }
-        let response = response.unwrap();
+        let response = response.expect("response was filled in the loop above");
         if response.version > 1.0 {
             return Err(
                 "Version of executable is not currently supported, maximum supported version is 1."

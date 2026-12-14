@@ -12,7 +12,7 @@ pub fn released(date: &str) -> f64 {
     let date = date.trim();
     let utc_date = |y: i32, m: u32, d: u32| {
         NaiveDate::from_ymd_opt(y, m, d).map(|nd| {
-            Utc.from_utc_datetime(&nd.and_hms_opt(0, 0, 0).unwrap())
+            Utc.from_utc_datetime(&nd.and_hms_opt(0, 0, 0).expect("midnight is a valid time"))
                 .timestamp_millis() as f64
         })
     };
@@ -20,10 +20,15 @@ pub fn released(date: &str) -> f64 {
     let all_digits = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit());
     match parts.as_slice() {
         [y] if y.len() == 4 && all_digits(y) => {
-            return utc_date(y.parse().unwrap(), 1, 1).unwrap_or(0.0);
+            return utc_date(y.parse().expect("y is four ASCII digits"), 1, 1).unwrap_or(0.0);
         }
         [y, m] if y.len() == 4 && m.len() == 2 && all_digits(y) && all_digits(m) => {
-            return utc_date(y.parse().unwrap(), m.parse().unwrap(), 1).unwrap_or(0.0);
+            return utc_date(
+                y.parse().expect("y and m are ASCII digits"),
+                m.parse().expect("m is two ASCII digits"),
+                1,
+            )
+            .unwrap_or(0.0);
         }
         [y, m, d]
             if y.len() == 4
@@ -33,8 +38,12 @@ pub fn released(date: &str) -> f64 {
                 && all_digits(m)
                 && all_digits(d) =>
         {
-            return utc_date(y.parse().unwrap(), m.parse().unwrap(), d.parse().unwrap())
-                .unwrap_or(0.0);
+            return utc_date(
+                y.parse().expect("y, m and d are ASCII digits"),
+                m.parse().expect("m is two ASCII digits"),
+                d.parse().expect("d is two ASCII digits"),
+            )
+            .unwrap_or(0.0);
         }
         _ => {}
     }
@@ -123,7 +132,7 @@ pub(super) fn cost(input: Option<&SourceCost>) -> Vec<Cost> {
         let Some(key) = tier(&o.when, &mut tiers) else {
             continue;
         };
-        let entry = tiers.get_mut(&key).unwrap();
+        let entry = tiers.get_mut(&key).expect("tier() inserted this key");
         entry.input = o.price.unwrap_or(entry.input);
         entry.cache = CostCache {
             read: o
@@ -138,7 +147,7 @@ pub(super) fn cost(input: Option<&SourceCost>) -> Vec<Cost> {
         let Some(key) = tier(&o.when, &mut tiers) else {
             continue;
         };
-        let entry = tiers.get_mut(&key).unwrap();
+        let entry = tiers.get_mut(&key).expect("tier() inserted this key");
         entry.output = o.price.unwrap_or(entry.output);
     }
     let mut out = vec![base];

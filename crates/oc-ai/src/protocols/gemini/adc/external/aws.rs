@@ -28,7 +28,7 @@ impl Aws {
             .map(js_string)
             .filter(|s| !s.is_empty());
         let caps = regex::Regex::new(r"^(aws)(\d+)$")
-            .unwrap()
+            .expect("constant regex pattern is valid")
             .captures(&environment_id)
             .map(|c| c[2].to_string());
         let (Some(version), Some(verification_url)) = (caps, verification_url) else {

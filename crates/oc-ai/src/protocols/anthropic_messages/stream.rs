@@ -403,7 +403,9 @@ impl Parser {
 
     fn server_tool_result(&mut self, other: &str, block: &Value, events: &mut Vec<LLMEvent>) {
         let s = |k: &str| block.get(k).and_then(Value::as_str);
-        let name = server_tool_name(other).unwrap();
+        let Some(name) = server_tool_name(other) else {
+            return;
+        };
         let content = block.get("content").cloned().unwrap_or(Value::Null);
         let is_error = content
             .as_object()
@@ -462,7 +464,7 @@ impl Parser {
                     ));
                 }
                 self.compactions.insert(
-                    index.unwrap(),
+                    index.expect("valid implies index is Some"),
                     content.and_then(Value::as_str).map(String::from),
                 );
             }
@@ -551,17 +553,11 @@ impl Parser {
     }
 
     fn on_message_delta(&mut self, event: &Value) -> Result<(), AIError> {
-        let delta = event.get("delta");
-        if let Some(d) = delta {
-            if !valid_delta(d) {
-                return Err(self.invalid_event(event));
-            }
-        } else {
+        let Some(d) = event.get("delta").filter(|d| valid_delta(d)) else {
             return Err(self.invalid_event(event));
-        }
+        };
         let usage = map_usage(event.get("usage"), &self.key, Some(event));
         self.usage = merge_usage(self.usage.take(), usage, &self.key);
-        let d = delta.unwrap();
         if let Some(stop) = d.get("stop_reason").and_then(Value::as_str) {
             let metadata = match d.get("stop_sequence").and_then(Value::as_str) {
                 Some(seq) => Some(pm(&self.key, json!({"stopSequence": seq}))),

@@ -81,8 +81,9 @@ pub fn resolve_request_options(request: &LLMRequest) -> LLMRequest {
 /// The first step of `compile`: media URLs, provider refs and tool-result file URIs that name a local file
 /// (`file:`) must be read before sending.
 pub fn reject_local_file_references(request: &LLMRequest) -> Result<(), AIError> {
-    static FILE: once_cell::sync::Lazy<regex::Regex> =
-        once_cell::sync::Lazy::new(|| regex::Regex::new(r"(?i)^\s*file:").unwrap());
+    static FILE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
+        regex::Regex::new(r"(?i)^\s*file:").expect("constant regex pattern is valid")
+    });
     let local = request
         .messages
         .iter()

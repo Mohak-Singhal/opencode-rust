@@ -43,9 +43,12 @@ pub fn finalize(fields: Fields) -> Value {
     )
 }
 
-static GEMINI_25: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)gemini-2[.-]5(?:[.-]|$)").unwrap());
-static GEMINI_MAJOR: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)^gemini(?:-live)?-(\d+)").unwrap());
+static GEMINI_25: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)gemini-2[.-]5(?:[.-]|$)").expect("constant regex pattern is valid")
+});
+static GEMINI_MAJOR: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^gemini(?:-live)?-(\d+)").expect("constant regex pattern is valid")
+});
 
 pub fn routes_legacy_tool_media(model: &str) -> bool {
     GEMINI_25.is_match(model)

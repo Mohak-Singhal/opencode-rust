@@ -224,7 +224,7 @@ fn merge_details(prev: &Value, detail: &Value) -> Option<Value> {
                 "summary"
             };
             let mut out = spread(field);
-            let o = out.as_object_mut().unwrap();
+            let o = out.as_object_mut().expect("spread() returns an object");
             if let Some(sig) = merge_value(
                 g(prev, "signature").as_ref(),
                 g(detail, "signature").as_ref(),
@@ -246,7 +246,7 @@ fn append_details(result: &mut Vec<Value>, details: Vec<Value>) {
     for detail in details {
         let merged = result.last().and_then(|p| merge_details(p, &detail));
         match merged {
-            Some(m) => *result.last_mut().unwrap() = m,
+            Some(m) => *result.last_mut().expect("merged came from result.last()") = m,
             None => result.push(detail),
         }
     }

@@ -35,7 +35,7 @@ impl VideoProtocol for XaiVideo {
             }
         }
         let mut body = json!({"model":req.model.id,"prompt":req.prompt});
-        let obj = body.as_object_mut().unwrap();
+        let obj = body.as_object_mut().expect("json! object literal");
         if let Some(a) = &req.start {
             obj.insert("image".into(), media(a, "xai")?);
         }

@@ -44,7 +44,7 @@ fn repair(input: &str) -> String {
             '\\' => match chars.peek() {
                 Some('"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' | 'u') => {
                     out.push(c);
-                    out.push(chars.next().unwrap());
+                    out.push(chars.next().expect("peek() just returned Some"));
                 }
                 None => out.push(c),
                 Some(_) => out.push_str("\\\\"),

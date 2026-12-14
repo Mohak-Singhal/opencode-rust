@@ -67,7 +67,10 @@ impl ResponsesParser {
         let meta = self.reasoning_meta(item_id, item.encrypted.as_ref());
         self.lifecycle
             .reasoning_start(events, &format!("{item_id}:{index}"), Some(meta));
-        let entry = self.reasoning_items.get_mut(item_id).unwrap();
+        let entry = self
+            .reasoning_items
+            .get_mut(item_id)
+            .expect("item was fetched from reasoning_items above");
         for status in entry.parts.values_mut() {
             *status = PartStatus::Concluded;
         }
@@ -102,7 +105,7 @@ impl ResponsesParser {
             .reasoning_delta(events, &format!("{item_id}:{index}"), delta, None);
         self.reasoning_items
             .get_mut(item_id)
-            .unwrap()
+            .expect("item was checked to exist above")
             .delta_indexes
             .insert(index);
     }

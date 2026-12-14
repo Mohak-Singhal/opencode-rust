@@ -49,7 +49,7 @@ pub fn to_raw_with_header(custom: &Custom, input: &Value, header: Option<&str>) 
     format!(
         "{}\n{}",
         if same {
-            header.unwrap().to_string()
+            header.expect("same implies header is Some").to_string()
         } else {
             format!("{PREFIX} {}", encode(&Value::Object(picked)))
         },
