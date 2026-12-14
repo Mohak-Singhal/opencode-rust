@@ -1,6 +1,31 @@
 //! In-process execution: runs a program in a fresh context and settles worker promises and extension completions.
 
-use super::*;
+use std::cell::{Cell, RefCell};
+use std::io::Read;
+use std::ptr;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+use objc2_javascript_core::{
+    JSContextRef, JSObjectCallAsFunction, JSObjectRef, JSValueIsUndefined, JSValueMakeBoolean,
+    JSValueMakeNumber, JSValueRef,
+};
+use serde_json::Value as Json;
+use tokio::runtime::Handle;
+
+use super::convert::host_to_js;
+use super::runtime::{JsString, Runtime};
+use super::worker::execute_isolated;
+use super::{
+    Bridge, ExtensionCompletion, Target, WorkerResponse, diagnostic_kind, failure,
+    failure_with_kind_and_logs, failure_with_logs,
+};
+use crate::codemode::{ExecResult, ResolvedLimits, ToolCall, bound_output};
+use crate::host::Host;
+use crate::interp::errors::DiagnosticKind;
+use crate::tool_runtime::{Prepared, ToolRuntime};
 
 pub(crate) fn execute(
     code: &str,

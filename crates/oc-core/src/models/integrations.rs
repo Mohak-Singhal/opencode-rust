@@ -1,6 +1,12 @@
 //! Per-location integrations: registration of the built-ins, ChatGPT credential migration, and OpenAI sign-in.
 
-use super::*;
+use std::sync::Arc;
+
+use oc_ai::catalog;
+use oc_ai::credentials::{CredentialValue, Integrations};
+use serde_json::Value;
+
+use super::{LocationIntegrations, Models, PluginKv, method};
 
 impl Models {
     pub(super) fn location_integrations(&self, key: &str) -> Arc<LocationIntegrations> {

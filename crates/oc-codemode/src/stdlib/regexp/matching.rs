@@ -1,6 +1,9 @@
 //! Matching: `lastIndex` stepping, raw matches at an index, and the `exec` result object.
 
-use super::*;
+use super::{Compiled, RegExpData};
+use crate::interp::Rt;
+use crate::object::{Obj, define_data};
+use crate::value::{JsStr, Value};
 
 /// One match: the matched range and each capture's range (`None` when the group did not participate).
 #[derive(Clone, Debug)]

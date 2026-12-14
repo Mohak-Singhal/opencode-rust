@@ -3,8 +3,10 @@
 use super::*;
 use futures::future::BoxFuture;
 use oc_codemode::codemode::ExecutionLimits;
+use oc_codemode::codemode::{CodeMode, ExecResult};
 use oc_codemode::host::{Host, ToolCallError};
 use oc_codemode::tool_runtime::{ToolDef, ToolEntry};
+use rusqlite::OptionalExtension;
 #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
 use std::sync::atomic::AtomicBool;
 

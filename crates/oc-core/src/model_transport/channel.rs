@@ -1,6 +1,22 @@
 //! Channel plumbing for `SessionModelTransport`: queue budgets, channel and owner state, exchange guards, and error helpers.
 
-use super::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::time::Instant;
+
+use oc_ai::AIError;
+use oc_ai::error::{ErrorKind, TransportOperation};
+use oc_ai::route::Headers;
+use oc_ai::route::websocket::{
+    ChannelCheckpoint, ChannelExchange, DirectConnector, FrameStream, WebSocketConnection,
+    WebSocketConnector, WsError, transport_error,
+};
+use parking_lot::Mutex;
+use sha2::Digest;
+use tokio::sync::mpsc;
+
+use super::MAX_STREAM_FAILURES;
 
 pub(super) const SEND_ATTEMPTED: u8 = 0;
 

@@ -1,6 +1,7 @@
 //! Node's Win32 path algorithms: roots, `normalize`, `isAbsolute`, `join`, `dirname`, and `parse`.
 
-use super::*;
+use super::posix::{normalize_string, slice};
+use super::{BACKSLASH, COLON, DOT, Units, at, is_device_root, is_posix_sep, is_sep, units};
 
 // A Win32 path's root: its device (`C:` or `\\server\share`), where the root ends, and whether it is absolute
 // (`win32.resolve`'s parse; `normalize` handles a bare UNC root itself).

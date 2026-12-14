@@ -1,6 +1,12 @@
 //! `AppHost`, the `Host` implementation backed by the app.
 
-use super::*;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use futures::stream::BoxStream;
+use serde_json::Value;
+
+use super::{Host, Synthetic, SyntheticError};
 
 // ---- the server's host --------------------------------------------------------------------------
 

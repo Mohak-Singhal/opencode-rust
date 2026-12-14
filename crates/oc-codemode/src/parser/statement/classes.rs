@@ -1,6 +1,17 @@
 //! Class declarations and expressions: elements, private names, and static blocks (kept as unsupported nodes).
 
-use super::*;
+use std::rc::Rc;
+
+use crate::ast::{
+    Block, Class, ClassElement as AstClassElement, Expr, Ident, Pat, PropKey, PropKind,
+};
+use crate::parser::expression::key_is;
+use crate::parser::node::{ClassElement, InFor};
+use crate::parser::state::{
+    BIND_LEXICAL, Parser, Pos, PrivateNameScope, R, SCOPE_CLASS_FIELD_INIT,
+    SCOPE_CLASS_STATIC_BLOCK, SCOPE_SUPER,
+};
+use crate::parser::tokentype::TT;
 
 impl Parser {
     /// Parses a class declaration (`is_statement`) or expression; the caller builds the node. `nullable_id` is

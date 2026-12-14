@@ -1,6 +1,24 @@
 //! The REPL entry points on [`CodeMode`]: creating a session, running a cell, and evaluating a value in it.
 
-use super::*;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
+
+use serde_json::Value as Json;
+
+use super::output::normalize_numbers;
+use super::parse::parse_program;
+use super::{CodeMode, ExecResult, ToolCall};
+use crate::data::to_boundary;
+use crate::interp::errors::{Diagnostic, DiagnosticKind, Thrown};
+use crate::interp::eval::Frame;
+use crate::interp::globals::{globals, normalize_error};
+use crate::interp::runner::Outcome;
+use crate::interp::{Binding, Builtins, Interp, Interrupt, Site, new_env, set_rt};
+use crate::tool_runtime::ToolRuntime;
 
 impl CodeMode {
     /// REPL session support (leaf-1.2.2): builds a fresh interpreter + global scope

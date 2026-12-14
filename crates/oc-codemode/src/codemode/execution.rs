@@ -1,7 +1,42 @@
 //! Running a program: the async and blocking entry points, the dedicated interpreter thread, and the JSC backend's
 //! custom globals.
 
-use super::*;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(any(
+    all(feature = "jsc-prototype", target_os = "macos"),
+    all(feature = "bun-prototype", target_os = "macos")
+))]
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
+
+#[cfg(any(
+    all(feature = "jsc-prototype", target_os = "macos"),
+    all(feature = "bun-prototype", target_os = "macos")
+))]
+use serde_json::Value as Json;
+
+use super::output::bound_output;
+#[cfg(any(
+    all(feature = "jsc-prototype", target_os = "macos"),
+    all(feature = "bun-prototype", target_os = "macos")
+))]
+use super::validate_jsc_global_data;
+use super::{CodeMode, ExecResult, ExecutionBackend, STACK_SIZE};
+use crate::interp::errors::{Diagnostic, DiagnosticKind};
+use crate::interp::set_rt;
+#[cfg(any(
+    all(feature = "jsc-prototype", target_os = "macos"),
+    all(feature = "bun-prototype", target_os = "macos")
+))]
+use crate::{
+    data::to_boundary,
+    interp::{Builtins, Interp, Interrupt, Site},
+    tool_runtime::ToolRuntime,
+};
 
 impl CodeMode {
     /// Runs one program. The future is `Send`; the interpreter runs on a dedicated thread and host futures are

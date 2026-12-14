@@ -1,6 +1,20 @@
 //! Tool calls from programs: admission, hooks, the call future, `search` from programs, and host value conversion.
 
-use super::*;
+use std::sync::Arc;
+
+use futures::future::LocalBoxFuture;
+use serde_json::{Map, Value as Json, json};
+
+use super::ToolTarget;
+use super::prepared::canonical_segments;
+use crate::ast::Loc;
+use crate::data::{from_json, quote};
+use crate::host::{CallResult, Host, HostValue, ToolCallError, ToolInvocation};
+use crate::interp::errors::{DiagnosticKind, JsResult, Thrown, locate, tool_runtime_error};
+use crate::interp::extensions::Crossed;
+use crate::interp::runner::Resolving;
+use crate::interp::{Rt, Site};
+use crate::value::Value;
 
 fn schema_error(message: &str, path: Option<&str>) -> String {
     match path {

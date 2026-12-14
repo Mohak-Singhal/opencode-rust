@@ -1,6 +1,10 @@
 //! Manifest file maps: snapshot entries, inline files, and directory reads and replacement.
 
-use super::*;
+use std::path::{Path, PathBuf};
+
+use crate::artifact::bundle::decode_text;
+use crate::artifact::provider::locale_compare;
+use crate::artifact::store::Row;
 
 /// The entry's path in the snapshot, which keeps the files' published layout.
 pub(super) fn snapshot_entry(row: &Row) -> String {

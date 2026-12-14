@@ -11,29 +11,23 @@
 //! process ([`Goals`] on the runner engine) and checks per location whether the built-in is enabled.
 
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use oc_ai::types::{ContentPart, Message as LlmMessage, Role};
-use oc_schema::Message;
-use oc_schema::event::Delivery;
-use oc_schema::types::{Metadata, SessionInfo};
+use oc_schema::types::Metadata;
 use oc_storage::Database;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use crate::bus::Bus;
-use crate::runner::Engine;
 
 mod judge;
 mod lifecycle;
 mod text;
 
-use text::{
-    continuation, describe, invalid_input, js_trim, objective_block, same_reason, utf16_len,
-};
 pub use text::{escape, render, truncate, unquote};
+use text::{invalid_input, objective_block};
 
 pub const PLUGIN_ID: &str = "opencode.goal";
 pub const COMMAND: &str = "goal";

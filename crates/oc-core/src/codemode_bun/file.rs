@@ -1,6 +1,17 @@
 //! `Bun.file` / `Bun.write` values: file sinks, reads, writes, mutation previews, and removal.
 
-use super::*;
+use std::fs;
+use std::sync::Arc;
+
+use oc_codemode::host::{HostCall, HostValue};
+use oc_tools::file_access::Target;
+use oc_tools::{ToolContext, file_access};
+use parking_lot::Mutex;
+
+use super::{
+    RecordChange, async_function, file_bytes, function, io_node_error, mime, node_error,
+    permission_error, stat_object, supports,
+};
 
 #[derive(Default)]
 pub(super) struct FileSinkState {

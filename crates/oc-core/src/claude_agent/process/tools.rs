@@ -1,6 +1,15 @@
 //! Pending tool calls and the in-process MCP tool server the CLI calls back into.
 
-use super::*;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+use tokio::sync::watch;
+
+use super::{MCP_PROTOCOL, MCP_SUPPORTED};
+use crate::claude_agent::convert::ToolResult;
+use crate::claude_agent::{convert, js};
 
 // ---------------------------------------------------------------------------------------------
 // Pending tool calls (`tools/pending.ts`)

@@ -1,7 +1,16 @@
 //! Compiling patterns: the compile cache, lookbehind probes, compile errors, pattern escaping, and constructing or
 //! cloning RegExp objects.
 
-use super::*;
+use std::rc::Rc;
+
+use super::{Compiled, Flags, RegExpData, sticky};
+use crate::data::quote_units;
+use crate::interp::Rt;
+use crate::interp::coerce::coerce_to_string;
+use crate::interp::errors::{JsResult, syntax_error};
+use crate::interp::function::arg;
+use crate::object::{Obj, ObjKind};
+use crate::value::{JsStr, Value};
 
 type CompileCache = std::collections::HashMap<(Vec<u16>, String), Rc<Compiled>>;
 

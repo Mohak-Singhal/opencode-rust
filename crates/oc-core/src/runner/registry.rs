@@ -1,6 +1,11 @@
 //! Building a location's tool registries: native built-ins and MCP tools, artifact tools, and `post` plugin tools.
 
-use super::*;
+use std::sync::Arc;
+
+use oc_tools::Registry;
+
+use super::{Engine, full_codemode};
+use crate::location::Location;
 
 impl Engine {
     /// The tools the `post` built-in plugins register after the configured plugins' transforms: the

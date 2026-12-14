@@ -1,6 +1,24 @@
 //! The `execute` tool's host and its execution paths (`execute`, `execute_in`, `execute_env`).
 
-use super::*;
+use std::sync::{Arc, Mutex};
+
+use futures::future::BoxFuture;
+use oc_codemode::codemode::{CodeMode, ExecResult, ExecutionBackend};
+use oc_codemode::execute_tool;
+use oc_codemode::execute_tool::{ExecuteFile, ProgressRows};
+use oc_codemode::host::{
+    CallResult, ExtensionInvocation, Host, HostValue, Json, ToolCallError, ToolInvocation,
+};
+use oc_schema::{Metadata, ToolContent};
+use oc_tools::registry::{ExecuteHooks, NoHooks, execute_tool as run_tool};
+use oc_tools::{Snapshot, Tool, ToolContext, ToolError, ToolResult};
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+use super::{Stopper, codemode_repl, qualified_name, runtime};
+use crate::codemode::fetch::{
+    fetch_authorize, fetch_redirect_check, opencode_api_authorize, opencode_api_fetch,
+};
 
 pub(super) struct Collected {
     pub(super) index: usize,

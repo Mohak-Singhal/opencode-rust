@@ -1,6 +1,13 @@
 //! Escapes: atom and character escapes, back-references, unicode escapes, and unicode property expressions.
 
-use super::*;
+use super::{
+    BACKSLASH, CharSet, R, State, in_sorted, is_character_class_escape, is_control_letter,
+    is_decimal_digit, is_unicode_property_name_character, is_unicode_property_value_character,
+    is_valid_unicode, raise,
+};
+use crate::parser::unicode_data::{
+    BINARY_PROPERTIES, BINARY_PROPERTIES_OF_STRINGS, GENERAL_CATEGORY_VALUES, SCRIPT_VALUES,
+};
 
 impl State<'_> {
     pub(super) fn eat_atom_escape(&mut self) -> R<bool> {

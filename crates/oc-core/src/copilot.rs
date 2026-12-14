@@ -22,20 +22,16 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use indexmap::IndexMap;
-use oc_ai::catalog::copilot::{
-    API_VERSION, AUTO, PROVIDER_ID, Snapshot, State, UTILITY_TITLE_MODELS, decode_snapshot,
-};
-use oc_ai::credentials::flows::copilot::{USER_API_VERSION, normalize_domain};
+use oc_ai::catalog::copilot::{API_VERSION, AUTO, PROVIDER_ID, State};
+use oc_ai::credentials::flows::copilot::normalize_domain;
 use oc_ai::credentials::{CredentialValue, Integrations};
-use oc_ai::route::transport::WireRequest;
-use oc_ai::types::{ContentPart, Message, SystemPart};
 use oc_schema::types::ModelRef;
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
 use crate::bus::Bus;
 use crate::plugin_request::Kind;
-use crate::shared_cache::{FOREVER, INTERVAL, LoadError, SharedCache};
+use crate::shared_cache::{FOREVER, INTERVAL, SharedCache};
 
 mod account;
 mod headers;

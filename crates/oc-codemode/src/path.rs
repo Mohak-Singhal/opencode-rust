@@ -18,15 +18,6 @@ mod posix;
 mod values;
 mod win32;
 
-use posix::{
-    basename, extname, normalize_string, posix_dirname, posix_join, posix_normalize, posix_parse,
-    posix_relative, posix_resolve, slice,
-};
-use values::{node_string_arg, string_arg, to_js_string, truthy, type_error, type_name};
-use win32::{
-    win32_dirname, win32_is_absolute, win32_join, win32_normalize, win32_parse, win32_root,
-};
-
 /// Which of Node's path implementations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flavour {

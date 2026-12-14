@@ -1,7 +1,18 @@
 //! Worker processes: spawning under the Seatbelt sandbox, reusing pooled workers within their CPU and memory budget,
 //! and per-run CPU limits.
 
-use super::*;
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::thread;
+
+use super::{
+    DEFAULT_WORKER_CPU_LIMIT_SECONDS, MAX_POOLED_IDLE_FOOTPRINT_BYTES, MAX_POOLED_RUNS,
+    PooledWorker, WorkerChild,
+};
+use crate::codemode::ResolvedLimits;
 
 pub(super) fn spawn_worker(
     worker: &Path,

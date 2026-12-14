@@ -1,7 +1,29 @@
 //! Execution entry points: one-shot runs, REPL session operations, and the request loop that serves a worker's tool,
 //! extension, and suspend messages until it returns a result.
 
-use super::*;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use serde_json::Value as Json;
+use tokio::runtime::Handle;
+
+use super::process::{
+    can_keep_worker, spawn_worker, take_reusable_worker, worker_cpu_limit_seconds, worker_rusage,
+};
+use super::wire::{b64_encode, decode_result, encode_extensions, failure, write_json_line};
+use super::{
+    CompletedMessage, DEFAULT_WORKER_CPU_LIMIT_SECONDS, DEFAULT_WORKER_MEMORY_LIMIT_BYTES,
+    ExtensionSettled, NEXT_REQ_ID, POOLED_LIFETIME_CPU_LIMIT_SECONDS, PinnedWorker, PooledWorker,
+    Request, SessionOp, WorkerMessage, WorkerResponse, pool_sessions,
+};
+use crate::codemode::{ExecResult, ResolvedLimits};
+use crate::host::Host;
+use crate::interp::errors::{Diagnostic, DiagnosticKind};
+use crate::tool_runtime::Prepared;
+use crate::worker_rpc::{execute_extension_getter, execute_extension_rpc, execute_tool_rpc};
 
 pub(crate) fn execute(
     code: &str,

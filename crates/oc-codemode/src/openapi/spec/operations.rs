@@ -1,6 +1,19 @@
 //! Operations: component definitions, parameters, request bodies, and successful responses as tool input and output.
 
-use super::*;
+use std::collections::{HashMap, HashSet};
+
+use serde_json::{Map, Value as Json, json};
+
+use super::directional::Direction;
+use super::paths::with_definitions;
+use super::{
+    IGNORED_HEADER_PARAMETERS, OperationInput, PlannedBody, PlannedField, Spec, as_array,
+    is_json_media_type, is_record, non_empty_string, normalize_media_type, resolve,
+};
+use crate::data::js_ordered;
+use crate::openapi::types::{
+    Body, BodyMode, InputField, InputLocation, OpenApiError, ParameterStyle, Parsed,
+};
 
 impl<'a> Spec<'a> {
     pub fn component_definitions(

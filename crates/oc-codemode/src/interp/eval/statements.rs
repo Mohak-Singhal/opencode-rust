@@ -1,6 +1,21 @@
 //! Statement execution: blocks, control flow, loops, `try`, and variable declarations.
 
-use super::*;
+use std::rc::Rc;
+
+use futures::future::LocalBoxFuture;
+
+use super::analysis::pattern_names;
+use super::{Completion, Frame, Labels, has_label, loop_exit, materialize_at};
+use crate::ast::{
+    Block, CatchClause, Expr, ForHead, ForInit, Loc, Pat, Stmt, SwitchCase, VarDecl, VarKind,
+};
+use crate::interp::errors::{
+    JsResult, Thrown, invalid_data_at, locate, syntax_error, type_error_at, unsupported_syntax,
+};
+use crate::interp::iteration::builtin_cursor;
+use crate::interp::{Env, iteration, new_env};
+use crate::object;
+use crate::value::{JsStr, PropKey, Value};
 
 impl Frame {
     pub fn exec<'a>(

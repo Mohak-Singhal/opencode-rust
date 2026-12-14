@@ -1,23 +1,14 @@
 //! Public API: build a runtime over tools and run programs. Port of `codemode.ts` and `interpreter/execute.ts`.
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
-use crate::data::{json_number, to_boundary};
 use crate::host::{Extension, Host};
-use crate::interp::errors::{Diagnostic, DiagnosticKind, Thrown};
-use crate::interp::eval::Frame;
-use crate::interp::globals::{GLOBAL_NAMES, globals, normalize_error};
-use crate::interp::runner::Outcome;
-use crate::interp::{Binding, Builtins, Interp, Interrupt, Site, new_env, set_rt};
-use crate::tool_runtime::{Prepared, ToolDescription, ToolEntry, ToolRuntime};
+use crate::interp::errors::Diagnostic;
+use crate::interp::globals::GLOBAL_NAMES;
+use crate::tool_runtime::{Prepared, ToolDescription, ToolEntry};
 
 mod execution;
 mod output;
@@ -26,7 +17,6 @@ mod program;
 mod repl_entry;
 
 pub(crate) use output::bound_output;
-use output::normalize_numbers;
 pub(crate) use parse::parse_program;
 
 /// Resource budgets enforced during each execution. No defaults: absent means unlimited.

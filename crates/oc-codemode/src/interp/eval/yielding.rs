@@ -1,6 +1,18 @@
 //! Generator creation, suspension, `yield`, and `yield*` delegation.
 
-use super::*;
+use std::rc::Rc;
+
+use futures::future::LocalBoxFuture;
+
+use super::Frame;
+use crate::ast::{Expr, Loc};
+use crate::interp::errors::{JsResult, Thrown, type_error, type_error_at};
+use crate::interp::generators::{GeneratorHandle, ReqKind, suspend_body};
+use crate::interp::iteration::builtin_cursor;
+use crate::interp::{Env, iteration};
+use crate::object;
+use crate::object::{Obj, ObjKind};
+use crate::value::{PropKey, Value};
 
 impl Frame {
     pub(super) fn create_generator(

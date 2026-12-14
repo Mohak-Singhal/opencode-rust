@@ -1,6 +1,16 @@
 //! Account endpoints, model lists, auto-route decoding, and the utility-model title hook.
 
-use super::*;
+use std::sync::Arc;
+use std::time::Duration;
+
+use indexmap::IndexMap;
+use oc_ai::catalog::copilot::{API_VERSION, Snapshot, UTILITY_TITLE_MODELS, decode_snapshot};
+use oc_ai::credentials::flows::copilot::USER_API_VERSION;
+use oc_ai::types::{ContentPart, Message, SystemPart};
+use serde_json::{Value, json};
+
+use super::Copilot;
+use crate::shared_cache::LoadError;
 
 /// Effect's trace propagation headers (`b3`, `traceparent`), which the plugin's HTTP client sends like every
 /// traced client.

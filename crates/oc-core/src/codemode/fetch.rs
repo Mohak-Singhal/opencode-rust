@@ -1,6 +1,16 @@
 //! `fetch` authorization for Code Mode programs, including the OpenCode API bridge and redirect checks.
 
-use super::*;
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+use oc_codemode::execute_tool;
+use oc_codemode::host::HostValue;
+use oc_schema::Metadata;
+use oc_tools::ToolContext;
+use oc_tools::host::PermissionError;
+use serde_json::{Value, json};
+
+use super::Stopper;
 
 /// `codemode/fetch.ts`: the same rules as the webfetch tool, so a URL denied there is denied here. A correction
 /// reaches the program as the error's message; a decline ends the execution like a declined tool call.

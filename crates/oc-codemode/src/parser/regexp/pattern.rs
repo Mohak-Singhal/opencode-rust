@@ -1,6 +1,9 @@
 //! The pattern grammar: disjunctions, terms, assertions, quantifiers, atoms, groups, and group names.
 
-use super::*;
+use super::{
+    BACKSLASH, R, State, is_regexp_identifier_part, is_regexp_identifier_start,
+    is_regular_expression_modifier, is_syntax_character, push_code_point, raise,
+};
 
 impl State<'_> {
     pub(super) fn pattern(&mut self) -> R<()> {

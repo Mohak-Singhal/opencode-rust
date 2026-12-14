@@ -1,6 +1,19 @@
 //! Transforming a legacy session's messages and parts into current rows.
 
-use super::*;
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+
+use serde_json::{Map, Value, json};
+
+use super::{
+    MessageRow, SessionRow, SessionUpdate, SourceMessage, SourcePart, TransformResult, Warning,
+    schema,
+};
+use crate::v1_import::js::{js_number, serialize_recent};
+use crate::v1_import::migrate::{
+    legacy_tool_notice, migrate_error, migrate_file, migrate_tool, normalize_finish, synthetic_id,
+    unavailable_file,
+};
 
 // ---------------------------------------------------------------------------------------------------------------
 // transformSession

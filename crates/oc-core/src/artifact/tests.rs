@@ -1,6 +1,12 @@
 //! Unit tests for `artifact`.
 
+use super::bundle::detect_file_mime;
+use super::files::inline_files;
+use super::publish::{PublishCall, require_support};
+use super::store::{delete_row, insert_row, list_rows, update_row};
 use super::*;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 
 // ---- test service scaffolding -----------------------------------------------------------
 

@@ -8,14 +8,10 @@
 //! `decodeMessageRowsWithRefs`), and the wire shapes mirror
 //! `session/runner/to-llm-message.ts`.
 
-use std::collections::{HashMap, HashSet};
-
-use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use oc_schema::types::ModelRef;
-use oc_storage::Database;
 
 pub use crate::context_usage_classify::{
     BucketID, GlobalPaths, bucket_for_source, classify_synthetic, classify_tool_call,
@@ -26,9 +22,7 @@ mod attribution;
 mod loading;
 mod wire;
 
-use attribution::*;
 pub use loading::{get, raw};
-use wire::*;
 
 #[derive(Debug)]
 pub enum Error {

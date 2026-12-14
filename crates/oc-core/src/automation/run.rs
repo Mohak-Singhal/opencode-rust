@@ -1,6 +1,18 @@
 //! Running an automation's action: prompt and subagent targets, shell and code actions, admission, and completion.
 
-use super::*;
+use std::path::Path;
+
+use oc_schema::types::SessionInfo;
+use rusqlite::types::Value as Sql;
+use serde_json::{Map, Value, json};
+
+use super::{
+    AutomationError, Automations, DISABLED_RETRY, Invocation, LATE_AFTER, Values, code, event,
+    json_sql, matches_author, opt, run_session_id, shell, text,
+};
+use crate::automation::record::{Row, kind};
+use crate::automation::timing::{expired, finished, following};
+use crate::permission::{AssertInput, PermissionError};
 
 /// `Model.resolveRef`: a requested subagent model must be an available chat model and its optional variant must
 /// exist. The second list contains the non-chat model types so errors can explain why they cannot run subagents.

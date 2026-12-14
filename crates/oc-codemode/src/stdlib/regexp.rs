@@ -19,7 +19,6 @@ pub use compile::{
 };
 pub use global::{regexp_escape, regexp_global};
 pub use matching::{RawMatch, advance_index, exec_raw, match_to_value, to_length};
-use matching::{find_at, groups_object, slice_value};
 pub use symbols::{
     MatchOutcome, capture_values, get_substitution, replace_matches, replace_with_template,
     replacer_groups, symbol_match, symbol_match_all, symbol_search, symbol_split,
@@ -28,15 +27,7 @@ pub use symbols::{
 use std::cell::Cell;
 use std::rc::Rc;
 
-use crate::data::quote_units;
-use crate::interp::Rt;
-use crate::interp::coerce::coerce_to_string;
-use crate::interp::errors::{JsResult, syntax_error, type_error};
-use crate::interp::function::{
-    NResult, NativeFn, arg, constructor, method, methods, prototype_from, receiver,
-};
-use crate::object::{Obj, ObjKind, define_accessor, define_data};
-use crate::value::{JsStr, Value};
+use crate::value::JsStr;
 
 /// The flags of a regular expression.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

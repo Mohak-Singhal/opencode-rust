@@ -1,7 +1,9 @@
 //! Base64 and hex codecs for `Uint8Array` (`toBase64`/`fromBase64`/`setFromBase64` and the hex forms), with their
 //! option parsing.
 
-use super::*;
+use crate::interp::errors::{JsResult, type_error};
+use crate::object::{Obj, get};
+use crate::value::{PropKey, Value};
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 

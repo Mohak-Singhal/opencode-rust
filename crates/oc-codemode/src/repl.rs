@@ -23,21 +23,17 @@
 //! Mid-cell suspend/resume is intentionally NOT implemented here (deferred to
 //! leaf-1.2.3): interrupting a cell behaves exactly as in one-shot execution.
 
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, mpsc};
 
-use base64::Engine as _;
-use serde_json::{Value as Json, json};
+use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 
 use crate::codemode::{CodeMode, ExecResult};
-use crate::interp::function::{FuncImpl, FuncKind};
-use crate::interp::{Binding, Env, Rt, new_env, set_rt};
-use crate::object::{Attributes, BytesData, MapData, Obj, ObjKind, Slot};
-use crate::value::{JsStr, PropKey, Sym, Value};
+use crate::interp::{Env, Rt};
+use crate::object::ObjKind;
+use crate::value::Value;
 
 // ---------------------------------------------------------------------------
 // Store
@@ -380,7 +376,6 @@ use actor::actor_main;
 #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
 use actor::bun_bindings;
 pub use printer::print_function;
-use snapshot::{decode_snapshot, encode_snapshot, encode_value_alone};
 pub use snapshot::{is_psychoscript_snapshot, is_suspended_session, snapshot_contains_run};
 
 /// One resumed sibling program as reported by the worker.

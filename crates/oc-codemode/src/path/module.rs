@@ -1,6 +1,18 @@
 //! [`Module`] dispatch: each path function by name, `format`, and the Win32 methods that need the session directory.
 
-use super::*;
+use super::posix::{
+    basename, extname, normalize_string, posix_dirname, posix_join, posix_normalize, posix_parse,
+    posix_relative, posix_resolve,
+};
+use super::values::{node_string_arg, string_arg, to_js_string, truthy, type_error, type_name};
+use super::win32::{
+    win32_dirname, win32_is_absolute, win32_join, win32_normalize, win32_parse, win32_root,
+};
+use super::{
+    BACKSLASH, COLON, DOT, Flavour, Module, QUESTION, SLASH, Units, at, is_device_root, is_sep,
+    text, units,
+};
+use crate::host::HostValue;
 
 impl Module {
     pub fn new(flavour: Flavour, cwd: impl Into<String>) -> Module {

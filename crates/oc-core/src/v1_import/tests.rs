@@ -1,6 +1,9 @@
 //! Unit tests for `v1_import`.
 
+use super::js::{decode_uri_component, node_base64_decode};
+use super::migrate::{legacy_tool_notice, migrate_error, normalize_finish};
 use super::*;
+use std::collections::HashSet;
 
 /// `v1-migration.test.ts`: the legacy tool notice, `todowrite` among the removed tools.
 #[test]

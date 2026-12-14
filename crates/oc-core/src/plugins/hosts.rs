@@ -1,6 +1,15 @@
 //! The plugin host lifecycle: creating the sidecar host, its event listeners, announcements, and file-watch rebuilds.
 
-use super::*;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use oc_plugin::{HostEvent, HostOptions, LocationRef, PluginApi, PluginHost};
+use serde_json::Value;
+use tokio::sync::broadcast;
+
+use super::{DomainChange, Notice, Plugins, domain_event};
+use crate::location::Location;
+use crate::plugins::api::CoreApi;
 
 impl Plugins {
     pub fn subscribe_changes(&self) -> broadcast::Receiver<DomainChange> {

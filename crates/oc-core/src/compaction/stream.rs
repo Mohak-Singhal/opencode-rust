@@ -1,6 +1,21 @@
 //! Streaming the summary request and delivering its result.
 
-use super::*;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::StreamExt;
+use oc_ai::error::FailureClassification;
+use oc_ai::route::transport::HttpHook;
+use oc_ai::types::{ContentPart, Message as LlmMessage};
+use oc_ai::{AIError, ErrorKind, LLMEvent, LLMRequest};
+use oc_schema::types::{FinishReason, Metadata, SessionError};
+use serde_json::json;
+
+use super::{NUDGE, SHRINK_STEPS, filled};
+use crate::compaction::engine::recent_user_messages;
+use crate::compaction::estimate::{estimate_llm_request, token_estimate};
+use crate::compaction::flatten::{costs, flatten_and_drop_oldest};
+use crate::compaction::run::{Fail, Mode, Prepared, Res, Run, Streamed, failure};
 
 impl Run<'_> {
     pub(super) async fn stream(

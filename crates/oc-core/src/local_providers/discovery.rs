@@ -1,6 +1,9 @@
 //! Probing local servers (LM Studio, Ollama, vLLM) and decoding their model lists.
 
-use super::*;
+use oc_ai::catalog::local::{Kind, LocalModel, Source};
+use serde_json::{Map, Value};
+
+use super::TIMEOUT;
 
 pub(super) fn index(kind: Kind) -> usize {
     Kind::ALL.iter().position(|k| *k == kind).unwrap_or(0)

@@ -5,9 +5,7 @@
 //! same JS semantics. The callback methods and the comparator sort are the shared `Array` helpers
 //! (`stdlib::array::callback_methods` and `sort_array`), as upstream reuses `callbackMethods` and `sortArray`.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
 use crate::interp::callback::{Callback, apply_collection_callback};
 use crate::interp::coerce::{coerce_to_integer, coerce_to_number, coerce_to_string};
@@ -20,8 +18,8 @@ use crate::interp::iteration::{ArrayCursor, Mode, iterate, iterator_object};
 use crate::interp::limits::{check_array_length, check_string_length};
 use crate::interp::{Rt, Site, describe_value};
 use crate::object::{
-    BytesData, FROZEN, Getter, HIDDEN, Obj, ObjData, ObjKind, define, define_accessor, get,
-    get_str, to_uint8,
+    BytesData, FROZEN, Getter, HIDDEN, Obj, ObjKind, define, define_accessor, get, get_str,
+    to_uint8,
 };
 use crate::stdlib::array::{Elements, sort_array};
 use crate::value::{JsStr, PropKey, Sym, Value};

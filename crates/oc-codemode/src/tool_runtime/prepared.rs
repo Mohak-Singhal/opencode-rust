@@ -1,7 +1,19 @@
 //! Building the tool tree from entries, the search index and catalog, `search` requests, and path resolution with
 //! its error texts.
 
-use super::*;
+use std::sync::{Arc, OnceLock};
+
+use serde_json::{Map, Value as Json, json};
+
+use super::calls::decode_search_input;
+use super::ranking::split_words;
+use super::{
+    Node, Prepared, SearchEntry, ToolDef, ToolDescription, ToolEntry, compare_text, signature_of,
+    tool_expression,
+};
+use crate::data::quote;
+use crate::interp::errors::{DiagnosticKind, JsResult, tool_runtime_error};
+use crate::tool_schema::input_properties;
 
 /// One flattened tool: (dotted path, definition, namespace chain).
 type FlatTool = (String, Arc<ToolDef>, Vec<Option<String>>);

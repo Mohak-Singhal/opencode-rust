@@ -1,6 +1,13 @@
 //! Launch options: CLI arguments, environment, and the initialize request.
 
-use super::*;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde_json::{Map, Value, json};
+
+use super::{SDK_VERSION, env_truthy};
+use crate::claude_agent::process::tools::{PendingTools, ToolServer};
 
 // ---------------------------------------------------------------------------------------------
 // Options

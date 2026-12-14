@@ -1,6 +1,8 @@
 //! Domain change tracking: gating, projection bookkeeping, and the notices sent when a domain changes.
 
-use super::*;
+use serde_json::json;
+
+use super::{GATED_DOMAINS, Notice, Plugins, domain_event};
 
 impl Plugins {
     pub(super) fn gated(domain: &str) -> Option<&'static str> {

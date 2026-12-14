@@ -1,6 +1,13 @@
 //! `includes`, `startsWith`, `endsWith`, `lastIndexOf`, and `substr` over UTF-16 code units.
 
-use super::*;
+use super::units::{clamp, index_of};
+use super::{opt_num, simple, str_arg, with_prims};
+use crate::interp::coerce::Hint;
+use crate::interp::errors::type_error;
+use crate::interp::function::{Method, NResult, arg};
+use crate::number::to_integer_or_infinity;
+use crate::stdlib::regexp::as_regexp;
+use crate::value::{JsStr, Value};
 
 /// `includes`, `startsWith`, and `endsWith` reject a RegExp before converting their search string and position.
 pub(super) fn searching(name: &'static str, op: fn(&[u16], &[u16], Option<f64>) -> bool) -> Method {

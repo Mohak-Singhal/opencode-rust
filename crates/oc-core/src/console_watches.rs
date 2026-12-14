@@ -23,12 +23,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
-use oc_tools::tool::{DefinitionContext, ErrorCause, Namespace, ToolOptions};
-use oc_tools::{Tool, ToolContext, ToolDefinition, ToolError, ToolResult};
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
-use sha2::Digest;
 
 mod api;
 mod describe;
@@ -36,11 +33,9 @@ mod host;
 mod stream;
 mod tools;
 
-use api::{
-    Failure, call, cancel_session, create, expect_ok, forget, invalid, js_number, list, request,
-};
+use api::{Failure, create, forget};
+use describe::sha256;
 pub use describe::{fence, shell_target};
-use describe::{js_regex, label, sha256, title, wake_text};
 pub use host::AppHost;
 pub use stream::WatchEvent;
 use stream::run;

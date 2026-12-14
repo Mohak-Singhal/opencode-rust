@@ -1,7 +1,14 @@
 //! The `RegExp.prototype[Symbol.*]` algorithms the String methods run: `match`, `matchAll`, `replace` (with
 //! `GetSubstitution`), `search`, and `split`.
 
-use super::*;
+use super::matching::{
+    RawMatch, advance_index, exec_raw, find_at, groups_object, slice_value, to_length,
+};
+use super::{Compiled, Flags, RegExpData};
+use crate::interp::Rt;
+use crate::interp::errors::JsResult;
+use crate::object::Obj;
+use crate::value::{JsStr, Value};
 
 /// `String.prototype.match`: every match text for a global regex, else the first match.
 pub enum MatchOutcome {

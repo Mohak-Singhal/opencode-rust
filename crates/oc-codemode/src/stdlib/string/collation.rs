@@ -1,6 +1,8 @@
 //! `localeCompare`: sort keys approximating the ICU root collation JSC uses.
 
-use super::*;
+use unicode_normalization::UnicodeNormalization;
+
+use super::units::{Run, runs};
 
 /// Characters the root collation ignores entirely.
 fn is_ignorable(cp: u32) -> bool {

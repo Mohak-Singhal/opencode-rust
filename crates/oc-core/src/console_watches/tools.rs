@@ -1,6 +1,16 @@
 //! The `watch.*` tools.
 
-use super::*;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use oc_tools::tool::{DefinitionContext, Namespace, ToolOptions};
+use oc_tools::{Tool, ToolContext, ToolDefinition, ToolError, ToolResult};
+use once_cell::sync::Lazy;
+use serde_json::{Map, Value, json};
+
+use super::{MAX_DESCRIPTION, Member, NAMESPACE, NAMESPACE_DESCRIPTION, member};
+use crate::console_watches::api::{Failure, call, create, expect_ok, invalid, list, request};
+use crate::console_watches::describe::{js_regex, label};
 
 // ---- the tools ----------------------------------------------------------------------------------
 

@@ -6,11 +6,10 @@ use std::time::Duration;
 use futures::future::{BoxFuture, FutureExt, Shared};
 use indexmap::IndexMap;
 use parking_lot::Mutex;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
-use oc_ai::{LLMEvent, ToolResultValue};
 use oc_schema::event::SessionEvent;
-use oc_schema::types::{FinishReason, Metadata, ModelRef, SessionError, TokenUsage, ToolContent};
+use oc_schema::types::{FinishReason, Metadata, ModelRef, SessionError, TokenUsage};
 
 use crate::bus::Bus;
 

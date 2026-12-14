@@ -1,6 +1,8 @@
 //! OpenCode Console integration per location: config refresh, skill downloads, feature flags, and the watch task.
 
-use super::*;
+use std::sync::Arc;
+
+use super::Engine;
 
 impl Engine {
     /// `OpencodePlugin.load` + `publish`: load the location's OpenCode Console config, store it as the location's

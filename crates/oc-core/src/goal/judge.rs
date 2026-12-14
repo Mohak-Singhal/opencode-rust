@@ -1,6 +1,16 @@
 //! The idle-time judge: compacting, checking tool use, and asking the model whether the goal is met.
 
-use super::*;
+use std::sync::Arc;
+
+use oc_schema::Message;
+use serde_json::{Value, json};
+
+use super::{
+    Background, Goal, JUDGE, Judged, MAX_STALLS, goal_metadata, js_number, now, number,
+    parse_verdict, read, replace, settle,
+};
+use crate::goal::text::{continuation, escape, render, same_reason};
+use crate::runner::Engine;
 
 impl Engine {
     pub(super) async fn goal_idle_inner(

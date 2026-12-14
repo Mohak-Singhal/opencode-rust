@@ -1,6 +1,6 @@
 //! Node's POSIX path algorithms, plus `normalizeString`, `basename`, and `extname`, which both flavours share.
 
-use super::*;
+use super::{COLON, DOT, SLASH, Units, is_device_root, is_posix_sep, is_sep, last_index_of, units};
 
 // `normalizeString`: resolves `.` and `..` segments.
 pub(super) fn normalize_string(

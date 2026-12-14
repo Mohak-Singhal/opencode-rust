@@ -1,21 +1,11 @@
 //! Statement parsing (acorn's `statement.js`), including the class syntax the AST only keeps as unsupported.
 
 use super::chars::{has_line_break, skip_white_space};
-use super::expression::{FUNC_HANGING_STATEMENT, FUNC_NULLABLE_ID, FUNC_STATEMENT, key_is};
-use super::node::{ClassElement, InFor};
-use super::state::{
-    BIND_LEXICAL, BIND_NONE, BIND_SIMPLE_CATCH, BIND_VAR, DestructuringErrors, Label, LabelKind,
-    Parser, Pos, PrivateNameScope, R, SCOPE_CLASS_FIELD_INIT, SCOPE_CLASS_STATIC_BLOCK,
-    SCOPE_SIMPLE_CATCH, SCOPE_SUPER,
-};
+use super::node::InFor;
+use super::state::{Label, Parser, R};
 use super::tokentype::TT;
-use crate::ast::{
-    self, Block, CatchClause, Class, ClassElement as AstClassElement, ExportDecl, ExportDefault,
-    ExportSpec, Expr, ForHead, ForInit, Ident, ImportAttr, ImportDecl, ImportSpec, Lit, LitValue,
-    ModuleName, ObjectPatMember, Pat, PropKey, PropKind, Stmt, SwitchCase, VarDecl, VarDeclarator,
-    VarKind,
-};
-use std::rc::Rc;
+use crate::ast;
+use crate::ast::{Expr, Stmt, VarDecl, VarKind};
 
 mod classes;
 mod control;

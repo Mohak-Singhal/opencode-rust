@@ -1,6 +1,8 @@
 //! Text helpers for goal prompts: JS-compatible trimming and truncation, escaping, rendering, and descriptions.
 
-use super::*;
+use serde_json::Value;
+
+use super::{CONTINUATION, Goal};
 
 /// The Standard Schema failure message of `Struct({sessionID: String})`, as the RPC service reports it.
 pub(super) fn invalid_input(input: &Value) -> String {

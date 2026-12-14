@@ -1,6 +1,15 @@
 //! Event watches: authorizing, checking, expiring, and reconciling watch automations.
 
-use super::*;
+use std::sync::Arc;
+use std::time::Duration;
+
+use oc_schema::types::SessionInfo;
+use rusqlite::types::Value as Sql;
+use serde_json::{Map, Value, json};
+
+use super::{AutomationError, Automations, Invocation, WatchError, event, matches_author, text};
+use crate::automation::record::{CreateInput, Row, encode_trigger};
+use crate::permission::AssertInput;
 
 impl Automations {
     /// An event watch's creation checks (`create` with an `event` trigger): the session's current agent, the

@@ -1,6 +1,12 @@
 //! Input schemas with definitions, and tool paths derived from `operationId`s or method and path.
 
-use super::*;
+use std::collections::HashSet;
+
+use serde_json::{Map, Value as Json};
+
+use super::non_empty_string;
+use crate::data::js_ordered;
+use crate::openapi::types::InputField;
 
 pub(crate) fn with_definitions(schema: Json, definitions: &Map<String, Json>) -> Json {
     if definitions.is_empty() {

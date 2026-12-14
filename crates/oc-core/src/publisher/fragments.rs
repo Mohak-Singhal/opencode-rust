@@ -1,6 +1,12 @@
 //! Streaming text and reasoning fragments: deltas, pending batches, and flushing.
 
-use super::*;
+use std::sync::Arc;
+
+use oc_schema::event::SessionEvent;
+use oc_schema::types::Metadata;
+use serde_json::json;
+
+use super::{DELTA_BATCH, Fragment, InputFailure, Kind, Publisher, die, input_excerpt, merge};
 
 impl Publisher {
     // ----- fragments -----

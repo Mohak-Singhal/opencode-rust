@@ -1,6 +1,17 @@
 //! Control-flow statements (`break`/`continue`, loops, `switch`, `try`, labels), blocks, and variable declarations.
 
-use super::*;
+use super::StmtContext;
+use crate::ast::{
+    Block, CatchClause, Expr, ForHead, ForInit, Ident, Pat, Stmt, SwitchCase, VarDecl,
+    VarDeclarator, VarKind,
+};
+use crate::parser::expression::{FUNC_HANGING_STATEMENT, FUNC_STATEMENT};
+use crate::parser::node::InFor;
+use crate::parser::state::{
+    BIND_LEXICAL, BIND_NONE, BIND_SIMPLE_CATCH, BIND_VAR, DestructuringErrors, Label, LabelKind,
+    Parser, R, SCOPE_SIMPLE_CATCH,
+};
+use crate::parser::tokentype::TT;
 
 impl Parser {
     pub(super) fn parse_break_continue_statement(&mut self, is_break: bool) -> R<Stmt> {

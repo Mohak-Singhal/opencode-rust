@@ -1,6 +1,19 @@
 //! Unattended Code Mode runs (`check`) with their restricted host.
 
-use super::*;
+use std::sync::{Arc, Mutex};
+
+use futures::future::BoxFuture;
+use oc_codemode::codemode::{CodeMode, CompatibilityProfile, ExecutionLimits};
+use oc_codemode::host::{Host, HostValue, Json, ToolCallError};
+use oc_tools::registry::{ExecuteHooks, execute_tool as run_tool};
+use oc_tools::{Snapshot, ToolContext, ToolError};
+use serde_json::Value;
+
+use super::{Stopper, entries, qualified_name};
+use crate::codemode::execute::{ToolList, ToolListItem, renamed, result_value};
+use crate::codemode::fetch::{
+    fetch_authorize, fetch_redirect_check, opencode_api_authorize, opencode_api_fetch,
+};
 
 /// The host of an automation's code (`CodeModeTool.check`): nested calls get the ids `call_<messageID>_<n>`, run
 /// through the plugin hooks, and see the declared output (or the joined text) like an `execute` call.

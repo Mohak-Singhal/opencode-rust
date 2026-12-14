@@ -1,6 +1,14 @@
 //! Migrating legacy tool calls, errors, finish reasons, and file parts, plus synthetic ids.
 
-use super::*;
+use std::collections::HashSet;
+
+use base64::Engine;
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+use super::MessageRow;
+use crate::v1_import::js::{decode_uri_component, node_base64_decode};
+use crate::v1_import::transform::{get_obj, get_str};
 
 pub(super) const RENAMED_TOOLS: [(&str, &str); 3] = [
     ("bash", "shell"),

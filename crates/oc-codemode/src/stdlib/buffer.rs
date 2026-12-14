@@ -1,6 +1,6 @@
 //! Node's `Buffer` (2.3.1, #64365). Port of `stdlib/buffer.ts`.
 //!
-//! Upstream builds the global on the host's (Bun's) `Buffer`: a Buffer is a Uint8Array (a [`BytesData`] view marked
+//! Upstream builds the global on the host's (Bun's) `Buffer`: a Buffer is a Uint8Array (a [`BytesData`](crate::object::BytesData) view marked
 //! `node`) whose prototype is `Buffer.prototype`, itself inheriting from `Uint8Array.prototype`. Its own statics,
 //! `toString`, `toJSON`, `slice`/`subarray` (views on the same memory) and `equals` are upstream's code; `compare`,
 //! `indexOf`/`lastIndexOf`/`includes`, `write`, `fill`, `copy`, the `read*`/`write*` number methods and the swaps are
@@ -8,35 +8,19 @@
 //! checks and error texts (each error carries Node's `code`). Arguments reach those host methods as upstream passes
 //! them: a Uint8Array as a Buffer over the same memory, a primitive as it is, any other object as a number.
 
-use std::rc::Rc;
-
-use crate::interp::coerce::{coerce_to_number, coerce_to_string};
-use crate::interp::errors::{ErrorType, JsResult, Thrown, type_error};
-use crate::interp::function::{
-    Method, NResult, NativeFn, arg, constructor, method, methods, prototype_from, receiver,
-};
+use crate::interp::coerce::coerce_to_string;
+use crate::interp::errors::{ErrorType, JsResult, Thrown};
 use crate::interp::globals::create_error_value;
-use crate::interp::{Rt, describe_value};
-use crate::number;
-use crate::object::{
-    BytesData, HIDDEN, Obj, ObjKind, define, define_data, get_str, record, to_uint8,
-};
-use crate::stdlib::bytes::encode_base64;
-use crate::value::{JsStr, Value};
+use crate::object::define_data;
+use crate::value::Value;
 
 mod args;
 mod codecs;
 mod global;
 mod host;
 
-use args::{
-    Arg, arg_at, argument, bounds_error, check_bounds, index, integer_arg, invalid_type,
-    number_arg, number_text, offset_or_zero, out_of_range, received, specific_type, to_number,
-};
-use codecs::{byte_length, hex_decode, utf8_chars};
 pub use codecs::{decode, encode, inspect};
 pub use global::{buffer_global, buffer_value, to_text, utf8_text};
-use host::{NUMERIC, Out, fill, host_method, write_bytes};
 
 /// Bun's `kMaxLength`, the bound Node's offset checks name.
 const MAX_LENGTH: f64 = 4_294_967_296.0;

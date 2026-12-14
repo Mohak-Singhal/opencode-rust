@@ -39,8 +39,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use futures::StreamExt;
-use oc_ai::catalog::local::{Discovered, Kind, LocalModel, Source, configured, fold_settings};
+use oc_ai::catalog::local::{Kind, LocalModel, Source, configured, fold_settings};
 use oc_config::schema::Entry;
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Map, Value};
@@ -50,9 +49,7 @@ use crate::bus::Bus;
 mod discovery;
 mod refresh;
 
-use discovery::{
-    Client, has, index, lmstudio, model, ollama_show, ollama_tags, sort_by_key, str_of, vllm,
-};
+use discovery::index;
 
 /// Test-only: replaces the default origins, so tests never reach a real server on 1234, 11434 or 8000. Either one
 /// origin for all three plugins (`http://127.0.0.1:9`), `off` (no default discovery), or per provider

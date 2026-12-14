@@ -1,7 +1,15 @@
 //! Directional projection: hiding `readOnly` properties from requests and `writeOnly` properties from responses,
 //! with cycle-safe caching per direction, and schema normalization.
 
-use super::*;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use serde_json::{Map, Value as Json};
+
+use super::{Spec, as_array, is_record, non_empty_string, resolve_pointer};
+use crate::openapi::json_schema::{from_schema_open_api_3_0, from_schema_open_api_3_1};
+use crate::openapi::types::OpenApiError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Direction {

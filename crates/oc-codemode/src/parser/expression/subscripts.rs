@@ -1,6 +1,10 @@
 //! Member access, calls, optional chains, and async-arrow detection on subscript chains.
 
-use super::*;
+use super::is_arrow;
+use crate::ast::{Expr, ExprOrSpread, Member, MemberProp};
+use crate::parser::node::{ArrowParam, InFor};
+use crate::parser::state::{DestructuringErrors, Parser, Pos, R};
+use crate::parser::tokentype::TT;
 
 impl Parser {
     /// Parses call, dot, and `[]`-subscript expressions.

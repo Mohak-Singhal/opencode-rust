@@ -1,19 +1,9 @@
 //! Expression parsing (acorn's `expression.js`).
 
-use super::chars::has_line_break;
-use super::node::{ArrowParam, InFor};
-use super::state::{
-    BIND_NONE, BIND_OUTSIDE, BIND_VAR, DestructuringErrors, Parser, Pos, R, SCOPE_ARROW,
-    SCOPE_DIRECT_SUPER, SCOPE_SUPER, SCOPE_VAR, TokVal, function_flags,
-};
-use super::tokentype::{Ctx, TT};
 use crate::ast::{
-    AssignOp, BinaryOp, Block, Expr, ExprOrSpread, Function, FunctionBody, FunctionKind, Ident,
-    Lit, LitValue, LogicalOp, Member, MemberProp, ObjectMember, Pat, PropKey, PropKind, Property,
-    Stmt, Template, TemplateElement, UnaryOp, UpdateOp,
+    AssignOp, BinaryOp, Expr, FunctionKind, Lit, LitValue, LogicalOp, MemberProp, Pat, PropKey,
+    UnaryOp,
 };
-use std::collections::HashSet;
-use std::rc::Rc;
 
 mod atoms;
 mod functions;
@@ -22,7 +12,7 @@ mod objects;
 mod operators;
 mod subscripts;
 
-/// Flags for [`Parser::parse_function`] (acorn's `FUNC_*`).
+/// Flags for [`Parser::parse_function`](super::state::Parser::parse_function) (acorn's `FUNC_*`).
 pub(super) const FUNC_STATEMENT: u8 = 1;
 pub(super) const FUNC_HANGING_STATEMENT: u8 = 2;
 pub(super) const FUNC_NULLABLE_ID: u8 = 4;

@@ -1,6 +1,32 @@
 //! One compaction run: preparing the request, summarizing, and publishing the result.
 
-use super::*;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU8;
+
+use oc_ai::catalog::ResolvedModel;
+use oc_ai::route::transport::HttpHook;
+use oc_ai::types::GenerationOptions;
+use oc_ai::{AIError, LLMRequest};
+use oc_schema::Message;
+use oc_schema::event::SessionEvent;
+use oc_schema::types::{Metadata, SessionError, TokenUsage};
+use parking_lot::Mutex;
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+use super::{
+    CACHE_LIFETIME, CompactOutcome, LEGACY_HEADING, NUDGE, PRECOMPUTED_TAIL_SHARE, Trigger,
+    build_prompt_with_jobs,
+};
+use crate::bus::Durable1;
+use crate::compaction::estimate::{
+    PromptView, estimate_prompt_view, has_measured_prompt, previous_compaction, previous_summary,
+    summary_room, token_estimate,
+};
+use crate::compaction::flatten::{fit_output, metadata_key, split_conversation, without_tail};
+use crate::compaction::subagents::{collect_compaction_background, collect_compaction_subagents};
+use crate::recent_text::message_to_text;
+use crate::runner::{Engine, Loaded};
 
 pub(super) enum Fail {
     /// A reply or condition that cannot be used; never retried.

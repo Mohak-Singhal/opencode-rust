@@ -1,6 +1,12 @@
 //! Background jobs: listing, recovery, completion, generations, and subagent reports.
 
-use super::*;
+use std::collections::HashMap;
+
+use oc_tools::host::{JobInfo, JobRecovery, JobStatus};
+use serde_json::{Value, json};
+
+use super::{Jobs, SubagentOutboxReport, SubagentReportState, now, owner_session, recovery_kind};
+use crate::job::subagent::parse_status;
 
 impl Jobs {
     /// `runningBackground`: recovery records of the backgrounded jobs still running (not settling a report or

@@ -1,6 +1,10 @@
 //! Sequence, assignment, conditional, binary-operator, and unary expressions.
 
-use super::*;
+use super::{assign_op, binary_op, is_arrow, is_private_field_access, unary_op};
+use crate::ast::{Expr, LogicalOp, Pat, UpdateOp};
+use crate::parser::node::InFor;
+use crate::parser::state::{BIND_NONE, DestructuringErrors, Parser, Pos, R, TokVal};
+use crate::parser::tokentype::TT;
 
 impl Parser {
     /// The text of the current operator or keyword-operator token.

@@ -1,6 +1,16 @@
 //! Binding declaration, lookup and hoisting, program bodies, and module imports.
 
-use super::*;
+use std::rc::Rc;
+
+use super::analysis::{collect_var_names, pattern_names};
+use super::{Completion, Frame, is_thenable, lit_string};
+use crate::ast::{Expr, ImportDecl, ImportSpec, Loc, Pat, Program, Stmt, VarKind};
+use crate::interp::coerce::coerce_to_string;
+use crate::interp::errors::{
+    JsResult, Thrown, locate, reference_error_at, syntax_error, type_error_at,
+};
+use crate::interp::{Binding, Env, new_env};
+use crate::value::{PropKey, Value};
 
 impl Frame {
     pub(super) fn reserve(

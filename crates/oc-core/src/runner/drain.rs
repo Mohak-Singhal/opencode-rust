@@ -1,6 +1,16 @@
 //! The execution driver loop: draining a session's inbox turn by turn, idle hooks, and title generation.
 
-use super::*;
+use std::sync::Arc;
+
+use oc_schema::event::SessionEvent;
+use oc_schema::types::SessionError;
+use tokio_util::sync::CancellationToken;
+
+use super::{Engine, settle_stale};
+use crate::bus::Durable1;
+use crate::coordinator::DrainError;
+use crate::inbox;
+use crate::inbox::Scope;
 
 impl Engine {
     /// `drain`: `Effect.fn("SessionRunner.drain", { root: true })`, so each drain is one turn under a trace of its

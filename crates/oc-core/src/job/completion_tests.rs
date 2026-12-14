@@ -1,6 +1,7 @@
 //! Tests for background job completion notices and subagent reports.
 
 use super::*;
+use serde_json::json;
 
 fn recovery() -> JobRecovery {
     JobRecovery::Subagent {

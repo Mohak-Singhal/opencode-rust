@@ -1,7 +1,8 @@
 //! Bun's and Node's argument checks for the path functions, and the JavaScript views of host values they need
 //! (class names, truthiness, `String(value)`).
 
-use super::*;
+use super::{Units, units};
+use crate::host::HostValue;
 
 // Bun's `validateString` for the path functions: `The "<name>" property must be of type string, got <type>`.
 pub(super) fn type_error(message: String) -> HostValue {

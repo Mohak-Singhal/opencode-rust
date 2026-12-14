@@ -8,16 +8,13 @@
 //! `ctx.experimental.artifact.transform` (the sidecar's `artifact` transform domain), which may
 //! replace any provider except `local` or pick another default.
 
-use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::location::Location;
@@ -32,14 +29,12 @@ mod store;
 #[cfg(test)]
 use bundle::resolve_entry;
 pub use bundle::{Bundle, ParsedManifest, normalize_path, read_bundle, read_manifest};
-use bundle::{decode_text, detect_file_mime, normalize_files, within};
-use files::{inline_files, read_directory_files, replace_directory_files, snapshot_entry};
+use files::replace_directory_files;
 use provider::locale_compare;
 pub use provider::{Provider, Providers, create_description, providers};
-use publish::{PublishCall, js_trim, require_support};
 #[cfg(test)]
 use publish::{check_destination, plugin_publish_input};
-use store::{Row, delete_row, insert_row, list_rows, load_row, update_row};
+use store::{Row, load_row};
 
 pub mod tools;
 

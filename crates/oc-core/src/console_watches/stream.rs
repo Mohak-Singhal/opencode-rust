@@ -1,6 +1,16 @@
 //! The leader's watch connection: WebSocket streaming with polling fallback, event decoding, and wakes.
 
-use super::*;
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+
+use super::{
+    ACK_LIMIT, BACKOFF, LEASE_CLOSE_CODE, Member, OPEN_TIMEOUT, OVERSIZED_CLOSE_CODE,
+    POLL_RETRY_WEBSOCKET, POLL_WAIT, PROMPT_LIMIT, SILENCE, Synthetic, SyntheticError,
+    WINDOW_LIMIT, WINDOW_MS, deleted_key, leader, streak_key,
+};
+use crate::console_watches::api::{call, cancel_session, js_number};
+use crate::console_watches::describe::{sha256, title, wake_text};
 
 // ---- the event connection -----------------------------------------------------------------------
 

@@ -1,6 +1,10 @@
 //! Recognizing shell commands worth watching and the text describing watches and wakes.
 
-use super::*;
+use once_cell::sync::Lazy;
+use serde_json::{Value, json};
+use sha2::Digest;
+
+use crate::console_watches::stream::WatchEvent;
 
 // ---- auto-watches -------------------------------------------------------------------------------
 

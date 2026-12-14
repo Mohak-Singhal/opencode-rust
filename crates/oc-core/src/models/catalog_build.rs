@@ -1,6 +1,14 @@
 //! Building and caching the model catalog for a location.
 
-use super::*;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use oc_ai::catalog;
+use oc_ai::catalog::{Access, Catalog, ConfigProviders};
+use oc_config::schema::Entry;
+use serde_json::Value;
+
+use super::{HashWriter, Models, method, release_freed_memory};
 
 impl Models {
     /// Build the location catalog (models.dev → data plugins → configured providers).

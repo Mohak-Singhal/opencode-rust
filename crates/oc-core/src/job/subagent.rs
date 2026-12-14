@@ -1,6 +1,12 @@
 //! Subagent jobs: report bodies, notices, delivery, outstanding work, and starting subagents.
 
-use super::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use oc_tools::host::{JobInfo, JobRecovery, JobStatus};
+use serde_json::{Value, json};
+
+use super::{NO_TEXT, StartInput, owner_session};
 
 pub(super) const STILL_RUNNING: &str = "\n\nBackground work still running:\n";
 

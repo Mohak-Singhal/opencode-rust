@@ -12,18 +12,16 @@
 //! - Close: end stdin, then SIGTERM after 2 s and SIGKILL 5 s later if the process is still alive (on Windows both
 //!   terminate it, as Node does, and its exit reports the signal).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
-use serde_json::{Map, Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use super::convert::{self, ToolResult};
 use super::js;
 
 mod options;
@@ -32,7 +30,6 @@ mod tools;
 
 pub use options::{Options, SystemPrompt, args, final_env, initialize_request, is_script};
 use reader::Handlers;
-use tools::McpReply;
 pub use tools::{PendingTools, ToolServer};
 
 /// The SDK version opencode bundles (`CLAUDE_AGENT_SDK_VERSION`).

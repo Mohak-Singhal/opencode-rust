@@ -1,7 +1,13 @@
 //! Property operations on objects: array-index keys, own lookup, prototype-chain reads, writes (including typed
 //! elements), definitions, accessors, removal, and key enumeration.
 
-use super::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use super::{Attributes, DATA, Getter, LazyData, Obj, ObjKind, Setter, Slot};
+use crate::interp::errors::{JsResult, type_error};
+use crate::interp::limits::check_array_length;
+use crate::value::{JsStr, PropKey, Sym, Value};
 
 const MAX_ARRAY_INDEX: f64 = 4_294_967_295.0;
 

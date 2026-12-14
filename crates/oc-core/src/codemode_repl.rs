@@ -16,16 +16,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde_json::{Value as Json, json};
-use tokio_util::sync::CancellationToken;
 
-use oc_codemode::codemode::{CodeMode, ExecResult, ExecutionBackend};
+use oc_codemode::codemode::ExecutionBackend;
 #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
 use oc_codemode::repl::BunReplSession;
-use oc_codemode::repl::{
-    BindingInfo, CellOutcome, ReplSessionHandle, SessionStore, is_untouched_global_this,
-};
+use oc_codemode::repl::{BindingInfo, CellOutcome, ReplSessionHandle, SessionStore};
 use oc_schema::message::{AssistantContent, CompactionStatus, Message, ToolState};
 use oc_storage::Database;
 
@@ -36,9 +33,7 @@ mod cells;
 mod store;
 
 pub use store::{SessionRow, TrackedStore, delete_persisted_in_tx};
-use store::{
-    forget_handle, format_matches_backend, load_row, load_row_db, save_row_in_tx, spawn_warm_handle,
-};
+use store::{forget_handle, load_row, load_row_db};
 
 /// Cells a binding may sit untouched before it spills (upstream `UNLOAD_AFTER_CELLS`).
 pub const UNLOAD_AFTER_CELLS: u64 = 5;

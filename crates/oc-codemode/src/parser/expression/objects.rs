@@ -1,6 +1,18 @@
 //! Object literals and object patterns: properties, property names, `__proto__` clashes, and methods.
 
-use super::*;
+use std::rc::Rc;
+
+use super::{PropHash, utf16_eq};
+use crate::ast::{
+    AssignOp, Expr, Function, FunctionKind, Lit, LitValue, ObjectMember, Pat, PropKey, PropKind,
+    Property,
+};
+use crate::parser::chars::has_line_break;
+use crate::parser::node::InFor;
+use crate::parser::state::{
+    DestructuringErrors, Parser, R, SCOPE_DIRECT_SUPER, SCOPE_SUPER, function_flags,
+};
+use crate::parser::tokentype::TT;
 
 impl Parser {
     fn is_async_prop(&self, key: &PropKey) -> bool {

@@ -1,6 +1,6 @@
 //! The pattern walk in Yarr's order: terms, quantifiers, groups and their modifiers, and group names.
 
-use super::*;
+use super::{ErrorCode, Group, INFINITE, MAX_NESTING, NameFrame, Parser, R, Token, ch};
 
 impl Parser<'_> {
     pub(super) fn run(&mut self) -> R<()> {

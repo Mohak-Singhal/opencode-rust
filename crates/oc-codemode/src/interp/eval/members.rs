@@ -1,6 +1,20 @@
 //! Member references: property resolution, reads, writes, and `delete`.
 
-use super::*;
+use std::rc::Rc;
+
+use futures::future::LocalBoxFuture;
+
+use super::{EvKey, Frame, MemberRef, primitive_key};
+use crate::ast::{Expr, Loc, Member, MemberProp};
+use crate::interp::Env;
+use crate::interp::coerce::{Hint, coerce_to_string};
+use crate::interp::errors::{
+    JsResult, Thrown, invalid_data_at, locate, type_error_at, unsupported_syntax,
+};
+use crate::interp::references::reject_circular_insertion;
+use crate::object;
+use crate::object::{Obj, ObjKind, get_with_receiver, has, remove, set};
+use crate::value::{JsStr, PropKey, ToolRef, Value};
 
 impl Frame {
     pub(super) async fn member_reference(&self, env: &Env, node: &Member) -> JsResult<MemberRef> {

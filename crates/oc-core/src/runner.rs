@@ -2,37 +2,25 @@
 //! execution driver (`core/session/execution.ts`).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use parking_lot::Mutex;
-use rusqlite::OptionalExtension;
-use tokio_util::sync::CancellationToken;
 
-use oc_ai::types::{
-    ContentPart, GenerationOptions, HttpOptions, Message as LlmMessage, ToolChoice, ToolDefinition,
-    ToolEntry,
-};
-use oc_ai::{Client, LLMRequest};
+use oc_ai::Client;
+use oc_ai::types::ToolDefinition;
 use oc_schema::Message;
-use oc_schema::event::{InterruptReason, SessionEvent};
+use oc_schema::event::SessionEvent;
 use oc_schema::message::{CompactionStatus, ToolState};
-use oc_schema::types::{Effect, Metadata, ModelRef, SessionError, SessionInfo};
-use oc_tools::tool::{DefinitionContext, ToolConfig, ToolContext, ToolErrorKind};
+use oc_schema::types::{ModelRef, SessionError, SessionInfo};
 use oc_tools::{Registry, Snapshot};
 
 use crate::agent::{Agent, Agents};
 use crate::app::App;
-use crate::bus::{Bus, Durable1};
-use crate::coordinator::{DrainError, Driver, Exit, Reason};
-use crate::inbox::{self, Scope};
-use crate::instructions::{self, Source};
+use crate::bus::Bus;
+use crate::coordinator::Driver;
+use crate::instructions::Source;
 use crate::location::Location;
 use crate::models::Models;
-use crate::permission::evaluate;
-use crate::retry::{MAX_STEPS_PROMPT, Policy};
-use crate::step::{self, Outcome, StepError, ToolCall, ToolRun, ToolRunner};
 
 mod console;
 mod context;
@@ -302,7 +290,7 @@ impl Engine {
 mod check;
 
 pub use check::CheckEnv;
-use check::{ExecutionDriver, GitSnapshots, LocalTools, RunnerTools};
+use check::{ExecutionDriver, RunnerTools};
 
 pub fn history_for_runner(
     bus: &Bus,

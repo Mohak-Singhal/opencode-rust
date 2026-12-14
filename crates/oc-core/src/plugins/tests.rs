@@ -1,9 +1,9 @@
 //! Unit tests for `plugins`.
 
+use super::catalog::{record_from_json, record_json, skill_files_from_json, skill_files_json};
 use super::{
     BUILTIN_PLUGINS, CatalogTransformCache, CatalogValue, POST_START, activation_notifications,
-    evict_catalog_cache, evict_catalog_cache_enabled, record_from_json, record_json,
-    skill_files_from_json, skill_files_json,
+    evict_catalog_cache, evict_catalog_cache_enabled,
 };
 
 /// The skill domain's files cross the sidecar as `[[id, [[path, text]]]]`; skills without files are left out.
