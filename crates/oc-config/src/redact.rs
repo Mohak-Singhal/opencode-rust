@@ -10,10 +10,11 @@ pub static SECRET_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)(?:api.?key|secret|password|token$|authorization$|cookie$|credential|private.?key)",
     )
-    .unwrap()
+    .expect("constant regex")
 });
 
-static HTTP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^https?://").unwrap());
+static HTTP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^https?://").expect("constant regex"));
 
 fn secret_name(name: &str) -> bool {
     // JS `.` does not match line terminators; names with newlines are vanishingly rare.

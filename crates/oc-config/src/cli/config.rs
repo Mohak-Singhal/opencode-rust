@@ -49,8 +49,8 @@ pub fn merge_records(
     for (key, value) in overlay {
         let merged = if is_record(result.get(key)) && value.is_object() {
             Value::Object(merge_records(
-                result[key].as_object().unwrap(),
-                value.as_object().unwrap(),
+                result[key].as_object().expect("is_record checked"),
+                value.as_object().expect("is_object checked"),
             ))
         } else {
             value.clone()

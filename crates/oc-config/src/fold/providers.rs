@@ -241,7 +241,7 @@ pub fn overlay_model(model: &mut ProviderModel, config: &ProviderModel) {
                         headers: None,
                         body: None,
                     });
-                    list.last_mut().unwrap()
+                    list.last_mut().expect("variant was just pushed")
                 }
             };
             if variant.settings.is_some() {

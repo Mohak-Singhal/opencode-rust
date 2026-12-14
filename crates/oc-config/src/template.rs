@@ -6,14 +6,17 @@ use std::sync::LazyLock;
 use futures::StreamExt;
 use regex::Regex;
 
-static ARGS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)(?:\[Image\s+\d+\]|"[^"]*"|'[^']*'|[^\s"']+)"#).unwrap());
+static ARGS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)(?:\[Image\s+\d+\]|"[^"]*"|'[^']*'|[^\s"']+)"#).expect("constant regex")
+});
 /// `$1..$N`; `$0` stays literal (e.g. awk's `{print $0}`).
-static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$([1-9]\d*)").unwrap());
+static PLACEHOLDER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\$([1-9]\d*)").expect("constant regex"));
 /// One pass over `$ARGUMENTS` and the positionals, so argument text is never expanded again.
 static ARGUMENT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\$(?:ARGUMENTS|([1-9]\d*))").unwrap());
-static SHELL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!`([^`]+)`").unwrap());
+    LazyLock::new(|| Regex::new(r"\$(?:ARGUMENTS|([1-9]\d*))").expect("constant regex"));
+static SHELL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"!`([^`]+)`").expect("constant regex"));
 
 /// Shell interpolation concurrency.
 pub const SHELL_CONCURRENCY: usize = 2;

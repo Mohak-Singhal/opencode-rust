@@ -141,7 +141,9 @@ pub fn normalize(input: &Value) -> NormalizeResult {
     };
     let mut owned = Value::Object(input.clone());
     js_numbers(&mut owned);
-    let input = owned.as_object().unwrap();
+    let input = owned
+        .as_object()
+        .expect("owned was built from Value::Object");
 
     let mut d: Diags = Vec::new();
     let mut encoded = Obj::new();

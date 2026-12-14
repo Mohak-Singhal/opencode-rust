@@ -61,7 +61,7 @@ pub fn statements(entries: &[Entry]) -> Vec<Statement> {
                 Some(source) => organization_message(source.organization.as_deref()),
                 None => CONFIGURATION_POLICY_MESSAGE.to_string(),
             };
-            let info = entry.info().unwrap();
+            let info = entry.info().expect("filtered by info().is_some()");
             info.policies.iter().flatten().map(move |p| Statement {
                 action: p.action,
                 resource: p.resource.clone(),
