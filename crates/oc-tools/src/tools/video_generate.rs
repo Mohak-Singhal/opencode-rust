@@ -247,6 +247,65 @@ impl VideoGenerateTool {
         Ok(asset)
     }
 
+    /// Reads the frame and reference media inputs and assembles the start request.
+    async fn build_request(
+        &self,
+        ctx: &ToolContext,
+        input: &Input,
+        model: &ModelSummary,
+    ) -> Result<serde_json::Map<String, Value>, ToolError> {
+        let start = match input.start.as_deref() {
+            Some(s) => Some(self.read_frame(ctx, s).await?),
+            None => None,
+        };
+        let end = match input.end.as_deref() {
+            Some(e) => Some(self.read_frame(ctx, e).await?),
+            None => None,
+        };
+        let references = match input.references.as_ref() {
+            Some(refs) => {
+                let mut out = Vec::with_capacity(refs.len());
+                for item in refs {
+                    out.push(
+                        self.read_media(ctx, item, &["image", "video", "audio"])
+                            .await?,
+                    );
+                }
+                Some(out)
+            }
+            None => None,
+        };
+
+        let mut request = serde_json::Map::new();
+        request.insert(
+            "model".into(),
+            json!({ "providerID": model.provider_id, "id": model.id }),
+        );
+        request.insert("prompt".into(), json!(input.prompt));
+        if let Some(v) = start {
+            request.insert("start".into(), v);
+        }
+        if let Some(v) = end {
+            request.insert("end".into(), v);
+        }
+        if let Some(v) = references {
+            request.insert("references".into(), Value::Array(v));
+        }
+        if let Some(v) = input.duration {
+            request.insert("duration".into(), json!(v));
+        }
+        if let Some(v) = &input.aspect {
+            request.insert("aspect".into(), json!(v));
+        }
+        if let Some(v) = &input.resolution {
+            request.insert("resolution".into(), json!(v));
+        }
+        if let Some(v) = input.sound {
+            request.insert("sound".into(), json!(v));
+        }
+        Ok(request)
+    }
+
     async fn read_frame(&self, ctx: &ToolContext, value: &str) -> Result<Value, ToolError> {
         self.read_media(ctx, value, &["image"]).await
     }
@@ -363,6 +422,87 @@ fn notify_when_done(host: Arc<dyn ToolHost>, session_id: String, id: String, fil
     });
 }
 
+/// Asks for the tool permission, then external-directory and edit permission for the output path.
+async fn ask_generate_permissions(
+    ctx: &ToolContext,
+    raw: &Value,
+    reference: &str,
+    target: Option<&file_access::Target>,
+) -> Result<(), ToolError> {
+    let mut perm_meta = raw.as_object().cloned().unwrap_or_default();
+    perm_meta.insert("model".into(), json!(reference));
+    ctx.host
+        .ask_permission(ctx.permission(
+            NAME,
+            vec![reference.to_string()],
+            Some(vec!["*".into()]),
+            Some(perm_meta),
+        ))
+        .await
+        .map_err(|e| e.into_tool_error(LEAF))?;
+    if let Some(target) = target {
+        file_access::authorize_external(ctx, &[target], None)
+            .await
+            .map_err(|e| e.into_tool_error(LEAF))?;
+        ctx.host
+            .ask_permission(ctx.permission(
+                "edit",
+                vec![target.resource.clone()],
+                Some(vec!["*".into()]),
+                None,
+            ))
+            .await
+            .map_err(|e| e.into_tool_error(LEAF))?;
+    }
+    Ok(())
+}
+
+/// Registers the video job, moves it to the background, and arranges the completion notice.
+async fn start_background_job(
+    ctx: &ToolContext,
+    id: &str,
+    dest: PathBuf,
+    dest_text: &str,
+    prompt: String,
+) -> Result<(), ToolError> {
+    let host = ctx.host.clone();
+    let blobs_dir = ctx.global.data.join("blobs");
+    let failed = dest_text.to_string();
+    let job_run = run(host.clone(), blobs_dir, id.to_string(), dest);
+    let job_run = async move {
+        job_run
+            .await
+            .map_err(|msg| format!("Video request failed for {failed}: {msg}"))
+    };
+
+    let job = host
+        .job_start(JobStart {
+            id: id.to_string(),
+            kind: NAME.into(),
+            title: Some(prompt),
+            metadata: meta(vec![
+                ("sessionID", json!(ctx.session_id)),
+                ("path", json!(dest_text)),
+            ]),
+            recovery: Some(JobRecovery::Video {
+                session_id: ctx.session_id.clone(),
+                path: dest_text.to_string(),
+                video_id: id.to_string(),
+            }),
+            run: Box::pin(job_run),
+        })
+        .await
+        .map_err(|m| ToolError::with_cause(LEAF, ErrorCause::Error(m)))?;
+    let _ = host.job_background(&job.id).await;
+    notify_when_done(
+        host,
+        ctx.session_id.clone(),
+        id.to_string(),
+        dest_text.to_string(),
+    );
+    Ok(())
+}
+
 #[async_trait]
 impl Tool for VideoGenerateTool {
     fn name(&self) -> &str {
@@ -397,81 +537,9 @@ impl Tool for VideoGenerateTool {
             .as_deref()
             .map(|p| file_access::resolve(&ctx, p, Some(Kind::File)));
 
-        let mut perm_meta = raw.as_object().cloned().unwrap_or_default();
-        perm_meta.insert("model".into(), json!(reference));
-        ctx.host
-            .ask_permission(ctx.permission(
-                NAME,
-                vec![reference.clone()],
-                Some(vec!["*".into()]),
-                Some(perm_meta),
-            ))
-            .await
-            .map_err(|e| e.into_tool_error(LEAF))?;
-        if let Some(target) = &target {
-            file_access::authorize_external(&ctx, &[target], None)
-                .await
-                .map_err(|e| e.into_tool_error(LEAF))?;
-            ctx.host
-                .ask_permission(ctx.permission(
-                    "edit",
-                    vec![target.resource.clone()],
-                    Some(vec!["*".into()]),
-                    None,
-                ))
-                .await
-                .map_err(|e| e.into_tool_error(LEAF))?;
-        }
+        ask_generate_permissions(&ctx, &raw, &reference, target.as_ref()).await?;
 
-        let start = match input.start.as_deref() {
-            Some(s) => Some(self.read_frame(&ctx, s).await?),
-            None => None,
-        };
-        let end = match input.end.as_deref() {
-            Some(e) => Some(self.read_frame(&ctx, e).await?),
-            None => None,
-        };
-        let references = match input.references.as_ref() {
-            Some(refs) => {
-                let mut out = Vec::with_capacity(refs.len());
-                for item in refs {
-                    out.push(
-                        self.read_media(&ctx, item, &["image", "video", "audio"])
-                            .await?,
-                    );
-                }
-                Some(out)
-            }
-            None => None,
-        };
-
-        let mut request = serde_json::Map::new();
-        request.insert(
-            "model".into(),
-            json!({ "providerID": model.provider_id, "id": model.id }),
-        );
-        request.insert("prompt".into(), json!(input.prompt));
-        if let Some(v) = start {
-            request.insert("start".into(), v);
-        }
-        if let Some(v) = end {
-            request.insert("end".into(), v);
-        }
-        if let Some(v) = references {
-            request.insert("references".into(), Value::Array(v));
-        }
-        if let Some(v) = input.duration {
-            request.insert("duration".into(), json!(v));
-        }
-        if let Some(v) = &input.aspect {
-            request.insert("aspect".into(), json!(v));
-        }
-        if let Some(v) = &input.resolution {
-            request.insert("resolution".into(), json!(v));
-        }
-        if let Some(v) = input.sound {
-            request.insert("sound".into(), json!(v));
-        }
+        let request = self.build_request(&ctx, &input, &model).await?;
 
         // Submit in the foreground so rejected requests fail the tool call immediately.
         let started = ctx
@@ -496,36 +564,7 @@ impl Tool for VideoGenerateTool {
             });
         let dest_text = dest.display().to_string();
 
-        let host = ctx.host.clone();
-        let blobs_dir = ctx.global.data.join("blobs");
-        let failed = dest_text.clone();
-        let job_run = run(host.clone(), blobs_dir, id.clone(), dest);
-        let job_run = async move {
-            job_run
-                .await
-                .map_err(|msg| format!("Video request failed for {failed}: {msg}"))
-        };
-
-        let job = host
-            .job_start(JobStart {
-                id: id.clone(),
-                kind: NAME.into(),
-                title: Some(input.prompt),
-                metadata: meta(vec![
-                    ("sessionID", json!(ctx.session_id)),
-                    ("path", json!(dest_text)),
-                ]),
-                recovery: Some(JobRecovery::Video {
-                    session_id: ctx.session_id.clone(),
-                    path: dest_text.clone(),
-                    video_id: id.clone(),
-                }),
-                run: Box::pin(job_run),
-            })
-            .await
-            .map_err(|m| ToolError::with_cause(LEAF, ErrorCause::Error(m)))?;
-        let _ = host.job_background(&job.id).await;
-        notify_when_done(host, ctx.session_id.clone(), id.clone(), dest_text.clone());
+        start_background_job(&ctx, &id, dest, &dest_text, input.prompt).await?;
 
         let content = [
             format!(
