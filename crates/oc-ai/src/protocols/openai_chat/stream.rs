@@ -344,21 +344,7 @@ impl ChatParser {
 
     pub fn handle(&mut self, event: &Value) -> Result<Vec<LLMEvent>, AIError> {
         if let Some(error) = event.get("error").filter(|e| !e.is_null()) {
-            let message = match error {
-                Value::String(s) => s.clone(),
-                other => other
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-            };
-            let status = error.get("code").and_then(Value::as_u64).map(|c| c as u16);
-            return Err(classify_provider_failure(ProviderFailure {
-                message,
-                status,
-                raw_body: Some(encode(event)),
-                ..Default::default()
-            }));
+            return Err(stream_error(event, error));
         }
         let mut events = vec![];
         let choice = event
@@ -381,27 +367,7 @@ impl ChatParser {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
         let finish = match raw_finish {
-            Some(raw) => {
-                let mut details = FinishReasonDetails::raw(
-                    map_finish_reason(event, raw)?,
-                    Some(
-                        choice
-                            .and_then(|c| c.get("native_finish_reason"))
-                            .and_then(Value::as_str)
-                            .unwrap_or(raw)
-                            .to_string(),
-                    ),
-                );
-                if raw == "content_filter" {
-                    details.category = shared::content_filter_category(&[
-                        choice
-                            .and_then(|c| c.get("delta"))
-                            .and_then(|d| d.get("copilot_annotations")),
-                        choice.and_then(|c| c.get("content_filter_results")),
-                    ]);
-                }
-                Some(details)
-            }
+            Some(raw) => Some(finish_details(event, choice, raw)?),
             None => self.finish.clone(),
         };
         let delta = choice
@@ -418,25 +384,7 @@ impl ChatParser {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let reasoning = {
-            let mut fields: Vec<String> = vec![];
-            for f in [
-                self.reasoning_field.clone(),
-                Some("reasoning_content".into()),
-                Some("reasoning".into()),
-                Some("reasoning_text".into()),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                if !fields.contains(&f) {
-                    fields.push(f);
-                }
-            }
-            fields
-                .into_iter()
-                .find_map(|f| dstr(&f).map(|t| (f.clone(), t.to_string())))
-        };
+        let reasoning = self.reasoning_candidate(&dstr);
         let detail_array = delta
             .and_then(|d| d.get("reasoning_details"))
             .and_then(Value::as_array);
@@ -510,124 +458,7 @@ impl ChatParser {
         }
         let count = tool_deltas.len();
         for (position, tool) in tool_deltas.iter().enumerate() {
-            let tid = tool
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty());
-            let matched = self.tool_index_by_id(tid);
-            let fallback = if count > 1 {
-                position as i64
-            } else {
-                self.latest_tool_index.unwrap_or(position as i64)
-            };
-            let fallback_id = self
-                .tool_at(fallback)
-                .map(|t| t.id.clone())
-                .or_else(|| self.pending.get(&fallback).and_then(|p| p.id.clone()));
-            let index = tool
-                .get("index")
-                .and_then(Value::as_i64)
-                .or(matched)
-                .unwrap_or_else(|| match (tid, &fallback_id) {
-                    (Some(id), Some(fid)) if !fid.is_empty() && fid != id => self.next_tool_index,
-                    _ => fallback,
-                });
-            let current = self.tool_at(index).cloned();
-            let pending = self.pending.get(&index).cloned();
-            let custom = tool.get("custom").filter(|c| c.is_object());
-            let fname = tool
-                .get("function")
-                .and_then(|f| f.get("name"))
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .or_else(|| {
-                    custom
-                        .and_then(|c| c.get("name"))
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                });
-            let fargs = tool
-                .get("function")
-                .and_then(|f| f.get("arguments"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let id = current
-                .as_ref()
-                .map(|c| c.id.clone())
-                .or_else(|| pending.as_ref().and_then(|p| p.id.clone()))
-                .or(tid.map(String::from));
-            let name = current
-                .as_ref()
-                .map(|c| c.name.clone())
-                .or_else(|| pending.as_ref().and_then(|p| p.name.clone()))
-                .or(fname.map(String::from));
-            // Custom calls stream raw text; re-encode it as JSON arguments for the call's field.
-            let fragment = match custom {
-                Some(c) => {
-                    let raw = c.get("input").and_then(Value::as_str).unwrap_or("");
-                    if self.custom_calls.insert(index) {
-                        freeform::stream_start(self.custom.get(name.as_deref().unwrap_or("")), raw)
-                    } else {
-                        freeform::stream_delta(raw)
-                    }
-                }
-                None => fargs.to_string(),
-            };
-            let text = format!(
-                "{}{}",
-                pending.as_ref().map(|p| p.input.as_str()).unwrap_or(""),
-                fragment
-            );
-            let extra = pending.as_ref().and_then(|p| p.extra.clone()).or_else(|| {
-                let sig = tool
-                    .get("extra_content")
-                    .and_then(|e| e.get("google"))
-                    .and_then(|g| g.get("thought_signature"))
-                    .and_then(Value::as_str)?;
-                Some(json!({"google": {"thought_signature": sig}}))
-            });
-            self.latest_tool_index = Some(index);
-            self.next_tool_index = self.next_tool_index.max(index + 1);
-            let id = id.filter(|s| !s.is_empty());
-            let name = name.filter(|s| !s.is_empty());
-            if current.is_none() && (id.is_none() || name.is_none()) {
-                self.pending.insert(
-                    index,
-                    PendingDelta {
-                        id,
-                        name,
-                        input: text,
-                        extra,
-                    },
-                );
-                continue;
-            }
-            if pending.is_some() {
-                self.pending.remove(&index);
-            }
-            let pm = extra.map(|e| {
-                let mut inner = Object::new();
-                inner.insert("extraContent".into(), e);
-                let mut pm = Object::new();
-                pm.insert(self.key.clone(), Value::Object(inner));
-                pm
-            });
-            let mut out = vec![];
-            self.tools
-                .append_or_start(
-                    index,
-                    id.as_deref(),
-                    name.as_deref(),
-                    &text,
-                    pm,
-                    "OpenAI Chat tool call delta is missing id or name",
-                    &mut out,
-                )
-                .map_err(|e| e.with_body(encode(event)))?;
-            if !out.is_empty() {
-                self.lifecycle.step_start(&mut events);
-            }
-            events.extend(out);
+            self.apply_tool_delta(position, count, tool, event, &mut events)?;
         }
         let incomplete = matches!(
             finish.as_ref().map(|f| f.normalized),
@@ -649,6 +480,160 @@ impl ChatParser {
             self.finish = finish;
         }
         Ok(events)
+    }
+
+    /// The first reasoning field (the one seen before, else the known names) the delta carries, with its text.
+    fn reasoning_candidate<'a>(
+        &self,
+        dstr: &dyn Fn(&str) -> Option<&'a str>,
+    ) -> Option<(String, String)> {
+        let mut fields: Vec<String> = vec![];
+        for f in [
+            self.reasoning_field.clone(),
+            Some("reasoning_content".into()),
+            Some("reasoning".into()),
+            Some("reasoning_text".into()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !fields.contains(&f) {
+                fields.push(f);
+            }
+        }
+        fields
+            .into_iter()
+            .find_map(|f| dstr(&f).map(|t| (f.clone(), t.to_string())))
+    }
+
+    /// Applies one streamed `tool_calls` delta: starts, appends to or parks (until id and name are known) a call.
+    fn apply_tool_delta(
+        &mut self,
+        position: usize,
+        count: usize,
+        tool: &Value,
+        event: &Value,
+        events: &mut Vec<LLMEvent>,
+    ) -> Result<(), AIError> {
+        let tid = tool
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let matched = self.tool_index_by_id(tid);
+        let fallback = if count > 1 {
+            position as i64
+        } else {
+            self.latest_tool_index.unwrap_or(position as i64)
+        };
+        let fallback_id = self
+            .tool_at(fallback)
+            .map(|t| t.id.clone())
+            .or_else(|| self.pending.get(&fallback).and_then(|p| p.id.clone()));
+        let index = tool
+            .get("index")
+            .and_then(Value::as_i64)
+            .or(matched)
+            .unwrap_or_else(|| match (tid, &fallback_id) {
+                (Some(id), Some(fid)) if !fid.is_empty() && fid != id => self.next_tool_index,
+                _ => fallback,
+            });
+        let current = self.tool_at(index).cloned();
+        let pending = self.pending.get(&index).cloned();
+        let custom = tool.get("custom").filter(|c| c.is_object());
+        let fname = tool
+            .get("function")
+            .and_then(|f| f.get("name"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                custom
+                    .and_then(|c| c.get("name"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            });
+        let fargs = tool
+            .get("function")
+            .and_then(|f| f.get("arguments"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let id = current
+            .as_ref()
+            .map(|c| c.id.clone())
+            .or_else(|| pending.as_ref().and_then(|p| p.id.clone()))
+            .or(tid.map(String::from));
+        let name = current
+            .as_ref()
+            .map(|c| c.name.clone())
+            .or_else(|| pending.as_ref().and_then(|p| p.name.clone()))
+            .or(fname.map(String::from));
+        // Custom calls stream raw text; re-encode it as JSON arguments for the call's field.
+        let fragment = match custom {
+            Some(c) => {
+                let raw = c.get("input").and_then(Value::as_str).unwrap_or("");
+                if self.custom_calls.insert(index) {
+                    freeform::stream_start(self.custom.get(name.as_deref().unwrap_or("")), raw)
+                } else {
+                    freeform::stream_delta(raw)
+                }
+            }
+            None => fargs.to_string(),
+        };
+        let text = format!(
+            "{}{}",
+            pending.as_ref().map(|p| p.input.as_str()).unwrap_or(""),
+            fragment
+        );
+        let extra = pending.as_ref().and_then(|p| p.extra.clone()).or_else(|| {
+            let sig = tool
+                .get("extra_content")
+                .and_then(|e| e.get("google"))
+                .and_then(|g| g.get("thought_signature"))
+                .and_then(Value::as_str)?;
+            Some(json!({"google": {"thought_signature": sig}}))
+        });
+        self.latest_tool_index = Some(index);
+        self.next_tool_index = self.next_tool_index.max(index + 1);
+        let id = id.filter(|s| !s.is_empty());
+        let name = name.filter(|s| !s.is_empty());
+        if current.is_none() && (id.is_none() || name.is_none()) {
+            self.pending.insert(
+                index,
+                PendingDelta {
+                    id,
+                    name,
+                    input: text,
+                    extra,
+                },
+            );
+            return Ok(());
+        }
+        if pending.is_some() {
+            self.pending.remove(&index);
+        }
+        let pm = extra.map(|e| {
+            let mut inner = Object::new();
+            inner.insert("extraContent".into(), e);
+            let mut pm = Object::new();
+            pm.insert(self.key.clone(), Value::Object(inner));
+            pm
+        });
+        let mut out = vec![];
+        self.tools
+            .append_or_start(
+                index,
+                id.as_deref(),
+                name.as_deref(),
+                &text,
+                pm,
+                "OpenAI Chat tool call delta is missing id or name",
+                &mut out,
+            )
+            .map_err(|e| e.with_body(encode(event)))?;
+        if !out.is_empty() {
+            self.lifecycle.step_start(events);
+        }
+        events.extend(out);
+        Ok(())
     }
 
     /// Custom calls close their JSON fragment before every pending call finishes.
@@ -746,4 +731,50 @@ impl StreamParser for ChatParser {
     fn on_halt(&mut self) -> Result<Vec<LLMEvent>, AIError> {
         self.finish_events()
     }
+}
+
+/// A provider error object inside a stream chunk.
+fn stream_error(event: &Value, error: &Value) -> AIError {
+    let message = match error {
+        Value::String(s) => s.clone(),
+        other => other
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+    };
+    let status = error.get("code").and_then(Value::as_u64).map(|c| c as u16);
+    classify_provider_failure(ProviderFailure {
+        message,
+        status,
+        raw_body: Some(encode(event)),
+        ..Default::default()
+    })
+}
+
+/// The finish details of a chunk whose choice carries `raw` as its finish reason.
+fn finish_details(
+    event: &Value,
+    choice: Option<&Value>,
+    raw: &str,
+) -> Result<FinishReasonDetails, AIError> {
+    let mut details = FinishReasonDetails::raw(
+        map_finish_reason(event, raw)?,
+        Some(
+            choice
+                .and_then(|c| c.get("native_finish_reason"))
+                .and_then(Value::as_str)
+                .unwrap_or(raw)
+                .to_string(),
+        ),
+    );
+    if raw == "content_filter" {
+        details.category = shared::content_filter_category(&[
+            choice
+                .and_then(|c| c.get("delta"))
+                .and_then(|d| d.get("copilot_annotations")),
+            choice.and_then(|c| c.get("content_filter_results")),
+        ]);
+    }
+    Ok(details)
 }
