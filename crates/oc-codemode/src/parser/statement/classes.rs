@@ -225,7 +225,31 @@ impl Parser {
         }
 
         // The element name.
-        let key = if let Some(name) = key_name {
+        let key = self.parse_class_element_key(key_name)?;
+        let key_start = key.loc().start as usize;
+        let computed = matches!(key, PropKey::Computed(_));
+
+        // The element value.
+        if self.ty == TT::ParenL || kind != "method" || is_generator || is_async {
+            self.parse_class_method(
+                key,
+                key_start,
+                computed,
+                kind,
+                is_static,
+                is_generator,
+                is_async,
+                constructor_allows_super,
+                start,
+                start_loc,
+            )
+        } else {
+            self.parse_class_field(key, key_start, is_static, start, start_loc)
+        }
+    }
+
+    fn parse_class_element_key(&mut self, key_name: Option<&'static str>) -> R<PropKey> {
+        Ok(if let Some(name) = key_name {
             // `async`, `get`, `set` or `static` were not modifiers: the last token is the name.
             PropKey::Ident(Ident {
                 name: Rc::from(name),
@@ -245,92 +269,111 @@ impl Parser {
             PropKey::Private(self.parse_private_ident()?)
         } else {
             self.parse_property_name()?
-        };
-        let key_start = key.loc().start as usize;
-        let computed = matches!(key, PropKey::Computed(_));
+        })
+    }
 
-        // The element value.
-        if self.ty == TT::ParenL || kind != "method" || is_generator || is_async {
-            let is_constructor = !is_static && !computed && key_is(&key, "constructor");
-            let allows_direct_super = is_constructor && constructor_allows_super;
-            if is_constructor && kind != "method" {
-                return Err(self.raise(key_start, "Constructor can't have get/set modifier"));
-            }
-            let kind = if is_constructor { "constructor" } else { kind };
-            if kind == "constructor" {
-                if is_generator {
-                    return Err(self.raise(key_start, "Constructor can't be a generator"));
-                }
-                if is_async {
-                    return Err(self.raise(key_start, "Constructor can't be an async method"));
-                }
-            } else if is_static && key_is(&key, "prototype") {
-                return Err(self.raise(
-                    key_start,
-                    "Classes may not have a static property named prototype",
-                ));
-            }
-            let value = self.parse_method(is_generator, is_async, allows_direct_super)?;
-            if kind == "get" && !value.params.is_empty() {
-                return Err(self.raise(value.loc.start as usize, "getter should have no params"));
-            }
-            if kind == "set" && value.params.len() != 1 {
-                return Err(self.raise(
-                    value.loc.start as usize,
-                    "setter should have exactly one param",
-                ));
-            }
-            if kind == "set"
-                && let Pat::Rest { loc, .. } = &value.params[0]
-            {
-                return Err(self.raise(loc.start as usize, "Setter cannot use rest params"));
-            }
-            let loc = self.finish_loc(start, start_loc);
-            Ok(Some(ClassElement {
-                is_method: true,
-                kind,
-                is_static,
-                start,
-                key: Some(key),
-                value: None,
-                function: Some(value),
-                is_constructor: kind == "constructor",
-                static_block: None,
-                loc,
-            }))
-        } else {
-            if key_is(&key, "constructor") {
-                return Err(self.raise(key_start, "Classes can't have a field named 'constructor'"));
-            } else if is_static && key_is(&key, "prototype") {
-                return Err(self.raise(
-                    key_start,
-                    "Classes can't have a static field named 'prototype'",
-                ));
-            }
-            let value = if self.eat(TT::Eq)? {
-                // A separate scope, so that `arguments` in the initializer is an error.
-                self.enter_scope(SCOPE_CLASS_FIELD_INIT | SCOPE_SUPER);
-                let value = self.parse_maybe_assign(InFor::No, None)?;
-                self.exit_scope();
-                Some(value)
-            } else {
-                None
-            };
-            self.semicolon()?;
-            let loc = self.finish_loc(start, start_loc);
-            Ok(Some(ClassElement {
-                is_method: false,
-                kind: "field",
-                is_static,
-                start,
-                key: Some(key),
-                value,
-                function: None,
-                is_constructor: false,
-                static_block: None,
-                loc,
-            }))
+    #[allow(clippy::too_many_arguments)]
+    fn parse_class_method(
+        &mut self,
+        key: PropKey,
+        key_start: usize,
+        computed: bool,
+        kind: &'static str,
+        is_static: bool,
+        is_generator: bool,
+        is_async: bool,
+        constructor_allows_super: bool,
+        start: usize,
+        start_loc: Pos,
+    ) -> R<Option<ClassElement>> {
+        let is_constructor = !is_static && !computed && key_is(&key, "constructor");
+        let allows_direct_super = is_constructor && constructor_allows_super;
+        if is_constructor && kind != "method" {
+            return Err(self.raise(key_start, "Constructor can't have get/set modifier"));
         }
+        let kind = if is_constructor { "constructor" } else { kind };
+        if kind == "constructor" {
+            if is_generator {
+                return Err(self.raise(key_start, "Constructor can't be a generator"));
+            }
+            if is_async {
+                return Err(self.raise(key_start, "Constructor can't be an async method"));
+            }
+        } else if is_static && key_is(&key, "prototype") {
+            return Err(self.raise(
+                key_start,
+                "Classes may not have a static property named prototype",
+            ));
+        }
+        let value = self.parse_method(is_generator, is_async, allows_direct_super)?;
+        if kind == "get" && !value.params.is_empty() {
+            return Err(self.raise(value.loc.start as usize, "getter should have no params"));
+        }
+        if kind == "set" && value.params.len() != 1 {
+            return Err(self.raise(
+                value.loc.start as usize,
+                "setter should have exactly one param",
+            ));
+        }
+        if kind == "set"
+            && let Pat::Rest { loc, .. } = &value.params[0]
+        {
+            return Err(self.raise(loc.start as usize, "Setter cannot use rest params"));
+        }
+        let loc = self.finish_loc(start, start_loc);
+        Ok(Some(ClassElement {
+            is_method: true,
+            kind,
+            is_static,
+            start,
+            key: Some(key),
+            value: None,
+            function: Some(value),
+            is_constructor: kind == "constructor",
+            static_block: None,
+            loc,
+        }))
+    }
+
+    fn parse_class_field(
+        &mut self,
+        key: PropKey,
+        key_start: usize,
+        is_static: bool,
+        start: usize,
+        start_loc: Pos,
+    ) -> R<Option<ClassElement>> {
+        if key_is(&key, "constructor") {
+            return Err(self.raise(key_start, "Classes can't have a field named 'constructor'"));
+        } else if is_static && key_is(&key, "prototype") {
+            return Err(self.raise(
+                key_start,
+                "Classes can't have a static field named 'prototype'",
+            ));
+        }
+        let value = if self.eat(TT::Eq)? {
+            // A separate scope, so that `arguments` in the initializer is an error.
+            self.enter_scope(SCOPE_CLASS_FIELD_INIT | SCOPE_SUPER);
+            let value = self.parse_maybe_assign(InFor::No, None)?;
+            self.exit_scope();
+            Some(value)
+        } else {
+            None
+        };
+        self.semicolon()?;
+        let loc = self.finish_loc(start, start_loc);
+        Ok(Some(ClassElement {
+            is_method: false,
+            kind: "field",
+            is_static,
+            start,
+            key: Some(key),
+            value,
+            function: None,
+            is_constructor: false,
+            static_block: None,
+            loc,
+        }))
     }
 
     fn parse_class_static_block(&mut self, start: usize, start_loc: Pos) -> R<Block> {
