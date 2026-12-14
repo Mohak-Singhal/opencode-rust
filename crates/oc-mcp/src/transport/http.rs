@@ -266,40 +266,8 @@ impl HttpTransport {
         options: SendOptions,
         is_auth_retry: bool,
     ) -> Result<(), McpError> {
-        let mut headers = self.common_headers().await?;
-        // Body-derived headers for modern enveloped requests.
-        if jsonrpc::is_request(&message)
-            && let Some(version) = message
-                .get("params")
-                .and_then(|p| p.get("_meta"))
-                .and_then(|m| m.get(PROTOCOL_VERSION_META_KEY))
-                .and_then(Value::as_str)
-        {
-            header_set(&mut headers, "mcp-protocol-version", version);
-            let method = message["method"].as_str().unwrap_or("");
-            header_set(&mut headers, "mcp-method", method);
-            let params = message.get("params");
-            let name = if method == "resources/read" {
-                params.and_then(|p| p.get("uri")).and_then(Value::as_str)
-            } else {
-                params.and_then(|p| p.get("name")).and_then(Value::as_str)
-            };
-            if let Some(name) = name {
-                header_set(&mut headers, "mcp-name", &encode_param_value(name));
-            }
-        }
         let is_handshake = jsonrpc::is_initialize_request(&message);
-        if is_handshake {
-            header_delete(&mut headers, "mcp-session-id");
-        }
-        for (name, value) in &options.headers {
-            if RESERVED_HEADERS.contains(&name.to_lowercase().as_str()) {
-                continue;
-            }
-            header_set(&mut headers, name, value);
-        }
-        header_set(&mut headers, "content-type", "application/json");
-        merge_accept(&mut headers, &["application/json", "text/event-stream"]);
+        let headers = self.post_headers(&message, &options, is_handshake).await?;
         let signal = self.signal(options.request_cancel.as_ref());
         let request = HttpRequest {
             method: Method::POST,
@@ -324,36 +292,115 @@ impl HttpTransport {
                 .map(String::from);
         }
         if !ok {
-            if status == 401 && self.provider.is_some() {
-                let headers = response.headers().clone();
-                drop(response);
-                self.unauthorized(&headers, is_auth_retry, status_text)
-                    .await?;
-                return self.clone().send_inner(message, options, true).await;
-            }
-            let response_headers = response.headers().clone();
-            let text = response.text().await.unwrap_or_default();
-            if status == 403 {
-                insufficient_scope(&response_headers)?;
-            }
-            if status == 400
-                && is_modern_enveloped(&message)
-                && let Ok(parsed) = serde_json::from_str::<Value>(&text)
-                && jsonrpc::validate_message(&parsed).is_ok()
-                && jsonrpc::is_error_response(&parsed)
-                && parsed.get("id") == message.get("id")
-            {
-                self.emit(TransportEvent::Message(parsed));
-                return Ok(());
-            }
-            return Err(McpError::Http {
-                code: SdkErrorCode::ClientHttpNotImplemented,
-                message: format!("Error POSTing to endpoint: {text}"),
-                status,
-                status_text,
-                text: Some(text),
-            });
+            return self
+                .clone()
+                .reject_post(
+                    response,
+                    message,
+                    options,
+                    is_auth_retry,
+                    status,
+                    status_text,
+                )
+                .await;
         }
+        self.clone()
+            .accept_post_response(response, message, options, status)
+            .await
+    }
+
+    /// Builds the POST headers: session, body-derived protocol headers and caller overrides.
+    async fn post_headers(
+        &self,
+        message: &Value,
+        options: &SendOptions,
+        is_handshake: bool,
+    ) -> Result<Headers, McpError> {
+        let mut headers = self.common_headers().await?;
+        // Body-derived headers for modern enveloped requests.
+        if jsonrpc::is_request(&message)
+            && let Some(version) = message
+                .get("params")
+                .and_then(|p| p.get("_meta"))
+                .and_then(|m| m.get(PROTOCOL_VERSION_META_KEY))
+                .and_then(Value::as_str)
+        {
+            header_set(&mut headers, "mcp-protocol-version", version);
+            let method = message["method"].as_str().unwrap_or("");
+            header_set(&mut headers, "mcp-method", method);
+            let params = message.get("params");
+            let name = if method == "resources/read" {
+                params.and_then(|p| p.get("uri")).and_then(Value::as_str)
+            } else {
+                params.and_then(|p| p.get("name")).and_then(Value::as_str)
+            };
+            if let Some(name) = name {
+                header_set(&mut headers, "mcp-name", &encode_param_value(name));
+            }
+        }
+        if is_handshake {
+            header_delete(&mut headers, "mcp-session-id");
+        }
+        for (name, value) in &options.headers {
+            if RESERVED_HEADERS.contains(&name.to_lowercase().as_str()) {
+                continue;
+            }
+            header_set(&mut headers, name, value);
+        }
+        header_set(&mut headers, "content-type", "application/json");
+        merge_accept(&mut headers, &["application/json", "text/event-stream"]);
+        Ok(headers)
+    }
+
+    /// Handles a non-success POST response: auth retry, scope errors, enveloped JSON-RPC errors, HTTP error.
+    async fn reject_post(
+        self: Arc<Self>,
+        response: reqwest::Response,
+        message: Value,
+        options: SendOptions,
+        is_auth_retry: bool,
+        status: u16,
+        status_text: String,
+    ) -> Result<(), McpError> {
+        if status == 401 && self.provider.is_some() {
+            let headers = response.headers().clone();
+            drop(response);
+            self.unauthorized(&headers, is_auth_retry, status_text)
+                .await?;
+            return self.send_inner(message, options, true).await;
+        }
+        let response_headers = response.headers().clone();
+        let text = response.text().await.unwrap_or_default();
+        if status == 403 {
+            insufficient_scope(&response_headers)?;
+        }
+        if status == 400
+            && is_modern_enveloped(&message)
+            && let Ok(parsed) = serde_json::from_str::<Value>(&text)
+            && jsonrpc::validate_message(&parsed).is_ok()
+            && jsonrpc::is_error_response(&parsed)
+            && parsed.get("id") == message.get("id")
+        {
+            self.emit(TransportEvent::Message(parsed));
+            return Ok(());
+        }
+        Err(McpError::Http {
+            code: SdkErrorCode::ClientHttpNotImplemented,
+            message: format!("Error POSTing to endpoint: {text}"),
+            status,
+            status_text,
+            text: Some(text),
+        })
+    }
+
+    /// Handles a success POST response: 202 acknowledgements, SSE streams and JSON bodies.
+    async fn accept_post_response(
+        self: Arc<Self>,
+        response: reqwest::Response,
+        message: Value,
+        options: SendOptions,
+        status: u16,
+    ) -> Result<(), McpError> {
         if status == 202 {
             drop(response);
             if jsonrpc::is_initialized_notification(&message) {
