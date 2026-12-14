@@ -1,3 +1,5 @@
+//! Tests for the keybind table, override decoding and `parse`.
+
 use super::*;
 use serde_json::json;
 

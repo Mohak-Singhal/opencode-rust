@@ -1,3 +1,5 @@
+//! Tests for the v1 tables and the `TuiConfigV1.Info` decode.
+
 use super::*;
 use serde_json::json;
 
