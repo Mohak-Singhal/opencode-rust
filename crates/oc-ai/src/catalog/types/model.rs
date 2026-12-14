@@ -4,10 +4,8 @@ use super::compatibility::supports_text;
 use super::{HeaderMap, de_num, ser_num};
 use crate::json::Object;
 use crate::types::Compatibility;
-use indexmap::IndexMap;
 use oc_schema::types::FreeformFormat;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 // ---------------------------------------------------------------------------------------------
 // Model.Info
