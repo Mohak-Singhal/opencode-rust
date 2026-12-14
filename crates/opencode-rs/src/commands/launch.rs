@@ -1,0 +1,226 @@
+//! `serve`, the default command (the TUI) and `mini`, with the service and updater hooks the TUI
+//! is given.
+
+use super::*;
+
+pub(super) async fn serve(global: &Global, input: &Input) -> anyhow::Result<i32> {
+    let (svc, stdio) = (input.flag("service"), input.flag("stdio"));
+    if svc && stdio {
+        anyhow::bail!("--service and --stdio cannot be combined");
+    }
+    let cors = input.list("cors");
+    crate::serve::run(
+        global,
+        crate::serve::Options {
+            mode: if svc {
+                crate::serve::Mode::Service
+            } else if stdio {
+                crate::serve::Mode::Stdio
+            } else {
+                crate::serve::Mode::Default
+            },
+            hostname: input.str("hostname"),
+            port: input.int("port"),
+            cors: (!cors.is_empty()).then_some(cors),
+        },
+    )
+    .await
+}
+
+fn on_start(reason: service::StartReason, previous: Option<&str>) {
+    tracing::info!(
+        reason = reason.as_str(),
+        previousVersion = previous.unwrap_or(""),
+        "background service starting"
+    );
+    write_stderr(match reason {
+        service::StartReason::VersionMismatch => {
+            "Restarting background server (version mismatch)...\n"
+        }
+        service::StartReason::Missing => "Starting background server...\n",
+    });
+}
+
+fn tui_options(
+    input: &Input,
+    server: &connection::Resolved,
+    requested_server: bool,
+) -> oc_tui::TuiOptions {
+    oc_tui::TuiOptions {
+        url: server.endpoint.url.clone(),
+        password: server.endpoint.password.clone(),
+        directory: cwd(),
+        session: input.str("session"),
+        continue_last: input.flag("continue"),
+        fork: input.flag("fork"),
+        prompt: input.str("prompt"),
+        model: input.str("model"),
+        agent: input.str("agent"),
+        auto: input.flag("auto") || input.flag("yolo") || input.flag("dangerouslySkipPermissions"),
+        channel: std::env::var("OPENCODE_TUI_CHANNEL")
+            .unwrap_or_else(|_| oc_util::version::CHANNEL.to_string()),
+        version: oc_util::version::VERSION.to_string(),
+        environment: if requested_server {
+            Default::default()
+        } else {
+            connection::session_env().into_iter().collect()
+        },
+        service: server.service.clone().map(service_hooks),
+        updater: None,
+        // Managed and standalone servers run here; an explicit --server may be on another machine.
+        local_server: !requested_server,
+    }
+}
+
+/// `server.service` for the TUI (`handlers/default.ts`, `handlers/mini.ts`): `reconnect` runs
+/// `Service.ensure` again, `restart` stops the service and ensures a new one.
+fn service_hooks(options: service::EnsureOptions) -> oc_tui::ServiceHooks {
+    fn endpoint(e: crate::client::Endpoint) -> oc_tui::api::Endpoint {
+        oc_tui::api::Endpoint {
+            url: e.url,
+            password: e.password,
+        }
+    }
+    let reconnect = std::sync::Arc::new(options);
+    let restart = reconnect.clone();
+    oc_tui::ServiceHooks {
+        reconnect: std::sync::Arc::new(move || {
+            let o = reconnect.clone();
+            Box::pin(async move { connection::reconnect(&o).await.map(endpoint) })
+        }),
+        restart: std::sync::Arc::new(move || {
+            let o = restart.clone();
+            Box::pin(async move { connection::restart(&o).await.map(endpoint) })
+        }),
+    }
+}
+
+/// `$` — the TUI (`handlers/default.ts`).
+pub(super) async fn default_command(global: &Global, input: &Input) -> anyhow::Result<i32> {
+    if let Some(dir) = input.str("directory") {
+        // `opencode-rs login` reads as a mistyped command more often than a directory, so answer with help, not ENOENT.
+        if !std::fs::metadata(&dir).is_ok_and(|m| m.is_dir()) {
+            let message = format!("No directory or command named \"{dir}\"");
+            return Err(crate::cli::show_help(
+                &[crate::cli::spec::CLI_NAME],
+                vec![crate::cli::parse::CliError::Validation { message }],
+            ));
+        }
+        std::env::set_current_dir(&dir).map_err(|e| anyhow::anyhow!("{e}: chdir '{dir}'"))?;
+    }
+    let requested = input.str("server");
+    let cb = on_start;
+    let server = connection::resolve(
+        global,
+        Args {
+            server: requested.clone(),
+            standalone: input.flag("standalone"),
+            mismatch: Some(Mismatch::Replace),
+            autostart: None,
+            on_start: Some(&cb),
+        },
+    )
+    .await?;
+    let mut opts = tui_options(input, &server, requested.is_some());
+    opts.updater = Some(updater_hooks(global));
+    let code = oc_tui::run(opts).await?;
+    drop(server);
+    Ok(code)
+}
+
+/// `updater` for the TUI (`handlers/default.ts`): the background check runs now and every 10 minutes (the
+/// release lookup itself happens at most once a day), and `/update` checks and installs on demand. Checks and
+/// installs take turns.
+fn updater_hooks(global: &Global) -> oc_tui::UpdaterHooks {
+    use crate::release::{self, Outcome};
+    let (tx, notices) = tokio::sync::watch::channel(None);
+    let turn = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+    let source = release::Source::from_env();
+    {
+        let (global, source, turn) = (global.clone(), source.clone(), turn.clone());
+        tokio::spawn(async move {
+            loop {
+                let result = {
+                    let _turn = turn.lock().await;
+                    release::run(&global, &source, |_| {}).await
+                };
+                let notice = match result {
+                    Some(Outcome::Available(v)) => Some(oc_tui::UpdateNotice::Available(v)),
+                    Some(Outcome::Installed(v)) => Some(oc_tui::UpdateNotice::Installed(v)),
+                    _ => None,
+                };
+                if notice.is_some() && *tx.borrow() != notice {
+                    let _ = tx.send(notice);
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(10 * 60)).await;
+            }
+        });
+    }
+    let error = |e: release::UpgradeError| {
+        anyhow::anyhow!("{}. {}", e.title.trim_end_matches('.'), e.detail)
+    };
+    let (check_source, check_turn) = (source.clone(), turn.clone());
+    let (apply_global, apply_turn) = (global.clone(), turn);
+    oc_tui::UpdaterHooks {
+        notices,
+        check: std::sync::Arc::new(move || {
+            let (source, turn) = (check_source.clone(), check_turn.clone());
+            Box::pin(async move {
+                let _turn = turn.lock().await;
+                Ok(match release::check(&source).await.map_err(error)? {
+                    Some(Outcome::Available(v)) => Some(oc_tui::UpdateCheck::Available(v)),
+                    Some(Outcome::Installed(v)) => Some(oc_tui::UpdateCheck::Installed(v)),
+                    Some(Outcome::Unavailable(m)) => Some(oc_tui::UpdateCheck::Unavailable(m)),
+                    None => None,
+                })
+            })
+        }),
+        apply: std::sync::Arc::new(move |version| {
+            let (global, source, turn) = (apply_global.clone(), source.clone(), apply_turn.clone());
+            Box::pin(async move {
+                let _turn = turn.lock().await;
+                release::apply(&global, &source, &version)
+                    .await
+                    .map_err(error)
+            })
+        }),
+    }
+}
+
+pub(super) async fn mini(global: &Global, input: &Input) -> anyhow::Result<i32> {
+    if !crate::term::stdout_is_tty() {
+        write_stderr("\x1b[91m\x1b[1mError: \x1b[0mopencode-rs mini requires a TTY stdout\n");
+        return Ok(1);
+    }
+    let requested = input.str("server");
+    let server = connection::resolve(
+        global,
+        Args {
+            server: requested.clone(),
+            standalone: input.flag("standalone"),
+            mismatch: Some(Mismatch::Replace),
+            autostart: None,
+            on_start: None,
+        },
+    )
+    .await?;
+    if let Some(m) = input.str("model")
+        && crate::run::parse_model(&m).is_err()
+    {
+        write_stderr(
+            "\x1b[91m\x1b[1mError: \x1b[0m--model must use the format provider/model[#variant]\n",
+        );
+        return Ok(1);
+    }
+    let opts = tui_options(input, &server, server.service.is_none());
+    let code = oc_tui::run_mini(
+        opts,
+        oc_tui::MiniOptions {
+            replay: input.opt_bool("replay"),
+            replay_limit: input.int("replayLimit"),
+        },
+    )
+    .await?;
+    drop(server);
+    Ok(code)
+}
