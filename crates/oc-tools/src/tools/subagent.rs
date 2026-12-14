@@ -5,7 +5,7 @@ use oc_schema::ModelRef;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::host::JobRecovery;
+use crate::host::{AgentSummary, JobRecovery, SessionSummary};
 use crate::tool::{
     DefinitionContext, ErrorCause, Tool, ToolContext, ToolDefinition, ToolError, ToolOptions,
     ToolResult, decode, meta,
@@ -190,48 +190,8 @@ impl Tool for SubagentTool {
                 ErrorCause::Error(m),
             )
         })?;
-        let mut current = parent.clone();
-        let mut depth = 0u64;
-        while let Some(parent_id) = current.parent_id.clone() {
-            depth += 1;
-            current = host.session_get(&parent_id).await.map_err(|m| {
-                ToolError::with_cause(
-                    format!("Parent session not found: {parent_id}"),
-                    ErrorCause::Error(m),
-                )
-            })?;
-        }
-        let limit = ctx.config.subagent_depth.unwrap_or(1);
-        if depth >= limit {
-            return Err(ToolError::new(format!(
-                "Subagent depth limit reached ({limit}). Increase \"experimental.subagent_depth\" to allow nested subagents."
-            )));
-        }
-        let agent = host
-            .agent_resolve(&input.agent)
-            .await
-            .map_err(|m| {
-                ToolError::with_cause(
-                    format!("Unknown agent: {}", input.agent),
-                    ErrorCause::Error(m),
-                )
-            })?
-            .ok_or_else(|| ToolError::new(format!("Unknown agent: {}", input.agent)))?;
-        if agent.mode == "primary" {
-            return Err(ToolError::new(format!(
-                "Agent {} cannot run as a subagent",
-                input.agent
-            )));
-        }
-        super::assert(
-            &ctx,
-            "subagent",
-            vec![agent.id.clone()],
-            Some(vec![agent.id.clone()]),
-            None,
-        )
-        .await
-        .map_err(super::perm(format!("Subagent denied: {}", agent.id)))?;
+        check_depth(&ctx, &parent).await?;
+        let agent = resolve_agent(&ctx, &input).await?;
         let existing = match &input.session_id {
             None => None,
             Some(id) => Some(host.session_get(id).await.map_err(|m| {
@@ -254,26 +214,7 @@ impl Tool for SubagentTool {
             None => None,
         };
         if let Some(existing) = &existing {
-            let switched = existing.agent.as_deref() != Some(agent.id.as_str());
-            let model = override_model
-                .clone()
-                .or_else(|| if switched { agent.model.clone() } else { None });
-            let fail = |m: String| {
-                ToolError::with_cause(
-                    format!("Failed to switch subagent session: {}", existing.id),
-                    ErrorCause::Error(m),
-                )
-            };
-            if switched {
-                host.session_switch_agent(&existing.id, &agent.id)
-                    .await
-                    .map_err(fail)?;
-            }
-            if let Some(model) = model {
-                host.session_switch_model(&existing.id, model)
-                    .await
-                    .map_err(fail)?;
-            }
+            switch_existing(&ctx, existing, &agent, override_model.clone()).await?;
         }
         let child = match &existing {
             Some(existing) => existing.clone(),
@@ -336,6 +277,91 @@ impl Tool for SubagentTool {
                 ("status", json!("running")),
             ])))
     }
+}
+
+/// Rejects the call when the parent session is already nested as deep as the configured limit.
+async fn check_depth(ctx: &ToolContext, parent: &SessionSummary) -> Result<(), ToolError> {
+    let host = &ctx.host;
+    let mut current = parent.clone();
+    let mut depth = 0u64;
+    while let Some(parent_id) = current.parent_id.clone() {
+        depth += 1;
+        current = host.session_get(&parent_id).await.map_err(|m| {
+            ToolError::with_cause(
+                format!("Parent session not found: {parent_id}"),
+                ErrorCause::Error(m),
+            )
+        })?;
+    }
+    let limit = ctx.config.subagent_depth.unwrap_or(1);
+    if depth >= limit {
+        return Err(ToolError::new(format!(
+            "Subagent depth limit reached ({limit}). Increase \"experimental.subagent_depth\" to allow nested subagents."
+        )));
+    }
+    Ok(())
+}
+
+/// Resolves the requested agent, rejects primary agents, and asks permission to run it.
+async fn resolve_agent(ctx: &ToolContext, input: &Input) -> Result<AgentSummary, ToolError> {
+    let host = &ctx.host;
+    let agent = host
+        .agent_resolve(&input.agent)
+        .await
+        .map_err(|m| {
+            ToolError::with_cause(
+                format!("Unknown agent: {}", input.agent),
+                ErrorCause::Error(m),
+            )
+        })?
+        .ok_or_else(|| ToolError::new(format!("Unknown agent: {}", input.agent)))?;
+    if agent.mode == "primary" {
+        return Err(ToolError::new(format!(
+            "Agent {} cannot run as a subagent",
+            input.agent
+        )));
+    }
+    super::assert(
+        ctx,
+        "subagent",
+        vec![agent.id.clone()],
+        Some(vec![agent.id.clone()]),
+        None,
+    )
+    .await
+    .map_err(super::perm(format!("Subagent denied: {}", agent.id)))?;
+    Ok(agent)
+}
+
+/// Moves an existing child session to the requested agent and model.
+async fn switch_existing(
+    ctx: &ToolContext,
+    existing: &SessionSummary,
+    agent: &AgentSummary,
+    override_model: Option<ModelRef>,
+) -> Result<(), ToolError> {
+    let host = &ctx.host;
+    let switched = existing.agent.as_deref() != Some(agent.id.as_str());
+    let model = override_model
+        .clone()
+        .or_else(|| if switched { agent.model.clone() } else { None });
+    let fail = |m: String| {
+        ToolError::with_cause(
+            format!("Failed to switch subagent session: {}", existing.id),
+            ErrorCause::Error(m),
+        )
+    };
+    if switched {
+        host.session_switch_agent(&existing.id, &agent.id)
+            .await
+            .map_err(fail)?;
+    }
+    if let Some(model) = model {
+        host.session_switch_model(&existing.id, model)
+            .await
+            .map_err(fail)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
