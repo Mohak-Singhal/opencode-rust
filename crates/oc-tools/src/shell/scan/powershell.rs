@@ -268,6 +268,36 @@ impl Ps<'_> {
     }
 }
 
+/// The characters per iteration of the scan loop, read before any state changes.
+#[derive(Clone, Copy)]
+struct Step {
+    i: usize,
+    c: char,
+    next: Option<char>,
+    in_expression: bool,
+    at_boundary: bool,
+}
+
+/// What the scan loop does after a step.
+enum Flow {
+    Next,
+    Break,
+}
+
+/// One `scan_powershell_list` call: the command state plus the loop's cursor and open quote.
+struct Scan<'a> {
+    s: Ps<'a>,
+    depth: usize,
+    budget: &'a mut Budget,
+    close: Option<char>,
+    hash: Hash,
+    skipped: Option<&'a Skipped>,
+    quote: Option<char>,
+    /// The open quote started its own token (so its close ends the word).
+    standalone: bool,
+    index: isize,
+}
+
 fn scan_powershell_list(
     input: &Input,
     start: usize,
@@ -286,7 +316,7 @@ fn scan_powershell_list(
     } else {
         None
     };
-    let mut s = Ps {
+    let s = Ps {
         input,
         commands: vec![],
         nested_commands: vec![],
@@ -314,32 +344,151 @@ fn scan_powershell_list(
         dangling: false,
         invocation: false,
     };
-    let mut quote: Option<char> = None;
-    let mut standalone = false;
-    let len = input.len();
-    let mut index = start as isize - 1;
-    loop {
-        index += 1;
-        if index as usize >= len {
-            break;
+    let mut scan = Scan {
+        s,
+        depth,
+        budget,
+        close,
+        hash,
+        skipped,
+        quote: None,
+        standalone: false,
+        index: start as isize - 1,
+    };
+    scan.run()?;
+    let Scan {
+        mut s,
+        index,
+        quote,
+        ..
+    } = scan;
+    let end = index.max(0) as usize;
+    if close.is_some() && input.at(end) != close {
+        return Err(O::InvalidStructure);
+    }
+    if quote.is_some() {
+        return Err(O::UnterminatedQuote);
+    }
+    s.finish_command(end, false);
+    if s.redirect_target || s.invalid || s.dangling {
+        return Err(O::InvalidStructure);
+    }
+    if s.commands
+        .iter()
+        .any(|command| command.words.first().is_none_or(String::is_empty))
+    {
+        return Err(O::DynamicCommandName);
+    }
+    Ok((s.commands, end))
+}
+
+impl Scan<'_> {
+    fn run(&mut self) -> R<()> {
+        let input = self.s.input;
+        let len = input.len();
+        loop {
+            self.index += 1;
+            if self.index as usize >= len {
+                break;
+            }
+            let i = self.index as usize;
+            self.budget.remaining -= 1;
+            if self.budget.remaining < 0 {
+                return Err(O::InvalidStructure);
+            }
+            if skip(self.skipped, i) {
+                continue;
+            }
+            let s = &mut self.s;
+            let c = input.chars[i];
+            let next = input.at(i + 1);
+            let in_expression = s.expression && !s.redirect_target;
+            let at_boundary = !s.started || (!in_expression && s.word.ends_with(','));
+            if !s.started {
+                s.word_start = i;
+            }
+            let t = Step {
+                i,
+                c,
+                next,
+                in_expression,
+                at_boundary,
+            };
+            match self.step(t)? {
+                Flow::Next => continue,
+                Flow::Break => break,
+            }
         }
-        let i = index as usize;
-        budget.remaining -= 1;
-        if budget.remaining < 0 {
-            return Err(O::InvalidStructure);
+        Ok(())
+    }
+
+    /// One character, tried against each token kind in order.
+    fn step(&mut self, t: Step) -> R<Flow> {
+        if let Some(flow) = self.stop_parsing_text(t)? {
+            return Ok(flow);
         }
-        if skip(skipped, i) {
-            continue;
+        if let Some(flow) = self.quoted(t)? {
+            return Ok(flow);
         }
-        let c = input.chars[i];
-        let next = input.at(i + 1);
-        let in_expression = s.expression && !s.redirect_target;
-        let at_boundary = !s.started || (!in_expression && s.word.ends_with(','));
-        if !s.started {
-            s.word_start = i;
+        if let Some(flow) = self.open_quote(t)? {
+            return Ok(flow);
         }
+        if let Some(flow) = self.escape(t)? {
+            return Ok(flow);
+        }
+        if let Some(flow) = self.stop_parsing_token(t)? {
+            return Ok(flow);
+        }
+        if let Some(flow) = self.block_comment(t)? {
+            return Ok(flow);
+        }
+        if let Some(flow) = self.line_comment(t)? {
+            return Ok(flow);
+        }
+        if let Some(flow) = self.redirect(t)? {
+            return Ok(flow);
+        }
+        if let Some(flow) = self.label(t)? {
+            return Ok(flow);
+        }
+        if let Some(flow) = self.keyword(t)? {
+            return Ok(flow);
+        }
+        if let Some(flow) = self.assignment(t)? {
+            return Ok(flow);
+        }
+        if let Some(flow) = self.here_string(t)? {
+            return Ok(flow);
+        }
+        if let Some(flow) = self.braced_variable(t)? {
+            return Ok(flow);
+        }
+        if let Some(flow) = self.block(t)? {
+            return Ok(flow);
+        }
+        if let Some(flow) = self.closer(t)? {
+            return Ok(flow);
+        }
+        if let Some(flow) = self.invocation(t)? {
+            return Ok(flow);
+        }
+        if let Some(flow) = self.whitespace(t)? {
+            return Ok(flow);
+        }
+        if let Some(flow) = self.separator(t)? {
+            return Ok(flow);
+        }
+        self.plain_char(t);
+        Ok(Flow::Next)
+    }
+
+    /// Reads the rest of the statement as one verbatim argument after `--%`.
+    fn stop_parsing_text(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step { i, .. } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
         if s.stop_parsing {
-            let stop = powershell_stop_parsing(input, i, skipped);
+            let stop = powershell_stop_parsing(input, i, self.skipped);
             let raw = input.slice(i, stop);
             let text = js_trim(raw);
             if !text.is_empty() {
@@ -351,46 +500,54 @@ fn scan_powershell_list(
                 s.finish_word(end);
             }
             s.stop_parsing = false;
-            index = stop as isize - 1;
-            continue;
+            self.index = stop as isize - 1;
+            return Ok(Some(Flow::Next));
         }
-        if let Some(q) = quote {
+        Ok(None)
+    }
+
+    /// A character inside a quoted string.
+    fn quoted(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step { i, c, next, .. } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
+        if let Some(q) = self.quote {
             let mut next_quote = i + 1;
-            while skip(skipped, next_quote) {
+            while skip(self.skipped, next_quote) {
                 next_quote += 1;
             }
             if c == q && input.at(next_quote) == Some(q) {
                 s.word.push(q);
-                index = next_quote as isize;
+                self.index = next_quote as isize;
             } else if c == q {
-                quote = None;
-                if standalone {
+                self.quote = None;
+                if self.standalone {
                     s.finish_word(i + 1);
                     s.indexable = Indexable::Closed;
                 }
             } else if q == '"' && c == '`' {
-                let Some((value, end)) = powershell_escape(input, i, false, skipped) else {
+                let Some((value, end)) = powershell_escape(input, i, false, self.skipped) else {
                     return Err(O::UnterminatedEscape);
                 };
                 s.word.push_str(&value);
-                index = end as isize;
+                self.index = end as isize;
             } else if q == '"' && c == '$' && next == Some('{') {
-                let Some(end) = powershell_braced_variable(input, i, skipped) else {
+                let Some(end) = powershell_braced_variable(input, i, self.skipped) else {
                     return Err(O::InvalidStructure);
                 };
                 s.word.push_str(input.slice(i, end + 1));
-                index = end as isize;
+                self.index = end as isize;
             } else if q == '"' && c == '$' && next == Some('(') {
                 let Some((sub_skipped, raw_end)) =
-                    powershell_sub_expression(input, i + 2, false, budget, skipped)
+                    powershell_sub_expression(input, i + 2, false, self.budget, self.skipped)
                 else {
                     return Err(O::InvalidStructure);
                 };
                 let (commands, result_end) = scan_powershell_list(
                     input,
                     i + 2,
-                    depth + 1,
-                    budget,
+                    self.depth + 1,
+                    self.budget,
                     Some(')'),
                     Hash::False,
                     Some(&sub_skipped),
@@ -401,33 +558,55 @@ fn scan_powershell_list(
                     _ => result_end,
                 };
                 s.word.push_str(input.slice(i, end + 1));
-                index = end as isize;
+                self.index = end as isize;
             } else {
                 s.word.push(c);
             }
-            continue;
+            return Ok(Some(Flow::Next));
         }
+        Ok(None)
+    }
+
+    fn open_quote(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step {
+            i, c, at_boundary, ..
+        } = t;
+        let s = &mut self.s;
         if c == '\'' || c == '"' {
             if !s.started && s.words.is_empty() && !s.invocation {
                 s.expression = true;
             }
-            quote = Some(c);
+            self.quote = Some(c);
             let dynamic_member = s.dynamic_member();
-            standalone = at_boundary || (s.expression && !s.redirect_target) || dynamic_member;
+            self.standalone = at_boundary || (s.expression && !s.redirect_target) || dynamic_member;
             if dynamic_member {
                 s.has_member_access = true;
-            } else if standalone {
+            } else if self.standalone {
                 s.member_chain_start = Some(i);
                 s.has_member_access = false;
             } else {
                 s.reset_member();
             }
             s.started = true;
-            continue;
+            return Ok(Some(Flow::Next));
         }
+        Ok(None)
+    }
+
+    /// A backtick escape outside quotes.
+    fn escape(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step {
+            i,
+            c,
+            in_expression,
+            at_boundary,
+            ..
+        } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
         if c == '`' {
             let Some((value, end)) =
-                powershell_escape(input, i, at_boundary || in_expression, skipped)
+                powershell_escape(input, i, at_boundary || in_expression, self.skipped)
             else {
                 return Err(O::UnterminatedEscape);
             };
@@ -444,9 +623,17 @@ fn scan_powershell_list(
                 }
                 s.word.push_str(&value);
             }
-            index = end as isize;
-            continue;
+            self.index = end as isize;
+            return Ok(Some(Flow::Next));
         }
+        Ok(None)
+    }
+
+    /// The `--%` stop-parsing token itself.
+    fn stop_parsing_token(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step { i, .. } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
         if !s.started
             && !s.words.is_empty()
             && !s.expression
@@ -457,9 +644,22 @@ fn scan_powershell_list(
             s.word = "--%".to_string();
             s.started = true;
             s.finish_word(i + 3);
-            index += 2;
-            continue;
+            self.index += 2;
+            return Ok(Some(Flow::Next));
         }
+        Ok(None)
+    }
+
+    fn block_comment(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step {
+            i,
+            c,
+            next,
+            in_expression,
+            at_boundary,
+        } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
         if c == '<'
             && next == Some('#')
             && (at_boundary || in_expression || s.indexable == Indexable::Member)
@@ -474,13 +674,27 @@ fn scan_powershell_list(
             if !member_operator {
                 s.reset_member();
             }
-            index = end as isize + 1;
-            continue;
+            self.index = end as isize + 1;
+            return Ok(Some(Flow::Next));
         }
+        Ok(None)
+    }
+
+    /// A `#` comment: ends the current word or command, then skips to the end of the line.
+    fn line_comment(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step {
+            i,
+            c,
+            in_expression,
+            at_boundary,
+            ..
+        } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
         if c == '#'
             && (at_boundary
                 || s.indexable == Indexable::Member
-                || (in_expression && !(close == Some(']') && test(&RE_PS_TYPE_WORD, &s.word))))
+                || (in_expression && !(self.close == Some(']') && test(&RE_PS_TYPE_WORD, &s.word))))
         {
             let prev = s.previous();
             let member_operator = s.indexable == Indexable::Member && ends_dot_colon(&prev);
@@ -499,19 +713,32 @@ fn scan_powershell_list(
                 .min();
             match newline {
                 None => {
-                    index = len as isize;
-                    break;
+                    self.index = input.len() as isize;
+                    return Ok(Some(Flow::Break));
                 }
                 Some(newline) => {
-                    index = if input.is(newline, '\r') && input.is(newline + 1, '\n') {
+                    self.index = if input.is(newline, '\r') && input.is(newline + 1, '\n') {
                         newline + 1
                     } else {
                         newline
                     } as isize;
-                    continue;
+                    return Ok(Some(Flow::Next));
                 }
             }
         }
+        Ok(None)
+    }
+
+    fn redirect(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step {
+            i,
+            c,
+            next,
+            in_expression,
+            ..
+        } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
         if in_expression && s.started && (c == '>' || (c == '*' && next == Some('>'))) {
             s.finish_word(i);
         }
@@ -540,12 +767,20 @@ fn scan_powershell_list(
                     s.has_file_redirect = true;
                 }
                 s.reset_member();
-                index += redirect.len() as isize - 1;
-                s.command_end = index as usize + 1;
-                continue;
+                self.index += redirect.len() as isize - 1;
+                s.command_end = self.index as usize + 1;
+                return Ok(Some(Flow::Next));
             }
             PsRedirect::None => {}
         }
+        Ok(None)
+    }
+
+    /// A loop label (`:name` before `while`/`for`/...).
+    fn label(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step { i, c, .. } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
         if !s.started
             && s.words.is_empty()
             && !s.invocation
@@ -554,10 +789,18 @@ fn scan_powershell_list(
             && c == ':'
         {
             if let Some(n) = input.sticky(&POWERSHELL_LABEL_RE, i) {
-                index += n as isize - 1;
-                continue;
+                self.index += n as isize - 1;
+                return Ok(Some(Flow::Next));
             }
         }
+        Ok(None)
+    }
+
+    /// A statement keyword that opens a clause.
+    fn keyword(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step { i, c, .. } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
         if !s.started
             && !s.invocation
             && s.clause.is_none()
@@ -627,22 +870,36 @@ fn scan_powershell_list(
                         _ => Clause::Block,
                     });
                     s.after = None;
-                    index += keyword.chars().count() as isize - 1;
-                    continue;
+                    self.index += keyword.chars().count() as isize - 1;
+                    return Ok(Some(Flow::Next));
                 }
                 if s.words.is_empty() && matches!(keyword, "return" | "throw" | "exit") {
                     s.after = None;
-                    index += keyword.chars().count() as isize - 1;
-                    continue;
+                    self.index += keyword.chars().count() as isize - 1;
+                    return Ok(Some(Flow::Next));
                 }
             }
         }
+        Ok(None)
+    }
+
+    /// An assignment operator or the `in` of a `foreach (... in ...)`: what came before is not a command.
+    fn assignment(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step {
+            i,
+            c,
+            next,
+            in_expression,
+            ..
+        } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
         let assign = in_expression
             && s.clause.is_none()
             && (c == '=' || ("-+*/%".contains(c) && next == Some('=')));
         if assign
             || (in_expression
-                && close == Some(')')
+                && self.close == Some(')')
                 && !s.started
                 && input.sticky(&POWERSHELL_IN_RE, i).is_some())
         {
@@ -656,10 +913,24 @@ fn scan_powershell_list(
             s.has_file_redirect = false;
             s.reset_member();
             if !assign || c != '=' {
-                index += 1;
+                self.index += 1;
             }
-            continue;
+            return Ok(Some(Flow::Next));
         }
+        Ok(None)
+    }
+
+    /// `@` at a token boundary: rejects unknown forms, scans here-strings.
+    fn here_string(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step {
+            i,
+            c,
+            next,
+            at_boundary,
+            ..
+        } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
         if at_boundary && c == '@' && input.sticky(&POWERSHELL_AT_OPENER_RE, i + 1).is_none() {
             return Err(O::InvalidStructure);
         }
@@ -668,25 +939,40 @@ fn scan_powershell_list(
                 s.finish_word(i);
             }
             s.word_start = i;
-            let (commands, source, end) = powershell_here_string(input, i, depth, budget, skipped)?;
+            let (commands, source, end) =
+                powershell_here_string(input, i, self.depth, self.budget, self.skipped)?;
             if s.words.is_empty() && !s.invocation {
                 s.expression = true;
             }
             s.nested_commands.extend(commands);
             s.word = source;
             s.started = true;
-            index = end as isize;
+            self.index = end as isize;
             s.finish_word(end + 1);
             s.member_chain_start = Some(s.word_start);
             s.has_member_access = false;
             s.indexable = Indexable::Closed;
-            continue;
+            return Ok(Some(Flow::Next));
         }
+        Ok(None)
+    }
+
+    /// A `${...}` variable.
+    fn braced_variable(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step {
+            i,
+            c,
+            next,
+            at_boundary,
+            ..
+        } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
         if c == '$' && next == Some('{') {
-            let Some(end) = powershell_braced_variable(input, i, skipped) else {
+            let Some(end) = powershell_braced_variable(input, i, self.skipped) else {
                 return Err(O::InvalidStructure);
             };
-            if !s.started && s.words.is_empty() && !s.invocation && hash != Hash::Switch {
+            if !s.started && s.words.is_empty() && !s.invocation && self.hash != Hash::Switch {
                 s.expression = true;
             }
             if s.dynamic_member() {
@@ -701,31 +987,27 @@ fn scan_powershell_list(
             }
             s.word.push_str(input.slice(i, end + 1));
             s.started = true;
-            index = end as isize;
+            self.index = end as isize;
             if s.expression && !s.redirect_target && !input.is(end + 1, '[') {
                 s.finish_word(end + 1);
             }
-            continue;
+            return Ok(Some(Flow::Next));
         }
-        let opener = if (c == '$' || (at_boundary && c == '@')) && next == Some('(') {
-            Some(i + 1)
-        } else if at_boundary && c == '@' && next == Some('{') {
-            Some(i + 1)
-        } else if c == '('
-            || c == '{'
-            || (c == '['
-                && (in_expression
-                    || s.indexable != Indexable::No
-                    || (!s.started
-                        && !s.invocation
-                        && (s.words.is_empty()
-                            || s.clause == Some(Clause::Block)
-                            || s.clause == Some(Clause::Try)))))
-        {
-            Some(i)
-        } else {
-            None
-        };
+        Ok(None)
+    }
+
+    /// A nested `$(`, `@(`, `@{`, `(`, `{` or `[` block, scanned recursively.
+    fn block(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step {
+            i,
+            c,
+            in_expression,
+            at_boundary,
+            ..
+        } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
+        let opener = block_opener(s, t);
         if let Some(opener) = opener {
             let token_index = i;
             let open_char = input.chars[opener];
@@ -747,7 +1029,7 @@ fn scan_powershell_list(
             } else if s.clause == Some(Clause::Switch) && open_char == '{' {
                 Hash::Switch
             } else if (s.clause == Some(Clause::Clause) && open_char == '{')
-                || (close == Some(']') && c == '(' && s.started)
+                || (self.close == Some(']') && c == '(' && s.started)
             {
                 Hash::Clause
             } else {
@@ -756,8 +1038,8 @@ fn scan_powershell_list(
             if s.started && (c == '{' || c == '(' || (c == '@' && at_boundary)) {
                 s.finish_word(i);
                 if s.stop_parsing {
-                    index -= 1;
-                    continue;
+                    self.index -= 1;
+                    return Ok(Some(Flow::Next));
                 }
                 s.word_start = i;
             }
@@ -767,16 +1049,16 @@ fn scan_powershell_list(
             let (commands, end) = scan_powershell_list(
                 input,
                 opener + 1,
-                depth + 1,
-                budget,
+                self.depth + 1,
+                self.budget,
                 Some(block_close),
                 block_hash,
-                skipped,
+                self.skipped,
             )?;
             s.nested_commands.extend(commands);
             s.started = true;
             s.word.push_str(input.slice(i, end + 1));
-            index = end as isize;
+            self.index = end as isize;
             if let Some(chain_start) = s.member_chain_start.filter(|_| is_method_call) {
                 s.finish_word(end + 1);
                 let call_resource = input.slice(chain_start, end + 1).to_string();
@@ -821,14 +1103,28 @@ fn scan_powershell_list(
                 s.finish_command(end + 1, false);
                 s.after = completed;
             }
-            continue;
+            return Ok(Some(Flow::Next));
         }
-        if Some(c) == close {
-            break;
+        Ok(None)
+    }
+
+    fn closer(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step {
+            c, in_expression, ..
+        } = t;
+        if Some(c) == self.close {
+            return Ok(Some(Flow::Break));
         }
         if c == '}' || c == ')' || (c == ']' && in_expression) {
             return Err(O::InvalidStructure);
         }
+        Ok(None)
+    }
+
+    /// The `&` or `.` invocation operator at the start of a command.
+    fn invocation(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step { i, c, next, .. } = t;
+        let s = &mut self.s;
         if !s.started
             && s.words.is_empty()
             && ((c == '&' && next != Some('&'))
@@ -840,16 +1136,29 @@ fn scan_powershell_list(
             s.segment = i;
             s.invocation = true;
             s.after = None;
-            continue;
+            return Ok(Some(Flow::Next));
         }
+        Ok(None)
+    }
+
+    fn whitespace(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step { i, c, .. } = t;
+        let s = &mut self.s;
         if js_space(c) && c != '\n' && c != '\r' {
             let member_operator = s.dynamic_member();
             s.finish_word(i);
             if !member_operator {
                 s.reset_member();
             }
-            continue;
+            return Ok(Some(Flow::Next));
         }
+        Ok(None)
+    }
+
+    /// A statement or pipeline separator.
+    fn separator(&mut self, t: Step) -> R<Option<Flow>> {
+        let Step { i, c, next, .. } = t;
+        let s = &mut self.s;
         let separator: Option<&str> = if c == '\r' && next == Some('\n') {
             Some("\r\n")
         } else if c == '&' && next == Some('&') {
@@ -867,7 +1176,7 @@ fn scan_powershell_list(
             }
         };
         if let Some(separator) = separator {
-            if close == Some(']') && [";", "|", "||", "&&", "&"].contains(&separator) {
+            if self.close == Some(']') && [";", "|", "||", "&&", "&"].contains(&separator) {
                 return Err(O::InvalidStructure);
             }
             if separator == "\n" || separator == "\r" || separator == "\r\n" {
@@ -878,33 +1187,60 @@ fn scan_powershell_list(
                     || member_operator
                 {
                     s.finish_word(i);
-                    index += separator.len() as isize - 1;
+                    self.index += separator.len() as isize - 1;
                     if !member_operator {
                         s.reset_member();
                     }
-                    continue;
+                    return Ok(Some(Flow::Next));
                 }
                 if !s.started && s.words.is_empty() && !s.invocation {
-                    index += separator.len() as isize - 1;
+                    self.index += separator.len() as isize - 1;
                     s.reset_member();
-                    continue;
+                    return Ok(Some(Flow::Next));
                 }
             }
             let required = s.dangling || ![";", "\n", "\r", "\r\n"].contains(&separator);
             s.finish_command(i, required);
             s.dangling = ![";", "&", "\n", "\r", "\r\n"].contains(&separator);
             s.statement_head = !s.dangling;
-            index += separator.len() as isize - 1;
-            continue;
+            self.index += separator.len() as isize - 1;
+            return Ok(Some(Flow::Next));
         }
+        Ok(None)
+    }
+
+    /// Any other character: part of the current word.
+    fn plain_char(&mut self, t: Step) {
+        let Step { i, c, .. } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
         if !s.started
             && s.words.is_empty()
             && !s.invocation
-            && hash != Hash::Switch
+            && self.hash != Hash::Switch
             && input.sticky(&POWERSHELL_EXPRESSION_RE, i).is_some()
         {
             s.expression = true;
         }
+        self.track_member(t);
+        let s = &mut self.s;
+        s.after = None;
+        s.started = true;
+        s.dangling = false;
+        s.word.push(c);
+    }
+
+    /// Advances the member-access state (`$x.y`, `[t]::m`, `(...)?.z`) by one plain character.
+    fn track_member(&mut self, t: Step) {
+        let Step {
+            i,
+            c,
+            next,
+            in_expression,
+            at_boundary,
+        } = t;
+        let input = self.s.input;
+        let s = &mut self.s;
         let next_space = next.is_some_and(js_space);
         let after_next = input.at(i + 2);
         let after_next_space = after_next.is_some_and(js_space);
@@ -972,28 +1308,35 @@ fn scan_powershell_list(
                 s.reset_member();
             }
         }
-        s.after = None;
-        s.started = true;
-        s.dangling = false;
-        s.word.push(c);
     }
+}
 
-    let end = index.max(0) as usize;
-    if close.is_some() && input.at(end) != close {
-        return Err(O::InvalidStructure);
-    }
-    if quote.is_some() {
-        return Err(O::UnterminatedQuote);
-    }
-    s.finish_command(end, false);
-    if s.redirect_target || s.invalid || s.dangling {
-        return Err(O::InvalidStructure);
-    }
-    if s.commands
-        .iter()
-        .any(|command| command.words.first().is_none_or(String::is_empty))
+/// Where a nested block opens at this character (the `(`/`{` after a `$`/`@` sigil), if one does.
+fn block_opener(s: &Ps<'_>, t: Step) -> Option<usize> {
+    let Step {
+        i,
+        c,
+        next,
+        in_expression,
+        at_boundary,
+    } = t;
+    if (c == '$' || (at_boundary && c == '@')) && next == Some('(') {
+        Some(i + 1)
+    } else if at_boundary && c == '@' && next == Some('{') {
+        Some(i + 1)
+    } else if c == '('
+        || c == '{'
+        || (c == '['
+            && (in_expression
+                || s.indexable != Indexable::No
+                || (!s.started
+                    && !s.invocation
+                    && (s.words.is_empty()
+                        || s.clause == Some(Clause::Block)
+                        || s.clause == Some(Clause::Try)))))
     {
-        return Err(O::DynamicCommandName);
+        Some(i)
+    } else {
+        None
     }
-    Ok((s.commands, end))
 }
