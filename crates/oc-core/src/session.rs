@@ -13,6 +13,10 @@ use oc_schema::types::*;
 use crate::bus::Bus;
 use crate::inbox::{self, InboxRow, Locks};
 
+pub mod history;
+pub mod search;
+pub mod title;
+
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
     #[error("Session not found: {0}")]

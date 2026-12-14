@@ -740,9 +740,12 @@ pub async fn resolve_model(
 
 /// The session context's last user message (`ctx.session.context`): its text and whether a file is an image.
 fn last_prompt(plugins: &Arc<Plugins>, session_id: &str) -> (String, bool) {
-    let entries =
-        crate::history::entries(plugins.db(), session_id, crate::history::Boundary::Latest)
-            .unwrap_or_default();
+    let entries = crate::session::history::entries(
+        plugins.db(),
+        session_id,
+        crate::session::history::Boundary::Latest,
+    )
+    .unwrap_or_default();
     entries
         .iter()
         .rev()

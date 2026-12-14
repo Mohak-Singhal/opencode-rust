@@ -26,8 +26,8 @@ use crate::compaction::run::{
     AbortOnDrop, Background, Fail, Precomputed, Res, Run, cache_lifetime, held_index,
     prompt_tokens, tail_limit, tail_tokens,
 };
-use crate::history::is_native_compaction;
 use crate::runner::{Engine, Loaded};
+use crate::session::history::is_native_compaction;
 
 impl Engine {
     /// `estimatePrompt(context)` with the snapshot's tool definitions (before request hooks, see
@@ -270,10 +270,10 @@ impl Engine {
         }
         let reloaded;
         let loaded = if fresh {
-            let messages = crate::history::load(
+            let messages = crate::session::history::load(
                 &self.app.db,
                 &loaded.sel.session.id,
-                crate::history::Boundary::Latest,
+                crate::session::history::Boundary::Latest,
             )?;
             reloaded = Loaded {
                 messages,

@@ -729,10 +729,10 @@ fn fallback_model() -> ModelRef {
 fn native_window_decodes(data: &Value) -> bool {
     data.get("native")
         .and_then(|n| n.get("messages"))
-        .is_some_and(|v| crate::history::decode_window(v).is_some())
+        .is_some_and(|v| crate::session::history::decode_window(v).is_some())
         || data
             .get("providerContext")
-            .is_some_and(|v| crate::history::decode_window(v).is_some())
+            .is_some_and(|v| crate::session::history::decode_window(v).is_some())
 }
 
 // ---------------------------------------------------------------------------------------------

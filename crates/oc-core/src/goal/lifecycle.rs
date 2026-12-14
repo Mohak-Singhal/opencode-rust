@@ -140,7 +140,7 @@ impl Engine {
             .get(session_id)
             .map_err(|e| e.to_string())?;
         // Titles come from the first user message, and a notice kickoff is not one, so name the session here.
-        if crate::title::is_untitled(&session) {
+        if crate::session::title::is_untitled(&session) {
             self.app
                 .sessions
                 .rename(session_id, &truncate(&text, 60))

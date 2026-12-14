@@ -863,11 +863,11 @@ impl ToolHost for CoreHost {
     }
 
     async fn session_search(&self, input: Value, project_id: &str) -> Result<Value, String> {
-        crate::session_search::search(&self.app.db, &input, project_id)
+        crate::session::search::search(&self.app.db, &input, project_id)
     }
 
     async fn session_read(&self, input: Value) -> Result<Value, String> {
-        crate::session_search::read(&self.app.db, &input)
+        crate::session::search::read(&self.app.db, &input)
     }
 
     async fn session_children(

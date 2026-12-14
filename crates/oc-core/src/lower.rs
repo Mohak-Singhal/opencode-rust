@@ -623,8 +623,8 @@ pub fn to_llm_message(message: &SessionMessage, model: &ModelRef, key: &str) -> 
                 .join("\n\n");
 
             // History selection only keeps native windows the target model can replay.
-            if let Some(window) = crate::history::native_window(message) {
-                let mut window = crate::history::decode_window(window).unwrap_or_default();
+            if let Some(window) = crate::session::history::native_window(message) {
+                let mut window = crate::session::history::decode_window(window).unwrap_or_default();
                 if !listed.is_empty() {
                     window.push(msg(&c.id, Role::User, format!("{notes}\n\n{listed}")));
                 }

@@ -159,8 +159,11 @@ impl Engine {
     /// Whether the model called any tool since the goal's last kickoff or continuation. Without that message in
     /// view, for example after a compaction, the round counts as progress.
     pub(super) fn goal_used_tools(&self, session_id: &str, goal_id: &str) -> anyhow::Result<bool> {
-        let messages =
-            crate::history::load(&self.app.db, session_id, crate::history::Boundary::Latest)?;
+        let messages = crate::session::history::load(
+            &self.app.db,
+            session_id,
+            crate::session::history::Boundary::Latest,
+        )?;
         let of_goal = |m: &Message| match m {
             Message::Synthetic { metadata, .. } | Message::User { metadata, .. } => {
                 metadata

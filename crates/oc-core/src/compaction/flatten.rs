@@ -18,9 +18,9 @@ use crate::compaction::estimate::{
     PromptView, estimate_llm_request, estimate_prompt_view, estimate_request, js_len, json_encode,
     oldest_to_drop, previous_compaction, token_estimate,
 };
-use crate::history::is_native_compaction;
 use crate::recent_text::{kept, message_to_text};
 use crate::runner::Loaded;
+use crate::session::history::is_native_compaction;
 
 pub(super) fn serialize_llm_tool_content(content: &[LlmToolContent]) -> String {
     content
