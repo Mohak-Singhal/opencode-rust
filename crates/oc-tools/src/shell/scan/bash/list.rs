@@ -811,62 +811,7 @@ fn scan_bash_keyword(
     }
     let in_header = bash_in_header(state);
     if let Some(tok) = token {
-        let phase_now = state.structure_ref().map(|s| s.phase);
-        if ["then", "elif", "else", "fi", "do", "done", "esac"].contains(&tok)
-            && state.words.is_empty()
-            && !state.redirect_target
-            && (!in_header || (tok == "do" && phase_now == Some(Phase::Do)))
-        {
-            // Bash and Dash read a reserved word after a redirect as a command word, while Zsh reads a keyword.
-            if (state.has_redirect && ctx.dialect != Dialect::Zsh)
-                || !end_bash_list(input, state, ctx)
-                || state.structures.is_empty()
-            {
-                return Err(O::CompoundCommand);
-            }
-            let s = state.structure().unwrap();
-            if tok == "then" {
-                if s.kind != Kind::If || s.phase != Phase::Condition || s.count == 0 {
-                    return Err(O::CompoundCommand);
-                }
-                s.phase = Phase::Body;
-                s.count = 0;
-                return Ok(Some(end));
-            }
-            if tok == "elif" || tok == "else" {
-                if s.kind != Kind::If || s.phase != Phase::Body || s.count == 0 || s.saw_else {
-                    return Err(O::CompoundCommand);
-                }
-                s.phase = if tok == "elif" {
-                    Phase::Condition
-                } else {
-                    Phase::Body
-                };
-                s.saw_else = tok == "else";
-                s.count = 0;
-                return Ok(Some(end));
-            }
-            let looping = matches!(s.kind, Kind::For | Kind::While | Kind::Until | Kind::Repeat);
-            if tok == "do" {
-                if !looping
-                    || !matches!(s.phase, Phase::Condition | Phase::Do)
-                    || (s.kind != Kind::For && s.kind != Kind::Repeat && s.count == 0)
-                {
-                    return Err(O::CompoundCommand);
-                }
-                s.phase = Phase::Body;
-                s.count = 0;
-                return Ok(Some(end));
-            }
-            if (tok == "fi" && (s.kind != Kind::If || s.phase != Phase::Body || s.count == 0))
-                || (tok == "done" && (!looping || s.phase != Phase::Body || s.count == 0))
-                || (tok == "esac" && (s.kind != Kind::Case || s.phase == Phase::Header))
-            {
-                return Err(O::CompoundCommand);
-            }
-            state.structures.pop();
-            bash_statement(state);
-            state.compound_end = true;
+        if let Some(end) = scan_reserved_word(input, state, ctx, tok, end, in_header)? {
             return Ok(Some(end));
         }
     }
@@ -877,6 +822,104 @@ fn scan_bash_keyword(
     if definition_length > 0 {
         return Ok(Some((index + definition_length) as isize - 1));
     }
+    if let Some(end) = open_compound_command(state, ctx, token, depth, end)? {
+        return Ok(Some(end));
+    }
+    if token == Some("coproc") {
+        if let Some(n) = input.sticky(&COPROC_AHEAD_RE, index) {
+            if n > 0 {
+                return Ok(Some((index + n) as isize - 1));
+            }
+        }
+    }
+    if token == Some("time") {
+        if let Some(n) = input.sticky(&TIME_AHEAD_RE, index) {
+            if n > 0 {
+                return Ok(Some((index + n) as isize - 1));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Handles `then`/`elif`/`else`/`fi`/`do`/`done`/`esac`; `Ok(None)` means the word is not a reserved word here.
+fn scan_reserved_word(
+    input: &Input,
+    state: &mut BashState,
+    ctx: &mut BashContext,
+    tok: &str,
+    end: isize,
+    in_header: bool,
+) -> R<Option<isize>> {
+    let phase_now = state.structure_ref().map(|s| s.phase);
+    if ["then", "elif", "else", "fi", "do", "done", "esac"].contains(&tok)
+        && state.words.is_empty()
+        && !state.redirect_target
+        && (!in_header || (tok == "do" && phase_now == Some(Phase::Do)))
+    {
+        // Bash and Dash read a reserved word after a redirect as a command word, while Zsh reads a keyword.
+        if (state.has_redirect && ctx.dialect != Dialect::Zsh)
+            || !end_bash_list(input, state, ctx)
+            || state.structures.is_empty()
+        {
+            return Err(O::CompoundCommand);
+        }
+        let s = state.structure().unwrap();
+        if tok == "then" {
+            if s.kind != Kind::If || s.phase != Phase::Condition || s.count == 0 {
+                return Err(O::CompoundCommand);
+            }
+            s.phase = Phase::Body;
+            s.count = 0;
+            return Ok(Some(end));
+        }
+        if tok == "elif" || tok == "else" {
+            if s.kind != Kind::If || s.phase != Phase::Body || s.count == 0 || s.saw_else {
+                return Err(O::CompoundCommand);
+            }
+            s.phase = if tok == "elif" {
+                Phase::Condition
+            } else {
+                Phase::Body
+            };
+            s.saw_else = tok == "else";
+            s.count = 0;
+            return Ok(Some(end));
+        }
+        let looping = matches!(s.kind, Kind::For | Kind::While | Kind::Until | Kind::Repeat);
+        if tok == "do" {
+            if !looping
+                || !matches!(s.phase, Phase::Condition | Phase::Do)
+                || (s.kind != Kind::For && s.kind != Kind::Repeat && s.count == 0)
+            {
+                return Err(O::CompoundCommand);
+            }
+            s.phase = Phase::Body;
+            s.count = 0;
+            return Ok(Some(end));
+        }
+        if (tok == "fi" && (s.kind != Kind::If || s.phase != Phase::Body || s.count == 0))
+            || (tok == "done" && (!looping || s.phase != Phase::Body || s.count == 0))
+            || (tok == "esac" && (s.kind != Kind::Case || s.phase == Phase::Header))
+        {
+            return Err(O::CompoundCommand);
+        }
+        state.structures.pop();
+        bash_statement(state);
+        state.compound_end = true;
+        return Ok(Some(end));
+    }
+    Ok(None)
+}
+
+/// Pushes a new compound-command structure when `token` opens one.
+fn open_compound_command(
+    state: &mut BashState,
+    ctx: &BashContext,
+    token: Option<&str>,
+    depth: usize,
+    end: isize,
+) -> R<Option<isize>> {
     let kind = match token {
         Some("if") => Some(Kind::If),
         Some("while") => Some(Kind::While),
@@ -907,20 +950,6 @@ fn scan_bash_keyword(
         // The compound command itself satisfies a preceding list operator.
         state.dangling = false;
         return Ok(Some(end));
-    }
-    if token == Some("coproc") {
-        if let Some(n) = input.sticky(&COPROC_AHEAD_RE, index) {
-            if n > 0 {
-                return Ok(Some((index + n) as isize - 1));
-            }
-        }
-    }
-    if token == Some("time") {
-        if let Some(n) = input.sticky(&TIME_AHEAD_RE, index) {
-            if n > 0 {
-                return Ok(Some((index + n) as isize - 1));
-            }
-        }
     }
     Ok(None)
 }
