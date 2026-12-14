@@ -1,7 +1,17 @@
 //! Parameter expansions (`${...}`), `[[ ... ]]` conditionals, and array or extended-glob
 //! parenthesized words.
 
-use super::*;
+use super::unit::{
+    ListMode, Mode, SPAN_DOUBLE, SPAN_PARAMETER_QUOTE, SPAN_SUBSCRIPT, bash_ansi_quote,
+    bash_append_char, bash_evaluates_expansion, bash_operator, scan_bash_nested, scan_bash_span,
+    scan_bash_subscript, scan_bash_unit,
+};
+use super::{
+    BASH_ARITHMETIC_COMPARISONS, BRACE_CLOSE_AHEAD_RE, BashContext, BashText, Close, Evaluation,
+    LINE_CONTINUATION_RE, PARAMETER_NAME_RE, PARAMETER_PREFIX_RE, PARAMETER_PROMPT_RE, RE_NULLCMD,
+    RE_ZSH_SINK_NAME, ZSH_GLOB_QUALIFIER_RE, has,
+};
+use crate::shell::scan::{CmdRef, Dialect, Input, MAX_SUBSTITUTION_DEPTH, O, R, test};
 
 pub(super) fn scan_bash_parameter(
     input: &Input,

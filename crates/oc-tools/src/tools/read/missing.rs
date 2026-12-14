@@ -1,7 +1,12 @@
 //! Not-found errors: "did you mean" suggestions from similar names in the folder and from rerooting
 //! the path under the workspace.
 
-use super::*;
+use std::path::{Path, PathBuf};
+
+use super::{ListType, ReadError, list_dir};
+use crate::file_access::{self, Target};
+use crate::tool::{ErrorCause, ToolContext, ToolError};
+use crate::util::{self, js};
 
 fn canonical(name: &str) -> String {
     use unicode_normalization::UnicodeNormalization;

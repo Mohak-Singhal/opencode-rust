@@ -1,7 +1,10 @@
 //! Reading captured output files: byte-cursor pages split at UTF-8 boundaries, line counts, and
 //! daemon-run captures.
 
-use super::*;
+use std::path::{Path, PathBuf};
+
+use crate::shell::daemon::Run;
+use crate::shell::result::{Tail, capture_start, capture_tail_of};
 
 /// One page of output from `bytes`, the file's bytes from `offset` (up to three bytes before the cursor `start`) to at
 /// most three bytes past `start + limit`: the decoded page and the cursor after it.

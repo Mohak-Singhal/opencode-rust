@@ -1,7 +1,5 @@
 //! `read` (`core/src/tool/plugin/read.ts`, `core/src/tool/read-filesystem.ts`).
 
-use std::path::{Path, PathBuf};
-
 use async_trait::async_trait;
 use base64::Engine;
 use oc_schema::ToolContent;
@@ -13,7 +11,7 @@ use crate::tool::{
     DefinitionContext, ErrorCause, Tool, ToolContext, ToolDefinition, ToolError, ToolOptions,
     ToolResult, decode, meta,
 };
-use crate::util::{self, js};
+use crate::util;
 
 mod filesystem;
 mod instructions;

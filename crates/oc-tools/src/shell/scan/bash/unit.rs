@@ -1,7 +1,17 @@
 //! Word-unit scanning: quoting modes and spans, `$`/backtick substitutions, arithmetic, and ANSI-C
 //! `$'...'` quotes.
 
-use super::*;
+use super::expansion::scan_bash_parameter;
+use super::list::scan_bash;
+use super::{
+    BASH_ESCAPE_RE, BASH_EXPANSION_RE, BashContext, BashText, Close, Evaluation,
+    LINE_CONTINUATION_RE, NOFORK_OPEN_RE, RE_ARITH_QUOTE_REJECT, RE_ARITH_SINK, RE_BANG_PARAM,
+    RE_DOLLAR_QUOTE_POSIX, RE_OPEN_CHARS, ZSH_GLOB_MODIFIER_RE, ZSH_QUOTED_FLAG_ARG_RE,
+    ZSH_SAFE_FLAGS_RE, ZSH_SUBSCRIPT_RE,
+};
+use crate::shell::scan::{
+    CmdRef, Dialect, Input, MAX_SUBSTITUTION_DEPTH, O, OpaqueReason, R, js_trim, test,
+};
 
 // Word text is unquoted. Quoted text follows double-quote rules. Arithmetic text, including subscripts,
 // expands like double-quoted text while its matcher still lets a backslash escape any character.

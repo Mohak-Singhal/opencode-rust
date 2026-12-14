@@ -1,6 +1,17 @@
 //! `Converter::open_tag`: the markdown each opening tag starts.
 
-use super::*;
+use std::rc::Rc;
+
+use super::text::{
+    code_language, destination, inline_marker, is_inline_code, link_close, same_code, same_link,
+    title,
+};
+use super::{
+    CONTENT_BYTES, Code, Converter, Details, Frame, Item, Link, List, Marker, Table, is_block,
+    is_heading, is_omitted, shared,
+};
+use crate::html::js;
+use crate::html::parser::Attributes;
 
 impl Converter {
     pub(super) fn open_tag(&mut self, name: &str, attributes: &Attributes) {

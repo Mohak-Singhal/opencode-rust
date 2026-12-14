@@ -1,7 +1,21 @@
 //! Word and command completion: cooking finished words, deciding how builtins evaluate their
 //! arguments, and recording finished commands with their heredocs.
 
-use super::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::LazyLock;
+
+use fancy_regex::Regex;
+
+use super::unit::bash_evaluates_expansion;
+use super::{
+    BASH_ASSIGNMENT_DECLARATIONS, BASH_BINDING_BUILTINS, BASH_DECLARATIONS, BASH_PRECOMMANDS,
+    BashContext, BashState, Evaluation, Kind, Phase, RE_CF, RE_DECL_ARRAY_VALUE, RE_EFIN,
+    RE_EXEC_A, RE_PRINT_V, RE_PRINTF_V, RE_SET_A, RE_SET_K, RE_SET_O, RE_SETOPT_M, RE_SETOPT_NAMES,
+    RE_SETOPT_STRIP, RE_WAIT_P, RE_WAIT_P_END, RE_ZSH_SINK_WORD, ZSH_ARITHMETIC_BUILTINS,
+    ZSH_PRECOMMANDS, bash_in_header, bash_statement, has,
+};
+use crate::shell::scan::{CmdRef, Command, Dialect, Input, O, re, test};
 
 pub(super) fn finish_bash_word(input: &Input, state: &mut BashState, ctx: &mut BashContext) {
     if !state.word_started {

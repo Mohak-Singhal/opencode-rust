@@ -1,7 +1,7 @@
 //! Shell command scanning for permissions (`core/src/shell/parse.ts`): turns the portable scanner's
 //! (`super::scan`) commands into permission resources, saved prefixes and directory changes.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;

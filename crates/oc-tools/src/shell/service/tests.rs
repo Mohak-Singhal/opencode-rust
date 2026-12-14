@@ -1,6 +1,9 @@
 //! Unit tests for `ShellService` (Unix: they run real shell commands).
 
+use oc_schema::Metadata;
+
 use super::*;
+use crate::host::ShellInvocation;
 
 fn invocation(command: &str, cwd: &Path, timeout: u64) -> ShellInvocation {
     ShellInvocation {
