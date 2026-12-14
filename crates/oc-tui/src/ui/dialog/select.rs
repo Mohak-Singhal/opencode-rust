@@ -1,6 +1,9 @@
 //! The generic fuzzy select list: options, actions, filtering, grouping, and selection.
 
-use super::*;
+use super::footer::{Footer, FooterItem};
+use super::fuzzy;
+use crate::keymap::Keybinds;
+use crate::ui::text::{Seg, fg, seg};
 
 #[derive(Clone, Debug, Default)]
 pub struct Opt {

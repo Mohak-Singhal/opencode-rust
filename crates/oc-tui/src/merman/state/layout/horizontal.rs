@@ -1,6 +1,20 @@
 //! The horizontal layout and composite expansion for feedback and internal transitions.
 
-use super::*;
+use super::composites::{belongs_to_composite, enforce_composite_margins, intersects};
+use super::ranks::{compute_main_path, compute_ranks, state_size};
+use super::{
+    StateDiagramBoxBounds, StateDiagramLayout, StateDiagramLayoutOptions, StateSize, empty_layout,
+    shift_bounds,
+};
+use crate::merman::core::geometry::DiagramPoint;
+use crate::merman::core::text::diagram_text_width;
+use crate::merman::state::routing::{
+    RenderPlan, is_state_horizontal_feedback, measure_state_transition_label,
+};
+use crate::merman::state::types::{
+    StateComposite, StateDiagram, StateDiagramState, StateDirection, StateKind,
+};
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn create_horizontal_layout(
     diagram: &StateDiagram,

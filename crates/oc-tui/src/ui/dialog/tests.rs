@@ -1,6 +1,9 @@
 //! Tests for fuzzy scoring, select filtering, and dialog footers.
 
 use super::*;
+use crate::theme::Theme;
+use crate::ui::text::seg;
+use ratatui::style::Style;
 
 #[test]
 fn fuzzy_scores() {

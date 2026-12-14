@@ -1,6 +1,10 @@
 //! Lookup tables for environments, big operators, spacing, symbols, delimiters, and symbol roles.
 
-use super::*;
+use crate::merman::math::symbols::{
+    ARROWS_TABLE, BINARY_TABLE, DELIMITERTABLE_TABLE, ORDINARY_TABLE, PUNCTUATION_TABLE,
+    RELATION_TABLE, SPACING_COMMANDS,
+};
+use crate::merman::math::types::{MatrixEnvironment, SymbolRole};
 
 pub(super) fn env_name(e: MatrixEnvironment) -> &'static str {
     match e {

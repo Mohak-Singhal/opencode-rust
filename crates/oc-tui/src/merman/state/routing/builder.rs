@@ -1,6 +1,13 @@
 //! The path builder: departures and the per-route-kind path shapes.
 
-use super::*;
+use super::planning::inner_connector_x;
+use super::{
+    NotePositionSideApproach, PathPoint, RenderCell, RenderLabel, RoutePlan,
+    measure_state_transition_label,
+};
+use crate::merman::core::drawing::BORDER_ROUNDED;
+use crate::merman::core::geometry::{DiagramPoint, Direction};
+use crate::merman::state::layout::StateDiagramBoxBounds as BoxBounds;
 
 pub(super) struct Builder {
     pub(super) route: RoutePlan,

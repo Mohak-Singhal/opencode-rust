@@ -1,6 +1,7 @@
 //! Collapsing long tool output and shell commands to a line/char budget.
 
-use super::*;
+use crate::util::locale;
+use crate::util::locale::width as sw;
 
 /// Shell output collapsing (`collapse-tool-output.ts`).
 pub fn collapse_tool_output(output: &str, max_lines: usize, max_chars: usize) -> (String, bool) {

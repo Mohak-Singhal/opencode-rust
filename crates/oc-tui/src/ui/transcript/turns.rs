@@ -1,6 +1,9 @@
 //! Turn metrics (bounds, duration, tokens per second) and retry/rate-limit notices.
 
-use super::*;
+use super::rows::is_legacy;
+use super::{RCtx, pad, s};
+use crate::api::types::{Message, SessionError};
+use crate::ui::text::{Click, SLine, Wrap, wrap};
 
 /// Index of the input message of the turn that contains `idx` (scanning back to the last `idle`).
 pub fn turn_bounds(messages: &[Message], idx: usize, legacy: bool) -> Option<usize> {

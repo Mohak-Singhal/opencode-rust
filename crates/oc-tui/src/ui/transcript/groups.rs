@@ -1,6 +1,17 @@
 //! Rendering of grouped rows (tool and reasoning groups), activity summaries, and turn usage.
 
-use super::*;
+use super::parts::{md_lines, render_part, resolve_part, tool_images, warn60};
+use super::rows::{
+    Entry, GroupKind, Node, PartRef, canonical_tool, collect_entries, group_id, instruction_paths,
+    reasoning_content,
+};
+use super::tools::str_of;
+use super::{RCtx, inline_row, pad, render_entry, s};
+use crate::api::types::{Content, Message, ToolPart};
+use crate::ui::text::{Click, SLine, Seg, bold, fg};
+use crate::util::locale;
+use serde_json::Value;
+use std::collections::HashSet;
 
 pub(super) fn group_lines(
     ctx: &RCtx,

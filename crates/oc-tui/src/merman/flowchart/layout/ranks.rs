@@ -1,6 +1,20 @@
 //! Node ranking, node sizes, and per-rank gap computation.
 
-use super::*;
+use super::local::{collect_subgraph_node_ids, subgraph_contains_endpoint};
+use super::{
+    MIN_SUBGRAPH_HORIZONTAL_EDGE_GAP, MIN_SUBGRAPH_VERTICAL_EDGE_GAP, OrderedMap,
+    SUBGRAPH_PADDING_TOP, SUBGRAPH_PADDING_X,
+};
+use crate::merman::core::text::{diagram_text_width, measure_diagram_text_box};
+use crate::merman::core::text_lines::split_diagram_lines;
+use crate::merman::flowchart::labels::{
+    flowchart_horizontal_label_rank_gap, flowchart_label_width,
+};
+use crate::merman::flowchart::types::{
+    FlowchartDiagram, FlowchartDirection, FlowchartEdge, FlowchartNode, FlowchartNodeSize,
+    FlowchartSubgraph,
+};
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn floor_half(v: i32) -> i32 {
     v.div_euclid(2)

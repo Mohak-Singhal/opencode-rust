@@ -1,6 +1,19 @@
 //! Bounds translation, subgraph bounds from children, and subgraph label-side selection.
 
-use super::*;
+use super::ranks::visual_length;
+use super::{SUBGRAPH_PADDING_BOTTOM, SUBGRAPH_PADDING_TOP, SUBGRAPH_PADDING_X};
+use crate::merman::core::geometry::{
+    DiagramBounds, diagram_bounds_from_bounds, diagram_bounds_from_points, segment_between,
+    segment_span, translate_diagram_bounds,
+};
+use crate::merman::core::text_lines::split_diagram_lines;
+use crate::merman::flowchart::labels::flowchart_route_label_layout;
+use crate::merman::flowchart::routing::flowchart_source_connector;
+use crate::merman::flowchart::types::{
+    FlowchartEdgeRoute, FlowchartEndpointBounds, FlowchartNodeBounds, FlowchartPoint,
+    FlowchartSubgraphBounds, LabelSide,
+};
+use std::collections::HashSet;
 
 fn translate_bounds(b: &mut DiagramBounds, dx: i32, dy: i32) {
     translate_diagram_bounds(b, dx, dy)

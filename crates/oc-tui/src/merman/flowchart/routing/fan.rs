@@ -1,6 +1,23 @@
 //! Fan-in/fan-out lanes, edge record grouping, and routing for fans, parallel edges, and subgraph entries/exits.
 
-use super::*;
+use super::paths::{
+    endpoint_side_point, is_vertical_direction, label_height, parallel_edge_path,
+    parallel_lane_axis, right_render_extent, self_edge_path, vertical_travel,
+};
+use super::{
+    BUS_CLEARANCE, EdgeRecord, EndpointsMap, NODE_CLEARANCE, PortRole, ROUTING_CANDIDATE_BUDGET,
+};
+use crate::merman::core::geometry::{
+    Axis, Direction, Lane, Point, Side, advance_coordinate, after_farthest_coordinate,
+    before_nearest_coordinate, bounds_side_point_outside, center_coordinate, coordinate,
+    keep_after, keep_before, lane, opposite_side, path_through, path_via_lane, shift_point,
+    side_for_direction,
+};
+use crate::merman::flowchart::types::{
+    FlowchartDiagram, FlowchartDirection, FlowchartEdge, FlowchartEdgeRoute,
+    FlowchartEndpointBounds, FlowchartPoint, FlowchartSubgraph, FlowchartSubgraphBounds,
+};
+use std::collections::{HashMap, HashSet};
 
 fn source_fan_out_lane(
     sp: FlowchartPoint,

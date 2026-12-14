@@ -1,6 +1,10 @@
 //! Prompt, export, and text dialog bodies, and button rows.
 
-use super::*;
+use super::footer::Footer;
+use super::lines::pad;
+use crate::theme::color::Rgba;
+use crate::theme::resolve::Theme;
+use crate::ui::text::{Click, SLine, Seg, fg, fg_bg};
 
 /// Single-line text input dialog (`DialogPrompt`).
 #[derive(Clone, Debug, Default)]

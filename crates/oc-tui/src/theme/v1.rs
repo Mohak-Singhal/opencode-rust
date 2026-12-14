@@ -1,13 +1,13 @@
 //! V1 theme resolution and V1 → V2 migration (`theme/src/tui/v1-migrate.ts`).
 
-use super::color::{Oklch, Rgba, ansi, oklch_to_hex, rgb_to_oklch, to_oklch};
+use super::color::{Oklch, Rgba, ansi, rgb_to_oklch};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 mod hues;
 mod new_designs;
 
-use hues::{Inferred, byte, hue_scale, infer_hues, neutral_scale};
+use hues::{hue_scale, infer_hues, neutral_scale};
 use new_designs::selected_foreground;
 pub use new_designs::{migrate_resolved_new_designs, migrate_v1_new_designs};
 

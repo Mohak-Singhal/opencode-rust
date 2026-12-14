@@ -1,16 +1,12 @@
 //! Session transcript: row model (`rows.ts`, `grouping/*`) and rendering of every message,
 //! part, tool, group and footer kind (`routes/session/index.tsx`, `group-view.tsx`).
 
-use super::diff;
-use super::highlight::{filetype, highlight};
-use super::markdown::{self, MdOpts};
 use super::text::*;
 use crate::api::types::*;
 use crate::config::Config;
-use crate::theme::{Rgba, SyntaxStyle, Theme, tint};
-use crate::util::locale::{self, titlecase, width as sw};
+use crate::theme::{Rgba, SyntaxStyle, Theme};
+use crate::util::locale::{self, width as sw};
 use ratatui::style::{Modifier, Style};
-use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 mod groups;
@@ -23,9 +19,8 @@ mod turns;
 pub use groups::reasoning_title;
 use groups::{group_lines, render_turn_usage};
 use message::{render_footer, render_message, rule_line};
+use parts::render_part;
 pub use parts::{inline_tool_images, resolve_part, user_images};
-use parts::{md_lines, render_part, tool_images, warn60};
-use rows::collect_entries;
 pub use rows::{
     Entry, GroupKind, Node, PartRef, Row, build_rows, build_rows_with, canonical_tool, group_id,
     instruction_paths, is_legacy, reasoning_content,
@@ -33,11 +28,9 @@ pub use rows::{
 #[cfg(test)]
 use tools::{PatchFile, change_counts, script_changes, stopped_shell};
 pub use tools::{collapse_shell, collapse_tool_output, tool_output};
-use tools::{render_tool, shell_display, str_of};
 pub use turns::{
     LimitNotice, limit_notice, limit_notice_lines, retry_secs, turn_bounds, turn_duration, turn_tps,
 };
-use turns::{turn_duration_at, turn_tps_at};
 
 /// Everything a row renderer needs.
 pub struct RCtx<'a> {

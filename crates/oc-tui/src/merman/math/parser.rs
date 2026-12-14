@@ -3,7 +3,6 @@ use super::limits::{
     DEFAULT_MAX_NESTING_DEPTH, DEFAULT_MAX_SOURCE_LENGTH, assert_nesting_depth,
     assert_source_length, resolve_positive_integer,
 };
-use super::symbols::*;
 use super::types::*;
 use std::collections::HashMap;
 
@@ -12,10 +11,7 @@ mod environments;
 mod lookup;
 mod readers;
 
-use lookup::{
-    delimiter_lookup, env_name, infer_role, is_big_command, negate_symbol, spacing_width,
-    symbol_lookup,
-};
+use lookup::infer_role;
 
 fn accent_kind(name: &str) -> Option<AccentKind> {
     Some(match name {

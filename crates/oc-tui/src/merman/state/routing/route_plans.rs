@@ -1,6 +1,18 @@
 //! `createStateTransitionRoutePlans`: choosing a route kind for every visible transition.
 
-use super::*;
+use super::planning::{
+    FeedbackSide, bottom_approach_x, containing_composites, create_feedback_allocations,
+    has_opposing_top_connector, has_vertical_corridor, horizontal_corridor_crosses,
+    innermost_common_composite, side_parallel_target_approach, vertical_corridor_crosses,
+};
+use super::{
+    RouteBase, RouteKind, RoutePlan, has_reverse_visible, is_state_horizontal_feedback,
+    measure_state_transition_label,
+};
+use crate::merman::state::layout::StateDiagramBoxBounds as BoxBounds;
+use crate::merman::state::types::{StateDiagramState, StateDirection, StateKind, StateTransition};
+use crate::merman::state::visible_model::{StateVisibleDiagram, is_hidden_composite_marker};
+use std::collections::HashMap;
 
 pub fn create_state_transition_route_plans(
     diagram: &StateVisibleDiagram,

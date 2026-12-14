@@ -1,6 +1,16 @@
 //! Route-planning helpers: feedback rail allocation, corridor and claim checks, approach selection, and composite containment.
 
-use super::*;
+use super::{NotePositionSideApproach, is_state_horizontal_feedback};
+use crate::merman::core::geometry::DiagramPoint;
+use crate::merman::core::spatial::{
+    SpatialIndex, SpatialRole, spatial_path_claim, spatial_rect_claim,
+};
+use crate::merman::state::layout::StateDiagramBoxBounds as BoxBounds;
+use crate::merman::state::types::{
+    StateComposite, StateDiagramState, StateDirection, StateTransition,
+};
+use crate::merman::state::visible_model::{StateVisibleDiagram, is_hidden_composite_marker};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum FeedbackSide {

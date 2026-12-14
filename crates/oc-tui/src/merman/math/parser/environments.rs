@@ -1,6 +1,8 @@
 //! Parsing of environments, matrices, and `\left`…`\right` pairs.
 
-use super::*;
+use super::Parser;
+use super::lookup::env_name;
+use crate::merman::math::types::{LatexParseError, MathNode, MatrixEnvironment, row_node};
 
 impl Parser {
     pub(super) fn byte_to_char(&self, byte: usize) -> usize {

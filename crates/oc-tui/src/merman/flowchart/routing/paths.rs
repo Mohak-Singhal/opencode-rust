@@ -1,6 +1,19 @@
 //! Edge travel predicates and the basic edge path shapes (forward, back, self, parallel).
 
-use super::*;
+use super::frame::flowchart_source_connector;
+use super::{BUS_CLEARANCE, PortRole};
+use crate::merman::core::geometry::{
+    Axis, DiagramBounds, Direction, Point, Side, after_farthest_coordinate, bounds_center,
+    bounds_side_point_outside, center_coordinate, lane, opposite_side, orthogonal_path_with,
+    path_via_lane, side_for_direction, snap_coordinate, with_coordinate,
+};
+use crate::merman::core::text::diagram_text_width;
+use crate::merman::core::text_lines::split_diagram_lines;
+use crate::merman::flowchart::labels::flowchart_route_label_layout;
+use crate::merman::flowchart::types::{
+    FlowchartDirection, FlowchartEdge, FlowchartEdgeRoute, FlowchartEndpointBounds, FlowchartPoint,
+    FlowchartSubgraphBounds, LabelSide,
+};
 
 pub(super) fn is_vertical_direction(d: FlowchartDirection) -> bool {
     matches!(

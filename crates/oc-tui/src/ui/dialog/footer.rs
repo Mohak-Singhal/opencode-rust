@@ -1,6 +1,9 @@
 //! Dialog footer items and the footer band layout.
 
-use super::*;
+use super::lines::pad;
+use crate::theme::color::Rgba;
+use crate::theme::resolve::Theme;
+use crate::ui::text::{SLine, Seg, clip, fg, seg};
 
 /// One footer entry (`DialogFooterAction`): the title, then its key in muted text.
 #[derive(Clone, Debug, Default, PartialEq)]

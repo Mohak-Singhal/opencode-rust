@@ -1,6 +1,16 @@
 //! Rendering of a whole message, its chips and rules, and the assistant footer.
 
-use super::*;
+use super::parts::{md_lines, user_images};
+use super::tools::{shell_display, str_of};
+use super::turns::{limit_notice, limit_notice_lines, retry_secs, turn_duration_at, turn_tps_at};
+use super::{RCtx, inline_row, pad, s, switch_label};
+use crate::api::types::ModelRef;
+use crate::theme::color::Rgba;
+use crate::ui::text::{Click, SLine, Seg, Wrap, clip, wrap};
+use crate::util::locale;
+use crate::util::locale::{titlecase, width as sw};
+use ratatui::style::{Modifier, Style};
+use serde_json::Value;
 
 pub(super) fn render_footer(ctx: &RCtx, id: &str) -> Vec<SLine> {
     let Some(m) = ctx.message(id) else {

@@ -1,6 +1,13 @@
 //! V1 → V2 migration for the new designs: light overrides, profiles, readable neutral scales, and palette hues.
 
-use super::*;
+use super::hues::{Inferred, byte, infer_hues};
+use super::{
+    CATEGORICAL_TOKENS, CHROMATIC, STEPS, V1Resolved, detect_mode, dialog_background,
+    migrate_mode_unreferenced, reference_hues, resolve_v1,
+};
+use crate::theme::color::{Oklch, Rgba, oklch_to_hex, to_oklch};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 
 /// `theme/src/tui/v1-migrate-new-designs.ts`: V1 colors laid out on the v2.4.2 `opencode` palette.
 pub fn migrate_v1_new_designs(theme: &Value) -> anyhow::Result<Value> {

@@ -1,18 +1,11 @@
 //! Port of upstream `state/routing.ts` (route plans + render plans).
 use super::layout::StateDiagramBoxBounds as BoxBounds;
-use super::note::state_diagram_note_connector;
-use super::search::{
-    StateSearchBudget, StateSearchSpace, create_state_search_space, find_state_manhattan_path,
-};
+use super::search::StateSearchBudget;
 use super::types::*;
-use super::visible_model::{StateVisibleDiagram, is_hidden_composite_marker};
-use crate::merman::core::drawing::{BORDER_ROUNDED, CornerStyle, LineStyle, diagram_line_glyph};
-use crate::merman::core::geometry::{DiagramPoint, Direction, orthogonal_path_points};
-use crate::merman::core::spatial::{
-    SpatialIndex, SpatialRole, spatial_path_claim, spatial_rect_claim,
-};
+use super::visible_model::StateVisibleDiagram;
+use crate::merman::core::geometry::{DiagramPoint, Direction};
 use crate::merman::core::text::{diagram_text_width, split_diagram_lines};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 mod body_safe;
 mod builder;
@@ -21,19 +14,8 @@ mod labels;
 mod planning;
 mod route_plans;
 
-use body_safe::{body_safe_plan, connection_direction, create_render_plan};
-use builder::{
-    Builder, ROUNDED, add_bottom_lane, add_horizontal_forward, add_self_transition,
-    add_side_parallel, add_top_feedback, add_vertical, add_vertical_elbow,
-};
 pub use junctions::create_state_transition_junction_plans;
 pub use labels::create_state_transition_render_plans;
-use planning::{
-    FeedbackSide, bottom_approach_x, containing_composites, create_feedback_allocations,
-    has_opposing_top_connector, has_vertical_corridor, horizontal_corridor_crosses,
-    inner_connector_x, innermost_common_composite, path_claim, rect_claim,
-    side_parallel_target_approach, vertical_corridor_crosses,
-};
 pub use route_plans::create_state_transition_route_plans;
 
 pub type PathPoint = DiagramPoint;

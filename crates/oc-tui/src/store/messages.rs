@@ -1,6 +1,9 @@
 //! Message helpers (insert and edit by id), pending inbox items, and applying read results.
 
-use super::*;
+use super::Store;
+use crate::api::types::{Content, InboxItem, Message, PartTime, ToolPart};
+use serde_json::{Value, json};
+use std::collections::HashSet;
 
 impl Store {
     pub(super) fn msgs(&mut self, sid: &str) -> &mut Vec<Message> {

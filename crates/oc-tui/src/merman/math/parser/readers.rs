@@ -1,6 +1,8 @@
 //! Readers for arguments, groups, delimiters, command names, raw and text groups, and whitespace.
 
-use super::*;
+use super::Parser;
+use super::lookup::{delimiter_lookup, spacing_width};
+use crate::merman::math::types::{LatexParseError, MathNode, row_node};
 
 impl Parser {
     pub(super) fn parse_argument(&mut self) -> Result<MathNode, LatexParseError> {

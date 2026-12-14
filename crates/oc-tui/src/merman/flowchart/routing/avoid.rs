@@ -1,6 +1,28 @@
 //! Rerouting around node obstacles and overlapping labels.
 
-use super::*;
+use super::collisions::{
+    AllowedContact, endpoint_conflicts, endpoint_disjoint, label_intersects_bounds,
+    label_intersects_frame, label_intersects_labels, label_intersects_route_paths,
+    path_intersects_bounds, path_runs_along_frame, paths_intersect, rect_of,
+    route_intersects_labels, shortest,
+};
+use super::fan::subgraph_contains_member;
+use super::frame::{flowchart_source_connector, side_for_outside_point};
+use super::paths::{endpoint_side_point, subgraph_title_bounds};
+use super::{BUS_CLEARANCE, EndpointsMap, NODE_CLEARANCE, PortRole, ROUTING_CANDIDATE_BUDGET};
+use crate::merman::core::geometry::{
+    Axis, DiagramBounds, Direction, Lane, Point, Side, bounds_side_point_outside, lane,
+    path_through, path_via_lane, segment_between, shift_point,
+};
+use crate::merman::core::text::diagram_text_width;
+use crate::merman::flowchart::labels::{
+    FlowchartEdgeLabelLayout, flowchart_edge_label_layout, flowchart_route_label_layout,
+};
+use crate::merman::flowchart::types::{
+    FlowchartDiagram, FlowchartEdgeRoute, FlowchartEndpointBounds, FlowchartNodeBounds,
+    FlowchartPoint, FlowchartSubgraph, FlowchartSubgraphBounds,
+};
+use std::collections::HashSet;
 
 pub(super) fn avoid_node_obstacles(
     route: &FlowchartEdgeRoute,

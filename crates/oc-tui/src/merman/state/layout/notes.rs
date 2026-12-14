@@ -1,6 +1,22 @@
 //! Note connectors and note placement around states.
 
-use super::*;
+use super::composites::create_note_bound;
+use super::ranks::note_size;
+use super::{
+    MAX_STRICT_NOTE_PLACEMENTS, StateDiagramBoxBounds, StateDiagramLayout, StateDiagramNoteBounds,
+    StateSize,
+};
+use crate::merman::core::geometry::{DiagramPoint, orthogonal_path_points};
+use crate::merman::core::spatial::{
+    SpatialIndex, SpatialRole, spatial_path_claim, spatial_rect_claim,
+};
+use crate::merman::core::text::diagram_text_width;
+use crate::merman::state::routing::RenderPlan;
+use crate::merman::state::search::{
+    StateSearchBudget, StateSearchSpace, create_state_search_space, find_state_manhattan_path,
+};
+use crate::merman::state::types::{NotePositionSide, StateDiagram, StateNote};
+use std::collections::HashSet;
 
 fn find_note_connector(
     search: &StateSearchSpace,

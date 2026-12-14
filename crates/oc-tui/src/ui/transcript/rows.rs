@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::api::types::*;
+use crate::api::types::{Content, Message};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PartRef {

@@ -10,9 +10,8 @@ mod workspace;
 use base64::Engine;
 use reqwest::Method;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::{Arc, RwLock};
-use types::*;
 
 /// The experimental capability a client lists to read stored media as `media:<hash>` refs (`client/src/promise/media.ts`).
 const CAPABILITIES_HEADER: &str = "X-OpenCode-Capabilities";

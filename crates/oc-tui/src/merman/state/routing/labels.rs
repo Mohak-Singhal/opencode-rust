@@ -1,6 +1,17 @@
 //! Transition render plans and label placement along their paths.
 
-use super::*;
+use super::body_safe::{body_safe_plan, create_render_plan};
+use super::planning::{path_claim, rect_claim};
+use super::route_plans::create_state_transition_route_plans;
+use super::{RenderLabel, RenderPlan, RouteKind};
+use crate::merman::core::geometry::DiagramPoint;
+use crate::merman::core::spatial::{SpatialIndex, SpatialRole, spatial_rect_claim};
+use crate::merman::core::text::diagram_text_width;
+use crate::merman::state::layout::StateDiagramBoxBounds as BoxBounds;
+use crate::merman::state::note::state_diagram_note_connector;
+use crate::merman::state::search::{StateSearchBudget, create_state_search_space};
+use crate::merman::state::visible_model::{StateVisibleDiagram, is_hidden_composite_marker};
+use std::collections::{HashMap, HashSet};
 
 fn label_distance_to_path(x: i32, y: i32, w: i32, h: i32, path: &[DiagramPoint]) -> i32 {
     path.iter()
