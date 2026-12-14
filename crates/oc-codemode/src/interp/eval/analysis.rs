@@ -102,6 +102,12 @@ pub(super) fn collect_var_names(node: &Stmt, out: &mut Vec<Rc<str>>) {
 // Whether a function body (or a parameter default) reads `arguments`, looking through arrows but not nested
 // functions, which own theirs.
 pub(super) fn uses_arguments(f: &Function) -> bool {
+    arguments_scan::func(f)
+}
+
+mod arguments_scan {
+    use super::*;
+
     fn expr(e: &Expr) -> bool {
         match e {
             Expr::Ident(i) => &*i.name == "arguments",
@@ -275,12 +281,11 @@ pub(super) fn uses_arguments(f: &Function) -> bool {
             .iter()
             .any(|x| pat(&x.id) || x.init.as_ref().map(expr).unwrap_or(false))
     }
-    fn func(f: &Function) -> bool {
+    pub(super) fn func(f: &Function) -> bool {
         f.params.iter().any(pat)
             || match &f.body {
                 FunctionBody::Block(b) => b.body.iter().any(stmt),
                 FunctionBody::Expr(e) => expr(e),
             }
     }
-    func(f)
 }
