@@ -49,7 +49,7 @@ impl Envelope {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Phase {
+pub(super) enum Phase {
     Idle,
     Attack,
     Sustain,

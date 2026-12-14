@@ -67,7 +67,7 @@ fn simplify(t: &Token) -> serde_json::Value {
 #[test]
 fn matches_marked_tokens() {
     let fixtures: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("testdata/marked_tokens.json")).unwrap();
+        serde_json::from_str(include_str!("../testdata/marked_tokens.json")).unwrap();
     for f in fixtures {
         if let Some(text) = f.get("text").and_then(|t| t.as_str()) {
             let got: Vec<serde_json::Value> = Lexer::lex(text).iter().map(simplify).collect();

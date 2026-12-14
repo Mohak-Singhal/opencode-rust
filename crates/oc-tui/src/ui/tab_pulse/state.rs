@@ -4,7 +4,8 @@ use super::Voice;
 use super::curves::{
     COMPLETION_DURATION, COMPLETION_OPACITY, EDGE_FLASH_DURATION, EDGE_FLASH_OPACITY,
     GLOW_IGNITION_DURATION, GLOW_RELEASE_DURATION, PROMPT_FLASH_SCALE, RUN_ATTACK, RUN_DURATION,
-    RUN_FADE_OUT, RUN_HEAD, RUN_TAIL, coast, glow_release_swell,
+    RUN_FADE_OUT, RUN_HEAD, RUN_TAIL, coast, completion_pulse_opacity, edge_flash_shape, fade_out,
+    glow_ignition_level, glow_release_drain, glow_release_swell, smootherstep,
 };
 use super::stages::{Envelope, Gated};
 

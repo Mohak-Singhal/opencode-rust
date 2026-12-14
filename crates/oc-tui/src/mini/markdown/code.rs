@@ -4,7 +4,7 @@ use super::blocks::border_color;
 use super::{MdStyle, text_buffer};
 use crate::mini::cell::{Buffer, Color, StyledChunk, attr};
 use crate::mini::highlight::{code_highlights, to_chunks};
-use crate::mini::text::{WrapMode, layout};
+use crate::mini::text::WrapMode;
 
 pub(super) static BLANK_END: once_cell::sync::Lazy<regex::Regex> =
     once_cell::sync::Lazy::new(|| regex::Regex::new(r"\n[ \t]*\n$").unwrap());

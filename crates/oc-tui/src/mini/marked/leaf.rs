@@ -6,7 +6,6 @@ use super::patterns::{
 };
 use super::scan::{cap, exec, indent_code_compensation, js_trim, rtrim, split_cells};
 use super::{Kind, Lexer, Token};
-use fancy_regex::Regex;
 
 impl Lexer {
     pub(super) fn space(&self, src: &str) -> Option<Token> {

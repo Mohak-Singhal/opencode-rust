@@ -6,8 +6,6 @@ use super::*;
 use crate::keymap::Stroke;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
-use serde_json::Value;
 
 #[test]
 fn frames_and_keys() {

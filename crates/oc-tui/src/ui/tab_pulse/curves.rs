@@ -50,7 +50,7 @@ pub fn coast(value: f64) -> f64 {
     (value - ramp / 2.0) / (1.0 - ramp)
 }
 
-fn fade_out(progress: f64) -> f64 {
+pub(super) fn fade_out(progress: f64) -> f64 {
     1.0 - smootherstep(progress)
 }
 
@@ -90,7 +90,7 @@ pub(super) fn glow_release_spread(progress: f64, tail: f64, width: f64) -> f64 {
 
 const GLOW_RELEASE_DRAIN_FRACTION: f64 = GLOW_FADE_OUT / GLOW_RELEASE_DURATION;
 
-fn glow_release_drain(progress: f64) -> f64 {
+pub(super) fn glow_release_drain(progress: f64) -> f64 {
     fade_out(clamp(progress / GLOW_RELEASE_DRAIN_FRACTION))
 }
 
@@ -98,6 +98,6 @@ pub(super) fn glow_release_swell(progress: f64) -> f64 {
     attack_decay(progress, GLOW_RELEASE_ATTACK, GLOW_RELEASE_PEAK, 0.0)
 }
 
-fn edge_flash_shape(progress: f64) -> f64 {
+pub(super) fn edge_flash_shape(progress: f64) -> f64 {
     attack_decay(progress, EDGE_FLASH_ATTACK, 1.0, 0.0)
 }

@@ -1,9 +1,7 @@
 //! Unit tests.
 
 use super::*;
-use crate::api::types::*;
 use crate::store::Store;
-use crate::ui::text::*;
 use serde_json::Value;
 use serde_json::json;
 

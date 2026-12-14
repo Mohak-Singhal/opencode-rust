@@ -1,7 +1,6 @@
 //! Unit tests.
 
 use super::jobs::session_family;
-use super::*;
 
 #[test]
 fn family_prefixes() {

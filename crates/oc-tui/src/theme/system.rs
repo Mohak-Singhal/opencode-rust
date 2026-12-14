@@ -1,6 +1,6 @@
 //! The generated `system` theme: terminal palette queries, mode detection and palette synthesis.
 
-use super::color::{Rgba, tint};
+use super::color::{self, Rgba, tint};
 use super::resolve::Mode;
 use super::v1;
 
