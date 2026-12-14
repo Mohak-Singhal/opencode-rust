@@ -1,0 +1,30 @@
+     - third point
+
+     fn parse_1(input: &str) -> Result<Vec<Token>, Error> {
+         let mut out = Vec::new();
+         for (n, line) in input.lines().enumerate() {
+             if line.trim().is_empty() { continue; }
+             out.push(Token::new(n, line)?);
+         }
+         Ok(out)
+     }
+
+     ┌───────────┬────────┐
+     │ file      │ change │
+     ├───────────┼────────┤
+     │ parser.ts │ fix    │
+     ├───────────┼────────┤
+     │ lexer.ts  │ test   │
+     └───────────┴────────┘
+
+     Done with step 1.
+
+     Build · Claude Sonnet 4.5 · 6.0s · 10363.6 tok/s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Claude Sonnet 4.5 anthropic
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /work/proj                                                           13.8K (7%)  ctrl+p commands
+

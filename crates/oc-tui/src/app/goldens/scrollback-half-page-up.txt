@@ -1,0 +1,30 @@
+     Build · Claude Sonnet 4.5 · 6.0s · 10363.6 tok/s
+
+  ┃
+  ┃  Please fix bug number 1 in the parser and add tests
+  ┃
+
+     + 1 command, 2 edits, 1 thought, 1 read, 1 tool
+
+     Step 1: parser changes
+
+     I looked at src/parser1.ts and found that the tokenizer drops the trailing delimiter when the
+     input ends with a comment. This is a fairly long paragraph so that wrapping has some work to
+     do, with inline code, emphasis and a link (https://example.com/1).
+
+     - first point about the change number 1
+     - second point, a bit longer than the first one to force a wrap at narrow widths
+     - third point
+
+     fn parse_1(input: &str) -> Result<Vec<Token>, Error> {
+         let mut out = Vec::new();
+         for (n, line) in input.lines().enumerate() {
+             if line.trim().is_empty() { continue; }
+                                                                                  Jump to latest ↓
+  ┃
+  ┃
+  ┃
+  ┃  Build · Claude Sonnet 4.5 anthropic
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /work/proj                                                           13.8K (7%)  ctrl+p commands
+
