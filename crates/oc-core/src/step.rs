@@ -298,7 +298,7 @@ struct Tail<'a> {
     tool_choice_none: bool,
 }
 
-async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
+async fn attempt_inner(mut input: Input<'_>) -> Result<Outcome, StepError> {
     let snapshots = input.snapshots.clone();
     let start_snapshot = capture_start_snapshot(&snapshots);
     let publisher = new_publisher(&input, &start_snapshot);
@@ -370,60 +370,22 @@ async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
     // An interrupted stream is not a provider failure: upstream's stream exit is an interruption, not an
     // `AIError`, so the aborted request (`Request aborted`) must not be retried or reported
     // (session/runner/step.ts `llmFailure = streamFailure instanceof AIError ? ...`).
-    let provider_failure = if stream_interrupted {
-        None
-    } else {
-        stream_failure.clone()
-    };
-
-    let recoveries = Recoveries {
-        overflow: input.recover_overflow,
-        media: input.recover_media,
-        signature: input.recover_signature,
-    };
-    if let Some(outcome) = recover_before_output(
-        &input.session_id,
-        &input.model,
-        input.sends_empty_signature,
+    let (llm_error, retry, recorded) = match recover_or_retry(
+        &mut input,
         &publisher,
-        provider_failure.as_ref(),
         &mut overflow,
-        recoveries,
+        &stream_failure,
+        stream_interrupted,
     )
     .await?
     {
-        return Ok(outcome);
-    }
-    let recorded = publisher.record();
-    let llm_failure = llm_failure_of(&provider_failure, &stream_failure, &recorded);
-    let llm_error = llm_failure
-        .as_ref()
-        .filter(|_| !recorded.provider_failed)
-        .map(from_ai);
-    if input.recover_continuation
-        && llm_failure.as_ref().is_some_and(recovery_full)
-        && !recorded.output_started
-    {
-        return Ok(Outcome::RecoverFull);
-    }
-    let retry = decide_retry(
-        &mut *input.retry,
-        &input.retry_hook,
-        &llm_failure,
-        &llm_error,
-        &recorded,
-    )
-    .await;
-    if let (Some(error), Some(decision)) = (&llm_error, retry)
-        && !recorded.output_started
-    {
-        publisher.start_assistant().await?;
-        return Ok(Outcome::Retry {
-            error: error.clone(),
-            decision,
-            fresh_assistant: false,
-        });
-    }
+        Recovery::Done(outcome) => return Ok(outcome),
+        Recovery::Failed {
+            llm_error,
+            retry,
+            recorded,
+        } => (llm_error, retry, recorded),
+    };
     if let Some(e) = &llm_error {
         publisher.fail_assistant(e.clone()).await?;
     }
@@ -465,6 +427,85 @@ async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
         record,
         terminal_tool_accepted,
         tool_choice_none: input.tool_choice_none,
+    })
+}
+
+/// What `recover_or_retry` decided: a finished outcome, or the failure state the step continues with.
+enum Recovery {
+    Done(Outcome),
+    Failed {
+        llm_error: Option<SessionError>,
+        retry: Option<Decision>,
+        recorded: StepRecord,
+    },
+}
+
+/// Runs the recoveries and the retry decision that happen before any failure is written to the session.
+async fn recover_or_retry(
+    input: &mut Input<'_>,
+    publisher: &Arc<Publisher>,
+    overflow: &mut Option<LLMEvent>,
+    stream_failure: &Option<AIError>,
+    stream_interrupted: bool,
+) -> Result<Recovery, StepError> {
+    let provider_failure = if stream_interrupted {
+        None
+    } else {
+        stream_failure.clone()
+    };
+
+    let recoveries = Recoveries {
+        overflow: input.recover_overflow,
+        media: input.recover_media,
+        signature: input.recover_signature,
+    };
+    if let Some(outcome) = recover_before_output(
+        &input.session_id,
+        &input.model,
+        input.sends_empty_signature,
+        publisher,
+        provider_failure.as_ref(),
+        overflow,
+        recoveries,
+    )
+    .await?
+    {
+        return Ok(Recovery::Done(outcome));
+    }
+    let recorded = publisher.record();
+    let llm_failure = llm_failure_of(&provider_failure, stream_failure, &recorded);
+    let llm_error = llm_failure
+        .as_ref()
+        .filter(|_| !recorded.provider_failed)
+        .map(from_ai);
+    if input.recover_continuation
+        && llm_failure.as_ref().is_some_and(recovery_full)
+        && !recorded.output_started
+    {
+        return Ok(Recovery::Done(Outcome::RecoverFull));
+    }
+    let retry = decide_retry(
+        &mut *input.retry,
+        &input.retry_hook,
+        &llm_failure,
+        &llm_error,
+        &recorded,
+    )
+    .await;
+    if let (Some(error), Some(decision)) = (&llm_error, retry)
+        && !recorded.output_started
+    {
+        publisher.start_assistant().await?;
+        return Ok(Recovery::Done(Outcome::Retry {
+            error: error.clone(),
+            decision,
+            fresh_assistant: false,
+        }));
+    }
+    Ok(Recovery::Failed {
+        llm_error,
+        retry,
+        recorded,
     })
 }
 
