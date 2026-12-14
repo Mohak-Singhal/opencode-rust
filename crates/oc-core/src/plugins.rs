@@ -485,11 +485,11 @@ pub struct Plugins {
     bus: Bus,
     app_info: Value,
     /// The built-in GitHub Copilot plugin's runtime state and hooks.
-    pub copilot: Arc<crate::copilot::Copilot>,
+    pub copilot: Arc<crate::provider_plugins::copilot::Copilot>,
     /// The built-in OpenAI provider plugins' loaded sign-in state.
-    pub openai: Arc<crate::openai::OpenAi>,
+    pub openai: Arc<crate::provider_plugins::openai::OpenAi>,
     /// The built-in Azure provider plugin's Entra ID token hooks.
-    pub azure: Arc<crate::azure::Azure>,
+    pub azure: Arc<crate::provider_plugins::azure::Azure>,
     /// The built-in browser plugin's desktop attachments (`opencode.browser`).
     pub browsers: Arc<crate::browser::Browsers>,
     /// The built-in session warming plugin (`opencode.warming`).
@@ -497,7 +497,7 @@ pub struct Plugins {
     /// The built-in Claude Agent provider plugin (`opencode.provider.claude-agent`).
     pub claude: Arc<crate::claude_agent::ClaudeAgent>,
     /// The built-in LM Studio, Ollama and vLLM discovery plugins.
-    pub local: Arc<crate::local_providers::LocalProviders>,
+    pub local: Arc<crate::provider_plugins::local::LocalProviders>,
     /// Each location's latest model catalog, for built-in hooks that look up the request's model
     /// (`Model.Service.get` in upstream's plugins).
     catalogs: Mutex<HashMap<String, oc_ai::catalog::Catalog>>,
@@ -564,10 +564,10 @@ impl Plugins {
         Arc::new_cyclic(|me| Plugins {
             global,
             claude: crate::claude_agent::ClaudeAgent::new(db.clone(), bus.clone(), me.clone()),
-            local: crate::local_providers::LocalProviders::new(bus.clone(), me.clone()),
+            local: crate::provider_plugins::local::LocalProviders::new(bus.clone(), me.clone()),
             db,
-            copilot: crate::copilot::Copilot::new(bus.clone(), version),
-            openai: Arc::new(crate::openai::OpenAi::new()),
+            copilot: crate::provider_plugins::copilot::Copilot::new(bus.clone(), version),
+            openai: Arc::new(crate::provider_plugins::openai::OpenAi::new()),
             azure: Arc::default(),
             browsers: crate::browser::Browsers::new(bus.clone(), version),
             warming: crate::warming::Warming::new(),

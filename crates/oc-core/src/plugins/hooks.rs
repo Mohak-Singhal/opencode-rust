@@ -31,13 +31,13 @@ impl Plugins {
 
     /// Whether the built-in GitHub Copilot plugin runs at the location.
     pub fn copilot_enabled(&self, key: &str) -> bool {
-        self.builtin_enabled(key, crate::copilot::PLUGIN_ID)
+        self.builtin_enabled(key, crate::provider_plugins::copilot::PLUGIN_ID)
     }
 
     /// Whether the built-in Azure plugin's Entra hooks apply to `provider_id`'s requests at the location.
     pub fn azure_hooks(&self, key: &str, provider_id: &str) -> bool {
-        provider_id == crate::azure::PROVIDER_ID
-            && self.builtin_enabled(key, crate::azure::PLUGIN_ID)
+        provider_id == crate::provider_plugins::azure::PROVIDER_ID
+            && self.builtin_enabled(key, crate::provider_plugins::azure::PLUGIN_ID)
     }
 
     pub fn has_hook(&self, key: &str, hook: &str, provider_id: Option<&str>) -> bool {
