@@ -328,6 +328,7 @@ mod diffs;
 mod elicitation;
 mod events;
 mod forms;
+mod goal_events;
 mod protocol;
 mod tools;
 mod turn;

@@ -313,7 +313,11 @@ impl Wizard<'_> {
                 &Number::int(message, &self.theme),
                 self.term,
             )?)),
-            Prim::Str | Prim::NonEmpty | Prim::KeyValue | Prim::ServerUrl => word(&prompt::run(
+            Prim::Str
+            | Prim::NonEmpty
+            | Prim::KeyValue
+            | Prim::ServerUrl
+            | Prim::InferServerUrl => word(&prompt::run(
                 &Text::new(message, TextKind::Text, &self.theme),
                 self.term,
             )?),

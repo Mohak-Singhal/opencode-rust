@@ -12,7 +12,7 @@ pub(super) fn is_bool_literal(v: &str) -> bool {
 pub fn type_name(prim: Prim) -> &'static str {
     match prim {
         Prim::Bool => "boolean",
-        Prim::Str | Prim::NonEmpty | Prim::ServerUrl => "string",
+        Prim::Str | Prim::NonEmpty | Prim::ServerUrl | Prim::InferServerUrl => "string",
         Prim::Int(_) => "integer",
         Prim::Choice(_) => "choice",
         Prim::KeyValue => "key=value",
@@ -105,7 +105,49 @@ pub fn parse_prim(prim: Prim, value: &str) -> Result<PVal, String> {
         Prim::ServerUrl => parse_server_url(value)
             .map(PVal::Str)
             .map_err(|_| "Expected an HTTP(S) server URL without credentials, query parameters, or a fragment".to_string()),
+        Prim::InferServerUrl => infer_server_url(value)
+            .map(PVal::Str)
+            .map_err(|_| "Expected an http(s) server URL or a host such as example.com".to_string()),
     }
+}
+
+/// `inferServerURL` (v2.4.6 `services/service-urls.ts:11-22`): a value with `://` must be an http(s) URL and is kept
+/// as given; a bare host gets `https://`, except loopback hosts, which get `http://` (local servers rarely have TLS,
+/// and guessing `http://` for a remote host would send `OPENCODE_PASSWORD` in cleartext).
+pub fn infer_server_url(value: &str) -> Result<String, &'static str> {
+    const INVALID: &str = "Invalid server URL";
+    if value.contains("://") {
+        let url = url::Url::parse(value).map_err(|_| INVALID)?;
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(INVALID);
+        }
+        return Ok(value.to_string());
+    }
+    let url = url::Url::parse(&format!("http://{value}")).map_err(|_| INVALID)?;
+    let hostname = match url.host() {
+        Some(url::Host::Ipv6(ip)) => format!("[{ip}]"),
+        Some(host) => host.to_string(),
+        None => String::new(),
+    };
+    let scheme = if is_loopback_host(&hostname) {
+        "http"
+    } else {
+        "https"
+    };
+    Ok(format!("{scheme}://{value}"))
+}
+
+/// `isLoopback(hostname)` (v2.4.6 `services/service-urls.ts:32-37`) on a WHATWG hostname.
+fn is_loopback_host(hostname: &str) -> bool {
+    let normalized = hostname.strip_suffix('.').unwrap_or(hostname);
+    if normalized == "localhost"
+        || normalized.ends_with(".localhost")
+        || normalized == "::1"
+        || normalized == "[::1]"
+    {
+        return true;
+    }
+    normalized.parse::<std::net::Ipv4Addr>().is_ok() && normalized.starts_with("127.")
 }
 
 /// `parseServerURL` (`services/service-urls.ts`): an HTTP(S) URL without credentials, query or fragment, with its
