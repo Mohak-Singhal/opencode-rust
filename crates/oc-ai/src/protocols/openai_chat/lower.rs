@@ -10,7 +10,8 @@ use crate::protocols::shared::{
     CacheControl, tool_file_media, tool_result_text, unsupported_content, wrapped_system_update,
 };
 use crate::types::{
-    CacheHint, ContentPart, LLMRequest, MediaPart, Message, ReasoningPart, Role, ToolResultValue,
+    CacheHint, ContentPart, LLMRequest, MediaPart, Message, ReasoningPart, Role, ToolCallPart,
+    ToolResultValue,
 };
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -215,78 +216,68 @@ fn lower_user(message: &Message, l: &mut Lowering) -> Result<Value, AIError> {
     Ok(json!({"role": "user", "content": content}))
 }
 
-fn lower_assistant(
-    message: &Message,
+/// A call replays as the type its tool is declared with in this request.
+fn lower_custom_tool_call(c: &ToolCallPart, l: &Lowering) -> Value {
+    let header = c
+        .provider_metadata
+        .as_ref()
+        .and_then(|pm| pm.get(&l.key))
+        .and_then(|v| v.get("header"))
+        .and_then(Value::as_str);
+    let raw = freeform::to_raw_with_header(&l.custom[&c.name], &c.input, header);
+    json!({"id": l.tool_call_id(&c.id), "type": "custom", "custom": {"name": c.name, "input": raw}})
+}
+
+fn lower_function_tool_call(c: &ToolCallPart, l: &Lowering) -> Value {
+    let mut o = Object::new();
+    o.insert("id".into(), json!(l.tool_call_id(&c.id)));
+    o.insert("type".into(), json!("function"));
+    let input = if c.input.is_null() {
+        json!({})
+    } else {
+        c.input.clone()
+    };
+    o.insert(
+        "function".into(),
+        json!({"name": c.name, "arguments": encode(&input)}),
+    );
+    let extra = c
+        .provider_metadata
+        .as_ref()
+        .and_then(|pm| pm.get(&l.key))
+        .and_then(|m| m.get("extraContent"));
+    if let Some(sig) = extra
+        .and_then(|e| e.get("google"))
+        .and_then(|g| g.get("thought_signature"))
+        .and_then(Value::as_str)
+    {
+        o.insert(
+            "extra_content".into(),
+            json!({"google": {"thought_signature": sig}}),
+        );
+    }
+    Value::Object(o)
+}
+
+/// What an assistant message replays of its reasoning parts.
+struct ReasoningReplay {
+    details: Option<Vec<Value>>,
+    field: Option<String>,
+    opaque: Option<String>,
+    reasoning_text: Option<String>,
+}
+
+fn reasoning_replay(
+    reasoning: &[&ReasoningPart],
+    key: &str,
     configured: Option<&str>,
     require_reasoning: bool,
-    l: &mut Lowering,
-) -> Result<Object, AIError> {
-    let mut content: Vec<Value> = vec![];
-    let mut reasoning: Vec<&ReasoningPart> = vec![];
-    let mut tool_calls: Vec<Value> = vec![];
-    for part in &message.content {
-        match part {
-            ContentPart::Text(t) => {
-                let cc = l.cache(t.cache.as_ref());
-                content.push(text_content(&t.text, cc));
-            }
-            ContentPart::Reasoning(r) => reasoning.push(r),
-            // A call replays as the type its tool is declared with in this request.
-            ContentPart::ToolCall(c) if l.custom.contains_key(&c.name) => {
-                let header = c
-                    .provider_metadata
-                    .as_ref()
-                    .and_then(|pm| pm.get(&l.key))
-                    .and_then(|v| v.get("header"))
-                    .and_then(Value::as_str);
-                let raw = freeform::to_raw_with_header(&l.custom[&c.name], &c.input, header);
-                tool_calls.push(json!({"id": l.tool_call_id(&c.id), "type": "custom", "custom": {"name": c.name, "input": raw}}));
-            }
-            ContentPart::ToolCall(c) => {
-                let mut o = Object::new();
-                o.insert("id".into(), json!(l.tool_call_id(&c.id)));
-                o.insert("type".into(), json!("function"));
-                let input = if c.input.is_null() {
-                    json!({})
-                } else {
-                    c.input.clone()
-                };
-                o.insert(
-                    "function".into(),
-                    json!({"name": c.name, "arguments": encode(&input)}),
-                );
-                let extra = c
-                    .provider_metadata
-                    .as_ref()
-                    .and_then(|pm| pm.get(&l.key))
-                    .and_then(|m| m.get("extraContent"));
-                if let Some(sig) = extra
-                    .and_then(|e| e.get("google"))
-                    .and_then(|g| g.get("thought_signature"))
-                    .and_then(Value::as_str)
-                {
-                    o.insert(
-                        "extra_content".into(),
-                        json!({"google": {"thought_signature": sig}}),
-                    );
-                }
-                tool_calls.push(Value::Object(o));
-            }
-            _ => {
-                return Err(unsupported_content(
-                    NAME,
-                    Role::Assistant,
-                    &["text", "reasoning", "tool-call"],
-                ));
-            }
-        }
-    }
+) -> ReasoningReplay {
     let text: String = reasoning.iter().map(|r| r.text.as_str()).collect();
-    let key = l.key.clone();
     let part_details = |r: &ReasoningPart| -> Option<Vec<Value>> {
         r.provider_metadata
             .as_ref()
-            .and_then(|pm| pm.get(&key))
+            .and_then(|pm| pm.get(key))
             .and_then(|m| m.get("reasoningDetails"))
             .and_then(Value::as_array)
             .cloned()
@@ -308,7 +299,7 @@ fn lower_assistant(
     let observed_field = reasoning.iter().find_map(|r| {
         r.provider_metadata
             .as_ref()
-            .and_then(|pm| pm.get(&key))
+            .and_then(|pm| pm.get(key))
             .and_then(|m| m.get("reasoningField"))
             .and_then(Value::as_str)
             .map(String::from)
@@ -339,7 +330,7 @@ fn lower_assistant(
         .filter_map(|r| {
             r.provider_metadata
                 .as_ref()
-                .and_then(|pm| pm.get(&key))
+                .and_then(|pm| pm.get(key))
                 .and_then(|m| m.get("reasoningOpaque"))
                 .and_then(Value::as_str)
         })
@@ -355,6 +346,52 @@ fn lower_assistant(
         } else {
             Some(text)
         };
+    ReasoningReplay {
+        details,
+        field,
+        opaque,
+        reasoning_text,
+    }
+}
+
+fn lower_assistant(
+    message: &Message,
+    configured: Option<&str>,
+    require_reasoning: bool,
+    l: &mut Lowering,
+) -> Result<Object, AIError> {
+    let mut content: Vec<Value> = vec![];
+    let mut reasoning: Vec<&ReasoningPart> = vec![];
+    let mut tool_calls: Vec<Value> = vec![];
+    for part in &message.content {
+        match part {
+            ContentPart::Text(t) => {
+                let cc = l.cache(t.cache.as_ref());
+                content.push(text_content(&t.text, cc));
+            }
+            ContentPart::Reasoning(r) => reasoning.push(r),
+            // A call replays as the type its tool is declared with in this request.
+            ContentPart::ToolCall(c) if l.custom.contains_key(&c.name) => {
+                tool_calls.push(lower_custom_tool_call(c, l));
+            }
+            ContentPart::ToolCall(c) => {
+                tool_calls.push(lower_function_tool_call(c, l));
+            }
+            _ => {
+                return Err(unsupported_content(
+                    NAME,
+                    Role::Assistant,
+                    &["text", "reasoning", "tool-call"],
+                ));
+            }
+        }
+    }
+    let ReasoningReplay {
+        details,
+        field,
+        opaque,
+        reasoning_text,
+    } = reasoning_replay(&reasoning, &l.key, configured, require_reasoning);
     let mut result = Object::new();
     result.insert("role".into(), json!("assistant"));
     let content_value = if content.iter().any(|c| c.get("cache_control").is_some()) {
