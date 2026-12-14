@@ -1,6 +1,19 @@
 //! The permission blocker body (`footer.permission.tsx`): options, keys, and rendering.
 
-use super::*;
+use super::{Block, chunk_rows, scroll_view, text_rows};
+use crate::keymap::Stroke;
+use crate::mini::cell::{Buffer, Color, StyledChunk, attr};
+use crate::mini::permission_shared::{
+    PermOption, PermissionBodyState, PermissionReply, Stage, create_permission_body_state,
+    permission_always_lines, permission_cancel, permission_escape, permission_info,
+    permission_label, permission_options, permission_reject, permission_run, permission_shift,
+};
+use crate::mini::structured;
+use crate::mini::text::{WrapMode, layout};
+use crate::mini::textarea::TextArea;
+use crate::mini::theme::{BlockTheme, FooterTheme};
+use crate::mini::types::MiniPermission;
+use crate::util::locale::{self, width as sw};
 
 pub struct PermissionBody {
     state: PermissionBodyState,

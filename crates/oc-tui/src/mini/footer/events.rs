@@ -1,6 +1,12 @@
 //! Footer events and patches, the scrollback commit queue, lifecycle (close, destroy, exit), and notices.
 
-use super::*;
+use super::{
+    Footer, FooterAction, FooterEvent, NOTICE_DURATION, coalesce_progress_commit, tool_transcript,
+};
+use crate::mini::blocker::{FormBody, PermissionBody};
+use crate::mini::scrollback::{ScrollbackStream, Sink};
+use crate::mini::types::{FooterPatch, FooterPhase, FooterState, FooterView, StreamCommit};
+use crate::mini::variant::model_info;
 
 impl Footer {
     pub fn event(&mut self, next: FooterEvent) {

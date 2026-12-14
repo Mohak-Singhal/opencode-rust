@@ -1,6 +1,10 @@
 //! Scrollback text for tool start, progress, and final phases.
 
-use super::*;
+use super::inline::{display_path, fail, input_str, list, lsp_title, patch_line, span, tool_error};
+use super::{ToolFrame, ToolPhase};
+use crate::mini::util::{primitive_input_summary, text, web_search_provider_label};
+use crate::util::locale;
+use serde_json::Value;
 
 fn scroll_bash_start(p: &ToolFrame) -> String {
     let cmd = input_str(p, "command").unwrap_or_default();

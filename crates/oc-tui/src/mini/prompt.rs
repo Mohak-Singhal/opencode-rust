@@ -3,17 +3,12 @@
 //! `RunPromptBody` (the `┃` rail and the textarea).
 
 use super::cell::{Buffer, Color, StyledChunk};
-use super::fuzzysort;
-use super::menu::{FOOTER_COMPACT_WIDTH, FOOTER_MENU_ROWS, MenuItem, MenuState};
+use super::menu::{FOOTER_MENU_ROWS, MenuItem, MenuState};
 use super::prompt_shared::*;
 use super::text::{WrapMode, layout};
 use super::textarea::TextArea;
 use super::types::*;
-use super::util::{
-    mention_trigger_index, parse_file_line_range, parse_slash_head, slash_trigger_index,
-    strip_file_line_range,
-};
-use crate::util::locale;
+use super::util::parse_slash_head;
 
 mod actions;
 mod draft;

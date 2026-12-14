@@ -1,6 +1,18 @@
 //! The serial prompt queue (`runtime.queue.ts`): admission, sending, turn completion, and settling.
 
-use super::*;
+use super::boot::{err_text, resolve_target};
+use super::{ActiveTurn, Msg, Resolved, Runtime, Sink2};
+use crate::api::Client;
+use crate::mini::footer::FooterEvent;
+use crate::mini::prompt_shared::{is_compact_command, is_exit_command, is_new_command};
+use crate::mini::transport::{Out, ShellWait, Wait, blocker_status, event_id_from_message};
+use crate::mini::types::{
+    Delivery, EntryKind, FooterPatch, FooterPhase, FooterView, ModelSel, Phase, PromptPart,
+    RunPrompt, Source, StreamCommit, SubagentState,
+};
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::UnboundedSender;
 
 impl Runtime {
     /// `submit(prompt)` of `runPromptQueue`.

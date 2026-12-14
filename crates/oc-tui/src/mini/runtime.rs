@@ -3,34 +3,20 @@
 //! session target, the event stream with hydration and settling, the serial prompt queue and the
 //! exit sequence, all driven from one event loop.
 
-use super::catalog;
-use super::footer::{Footer, FooterAction, FooterEvent, FooterOptions};
-use super::prompt_shared::{is_compact_command, is_exit_command, is_new_command};
+use super::footer::Footer;
 use super::scrollback::{Commit, Sink};
-use super::splash;
 use super::split::Split;
-use super::subagents::{Job, JobResult};
-use super::theme::{self as mtheme, RunTheme};
-use super::transport::{Out, ShellWait, Transport, Wait, blocker_status, event_id_from_message};
+use super::subagents::JobResult;
+use super::transport::Transport;
 use super::types::*;
-use super::variant::{cycle_variant, format_model_label, pick_variant, resolve_variant};
-use super::verbosity::{change_writes, resolve_mini_settings};
+use crate::api::Client;
 use crate::api::types::{Event, FormInfo, PermissionRequest, SessionInfo};
-use crate::api::{Client, sse::SseParser};
 use crate::app::TuiOptions;
-use crate::keymap::{self, Keybinds};
-use crossterm::event::{
-    Event as CEvent, EventStream, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
-    PushKeyboardEnhancementFlags,
-};
-use crossterm::execute;
-use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
-use futures::StreamExt;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::io::{IsTerminal, Read, Write};
+use std::io::Write;
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::UnboundedSender;
 
 mod actions;
 mod boot;
@@ -41,7 +27,6 @@ mod session;
 mod stream;
 mod terminal;
 
-use boot::{cursor_style, err_text, probe_palette, resolve_target, resolve_theme};
 pub use run::run_mini;
 
 const FOOTER_HEIGHT: usize = 4;

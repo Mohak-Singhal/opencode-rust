@@ -1,6 +1,8 @@
 //! Prompt and panel routing: open routes, tabs, and route/layout synchronization.
 
-use super::*;
+use super::{Footer, FooterAction};
+use crate::mini::panels::{Panel, PanelKind};
+use crate::mini::types::{FooterView, PromptRoute};
 
 impl Footer {
     pub fn prompt_active(&self) -> bool {

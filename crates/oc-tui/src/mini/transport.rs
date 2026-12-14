@@ -4,10 +4,8 @@
 //! HTTP work (hydration, settling, admission) and feeds results in.
 
 use super::subagents::SubagentTracker;
-use super::tool::{normalize_tool, tool_display_content, tool_output_text, tool_view};
 use super::types::*;
-use crate::api::types::{Event, FormInfo, PermissionRequest};
-use crate::store::decode_event;
+use crate::api::types::PermissionRequest;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -21,10 +19,6 @@ mod stream_events;
 pub use commits::{
     CATALOG_EVENTS, blocker_status, event_id_from_message, message_id_from_event, pending_prompt,
     pick_blocker_view, tool_commit, tool_final_phase, tool_image_commits, user_image_commits,
-};
-use commits::{
-    compaction_commit, compaction_error, compaction_summary, data_str, error_message, shell_commit,
-    shell_terminal, skill_commit,
 };
 use fragments::key;
 pub use fragments::{FragmentUpdate, Fragments, Restore, fragment_ref};

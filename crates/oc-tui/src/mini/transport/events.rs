@@ -1,6 +1,18 @@
 //! V2 event reduction: the top-level `apply` plus inbox and compaction events.
 
-use super::*;
+use super::commits::{
+    CATALOG_EVENTS, compaction_commit, compaction_error, compaction_summary, data_str,
+    error_message, message_id_from_event, shell_commit, shell_terminal, skill_commit,
+};
+use super::fragments::key;
+use super::{Out, Transport};
+use crate::api::types::{Event, FormInfo};
+use crate::mini::types::{
+    Delivery, EntryKind, FooterPatch, FooterPhase, MiniForm, ModelSel, Phase, Source, StreamCommit,
+    ToolStateKind, Usage,
+};
+use crate::store::decode_event;
+use serde_json::Value;
 
 impl Transport {
     /// `apply(attempt, event)`.

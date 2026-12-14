@@ -1,6 +1,20 @@
 //! Rendering tools and messages into commits, and hydration from projected messages.
 
-use super::*;
+use super::commits::{
+    blocker_status, compaction_commit, compaction_error, compaction_summary, data_str,
+    error_message, pending_prompt, shell_commit, shell_terminal, skill_commit, tool_commit,
+    tool_final_phase, tool_image_commits,
+};
+use super::fragments::{fragment_ref, key};
+use super::{ToolTrack, Transport, permission_source_key};
+use crate::api::types::{FormInfo, PermissionRequest};
+use crate::mini::tool::{normalize_tool, tool_display_content, tool_output_text};
+use crate::mini::types::{
+    EntryKind, FooterPatch, FooterPhase, MiniForm, MiniPermission, Phase, Source, StreamCommit,
+    ToolPart, ToolStateKind, ToolStatus,
+};
+use serde_json::Value;
+use std::collections::HashSet;
 
 impl Transport {
     /// `renderTool(messageID, item, render)`.

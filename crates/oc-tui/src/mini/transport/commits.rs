@@ -1,6 +1,11 @@
 //! Scrollback commit builders for tools, images, shell output, skills, and compaction, plus id and pending-prompt helpers.
 
-use super::*;
+use crate::mini::tool::{normalize_tool, tool_display_content, tool_output_text, tool_view};
+use crate::mini::types::{
+    Delivery, EntryKind, FooterView, MiniForm, MiniPermission, Phase, QueuedPrompt, Source,
+    StreamCommit, ToolPart, ToolStateKind, ToolStatus,
+};
+use serde_json::Value;
 
 /// `toolCommit(part, messageID, phase, value, directory, version)`.
 pub fn tool_commit(

@@ -1,6 +1,6 @@
 //! Streaming text fragments (`stream-v2.fragment.ts`): projection, deltas, completion, and restore.
 
-use super::*;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, Default)]
 struct Fragment {

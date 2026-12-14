@@ -7,16 +7,13 @@
 //!
 //! Output is collected in [`Split::out`]; the caller writes it to the terminal.
 
-use super::cell::{Buffer, Color, Glyph, Intent, attr};
-use super::scrollback::{Commit, row_widths, tail_after_commit};
-use std::fmt::Write as _;
+use super::cell::Buffer;
+use super::scrollback::{Commit, tail_after_commit};
 
 mod ansi;
 mod images;
 mod output;
 
-use ansi::{move_to_output_cursor, write_cells, write_cells_with};
-use images::blocks_fallback;
 pub use images::{FooterImage, FooterImages, Shown};
 
 /// `SplitScrollback` (native): rows published above the footer and the output column of the last one.

@@ -1,6 +1,27 @@
 //! The exit sequence and the `run_mini` entry point that drives the event loop.
 
-use super::*;
+use super::boot::{cursor_style, probe_palette, resolve_theme};
+use super::{FOOTER_HEIGHT, MiniOptions, Msg, Runtime, Sink2, Trace, fail, merge_input};
+use crate::api::Client;
+use crate::app::TuiOptions;
+use crate::keymap::Keybinds;
+use crate::mini::footer::{Footer, FooterOptions};
+use crate::mini::splash;
+use crate::mini::split::Split;
+use crate::mini::types::{ModelSel, RunPrompt};
+use crate::mini::variant::format_model_label;
+use crate::mini::verbosity::resolve_mini_settings;
+use crossterm::event::{
+    EventStream, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
+};
+use crossterm::execute;
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+use futures::StreamExt;
+use std::collections::VecDeque;
+use std::io::{IsTerminal, Read, Write};
+use std::time::Instant;
+use tokio::sync::mpsc::unbounded_channel;
 
 impl Runtime {
     /// The exit sequence (`close()` in the lifecycle).

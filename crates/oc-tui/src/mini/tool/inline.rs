@@ -1,6 +1,12 @@
 //! Inline tool summaries, fallback texts, and display paths.
 
-use super::*;
+use super::{ToolFrame, ToolInline};
+use crate::mini::util::{
+    format_path, home_dir, primitive_input_summary, text, web_search_provider_label,
+};
+use crate::util::locale;
+use crate::util::todo::{parse_todos, todo_marker};
+use serde_json::{Map, Value};
 
 pub(super) fn list(v: Option<&Value>) -> Vec<Value> {
     v.and_then(|v| v.as_array()).cloned().unwrap_or_default()

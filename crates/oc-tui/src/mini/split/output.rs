@@ -1,6 +1,11 @@
 //! Writing a frame: transitions, appended scrollback commits, the footer paint, and cursor placement.
 
-use super::*;
+use super::ansi::{move_to_output_cursor, write_cells, write_cells_with};
+use super::images::blocks_fallback;
+use super::{CursorReq, Split, TransitionMode};
+use crate::mini::cell::Buffer;
+use crate::mini::scrollback::{Commit, row_widths};
+use std::fmt::Write as _;
 
 impl Split {
     pub(super) fn emit(&mut self, s: &str) {

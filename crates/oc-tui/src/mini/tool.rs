@@ -2,12 +2,8 @@
 //! start/progress/final entries and structured snapshots.
 
 use super::types::*;
-use super::util::{
-    canonical_tool_name, dict, finite_number, format_path, home_dir, primitive_input_summary, text,
-    web_search_provider_label,
-};
-use crate::util::locale;
-use crate::util::todo::{Todo, parse_todos, todo_marker};
+use super::util::{canonical_tool_name, dict};
+use crate::util::todo::Todo;
 use serde_json::{Map, Value};
 
 mod body;
@@ -18,14 +14,10 @@ mod snapshot;
 
 pub use body::{tool_entry_body, tool_filetype};
 pub use inline::tool_path;
-use inline::{
-    display_path, fail, fallback_final, fallback_inline, fallback_start, input_str, list,
-    lsp_title, patch_line, patch_title, run_inline, span, tool_error,
-};
+use inline::{fallback_final, fallback_inline, fallback_start, run_inline};
 use normalize::{normalize_input, normalize_metadata};
 pub use normalize::{normalize_tool, tool_display_content};
-use scroll::{scroll_hook, trim_newlines};
-use snapshot::snap;
+use scroll::scroll_hook;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Snap {

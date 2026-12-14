@@ -2,19 +2,10 @@
 //! variant, settings, subagent and pending-prompt pickers, all built on the searchable panel
 //! controller and `PanelShell`.
 
-use super::cell::{Buffer, Color, StyledChunk, attr};
-use super::fuzzysort;
-use super::menu::{
-    FOOTER_COMPACT_WIDTH, FooterTone, MenuItem, MenuState, MenuView, footer_menu_text,
-};
-use super::motion;
+use super::menu::{MenuItem, MenuState};
 use super::textarea::TextArea;
-use super::theme::FooterTheme;
 use super::types::*;
-use super::verbosity::{
-    WORK_SPINNER_NAMES, match_mini_verbosity, verbosity_change, verbosity_label,
-};
-use crate::util::locale::{self, width as sw};
+use super::verbosity::{WORK_SPINNER_NAMES, verbosity_change};
 
 mod entries;
 mod render;

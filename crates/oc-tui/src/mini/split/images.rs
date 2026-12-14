@@ -1,6 +1,7 @@
 //! Footer images: graphics layout, the block fallback, emission, and clearing.
 
-use super::*;
+use crate::mini::cell::{Buffer, Color, Glyph, Intent};
+use std::fmt::Write as _;
 
 /// The images of a snapshot drawn as quadrant characters (`materializeImageFallbacks`).
 pub(super) fn blocks_fallback(

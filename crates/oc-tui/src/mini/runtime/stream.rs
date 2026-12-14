@@ -1,6 +1,15 @@
 //! Transport: applying outputs, running jobs, the event stream connection, and hydration.
 
-use super::*;
+use super::boot::err_text;
+use super::{HydrateMode, Hydration, LOCAL_REPLAY_ROW_LIMIT, Msg, Runtime, Sink2};
+use crate::api::sse::SseParser;
+use crate::api::types::Event;
+use crate::mini::footer::FooterEvent;
+use crate::mini::subagents::{Job, JobResult};
+use crate::mini::transport::{Out, Transport};
+use crate::mini::types::{EntryKind, StreamCommit};
+use futures::StreamExt;
+use serde_json::Value;
 
 impl Runtime {
     pub(super) fn apply_outs(&mut self) {

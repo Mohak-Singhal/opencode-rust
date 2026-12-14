@@ -1,18 +1,8 @@
 //! Blocker docks in the footer: the permission body (`src/mini/footer.permission.tsx`) and the form
 //! body (`src/mini/footer.form.tsx`) over the shared state machines.
 
-use super::cell::{Buffer, Color, StyledChunk, attr};
-use super::form_shared::*;
-use super::permission_shared::*;
-use super::structured;
+use super::cell::{Buffer, Color, StyledChunk};
 use super::text::{WrapMode, layout};
-use super::textarea::TextArea;
-use super::theme::{BlockTheme, FooterTheme};
-use super::types::{MiniForm, MiniPermission};
-use crate::keymap::Stroke;
-use crate::ui::form as uf;
-use crate::util::locale::{self, width as sw};
-use serde_json::Value;
 
 mod form;
 mod permission;

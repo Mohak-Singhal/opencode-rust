@@ -2,29 +2,21 @@
 //! scrollback commit queue, footer state and notices, the height policy, key routing, and the
 //! footer frame (startup row, composer or panel or blocker, autocomplete or statusline).
 
-use super::blocker::{FormBody, FormOutcome, PermissionBody};
-use super::cell::{Buffer, Color, Glyph, StyledChunk};
-use super::footer_width::{Action, GroupId, StatusInput, Tone, footer_statusline_policy};
+use super::blocker::{FormBody, PermissionBody};
+#[cfg(test)]
+use super::cell::Buffer;
+use super::cell::Color;
 use super::form_shared::FormReply;
-use super::menu::{FOOTER_MENU_ROWS, MenuView};
-use super::mono::mono_shortcut;
-use super::motion;
-use super::panels::{
-    self, Panel, PanelAction, PanelData, PanelKind, PanelOutcome, RUN_SUBAGENT_PANEL_ROWS,
-    footer_panel_layout,
-};
+use super::panels::{Panel, RUN_SUBAGENT_PANEL_ROWS};
 use super::permission_shared::PermissionReply;
-use super::prompt::{Composer, Host, PromptLayout, TEXTAREA_MIN_ROWS, footer_prompt_layout};
-use super::scrollback::{Commit, ScrollbackStream, Sink};
+use super::prompt::{Composer, Host, TEXTAREA_MIN_ROWS};
+use super::scrollback::{Commit, ScrollbackStream};
 use super::splash;
-use super::split::CursorReq;
-use super::subagent_view::{SUBAGENT_INSPECTOR_ROWS, SubagentInspector};
-use super::text::{WrapMode, layout};
+use super::subagent_view::SubagentInspector;
 use super::theme::RunTheme;
 use super::types::*;
-use super::variant::model_info;
-use crate::keymap::{Keybinds, Match, Stroke};
-use crate::util::locale::{self, width as sw};
+use crate::keymap::{Keybinds, Stroke};
+use crate::util::locale;
 use std::time::{Duration, Instant};
 
 mod events;

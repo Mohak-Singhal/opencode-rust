@@ -1,6 +1,12 @@
 //! Statusline content: busy/interrupt labels, context usage, cost, and width-fitted sections.
 
-use super::*;
+use super::{Footer, format_context_usage, model_status_present};
+use crate::mini::cell::Color;
+use crate::mini::footer_width::{Action, GroupId, StatusInput, footer_statusline_policy};
+use crate::mini::mono::mono_shortcut;
+use crate::mini::types::{FooterPhase, SubagentStatus, SubagentTab};
+use crate::mini::variant::model_info;
+use crate::util::locale::width as sw;
 
 impl Footer {
     pub(super) fn shortcut(&self, id: &str) -> String {

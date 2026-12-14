@@ -1,6 +1,15 @@
 //! Terminal events: input, resize replay, and the external editor.
 
-use super::*;
+use super::{HydrateMode, Msg, RESIZE_DELAY, Runtime};
+use crate::keymap;
+use crossterm::event::{
+    Event as CEvent, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
+};
+use crossterm::execute;
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+use std::io::Write;
+use std::time::Instant;
 
 impl Runtime {
     pub(super) fn on_terminal(&mut self, ev: CEvent) {

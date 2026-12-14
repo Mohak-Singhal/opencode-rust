@@ -1,6 +1,10 @@
 //! Panel data and panel selection actions.
 
-use super::*;
+use super::{Footer, FooterAction};
+use crate::mini::mono::mono_shortcut;
+use crate::mini::panels::{PanelAction, PanelData};
+use crate::mini::prompt::Composer;
+use crate::mini::types::{Delivery, PromptRoute, QueuedPromptAction};
 
 impl Footer {
     pub(super) fn panel_data(&self) -> PanelData {

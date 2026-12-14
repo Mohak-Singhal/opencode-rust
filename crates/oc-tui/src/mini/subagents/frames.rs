@@ -1,6 +1,12 @@
 //! Child transcript frames: metadata, user prompts, tool frames, and rebuilding from messages.
 
-use super::*;
+use super::{CHILD_FRAME_LIMIT, Child, SubagentTracker, s, source_key, text};
+use crate::mini::tool::{normalize_tool, tool_display_content, tool_output_text};
+use crate::mini::transport::{
+    fragment_ref, tool_commit, tool_final_phase, tool_image_commits, user_image_commits,
+};
+use crate::mini::types::{EntryKind, Phase, Source, StreamCommit, ToolPart, ToolStatus};
+use serde_json::Value;
 
 impl SubagentTracker {
     pub(super) fn touch(child: &mut Child, ts: i64) {

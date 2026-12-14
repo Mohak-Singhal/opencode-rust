@@ -1,6 +1,13 @@
 //! Key routing: keymap matching, footer commands, input commands, unbound keys, and paste.
 
-use super::*;
+use super::{Footer, FooterAction};
+use crate::keymap::{Match, Stroke};
+use crate::mini::blocker::FormOutcome;
+use crate::mini::panels::{self, PanelAction, PanelOutcome};
+use crate::mini::types::{
+    Delivery, FooterPhase, FooterView, PromptRoute, QueuedPromptAction, SubagentStatus, SubagentTab,
+};
+use std::time::Instant;
 
 impl Footer {
     pub(super) fn matches(&self, id: &str, s: &Stroke) -> Match {

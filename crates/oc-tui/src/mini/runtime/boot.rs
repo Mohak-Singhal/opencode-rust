@@ -1,6 +1,13 @@
 //! Boot helpers: terminal palette probing, theme and cursor resolution, and resolving the session target.
 
-use super::*;
+use super::Resolved;
+use crate::api::Client;
+use crate::api::types::SessionInfo;
+use crate::mini::theme::{self as mtheme, RunTheme};
+use crate::mini::types::ModelSel;
+use serde_json::{Value, json};
+use std::io::Write;
+use std::time::{Duration, Instant};
 
 /// Query the terminal palette (OSC 10/11 and 256 OSC 4 entries, terminated by DA1), after `extra` queries (the
 /// graphics capabilities, applied to `caps`).
