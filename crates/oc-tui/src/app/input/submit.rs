@@ -1,8 +1,10 @@
 //! Prompt submission (spec §4.9).
 
-use crate::api::types::LocationRef;
+use crate::api::Client;
+use crate::api::types::{AgentInfo, LocationRef, ModelRef};
 use crate::app::{App, Route, Toast};
-use serde_json::json;
+use serde_json::{Value, json};
+use std::collections::HashMap;
 
 impl App {
     pub fn submit(&mut self, delivery: &str) {
@@ -37,61 +39,16 @@ impl App {
         }
         let input_text = self.editor.input_text();
         // Argument slash commands.
-        if let Some(rest) = trimmed.strip_prefix('/') {
-            let (name, args) = rest
-                .split_once(' ')
-                .map(|(a, b)| (a.to_string(), Some(b.to_string())))
-                .unwrap_or((rest.to_string(), None));
-            if let Some(c) = self.commands().into_iter().find(|c| {
-                c.args && (c.slash == Some(name.as_str()) || c.aliases.contains(&name.as_str()))
-            }) {
-                if delivery == "queue" {
-                    self.toast(Toast::new("warning", "This prompt cannot be queued"));
-                    return;
-                }
-                self.history.reset();
-                self.editor.clear();
-                self.run_command(&c.id, Some(args.unwrap_or_default()));
-                return;
-            }
+        if self.submit_arg_command(&trimmed, delivery) {
+            return;
         }
         if shell && delivery == "queue" {
             self.toast(Toast::new("warning", "This prompt cannot be queued"));
             return;
         }
-        let Some(agent) = self.current_agent() else {
-            self.toast(
-                Toast::new("warning", "Connect an integration to send prompts").duration(3000),
-            );
+        let Some((agent, model)) = self.submit_agent_model(shell) else {
             return;
         };
-        let model = self.current_model();
-        if model.is_none() && !shell {
-            // `promptModelWarning`: with nothing connected, the integration list opens too.
-            self.toast(
-                Toast::new("warning", "Connect an integration to send prompts").duration(3000),
-            );
-            if !self.has_connected_provider() {
-                self.open_integrations(false, None, false);
-            }
-            return;
-        }
-        if let Some(m) = &model
-            && !shell
-            && !self.model_valid(m)
-        {
-            self.toast(
-                Toast::new(
-                    "warning",
-                    format!(
-                        "{}/{} is not available in this session's location",
-                        m.provider_id, m.id
-                    ),
-                )
-                .title("Model unavailable"),
-            );
-            return;
-        }
         let mut entry = self.editor.info();
         entry.mode = Some(if shell {
             "shell".into()
@@ -160,111 +117,50 @@ impl App {
             );
         }
         self.turn_begin(&sid);
-        let delivery = delivery.to_string();
-        let sid2 = sid.clone();
         let sid_nav = sid.clone();
-        let mid2 = msg_id.clone();
         let revert = self
             .store
             .session(&sid)
             .and_then(|s| s.revert.clone())
             .is_some();
-        let model2 = model_ref.clone();
+        let plan = SendPlan {
+            c,
+            sid: sid.clone(),
+            mid: msg_id.clone(),
+            created,
+            shell,
+            agent_id,
+            dir,
+            model: model_ref.clone(),
+            env,
+            session_agent,
+            session_model,
+            server_cmd,
+            input_text,
+            delivery: delivery.to_string(),
+            files,
+            agents,
+            skills,
+            revert,
+        };
         // The failure toast's title follows the step that failed (`newSession.recover`, `fail`, `attempt`).
         let phase = std::sync::Arc::new(std::sync::Mutex::new("Failed to send prompt"));
         let phase2 = phase.clone();
         let set = move |title: &'static str| *phase2.lock().unwrap() = title;
-        self.spawn(
-            async move {
-                if created {
-                    set("Creating a session failed");
-                    let mut body =
-                        json!({ "id": sid2, "agent": agent_id, "location": { "directory": dir } });
-                    if let Some(m) = &model2 {
-                        body["model"] = serde_json::to_value(m)?;
-                    }
-                    c.session_create(body).await?;
-                    set("Failed to set up session");
-                    if !env.is_empty() {
-                        c.environment(&sid2, serde_json::to_value(&env)?).await?;
+        self.spawn(send_prompt(plan, set), move |app, r| {
+            app.turn_acked(&sid, r.is_ok(), shell);
+            if let Err(e) = r {
+                app.store.rollback_prompt(&sid, &msg_id);
+                if created && app.store.outbox.remove(&sid) {
+                    app.store.remove_session(&sid);
+                    if app.session_id() == Some(sid.as_str()) {
+                        app.navigate(Route::Home);
                     }
                 }
-                if shell {
-                    if !created {
-                        set("Failed to run shell command");
-                    }
-                    c.shell(&sid2, &input_text).await?;
-                    return Ok(());
-                }
-                if !created {
-                    set(if server_cmd.is_some() {
-                        "Failed to run command"
-                    } else {
-                        "Failed to prepare session"
-                    });
-                }
-                if session_agent.as_deref() != Some(agent_id.as_str()) && !created {
-                    c.switch_agent(&sid2, &agent_id).await?;
-                }
-                if let Some(m) = &model2
-                    && session_model.as_ref() != Some(m)
-                    && !created
-                {
-                    c.switch_model(&sid2, m).await.map_err(|e| {
-                        anyhow::anyhow!("Failed to switch model: {}", crate::api::error_message(&e))
-                    })?;
-                }
-                if let Some((name, args)) = server_cmd {
-                    let mut body = json!({ "name": name, "text": args, "delivery": delivery });
-                    if !files.is_empty() {
-                        body["files"] = json!(files);
-                    }
-                    if !agents.is_empty() {
-                        body["agents"] = json!(agents);
-                    }
-                    if !skills.is_empty() {
-                        body["skills"] = json!(skills);
-                    }
-                    c.command(&sid2, body).await?;
-                    return Ok(());
-                }
-                if revert {
-                    if !created {
-                        set("Failed to commit revert");
-                    }
-                    c.revert_commit(&sid2).await?;
-                }
-                if !created {
-                    set("Failed to send prompt");
-                }
-                let mut body = json!({ "id": mid2, "text": input_text, "delivery": delivery });
-                if !files.is_empty() {
-                    body["files"] = json!(files);
-                }
-                if !agents.is_empty() {
-                    body["agents"] = json!(agents);
-                }
-                if !skills.is_empty() {
-                    body["skills"] = json!(skills);
-                }
-                c.prompt(&sid2, body).await?;
-                Ok(())
-            },
-            move |app, r| {
-                app.turn_acked(&sid, r.is_ok(), shell);
-                if let Err(e) = r {
-                    app.store.rollback_prompt(&sid, &msg_id);
-                    if created && app.store.outbox.remove(&sid) {
-                        app.store.remove_session(&sid);
-                        if app.session_id() == Some(sid.as_str()) {
-                            app.navigate(Route::Home);
-                        }
-                    }
-                    let title = *phase.lock().unwrap();
-                    app.toast(Toast::new("error", crate::api::error_message(&e)).title(title));
-                }
-            },
-        );
+                let title = *phase.lock().unwrap();
+                app.toast(Toast::new("error", crate::api::error_message(&e)).title(title));
+            }
+        });
         if let Some(m) = &model_ref {
             self.models.add_recent(&m.provider_id, &m.id);
         }
@@ -272,4 +168,187 @@ impl App {
             self.navigate(Route::Session(sid_nav));
         }
     }
+
+    /// Runs a `/name args` command that takes arguments; true when the prompt was one (handled).
+    fn submit_arg_command(&mut self, trimmed: &str, delivery: &str) -> bool {
+        let Some(rest) = trimmed.strip_prefix('/') else {
+            return false;
+        };
+        let (name, args) = rest
+            .split_once(' ')
+            .map(|(a, b)| (a.to_string(), Some(b.to_string())))
+            .unwrap_or((rest.to_string(), None));
+        let Some(c) = self.commands().into_iter().find(|c| {
+            c.args && (c.slash == Some(name.as_str()) || c.aliases.contains(&name.as_str()))
+        }) else {
+            return false;
+        };
+        if delivery == "queue" {
+            self.toast(Toast::new("warning", "This prompt cannot be queued"));
+            return true;
+        }
+        self.history.reset();
+        self.editor.clear();
+        self.run_command(&c.id, Some(args.unwrap_or_default()));
+        true
+    }
+
+    /// The agent and model to send with; `None` (after a warning toast) when the prompt cannot be sent.
+    fn submit_agent_model(&mut self, shell: bool) -> Option<(AgentInfo, Option<ModelRef>)> {
+        let Some(agent) = self.current_agent() else {
+            self.toast(
+                Toast::new("warning", "Connect an integration to send prompts").duration(3000),
+            );
+            return None;
+        };
+        let model = self.current_model();
+        if model.is_none() && !shell {
+            // `promptModelWarning`: with nothing connected, the integration list opens too.
+            self.toast(
+                Toast::new("warning", "Connect an integration to send prompts").duration(3000),
+            );
+            if !self.has_connected_provider() {
+                self.open_integrations(false, None, false);
+            }
+            return None;
+        }
+        if let Some(m) = &model
+            && !shell
+            && !self.model_valid(m)
+        {
+            self.toast(
+                Toast::new(
+                    "warning",
+                    format!(
+                        "{}/{} is not available in this session's location",
+                        m.provider_id, m.id
+                    ),
+                )
+                .title("Model unavailable"),
+            );
+            return None;
+        }
+        Some((agent, model))
+    }
+}
+
+/// Everything the background send of one prompt needs.
+struct SendPlan {
+    c: Client,
+    sid: String,
+    mid: String,
+    /// The session is new and must be created first.
+    created: bool,
+    shell: bool,
+    agent_id: String,
+    dir: String,
+    model: Option<ModelRef>,
+    env: HashMap<String, String>,
+    session_agent: Option<String>,
+    session_model: Option<ModelRef>,
+    /// `(name, args)` of a server command.
+    server_cmd: Option<(String, String)>,
+    input_text: String,
+    delivery: String,
+    files: Vec<Value>,
+    agents: Vec<Value>,
+    skills: Vec<Value>,
+    revert: bool,
+}
+
+/// Sends the prompt (creating the session, switching agent/model, committing a revert as needed); `set` names
+/// the step for the failure toast.
+async fn send_prompt(p: SendPlan, set: impl Fn(&'static str)) -> anyhow::Result<()> {
+    let SendPlan {
+        c,
+        sid,
+        mid,
+        created,
+        shell,
+        agent_id,
+        dir,
+        model,
+        env,
+        session_agent,
+        session_model,
+        server_cmd,
+        input_text,
+        delivery,
+        files,
+        agents,
+        skills,
+        revert,
+    } = p;
+    if created {
+        set("Creating a session failed");
+        let mut body = json!({ "id": sid, "agent": agent_id, "location": { "directory": dir } });
+        if let Some(m) = &model {
+            body["model"] = serde_json::to_value(m)?;
+        }
+        c.session_create(body).await?;
+        set("Failed to set up session");
+        if !env.is_empty() {
+            c.environment(&sid, serde_json::to_value(&env)?).await?;
+        }
+    }
+    if shell {
+        if !created {
+            set("Failed to run shell command");
+        }
+        c.shell(&sid, &input_text).await?;
+        return Ok(());
+    }
+    if !created {
+        set(if server_cmd.is_some() {
+            "Failed to run command"
+        } else {
+            "Failed to prepare session"
+        });
+    }
+    if session_agent.as_deref() != Some(agent_id.as_str()) && !created {
+        c.switch_agent(&sid, &agent_id).await?;
+    }
+    if let Some(m) = &model
+        && session_model.as_ref() != Some(m)
+        && !created
+    {
+        c.switch_model(&sid, m).await.map_err(|e| {
+            anyhow::anyhow!("Failed to switch model: {}", crate::api::error_message(&e))
+        })?;
+    }
+    if let Some((name, args)) = server_cmd {
+        let mut body = json!({ "name": name, "text": args, "delivery": delivery });
+        if !files.is_empty() {
+            body["files"] = json!(files);
+        }
+        if !agents.is_empty() {
+            body["agents"] = json!(agents);
+        }
+        if !skills.is_empty() {
+            body["skills"] = json!(skills);
+        }
+        c.command(&sid, body).await?;
+        return Ok(());
+    }
+    if revert {
+        if !created {
+            set("Failed to commit revert");
+        }
+        c.revert_commit(&sid).await?;
+    }
+    if !created {
+        set("Failed to send prompt");
+    }
+    let mut body = json!({ "id": mid, "text": input_text, "delivery": delivery });
+    if !files.is_empty() {
+        body["files"] = json!(files);
+    }
+    if !agents.is_empty() {
+        body["agents"] = json!(agents);
+    }
+    if !skills.is_empty() {
+        body["skills"] = json!(skills);
+    }
+    c.prompt(&sid, body).await?;
+    Ok(())
 }
