@@ -348,91 +348,100 @@ impl<'a> Scanner<'a> {
                 self.value = self.scan_string();
                 SyntaxKind::StringLiteral
             }
-            47 => {
-                let start = self.pos;
-                if self.ch(self.pos + 1) == 47 {
-                    self.pos += 2;
-                    while self.pos < len {
-                        if is_line_break(self.ch(self.pos)) {
-                            break;
-                        }
-                        self.pos += 1;
-                    }
-                    self.value = self.slice(start, self.pos).to_string();
-                    SyntaxKind::LineCommentTrivia
-                } else if self.ch(self.pos + 1) == 42 {
-                    self.pos += 2;
-                    let safe_length = len.saturating_sub(1);
-                    let mut closed = false;
-                    while self.pos < safe_length {
-                        let ch = self.ch(self.pos);
-                        if ch == 42 && self.ch(self.pos + 1) == 47 {
-                            self.pos += 2;
-                            closed = true;
-                            break;
-                        }
-                        self.pos += 1;
-                        if is_line_break(ch) {
-                            if ch == 13 && self.ch(self.pos) == 10 {
-                                self.pos += 1;
-                            }
-                            self.line_number += 1;
-                            self.token_line_start_offset = self.pos;
-                        }
-                    }
-                    if !closed {
-                        self.pos += 1;
-                        self.scan_error = ScanError::UnexpectedEndOfComment;
-                    }
-                    self.value = self.slice(start, self.pos).to_string();
-                    SyntaxKind::BlockCommentTrivia
-                } else {
-                    self.value.push('/');
-                    self.pos += 1;
-                    SyntaxKind::Unknown
-                }
-            }
-            45 | 48..=57 => {
-                let mut number = true;
-                if code == 45 {
-                    self.value.push('-');
-                    self.pos += 1;
-                    if self.pos == len || !is_digit(self.ch(self.pos)) {
-                        number = false;
-                    }
-                }
-                if number {
-                    let n = self.scan_number();
-                    self.value.push_str(&n);
-                    SyntaxKind::NumericLiteral
-                } else {
-                    SyntaxKind::Unknown
-                }
-            }
-            _ => {
-                while self.pos < len && is_unknown_content_character(code) {
-                    self.pos += 1;
-                    code = self.ch(self.pos);
-                }
-                if self.token_offset != self.pos {
-                    self.value = self.slice(self.token_offset, self.pos).to_string();
-                    match self.value.as_str() {
-                        "true" => SyntaxKind::TrueKeyword,
-                        "false" => SyntaxKind::FalseKeyword,
-                        "null" => SyntaxKind::NullKeyword,
-                        _ => SyntaxKind::Unknown,
-                    }
-                } else {
-                    // Only reachable for ASCII specials; keep the char intact.
-                    let c = self.text[self.pos..].chars().next().unwrap_or('\u{fffd}');
-                    self.value.push(c);
-                    self.pos += c.len_utf8().max(1);
-                    SyntaxKind::Unknown
-                }
-            }
+            47 => self.scan_comment_or_slash(len),
+            45 | 48..=57 => self.scan_number_token(code, len),
+            _ => self.scan_keyword_or_unknown(code, len),
         };
         self.token = token;
         token
+    }
+
+    /// Scans `//` and `/* */` comments; a lone `/` is unknown.
+    fn scan_comment_or_slash(&mut self, len: usize) -> SyntaxKind {
+        let start = self.pos;
+        if self.ch(self.pos + 1) == 47 {
+            self.pos += 2;
+            while self.pos < len {
+                if is_line_break(self.ch(self.pos)) {
+                    break;
+                }
+                self.pos += 1;
+            }
+            self.value = self.slice(start, self.pos).to_string();
+            SyntaxKind::LineCommentTrivia
+        } else if self.ch(self.pos + 1) == 42 {
+            self.pos += 2;
+            let safe_length = len.saturating_sub(1);
+            let mut closed = false;
+            while self.pos < safe_length {
+                let ch = self.ch(self.pos);
+                if ch == 42 && self.ch(self.pos + 1) == 47 {
+                    self.pos += 2;
+                    closed = true;
+                    break;
+                }
+                self.pos += 1;
+                if is_line_break(ch) {
+                    if ch == 13 && self.ch(self.pos) == 10 {
+                        self.pos += 1;
+                    }
+                    self.line_number += 1;
+                    self.token_line_start_offset = self.pos;
+                }
+            }
+            if !closed {
+                self.pos += 1;
+                self.scan_error = ScanError::UnexpectedEndOfComment;
+            }
+            self.value = self.slice(start, self.pos).to_string();
+            SyntaxKind::BlockCommentTrivia
+        } else {
+            self.value.push('/');
+            self.pos += 1;
+            SyntaxKind::Unknown
+        }
+    }
+
+    /// Scans a number, with an optional leading `-`; a lone `-` is unknown.
+    fn scan_number_token(&mut self, code: u32, len: usize) -> SyntaxKind {
+        let mut number = true;
+        if code == 45 {
+            self.value.push('-');
+            self.pos += 1;
+            if self.pos == len || !is_digit(self.ch(self.pos)) {
+                number = false;
+            }
+        }
+        if number {
+            let n = self.scan_number();
+            self.value.push_str(&n);
+            SyntaxKind::NumericLiteral
+        } else {
+            SyntaxKind::Unknown
+        }
+    }
+
+    /// Scans `true`/`false`/`null` or an unknown run of characters.
+    fn scan_keyword_or_unknown(&mut self, mut code: u32, len: usize) -> SyntaxKind {
+        while self.pos < len && is_unknown_content_character(code) {
+            self.pos += 1;
+            code = self.ch(self.pos);
+        }
+        if self.token_offset != self.pos {
+            self.value = self.slice(self.token_offset, self.pos).to_string();
+            match self.value.as_str() {
+                "true" => SyntaxKind::TrueKeyword,
+                "false" => SyntaxKind::FalseKeyword,
+                "null" => SyntaxKind::NullKeyword,
+                _ => SyntaxKind::Unknown,
+            }
+        } else {
+            // Only reachable for ASCII specials; keep the char intact.
+            let c = self.text[self.pos..].chars().next().unwrap_or('\u{fffd}');
+            self.value.push(c);
+            self.pos += c.len_utf8().max(1);
+            SyntaxKind::Unknown
+        }
     }
 }
 
