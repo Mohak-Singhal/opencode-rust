@@ -389,22 +389,12 @@ impl Graphics {
         // Which cells still show each placement.
         let reserved: Vec<HashSet<(u16, u16)>> = placements
             .iter()
-            .map(|p| {
-                let mut set = HashSet::new();
-                for y in 0..p.height {
-                    for x in 0..p.width {
-                        if self.reserved(buf, p, x, y) {
-                            set.insert(((p.x + x as i32) as u16, (p.y + y as i32) as u16));
-                        }
-                    }
-                }
-                set
-            })
+            .map(|p| self.reserved_cells(buf, p))
             .collect();
         let old = std::mem::take(&mut self.committed);
         let previous: &[Committed] = if self.invalidated { &[] } else { &old };
         let previous_for = |id: u32| previous.iter().find(|c| c.id == id);
-        let mut out = String::new();
+        let mut w = FinishOut::default();
         let mut committed = vec![];
 
         // Kitty: free images whose placement is gone or shows something else.
@@ -416,13 +406,10 @@ impl Graphics {
                 p.id == c.id && p.picture.handle == c.handle && *pr == Protocol::Kitty
             });
             if !kept {
-                kitty::delete(&mut out, self.salt + c.id, None, true, tmux);
+                kitty::delete(&mut w.out, self.salt + c.id, None, true, tmux);
             }
         }
 
-        let mut clears: Vec<(u16, u16)> = vec![];
-        let mut sixel_out = String::new();
-        let mut repaint: Vec<(u16, u16)> = vec![];
         for (i, p) in placements.iter().enumerate() {
             let protocol = protocols[i];
             let set = &reserved[i];
@@ -431,16 +418,7 @@ impl Graphics {
                     || (c.protocol == Protocol::Kitty && c.handle == p.picture.handle)
             });
             let intact = set.len() as u32 == p.width * p.height;
-            let hash = {
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                for y in 0..p.height {
-                    for x in 0..p.width {
-                        set.contains(&((p.x + x as i32) as u16, (p.y + y as i32) as u16))
-                            .hash(&mut h);
-                    }
-                }
-                h.finish()
-            };
+            let hash = coverage_hash(p, set);
             let mut entry = Committed {
                 id: p.id,
                 handle: p.picture.handle,
@@ -468,172 +446,25 @@ impl Graphics {
                     || c.pixel_height != p.pixel_height
                     || c.src != p.src()
             });
+            paint_reserved(buf, p, protocol, set);
             match protocol {
-                Protocol::Blocks => {
-                    for &(x, y) in set {
-                        let (cx, cy) = (x as i32 - p.x, y as i32 - p.y);
-                        let (ch, fg, bg) = blocks::quadrant(blocks::samples(
-                            &p.picture,
-                            p.src(),
-                            p.width,
-                            p.height,
-                            cx as u32,
-                            cy as u32,
-                        ));
-                        if let Some(cell) = buf.cell_mut((x, y)) {
-                            let under = match cell.bg {
-                                Color::Rgb(r, g, b) => [r, g, b],
-                                _ => [0, 0, 0],
-                            };
-                            let mix = |c: [u8; 4]| {
-                                let a = c[3] as u32;
-                                let m = |i: usize| {
-                                    ((c[i] as u32 * a + under[i] as u32 * (255 - a) + 127) / 255)
-                                        as u8
-                                };
-                                Color::Rgb(m(0), m(1), m(2))
-                            };
-                            cell.set_symbol(ch.encode_utf8(&mut [0; 4]));
-                            cell.fg = mix(fg);
-                            cell.bg = mix(bg);
-                            cell.modifier = Modifier::empty();
-                        }
-                    }
+                Protocol::Kitty => {
+                    let id = self.salt + p.id;
+                    place_kitty(&mut w, p, set, id, prev, geometry_changed, &mut entry, tmux);
                 }
-                Protocol::Kitty | Protocol::Sixel => {
-                    for &pos in set {
-                        if let Some(cell) = buf.cell_mut(pos) {
-                            cell.set_symbol(" ");
-                            cell.fg = Color::Reset;
-                            cell.bg = Color::Reset;
-                            cell.modifier = Modifier::empty();
-                            cell.set_diff_option(CellDiffOption::Skip);
-                        }
-                    }
+                Protocol::Sixel => {
+                    self.place_sixel(&mut w, p, set, prev, geometry_changed, tmux);
                 }
-            }
-            if protocol == Protocol::Kitty {
-                let id = self.salt + p.id;
-                let downscaled = downscale(p);
-                entry.copied = downscaled;
-                let coverage_changed = prev.is_none_or(|c| c.intact != intact || c.hash != hash);
-                let retransmit = prev.is_some_and(|c| {
-                    c.copied != downscaled
-                        || (downscaled
-                            && (c.src != p.src()
-                                || c.pixel_width != p.pixel_width
-                                || c.pixel_height != p.pixel_height))
-                });
-                if geometry_changed {
-                    clears.extend(set.iter().copied());
-                }
-                if prev.is_some() && !retransmit && !coverage_changed && !geometry_changed {
-                    entry.runs = prev.map(|c| c.runs).unwrap_or(0);
-                    committed.push(entry);
-                    continue;
-                }
-                if retransmit {
-                    kitty::delete(&mut out, id, None, true, tmux);
-                } else if let Some(c) = prev {
-                    if c.intact {
-                        kitty::delete(&mut out, id, Some(p.id), false, tmux);
-                    } else {
-                        for run in 0..c.runs {
-                            kitty::delete(&mut out, id, Some(kitty::RUN_ID_MIN + run), false, tmux);
-                        }
-                    }
-                }
-                if prev.is_none() || retransmit {
-                    if downscaled {
-                        let crop = p.picture.extract(
-                            p.source_x,
-                            p.source_y,
-                            p.source_width,
-                            p.source_height,
-                        );
-                        kitty::transmit(
-                            &mut out,
-                            &resize::area(&crop, p.pixel_width, p.pixel_height),
-                            id,
-                            tmux,
-                        );
-                    } else {
-                        kitty::transmit(&mut out, &p.picture, id, tmux);
-                    }
-                }
-                let (sx0, sy0, sw, sh) = if downscaled {
-                    (0, 0, p.pixel_width, p.pixel_height)
-                } else {
-                    p.src()
-                };
-                if !intact {
-                    entry.runs = runs(&mut out, p, set, id, (sx0, sy0, sw, sh), tmux);
-                } else {
-                    let place = kitty::Place {
-                        x: p.x as u32,
-                        y: p.y as u32,
-                        width: p.width,
-                        height: p.height,
-                        source_x: sx0,
-                        source_y: sy0,
-                        source_width: sw,
-                        source_height: sh,
-                    };
-                    kitty::placement(&mut out, id, p.id, place, kitty::placement_z(p.id), tmux);
-                }
-                committed.push(entry);
-                continue;
-            }
-            if protocol == Protocol::Sixel {
-                let exposed = prev.is_some_and(|c| set.iter().any(|pos| !c.reserved.contains(pos)));
-                let changed = prev.is_some_and(|c| c.handle != p.picture.handle);
-                if geometry_changed || changed || exposed {
-                    clears.extend(set.iter().copied());
-                    let key = (p.picture.handle, p.src(), p.pixel_width, p.pixel_height);
-                    let payload = self
-                        .sixels
-                        .entry(key)
-                        .or_insert_with(|| {
-                            let crop = if p.src() == (0, 0, p.picture.width, p.picture.height) {
-                                None
-                            } else {
-                                Some(p.picture.extract(
-                                    p.source_x,
-                                    p.source_y,
-                                    p.source_width,
-                                    p.source_height,
-                                ))
-                            };
-                            let base = crop.as_ref().unwrap_or(&p.picture);
-                            if (p.pixel_width, p.pixel_height) != (base.width, base.height) {
-                                sixel::encode(&resize::area(base, p.pixel_width, p.pixel_height))
-                            } else {
-                                sixel::encode(base)
-                            }
-                        })
-                        .clone();
-                    if self.sixels.len() > 256 {
-                        self.sixels.clear();
-                    }
-                    if let Some(payload) = payload {
-                        let _ = write!(sixel_out, "\x1b[{};{}H", p.y + 1, p.x + 1);
-                        sixel::framed(&mut sixel_out, &payload, tmux);
-                    }
-                    // Cells drawn over the image are painted again after it.
-                    for y in 0..p.height {
-                        for x in 0..p.width {
-                            let pos = ((p.x + x as i32) as u16, (p.y + y as i32) as u16);
-                            if !set.contains(&pos) {
-                                repaint.push(pos);
-                            }
-                        }
-                    }
-                }
-                committed.push(entry);
-                continue;
+                Protocol::Blocks => {}
             }
             committed.push(entry);
         }
+        let FinishOut {
+            mut out,
+            mut clears,
+            sixel_out,
+            repaint,
+        } = w;
         // Blank the cells of new or moved native placements, as runs.
         clears.sort_by_key(|&(x, y)| (y, x));
         clears.dedup();
@@ -656,6 +487,224 @@ impl Graphics {
         self.invalidated = false;
         self.last = out.clone();
         out
+    }
+
+    /// The cells of `p` that still show its reservation marker.
+    fn reserved_cells(&self, buf: &Buffer, p: &Placement) -> HashSet<(u16, u16)> {
+        let mut set = HashSet::new();
+        for y in 0..p.height {
+            for x in 0..p.width {
+                if self.reserved(buf, p, x, y) {
+                    set.insert(((p.x + x as i32) as u16, (p.y + y as i32) as u16));
+                }
+            }
+        }
+        set
+    }
+
+    /// Sixel: re-send the (cached) image when it moved, changed or was partly uncovered, and repaint the cells
+    /// drawn over it.
+    fn place_sixel(
+        &mut self,
+        w: &mut FinishOut,
+        p: &Placement,
+        set: &HashSet<(u16, u16)>,
+        prev: Option<&Committed>,
+        geometry_changed: bool,
+        tmux: bool,
+    ) {
+        let exposed = prev.is_some_and(|c| set.iter().any(|pos| !c.reserved.contains(pos)));
+        let changed = prev.is_some_and(|c| c.handle != p.picture.handle);
+        if !(geometry_changed || changed || exposed) {
+            return;
+        }
+        w.clears.extend(set.iter().copied());
+        let key = (p.picture.handle, p.src(), p.pixel_width, p.pixel_height);
+        let payload = self
+            .sixels
+            .entry(key)
+            .or_insert_with(|| {
+                let crop = if p.src() == (0, 0, p.picture.width, p.picture.height) {
+                    None
+                } else {
+                    Some(
+                        p.picture
+                            .extract(p.source_x, p.source_y, p.source_width, p.source_height),
+                    )
+                };
+                let base = crop.as_ref().unwrap_or(&p.picture);
+                if (p.pixel_width, p.pixel_height) != (base.width, base.height) {
+                    sixel::encode(&resize::area(base, p.pixel_width, p.pixel_height))
+                } else {
+                    sixel::encode(base)
+                }
+            })
+            .clone();
+        if self.sixels.len() > 256 {
+            self.sixels.clear();
+        }
+        if let Some(payload) = payload {
+            let _ = write!(w.sixel_out, "\x1b[{};{}H", p.y + 1, p.x + 1);
+            sixel::framed(&mut w.sixel_out, &payload, tmux);
+        }
+        // Cells drawn over the image are painted again after it.
+        for y in 0..p.height {
+            for x in 0..p.width {
+                let pos = ((p.x + x as i32) as u16, (p.y + y as i32) as u16);
+                if !set.contains(&pos) {
+                    w.repaint.push(pos);
+                }
+            }
+        }
+    }
+}
+
+/// Output gathered by [`Graphics::finish`]: escapes, cells to blank, sixel payloads and cells to repaint after them.
+#[derive(Default)]
+struct FinishOut {
+    out: String,
+    clears: Vec<(u16, u16)>,
+    sixel_out: String,
+    repaint: Vec<(u16, u16)>,
+}
+
+/// Hash of which cells of `p` are still reserved.
+fn coverage_hash(p: &Placement, set: &HashSet<(u16, u16)>) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for y in 0..p.height {
+        for x in 0..p.width {
+            set.contains(&((p.x + x as i32) as u16, (p.y + y as i32) as u16))
+                .hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+/// Writes the reserved cells: quadrant blocks blended over the cell background, or blank skipped cells under a
+/// native image.
+fn paint_reserved(buf: &mut Buffer, p: &Placement, protocol: Protocol, set: &HashSet<(u16, u16)>) {
+    match protocol {
+        Protocol::Blocks => {
+            for &(x, y) in set {
+                let (cx, cy) = (x as i32 - p.x, y as i32 - p.y);
+                let (ch, fg, bg) = blocks::quadrant(blocks::samples(
+                    &p.picture,
+                    p.src(),
+                    p.width,
+                    p.height,
+                    cx as u32,
+                    cy as u32,
+                ));
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    let under = match cell.bg {
+                        Color::Rgb(r, g, b) => [r, g, b],
+                        _ => [0, 0, 0],
+                    };
+                    let mix = |c: [u8; 4]| {
+                        let a = c[3] as u32;
+                        let m = |i: usize| {
+                            ((c[i] as u32 * a + under[i] as u32 * (255 - a) + 127) / 255) as u8
+                        };
+                        Color::Rgb(m(0), m(1), m(2))
+                    };
+                    cell.set_symbol(ch.encode_utf8(&mut [0; 4]));
+                    cell.fg = mix(fg);
+                    cell.bg = mix(bg);
+                    cell.modifier = Modifier::empty();
+                }
+            }
+        }
+        Protocol::Kitty | Protocol::Sixel => {
+            for &pos in set {
+                if let Some(cell) = buf.cell_mut(pos) {
+                    cell.set_symbol(" ");
+                    cell.fg = Color::Reset;
+                    cell.bg = Color::Reset;
+                    cell.modifier = Modifier::empty();
+                    cell.set_diff_option(CellDiffOption::Skip);
+                }
+            }
+        }
+    }
+}
+
+/// Kitty: keep an unchanged placement, or delete and (re)transmit/place it; records runs and the copy mode in
+/// `entry`.
+#[allow(clippy::too_many_arguments)]
+fn place_kitty(
+    w: &mut FinishOut,
+    p: &Placement,
+    set: &HashSet<(u16, u16)>,
+    id: u32,
+    prev: Option<&Committed>,
+    geometry_changed: bool,
+    entry: &mut Committed,
+    tmux: bool,
+) {
+    let (intact, hash) = (entry.intact, entry.hash);
+    let out = &mut w.out;
+    let downscaled = downscale(p);
+    entry.copied = downscaled;
+    let coverage_changed = prev.is_none_or(|c| c.intact != intact || c.hash != hash);
+    let retransmit = prev.is_some_and(|c| {
+        c.copied != downscaled
+            || (downscaled
+                && (c.src != p.src()
+                    || c.pixel_width != p.pixel_width
+                    || c.pixel_height != p.pixel_height))
+    });
+    if geometry_changed {
+        w.clears.extend(set.iter().copied());
+    }
+    if prev.is_some() && !retransmit && !coverage_changed && !geometry_changed {
+        entry.runs = prev.map(|c| c.runs).unwrap_or(0);
+        return;
+    }
+    if retransmit {
+        kitty::delete(out, id, None, true, tmux);
+    } else if let Some(c) = prev {
+        if c.intact {
+            kitty::delete(out, id, Some(p.id), false, tmux);
+        } else {
+            for run in 0..c.runs {
+                kitty::delete(out, id, Some(kitty::RUN_ID_MIN + run), false, tmux);
+            }
+        }
+    }
+    if prev.is_none() || retransmit {
+        if downscaled {
+            let crop = p
+                .picture
+                .extract(p.source_x, p.source_y, p.source_width, p.source_height);
+            kitty::transmit(
+                out,
+                &resize::area(&crop, p.pixel_width, p.pixel_height),
+                id,
+                tmux,
+            );
+        } else {
+            kitty::transmit(out, &p.picture, id, tmux);
+        }
+    }
+    let (sx0, sy0, sw, sh) = if downscaled {
+        (0, 0, p.pixel_width, p.pixel_height)
+    } else {
+        p.src()
+    };
+    if !intact {
+        entry.runs = runs(out, p, set, id, (sx0, sy0, sw, sh), tmux);
+    } else {
+        let place = kitty::Place {
+            x: p.x as u32,
+            y: p.y as u32,
+            width: p.width,
+            height: p.height,
+            source_x: sx0,
+            source_y: sy0,
+            source_width: sw,
+            source_height: sh,
+        };
+        kitty::placement(out, id, p.id, place, kitty::placement_z(p.id), tmux);
     }
 }
 
