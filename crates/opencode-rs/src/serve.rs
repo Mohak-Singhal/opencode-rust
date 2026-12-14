@@ -65,10 +65,11 @@ fn server_options(
 /// follows gets `ShutdownDeadline`'s 10 s; a second signal exits at once. `main` then exits 130 or 143.
 /// `server.remoteAccessDenied`. Upstream dies when the policy cannot be read; here the tunnel stays off instead.
 async fn remote_access_denied(server: &oc_server::RunningServer) -> Option<String> {
-    server
-        .remote_access_denied()
-        .await
-        .unwrap_or_else(|error| Some(format!("The remote access policy could not be read ({error:?})")))
+    server.remote_access_denied().await.unwrap_or_else(|error| {
+        Some(format!(
+            "The remote access policy could not be read ({error:?})"
+        ))
+    })
 }
 
 async fn wait_for_signal() {

@@ -77,7 +77,9 @@ fn modality(mime: &str) -> Option<&'static str> {
 }
 
 fn error(label: &str, reason: &str) -> MediaUpdate {
-    MediaUpdate::Text(format!("ERROR: Cannot read {label} ({reason}). Inform the user."))
+    MediaUpdate::Text(format!(
+        "ERROR: Cannot read {label} ({reason}). Inform the user."
+    ))
 }
 
 /// The inline image check: `Err` replaces the item, `Ok` is the (possibly sniffed) type.
@@ -94,10 +96,9 @@ fn check_image(inline: Inline, declared: &str, label: &str) -> Result<String, Me
         Inline::Bytes(data) => oc_tools::mime::detect_media(&data[..data.len().min(64)]),
     };
     match detected {
-        Some(found) if !found.starts_with("image/") => Err(error(
-            label,
-            &format!("unsupported image format: {found}"),
-        )),
+        Some(found) if !found.starts_with("image/") => {
+            Err(error(label, &format!("unsupported image format: {found}")))
+        }
         Some(found) => Ok(found.to_string()),
         None => Ok(declared.to_string()),
     }
@@ -119,7 +120,9 @@ fn unsupported_input(md: &str, mime: &str, rules: &MediaRules) -> Option<String>
 fn unsupported_media(item: &Item, rules: &MediaRules) -> Option<MediaUpdate> {
     let declared = essence(item.mime);
     let md = modality(&declared)?;
-    let label = item.name.map_or_else(|| md.to_string(), |n| format!("\"{n}\""));
+    let label = item
+        .name
+        .map_or_else(|| md.to_string(), |n| format!("\"{n}\""));
     let mut mime = declared.clone();
     if md == "image"
         && let Some(inline) = item.inline
@@ -130,10 +133,19 @@ fn unsupported_media(item: &Item, rules: &MediaRules) -> Option<MediaUpdate> {
         };
     }
     if let Some(input) = unsupported_input(md, &mime, rules) {
-        return Some(error(&label, &format!("this model does not support {input} input")));
+        return Some(error(
+            &label,
+            &format!("this model does not support {input} input"),
+        ));
     }
-    if md == "pdf" && item.data().is_some_and(|bytes| oc_util::pdf::needs_password(&bytes)) {
-        let what = item.name.map_or_else(|| "pdf".to_string(), |n| format!("\"{n}\""));
+    if md == "pdf"
+        && item
+            .data()
+            .is_some_and(|bytes| oc_util::pdf::needs_password(&bytes))
+    {
+        let what = item
+            .name
+            .map_or_else(|| "pdf".to_string(), |n| format!("\"{n}\""));
         return Some(MediaUpdate::Text(format!(
             "ERROR: Cannot read {what} (the PDF is password protected). Inform the user and ask for a copy without a password."
         )));
@@ -152,7 +164,9 @@ pub fn unsupported_parts(messages: &mut [Message], rules: &MediaRules) {
             }
             ContentPart::ToolResult(r) => {
                 if let ToolResultValue::Content(items) = &mut r.result {
-                    items.iter_mut().for_each(|item| update_tool_file(item, rules));
+                    items
+                        .iter_mut()
+                        .for_each(|item| update_tool_file(item, rules));
                 }
             }
             _ => {}
@@ -168,7 +182,11 @@ fn update_asset(asset: &mut MediaAsset, name: Option<&str>, rules: &MediaRules) 
         MediaSource::Bytes { data, .. } => Some(Inline::Bytes(data)),
         _ => None,
     };
-    let item = Item { mime: &mime, name, inline };
+    let item = Item {
+        mime: &mime,
+        name,
+        inline,
+    };
     match unsupported_media(&item, rules)? {
         MediaUpdate::Text(text) => Some(text),
         MediaUpdate::Mime(repaired) => {

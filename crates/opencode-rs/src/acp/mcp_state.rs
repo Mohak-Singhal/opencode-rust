@@ -7,8 +7,8 @@
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
-use super::protocol::{R, classify, fs_resolve, s};
 use super::Agent;
+use super::protocol::{R, classify, fs_resolve, s};
 use crate::client::Req;
 
 /// Per session: what the client asked for (in first-seen order) and what the server was last told.
@@ -27,7 +27,12 @@ fn mcp_config(server: &Value) -> Value {
             .map(|items| {
                 items
                     .iter()
-                    .map(|e| (s(e, "name").to_string(), e.get("value").cloned().unwrap_or(Value::Null)))
+                    .map(|e| {
+                        (
+                            s(e, "name").to_string(),
+                            e.get("value").cloned().unwrap_or(Value::Null),
+                        )
+                    })
                     .collect()
             })
             .unwrap_or_default()
@@ -36,7 +41,13 @@ fn mcp_config(server: &Value) -> Value {
         return json!({"type": "remote", "url": server.get("url"), "headers": pairs("headers"), "oauth": false});
     }
     let mut command = vec![server.get("command").cloned().unwrap_or(Value::Null)];
-    command.extend(server.get("args").and_then(Value::as_array).cloned().unwrap_or_default());
+    command.extend(
+        server
+            .get("args")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+    );
     json!({"type": "local", "command": command, "environment": pairs("env")})
 }
 
@@ -49,7 +60,10 @@ impl Agent {
                 .client
                 .call(
                     "experimental.mcp.add",
-                    Req::new().path("server", name).location(cwd).body(json!({"config": config})),
+                    Req::new()
+                        .path("server", name)
+                        .location(cwd)
+                        .body(json!({"config": config})),
                 )
                 .await;
             if let Err(e) = added {
@@ -74,7 +88,9 @@ impl Agent {
         let mut map = self.mcp.lock();
         let state = map.entry(id.to_string()).or_default();
         for server in servers {
-            state.servers.insert(s(server, "name").to_string(), mcp_config(server));
+            state
+                .servers
+                .insert(s(server, "name").to_string(), mcp_config(server));
         }
         let pending: Vec<(String, Value)> = state
             .servers

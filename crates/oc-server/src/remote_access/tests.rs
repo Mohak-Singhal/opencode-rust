@@ -36,7 +36,9 @@ impl Backend for PolicyBackend {
 }
 
 fn routes(denied: Option<&str>) -> (Router, crate::server::RouterHandle) {
-    let backend = Arc::new(PolicyBackend { denied: denied.map(String::from) });
+    let backend = Arc::new(PolicyBackend {
+        denied: denied.map(String::from),
+    });
     let opts = ServerOptions {
         password: Some("secret".into()),
         ready: true,
@@ -59,7 +61,11 @@ struct Call<'a> {
 }
 
 async fn request(router: &Router, path: &str, call: Call<'_>) -> (StatusCode, Value) {
-    let method = if call.method.is_empty() { "GET" } else { call.method };
+    let method = if call.method.is_empty() {
+        "GET"
+    } else {
+        call.method
+    };
     let mut builder = Request::builder()
         .method(method)
         .uri(path)
@@ -75,8 +81,13 @@ async fn request(router: &Router, path: &str, call: Call<'_>) -> (StatusCode, Va
     req.extensions_mut().insert(ConnectInfo(peer));
     let res = router.clone().oneshot(req).await.unwrap();
     let status = res.status();
-    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 fn forbidden(result: &(StatusCode, Value)) {
@@ -92,34 +103,85 @@ async fn deny_refuses_pairing_paired_devices_and_other_machines() {
     let cookie = format!("{}={token}", session_cookie_name(Some("127.0.0.1:4096")));
     let password = || Some(basic("secret"));
 
-    let pair = Call { method: "POST", authorization: password(), ..Default::default() };
+    let pair = Call {
+        method: "POST",
+        authorization: password(),
+        ..Default::default()
+    };
     forbidden(&request(&router, "/api/pair", pair).await);
     forbidden(&request(&router, "/auth/connect/code", Call::default()).await);
-    let session = Call { authorization: Some(basic(&token)), ..Default::default() };
+    let session = Call {
+        authorization: Some(basic(&token)),
+        ..Default::default()
+    };
     forbidden(&request(&router, "/api/info", session).await);
-    let with_cookie = Call { cookie: Some(cookie.clone()), ..Default::default() };
+    let with_cookie = Call {
+        cookie: Some(cookie.clone()),
+        ..Default::default()
+    };
     forbidden(&request(&router, "/api/info", with_cookie).await);
-    let other_machine = Call { authorization: password(), peer: Some("192.168.1.20:5000"), ..Default::default() };
+    let other_machine = Call {
+        authorization: password(),
+        peer: Some("192.168.1.20:5000"),
+        ..Default::default()
+    };
     forbidden(&request(&router, "/api/info", other_machine).await);
 
     // Clients on the same machine sign in with the password.
-    let local = Call { authorization: password(), ..Default::default() };
-    assert_ne!(request(&router, "/api/info", local).await.0, StatusCode::FORBIDDEN);
-    let mapped = Call { authorization: password(), peer: Some("[::ffff:127.0.0.1]:5000"), ..Default::default() };
-    assert_ne!(request(&router, "/api/info", mapped).await.0, StatusCode::FORBIDDEN);
+    let local = Call {
+        authorization: password(),
+        ..Default::default()
+    };
+    assert_ne!(
+        request(&router, "/api/info", local).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let mapped = Call {
+        authorization: password(),
+        peer: Some("[::ffff:127.0.0.1]:5000"),
+        ..Default::default()
+    };
+    assert_ne!(
+        request(&router, "/api/info", mapped).await.0,
+        StatusCode::FORBIDDEN
+    );
     // The password wins over a pairing cookie left in the same browser.
-    let both = Call { authorization: password(), cookie: Some(cookie), ..Default::default() };
-    assert_ne!(request(&router, "/api/info", both).await.0, StatusCode::FORBIDDEN);
+    let both = Call {
+        authorization: password(),
+        cookie: Some(cookie),
+        ..Default::default()
+    };
+    assert_ne!(
+        request(&router, "/api/info", both).await.0,
+        StatusCode::FORBIDDEN
+    );
 }
 
 #[tokio::test]
 async fn remote_access_works_without_the_policy() {
     let (router, _handle) = routes(None);
     let token = Auth::new(Some("secret".into())).issue_session().unwrap();
-    let pair = Call { method: "POST", authorization: Some(basic("secret")), ..Default::default() };
+    let pair = Call {
+        method: "POST",
+        authorization: Some(basic("secret")),
+        ..Default::default()
+    };
     assert_eq!(request(&router, "/api/pair", pair).await.0, StatusCode::OK);
-    let session = Call { authorization: Some(basic(&token)), ..Default::default() };
-    assert_ne!(request(&router, "/api/info", session).await.0, StatusCode::FORBIDDEN);
-    let other = Call { authorization: Some(basic("secret")), peer: Some("192.168.1.20:5000"), ..Default::default() };
-    assert_ne!(request(&router, "/api/info", other).await.0, StatusCode::FORBIDDEN);
+    let session = Call {
+        authorization: Some(basic(&token)),
+        ..Default::default()
+    };
+    assert_ne!(
+        request(&router, "/api/info", session).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let other = Call {
+        authorization: Some(basic("secret")),
+        peer: Some("192.168.1.20:5000"),
+        ..Default::default()
+    };
+    assert_ne!(
+        request(&router, "/api/info", other).await.0,
+        StatusCode::FORBIDDEN
+    );
 }

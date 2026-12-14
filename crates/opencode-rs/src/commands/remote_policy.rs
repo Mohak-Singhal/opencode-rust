@@ -76,8 +76,14 @@ mod tests {
         };
         assert!(denies_remote_access(&json!([document("deny")])));
         // Earliest-loaded wins: a later user file cannot allow what managed policy denies.
-        assert!(denies_remote_access(&json!([document("deny"), document("allow")])));
-        assert!(!denies_remote_access(&json!([document("allow"), document("deny")])));
+        assert!(denies_remote_access(&json!([
+            document("deny"),
+            document("allow")
+        ])));
+        assert!(!denies_remote_access(&json!([
+            document("allow"),
+            document("deny")
+        ])));
         assert!(!denies_remote_access(&json!([
             {"type": "source", "info": {"policies": [
                 {"action": "experimental.server.pair", "resource": "*", "effect": "deny"}

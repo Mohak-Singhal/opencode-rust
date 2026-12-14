@@ -19,7 +19,9 @@ fn reads_audio_and_video_as_media() {
     assert_eq!(
         to_model_content("clip.m4a", None, &out),
         vec![
-            ToolContent::Text { text: "Audio read successfully".into() },
+            ToolContent::Text {
+                text: "Audio read successfully".into()
+            },
             ToolContent::File {
                 uri: format!(
                     "data:audio/mp4;base64,{}",
@@ -37,7 +39,9 @@ fn reads_audio_and_video_as_media() {
     assert!(matches!(&out, ReadOutput::Media { mime, .. } if mime == "video/webm"));
     assert_eq!(
         to_model_content("clip.webm", None, &out)[0],
-        ToolContent::Text { text: "Video read successfully".into() }
+        ToolContent::Text {
+            text: "Video read successfully".into()
+        }
     );
 }
 
@@ -48,5 +52,8 @@ fn leaves_containers_outside_the_audio_video_list_binary() {
     let mkv = b"\x1a\x45\xdf\xa3\xa3\x42\x86\x81\x01\x42\x82\x88matroska\0\0".to_vec();
     let file = dir.path().join("clip.mkv");
     std::fs::write(&file, &mkv).unwrap();
-    assert!(!matches!(read(&file, "clip.mkv", Page::default()), Ok(ReadOutput::Media { .. })));
+    assert!(!matches!(
+        read(&file, "clip.mkv", Page::default()),
+        Ok(ReadOutput::Media { .. })
+    ));
 }

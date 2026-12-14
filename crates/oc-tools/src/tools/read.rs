@@ -13,12 +13,12 @@ use crate::tool::{
 };
 use crate::util;
 
+#[cfg(test)]
+mod audio_video_tests;
 mod filesystem;
 mod instructions;
 mod missing;
 mod skill_uri;
-#[cfg(test)]
-mod audio_video_tests;
 #[cfg(test)]
 mod tests;
 

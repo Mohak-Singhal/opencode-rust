@@ -268,13 +268,20 @@ fn normalize_item(item: ToolContent, limits: &ImageLimits) -> Result<ToolContent
         return Ok(item);
     };
     let b64 = b64.as_str();
-    let resource = |mime: &str| name.clone().unwrap_or_else(|| format!("{mime} tool output"));
+    let resource = |mime: &str| {
+        name.clone()
+            .unwrap_or_else(|| format!("{mime} tool output"))
+    };
     if !crate::mime_inline::is_valid_base64(b64) {
-        return Err(ImageError::Decode { resource: resource(&declared) });
+        return Err(ImageError::Decode {
+            resource: resource(&declared),
+        });
     }
     let detected = crate::mime_inline::detect_media_from_base64(b64);
     if detected.is_some_and(|d| !d.starts_with("image/")) {
-        return Err(ImageError::Decode { resource: resource(&declared) });
+        return Err(ImageError::Decode {
+            resource: resource(&declared),
+        });
     }
     let mime = detected.map(str::to_string).unwrap_or(declared);
     let result = normalize(&resource(&mime), b64, &mime, limits)?;

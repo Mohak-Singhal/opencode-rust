@@ -33,7 +33,10 @@ fn fallback_mime(candidates: &[Option<&str>]) -> String {
                 && **mime != "application/pdf"
                 && !oc_tools::mime::is_textual(mime)
         })
-        .map_or_else(|| "application/octet-stream".to_string(), |mime| mime.to_string())
+        .map_or_else(
+            || "application/octet-stream".to_string(),
+            |mime| mime.to_string(),
+        )
 }
 
 /// The bare type a data URL declares (`uri.slice(5, uri.indexOf(",")).split(";")[0].trim().toLowerCase()`).
@@ -259,7 +262,11 @@ pub fn materialize_with(
         .clone()
         .unwrap_or_else(|| detect(&resolved.bytes).to_string());
     let mime = if detected == "application/octet-stream" {
-        let declared = input.uri.starts_with("data:").then(|| declared_type(&input.uri)).flatten();
+        let declared = input
+            .uri
+            .starts_with("data:")
+            .then(|| declared_type(&input.uri))
+            .flatten();
         let file_name = resolved.name.as_deref().or(input.name.as_deref());
         let by_extension = file_name.map(|n| oc_tools::mime::lookup(Path::new(n)));
         fallback_mime(&[declared.as_deref(), by_extension.as_deref()])

@@ -19,8 +19,14 @@ fn inline(uri: String, name: &str) -> Input {
 fn falls_back_to_the_declared_mime_then_the_extension() {
     let data = base64::engine::general_purpose::STANDARD.encode([0u8, 0, 1, 2]);
     let mime = |uri: String, name: &str| materialize(&inline(uri, name), None).unwrap().mime;
-    assert_eq!(mime(format!("data:audio/mpeg;base64,{data}"), "padded"), "audio/mpeg");
-    assert_eq!(mime(format!("data:;base64,{data}"), "clip.wav"), "audio/wav");
+    assert_eq!(
+        mime(format!("data:audio/mpeg;base64,{data}"), "padded"),
+        "audio/mpeg"
+    );
+    assert_eq!(
+        mime(format!("data:;base64,{data}"), "clip.wav"),
+        "audio/wav"
+    );
     assert_eq!(
         mime(format!("data:text/plain;base64,{data}"), "notes.txt"),
         "application/octet-stream"

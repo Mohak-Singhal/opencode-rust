@@ -50,7 +50,9 @@ fn valid_base64(value: &str) -> bool {
     !value.is_empty()
         && value.len() % 4 != 1
         && padding <= 2
-        && body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+        && body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
         && (padding == 0 || value.len() % 4 == 0)
 }
 

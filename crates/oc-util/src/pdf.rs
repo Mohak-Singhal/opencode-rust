@@ -53,7 +53,11 @@ pub fn needs_password(bytes: &[u8]) -> bool {
     if revision == 2.0 {
         return rc4(&key, &PADDING) != sub(user, 0, 32);
     }
-    let mut check = Md5::new().chain_update(PADDING).chain_update(&id).finalize().to_vec();
+    let mut check = Md5::new()
+        .chain_update(PADDING)
+        .chain_update(&id)
+        .finalize()
+        .to_vec();
     for round in 0..20u8 {
         let round_key: Vec<u8> = key.iter().map(|byte| byte ^ round).collect();
         check = rc4(&round_key, &check);
@@ -64,8 +68,7 @@ pub fn needs_password(bytes: &[u8]) -> bool {
 /// The first string of the newest array-valued `/ID` (#69022: non-array `/ID` entries, e.g. of structure elements,
 /// are skipped).
 fn first_id(bytes: &[u8]) -> Vec<u8> {
-    let accept =
-        |value: &Value| matches!(value, Value::Array(items) if matches!(items.first(), Some(Value::Bytes(_))));
+    let accept = |value: &Value| matches!(value, Value::Array(items) if matches!(items.first(), Some(Value::Bytes(_))));
     match last_value(bytes, "ID", Some(&accept)) {
         Some(Value::Array(items)) => match items.into_iter().next() {
             Some(Value::Bytes(first)) => first,
@@ -169,11 +172,17 @@ fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
 /// `Buffer.subarray(start, end)`: clamped to the buffer.
 fn sub(bytes: &[u8], start: usize, end: usize) -> &[u8] {
     let end = end.min(bytes.len());
-    if start >= end { &[] } else { &bytes[start..end] }
+    if start >= end {
+        &[]
+    } else {
+        &bytes[start..end]
+    }
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|window| window == needle)
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
 }
 
 /// ECMAScript `ToInt32` (`value | 0`).

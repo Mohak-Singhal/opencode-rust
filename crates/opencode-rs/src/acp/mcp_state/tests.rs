@@ -27,7 +27,10 @@ async fn stub() -> (String, Arc<Mutex<Vec<String>>>) {
             let n = socket.read(&mut buf).await.unwrap_or(0);
             let head = String::from_utf8_lossy(&buf[..n]).to_string();
             let line = head.lines().next().unwrap_or("").to_string();
-            log.lock().push(line.rsplit_once(' ').map_or(line.clone(), |(a, _)| a.to_string()));
+            log.lock().push(
+                line.rsplit_once(' ')
+                    .map_or(line.clone(), |(a, _)| a.to_string()),
+            );
             let _ = socket
                 .write_all(b"HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n")
                 .await;
@@ -43,7 +46,10 @@ fn agent(url: &str) -> Arc<Agent> {
             next_id: AtomicI64::new(0),
             pending: Mutex::new(HashMap::new()),
         }),
-        client: Client::new(&Endpoint { url: url.into(), password: None }),
+        client: Client::new(&Endpoint {
+            url: url.into(),
+            password: None,
+        }),
         caps: Mutex::new(Caps::default()),
         catalogs: tokio::sync::Mutex::new(HashMap::new()),
         sessions: Mutex::new(HashMap::new()),
@@ -72,7 +78,11 @@ async fn a_location_shutdown_re_adds_mcp_servers_before_the_next_prompt() {
     let server = json!({"name": "fs", "command": "node", "args": [], "env": []});
     agent.register_mcp("ses_1", &cwd, &[server]).await.unwrap();
     assert_eq!(seen.lock().len(), 1, "{:?}", seen.lock());
-    assert!(seen.lock()[0].starts_with("PUT /api/experimental/mcp/fs"), "{:?}", seen.lock());
+    assert!(
+        seen.lock()[0].starts_with("PUT /api/experimental/mcp/fs"),
+        "{:?}",
+        seen.lock()
+    );
 
     // Nothing changed: the next prompt adds nothing.
     agent.restore_mcp("ses_1", &cwd).await.unwrap();

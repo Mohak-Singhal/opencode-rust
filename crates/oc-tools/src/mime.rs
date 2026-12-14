@@ -117,7 +117,6 @@ fn container(bytes: &[u8]) -> Option<&'static str> {
     })
 }
 
-
 /// `Mime.isTextual`: text the model can read as-is (shared by webfetch and MCP results).
 pub fn is_textual(mime: &str) -> bool {
     mime.is_empty()

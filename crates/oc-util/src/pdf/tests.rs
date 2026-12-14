@@ -19,14 +19,27 @@ fn from_latin1(text: &str) -> Vec<u8> {
 
 #[test]
 fn opens_without_a_password() {
-    for name in ["plain", "owner-rc40", "owner-rc4", "owner-aes128", "owner-aes256-r5", "owner-aes256"] {
+    for name in [
+        "plain",
+        "owner-rc40",
+        "owner-rc4",
+        "owner-aes128",
+        "owner-aes256-r5",
+        "owner-aes256",
+    ] {
         assert!(!needs_password(&fixture(name)), "{name}");
     }
 }
 
 #[test]
 fn needs_a_password() {
-    for name in ["user-rc40", "user-rc4", "user-aes128", "user-aes256-r5", "user-aes256"] {
+    for name in [
+        "user-rc40",
+        "user-rc4",
+        "user-aes128",
+        "user-aes256-r5",
+        "user-aes256",
+    ] {
         assert!(needs_password(&fixture(name)), "{name}");
     }
 }
@@ -67,7 +80,8 @@ fn needs_a_password_for_public_key_encryption() {
 
 #[test]
 fn leaves_a_pdf_whose_encryption_dictionary_it_cannot_find_to_the_provider() {
-    let pdf = "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R/Encrypt 3 0 R>>\n%%EOF\n";
+    let pdf =
+        "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R/Encrypt 3 0 R>>\n%%EOF\n";
     assert!(!needs_password(pdf.as_bytes()));
 }
 

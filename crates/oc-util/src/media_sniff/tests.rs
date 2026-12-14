@@ -30,7 +30,10 @@ fn detects_audio_and_video_containers() {
             "video/x-matroska",
         ),
         (
-            latin1(&format!("OggS\0\x02{}\x01\x2a\u{80}theora", "\0".repeat(20))),
+            latin1(&format!(
+                "OggS\0\x02{}\x01\x2a\u{80}theora",
+                "\0".repeat(20)
+            )),
             "video/ogg",
         ),
         (latin1("ID3\x04\0\0\0\0\0\0"), "audio/mpeg"),
@@ -47,5 +50,8 @@ fn rejects_lookalikes() {
     assert_eq!(detect_media_type(&[0xff, 0xfe, 0x61, 0x00]), None);
     // ID3 needs a major version from 2 to 4.
     assert_eq!(detect_media_type(&[0x49, 0x44, 0x33, 1, 2, 3]), None);
-    assert_eq!(detect_media_type(&[0x49, 0x44, 0x33, 4, 0, 0]), Some("audio/mpeg"));
+    assert_eq!(
+        detect_media_type(&[0x49, 0x44, 0x33, 4, 0, 0]),
+        Some("audio/mpeg")
+    );
 }

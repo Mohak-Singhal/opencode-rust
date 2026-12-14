@@ -175,7 +175,11 @@ fn hex_string(text: &[u8], index: usize) -> Parsed {
 fn token(text: &[u8], index: usize) -> Parsed {
     let window = &text[index..(index + 256).min(text.len())];
     let slash = usize::from(window.first() == Some(&b'/'));
-    let length = slash + window[slash..].iter().take_while(|b| !delimiter(**b)).count();
+    let length = slash
+        + window[slash..]
+            .iter()
+            .take_while(|b| !delimiter(**b))
+            .count();
     let token = latin1(&window[..length]);
     let end = index + length;
     if token.starts_with('/') {
@@ -208,7 +212,10 @@ fn is_number(token: &str) -> bool {
 /// `^\s+(\d+)\s+R(?![^delimiters])` within the 32 bytes after a number: the generation and the bytes consumed.
 fn reference(window: &[u8]) -> Option<(u64, usize)> {
     let start = spaces(window, 0)?;
-    let digits = window[start..].iter().take_while(|b| b.is_ascii_digit()).count();
+    let digits = window[start..]
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
     if digits == 0 {
         return None;
     }

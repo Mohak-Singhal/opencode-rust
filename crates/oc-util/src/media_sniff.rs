@@ -9,7 +9,11 @@ fn starts_with(bytes: &[u8], prefix: &[u8]) -> bool {
 
 fn slice(bytes: &[u8], start: usize, end: usize) -> &[u8] {
     let end = end.min(bytes.len());
-    if start >= end { &[] } else { &bytes[start..end] }
+    if start >= end {
+        &[]
+    } else {
+        &bytes[start..end]
+    }
 }
 
 /// The media type the leading bytes name, or `None` so callers can fall back to a declared type.
@@ -59,7 +63,11 @@ fn ebml(bytes: &[u8]) -> Option<&'static str> {
     let matroska = slice(bytes, 4, 64)
         .windows(needle.len())
         .any(|window| window == needle);
-    Some(if matroska { "video/x-matroska" } else { "video/webm" })
+    Some(if matroska {
+        "video/x-matroska"
+    } else {
+        "video/webm"
+    })
 }
 
 /// ID3v2 tags, AAC ADTS frames and MPEG audio Layer II/III frames. Layer I is left out because its header matches a
@@ -118,7 +126,11 @@ pub fn iso_bmff_media_type(bytes: &[u8]) -> Option<&'static str> {
     {
         return Some("image/avif");
     }
-    if generic || [b"heic", b"heix", b"hevc", b"hevx"].iter().any(|b| brand == *b) {
+    if generic
+        || [b"heic", b"heix", b"hevc", b"hevx"]
+            .iter()
+            .any(|b| brand == *b)
+    {
         return Some("image/heic");
     }
     Some(match brand {

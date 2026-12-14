@@ -60,7 +60,10 @@ fn input(items: &[&str]) -> Vec<String> {
 }
 
 fn pdf(name: &str) -> String {
-    let path = format!("{}/../oc-util/testdata/pdf/{name}.pdf", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/../oc-util/testdata/pdf/{name}.pdf",
+        env!("CARGO_MANIFEST_DIR")
+    );
     b64(&std::fs::read(path).unwrap())
 }
 
@@ -82,15 +85,28 @@ fn repairs_mismatched_image_mime_and_rejects_empty_invalid_or_unsupported_format
         ]),
     ];
     let accepts = input(&["text", "image"]);
-    let rules = MediaRules { input: &accepts, provider: "xai", protocol: None };
+    let rules = MediaRules {
+        input: &accepts,
+        provider: "xai",
+        protocol: None,
+    };
     unsupported_parts(&mut messages, &rules);
-    assert_eq!(messages[0].content[0], media(&jpeg, "image/jpeg", "photo.png"));
+    assert_eq!(
+        messages[0].content[0],
+        media(&jpeg, "image/jpeg", "photo.png")
+    );
     assert_eq!(
         messages[0].content[1..],
         [
-            text("ERROR: Cannot read \"anim.png\" (this model does not support image/gif input). Inform the user."),
-            text("ERROR: Cannot read \"empty.png\" (the image data is empty or not valid base64). Inform the user."),
-            text("ERROR: Cannot read \"bad.png\" (the image data is empty or not valid base64). Inform the user."),
+            text(
+                "ERROR: Cannot read \"anim.png\" (this model does not support image/gif input). Inform the user."
+            ),
+            text(
+                "ERROR: Cannot read \"empty.png\" (the image data is empty or not valid base64). Inform the user."
+            ),
+            text(
+                "ERROR: Cannot read \"bad.png\" (the image data is empty or not valid base64). Inform the user."
+            ),
         ]
     );
     assert_eq!(
@@ -111,10 +127,21 @@ fn keeps_a_valid_bmp_on_models_that_accept_it() {
     bmp[..2].copy_from_slice(b"BM");
     bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
     bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
-    let original = vec![Message::user(vec![media(&b64(&bmp), "image/bmp", "ok.bmp")])];
+    let original = vec![Message::user(vec![media(
+        &b64(&bmp),
+        "image/bmp",
+        "ok.bmp",
+    )])];
     let mut messages = original.clone();
     let accepts = input(&["text", "image/bmp"]);
-    unsupported_parts(&mut messages, &MediaRules { input: &accepts, provider: "", protocol: None });
+    unsupported_parts(
+        &mut messages,
+        &MediaRules {
+            input: &accepts,
+            provider: "",
+            protocol: None,
+        },
+    );
     assert_eq!(messages, original);
 }
 
@@ -127,18 +154,30 @@ fn refuses_audio_and_video_on_protocols_that_cannot_carry_them() {
     let accepts = input(&["text", "audio", "video"]);
     for protocol in ["gemini", "google-interactions"] {
         let mut messages = original.clone();
-        let rules = MediaRules { input: &accepts, provider: "google", protocol: Some(protocol) };
+        let rules = MediaRules {
+            input: &accepts,
+            provider: "google",
+            protocol: Some(protocol),
+        };
         unsupported_parts(&mut messages, &rules);
         assert_eq!(messages, original, "{protocol}");
     }
     let mut messages = original.clone();
-    let rules = MediaRules { input: &accepts, provider: "openrouter", protocol: Some("openai-chat") };
+    let rules = MediaRules {
+        input: &accepts,
+        provider: "openrouter",
+        protocol: Some("openai-chat"),
+    };
     unsupported_parts(&mut messages, &rules);
     assert_eq!(
         messages[0].content,
         [
-            text("ERROR: Cannot read \"clip.wav\" (this model does not support audio input). Inform the user."),
-            text("ERROR: Cannot read \"clip.mp4\" (this model does not support video input). Inform the user."),
+            text(
+                "ERROR: Cannot read \"clip.wav\" (this model does not support audio input). Inform the user."
+            ),
+            text(
+                "ERROR: Cannot read \"clip.mp4\" (this model does not support video input). Inform the user."
+            ),
         ]
     );
 }
@@ -151,14 +190,27 @@ fn replaces_pdfs_that_need_a_password_and_keeps_permissions_only_ones() {
             media(&pdf("user-rc4"), "application/pdf", "statement.pdf"),
             owner.clone(),
         ]),
-        tool(vec![file(&pdf("user-aes256"), "application/pdf", "payslip.pdf")]),
+        tool(vec![file(
+            &pdf("user-aes256"),
+            "application/pdf",
+            "payslip.pdf",
+        )]),
     ];
     let accepts = input(&["text", "pdf"]);
-    unsupported_parts(&mut messages, &MediaRules { input: &accepts, provider: "", protocol: None });
+    unsupported_parts(
+        &mut messages,
+        &MediaRules {
+            input: &accepts,
+            provider: "",
+            protocol: None,
+        },
+    );
     assert_eq!(
         messages[0].content,
         [
-            text("ERROR: Cannot read \"statement.pdf\" (the PDF is password protected). Inform the user and ask for a copy without a password."),
+            text(
+                "ERROR: Cannot read \"statement.pdf\" (the PDF is password protected). Inform the user and ask for a copy without a password."
+            ),
             owner,
         ]
     );
@@ -178,7 +230,14 @@ fn classifies_the_bare_type() {
         name: Some("a.pdf".into()),
     }])];
     let accepts = input(&["text"]);
-    unsupported_parts(&mut messages, &MediaRules { input: &accepts, provider: "", protocol: None });
+    unsupported_parts(
+        &mut messages,
+        &MediaRules {
+            input: &accepts,
+            provider: "",
+            protocol: None,
+        },
+    );
     assert_eq!(
         tool_items(&messages[0]),
         [ToolContent::Text {
