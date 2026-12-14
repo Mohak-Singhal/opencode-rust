@@ -7,13 +7,15 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use oc_storage::Database;
 use rusqlite::{OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
 use crate::blob::{BlobAudio, BlobFile, BlobImage, BlobInfo, BlobVideo, Size};
+
+mod cursor;
+
+use cursor::{Anchor, CursorAnchor, make_cursor, parse_cursor};
 
 /// blob_ + 12 lowercase hex + 14 base62; strict because the server names files after it.
 pub const ID_PATTERN: &str = "^blob_[0-9a-f]{12}[0-9A-Za-z]{14}$";
@@ -90,16 +92,6 @@ pub struct ListQuery {
     pub mime: Option<String>,
     pub limit: Option<i64>,
     pub cursor: Option<String>,
-}
-
-/// The decoded cursor: the filter of the request that produced it, and the blob the page starts after.
-#[derive(Debug, Clone)]
-struct Anchor {
-    session_id: Option<String>,
-    mime: Option<String>,
-    time: i64,
-    id: String,
-    previous: bool,
 }
 
 /// One blob_v2 row.
@@ -530,68 +522,6 @@ fn row_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     })
 }
 
-struct CursorAnchor {
-    session_id: Option<String>,
-    mime: Option<String>,
-    time: i64,
-    id: String,
-    previous: bool,
-}
-
-/// Base64url JSON of the anchor: {sessionID?, mime?, time, id, direction}.
-fn make_cursor(anchor: &CursorAnchor) -> String {
-    let mut object = serde_json::Map::new();
-    if let Some(session) = &anchor.session_id {
-        object.insert(
-            "sessionID".into(),
-            serde_json::Value::String(session.clone()),
-        );
-    }
-    if let Some(mime) = &anchor.mime {
-        object.insert("mime".into(), serde_json::Value::String(mime.clone()));
-    }
-    object.insert("time".into(), serde_json::Value::Number(anchor.time.into()));
-    object.insert("id".into(), serde_json::Value::String(anchor.id.clone()));
-    object.insert(
-        "direction".into(),
-        serde_json::Value::String(if anchor.previous { "previous" } else { "next" }.into()),
-    );
-    URL_SAFE_NO_PAD.encode(serde_json::Value::Object(object).to_string())
-}
-
-fn parse_cursor(cursor: &str) -> Option<Anchor> {
-    let bytes = URL_SAFE_NO_PAD.decode(cursor).ok()?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let object = value.as_object()?;
-    let time = object.get("time")?.as_i64()?;
-    let id = object.get("id")?.as_str()?.to_string();
-    if !crate::blob::is_id(&id) {
-        return None;
-    }
-    let previous = match object.get("direction")?.as_str()? {
-        "previous" => true,
-        "next" => false,
-        _ => return None,
-    };
-    let session_id = match object.get("sessionID") {
-        Some(serde_json::Value::String(s)) => Some(s.clone()),
-        Some(_) => return None,
-        None => None,
-    };
-    let mime = match object.get("mime") {
-        Some(serde_json::Value::String(s)) => Some(s.clone()),
-        Some(_) => return None,
-        None => None,
-    };
-    Some(Anchor {
-        session_id,
-        mime,
-        time,
-        id,
-        previous,
-    })
-}
-
 /// The row's columns are flat; which facts a blob has depends on its type.
 fn to_info(row: Row) -> BlobInfo {
     let metadata = row
@@ -631,234 +561,4 @@ fn to_info(row: Row) -> BlobInfo {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn store() -> (tempfile::TempDir, BlobStore) {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Database::memory().unwrap();
-        oc_storage::migrate::apply(&db, None).unwrap();
-        let store = BlobStore::new(db, dir.path());
-        (dir, store)
-    }
-
-    #[test]
-    fn writes_reads_and_lists() {
-        let (_dir, store) = store();
-        let info = store
-            .write(
-                b"hello world",
-                WriteOptions {
-                    name: Some("greeting".into()),
-                    mime: Some("text/plain".into()),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        assert!(crate::blob::is_id(info.id()));
-        let read = store.get(info.id()).unwrap();
-        assert_eq!(read.bytes(), 11);
-        assert_eq!(read.name(), Some("greeting"));
-        assert_eq!(read.mime(), "text/plain");
-        assert_eq!(read.tag(), "file");
-        let page = store.list(ListQuery::default()).unwrap();
-        assert_eq!(page.data.len(), 1);
-        assert!(page.previous.is_some() && page.next.is_some());
-        let (_, path) = store.content(info.id()).unwrap();
-        assert_eq!(std::fs::read(path).unwrap(), b"hello world");
-    }
-
-    #[test]
-    fn bytes_are_shared_and_removed_once_the_last_reference_goes() {
-        let (_dir, store) = store();
-        let a = store.write(b"same", WriteOptions::default()).unwrap();
-        let b = store.write(b"same", WriteOptions::default()).unwrap();
-        let hash = store.find(a.id()).unwrap().hash.clone();
-        let file = store.file(&hash);
-        assert!(file.exists());
-        store.remove(a.id()).unwrap();
-        assert!(file.exists(), "a shared file survives the first removal");
-        store.remove(b.id()).unwrap();
-        assert!(!file.exists(), "the last reference takes the file with it");
-    }
-
-    #[test]
-    fn update_only_touches_name_and_metadata() {
-        let (_dir, store) = store();
-        let info = store.write(b"x", WriteOptions::default()).unwrap();
-        let mut metadata = serde_json::Map::new();
-        metadata.insert("k".to_string(), serde_json::json!("v"));
-        let updated = store
-            .update(info.id(), Some("named"), Some(&metadata))
-            .unwrap();
-        assert_eq!(updated.name(), Some("named"));
-        assert_eq!(
-            updated.metadata().unwrap().get("k"),
-            Some(&serde_json::json!("v"))
-        );
-        assert_eq!(updated.bytes(), 1);
-        // Only the fields a patch names change: a name-only update keeps the metadata.
-        let renamed = store.update(info.id(), Some("again"), None).unwrap();
-        assert_eq!(renamed.name(), Some("again"));
-        assert_eq!(
-            renamed.metadata().unwrap().get("k"),
-            Some(&serde_json::json!("v"))
-        );
-        // A patch with neither field is a plain read.
-        let same = store.update(info.id(), None, None).unwrap();
-        assert_eq!(same.name(), Some("again"));
-    }
-
-    #[test]
-    fn cursor_carries_its_filter() {
-        let (_dir, store) = store();
-        let first = store
-            .write(
-                b"a",
-                WriteOptions {
-                    session_id: Some("ses_a".into()),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        let second = store
-            .write(
-                b"b",
-                WriteOptions {
-                    session_id: Some("ses_b".into()),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        assert_ne!(first.id(), second.id());
-        let page = store
-            .list(ListQuery {
-                session_id: Some("ses_a".into()),
-                limit: Some(1),
-                ..Default::default()
-            })
-            .unwrap();
-        assert_eq!(page.data.len(), 1);
-        assert_eq!(page.data[0].id(), first.id());
-        // The cursor carries ses_a, so the caller's ses_b is ignored.
-        let next = store
-            .list(ListQuery {
-                session_id: Some("ses_b".into()),
-                cursor: page.next.clone(),
-                ..Default::default()
-            })
-            .unwrap();
-        assert!(next.data.is_empty());
-        // An empty page has no ends to walk from.
-        assert!(next.next.is_none() && next.previous.is_none());
-        // The newest of the filter has nothing before it.
-        let back = store
-            .list(ListQuery {
-                cursor: page.previous,
-                ..Default::default()
-            })
-            .unwrap();
-        assert!(back.data.is_empty());
-        assert!(back.next.is_none() && back.previous.is_none());
-    }
-
-    #[test]
-    fn lists_newest_first_and_pages_by_time() {
-        let (_dir, store) = store();
-        let a = store.write(b"a", WriteOptions::default()).unwrap();
-        let b = store.write(b"b", WriteOptions::default()).unwrap();
-        let page = store
-            .list(ListQuery {
-                limit: Some(1),
-                ..Default::default()
-            })
-            .unwrap();
-        assert_eq!(page.data[0].id(), b.id(), "newest first");
-        let older = store
-            .list(ListQuery {
-                limit: Some(1),
-                cursor: page.next,
-                ..Default::default()
-            })
-            .unwrap();
-        assert_eq!(older.data[0].id(), a.id());
-    }
-
-    #[test]
-    fn mime_filter_is_a_literal_prefix() {
-        let (_dir, store) = store();
-        store
-            .write(
-                b"%",
-                WriteOptions {
-                    mime: Some("text/plain".into()),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        let page = store
-            .list(ListQuery {
-                mime: Some("text".into()),
-                ..Default::default()
-            })
-            .unwrap();
-        assert_eq!(page.data.len(), 1);
-        // The prefix is matched literally: a wildcard in the value is just a character.
-        let none = store
-            .list(ListQuery {
-                mime: Some("%".into()),
-                ..Default::default()
-            })
-            .unwrap();
-        assert!(none.data.is_empty(), "wildcards in the value are literal");
-        let all = store
-            .list(ListQuery {
-                mime: Some("TEXT".into()),
-                ..Default::default()
-            })
-            .unwrap();
-        assert!(all.data.is_empty(), "the prefix is case-sensitive");
-    }
-
-    #[test]
-    fn rejects_unknown_cursor() {
-        let (_dir, store) = store();
-        assert!(
-            store
-                .list(ListQuery {
-                    cursor: Some("nope".into()),
-                    ..Default::default()
-                })
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn missing_blobs_are_not_found() {
-        let (_dir, store) = store();
-        let id = "blob_000000000000AAAAAAAAAAAAAA";
-        assert!(store.get(id).is_err());
-        assert!(store.remove(id).is_err());
-        assert!(store.update(id, Some("x"), None).is_err());
-        assert!(store.content(id).is_err());
-    }
-
-    #[test]
-    fn reads_the_type_from_the_bytes_before_the_claim() {
-        let (_dir, store) = store();
-        // A 1x1 PNG.
-        let png =
-            b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
-        let info = store
-            .write(
-                png,
-                WriteOptions {
-                    mime: Some("text/plain".into()),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        assert_eq!(info.mime(), "image/png");
-        assert_eq!(info.tag(), "image");
-    }
-}
+mod tests;
