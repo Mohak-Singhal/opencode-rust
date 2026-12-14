@@ -37,55 +37,69 @@ pub(super) fn layout_ranked_nodes(
         by_index.entry(norm).or_default().push(n.clone());
     }
     reduce_rank_crossings(diagram, &ranks, &nr, &mut by_index);
-    let spacious = min_node_gap.max(DEFAULT_MIN_BRANCH_LABEL_GAP);
-    let widest_unlabeled = by_index
-        .values()
-        .map(|nodes| {
-            nodes
-                .iter()
-                .map(|n| sizes.get(&n.id).map(|s| s.width).unwrap_or(0))
-                .sum::<i32>()
-                + (nodes.len().saturating_sub(1) as i32 * spacious).max(0)
-        })
-        .max()
-        .unwrap_or(0)
-        .max(0);
-    let vertical_node_gap = |rank: i32| -> i32 {
-        let widest = diagram
-            .edges
-            .iter()
-            .filter(|e| {
-                !e.label.is_empty()
-                    && (nr.get(&e.from).copied() == Some(rank)
-                        || nr.get(&e.to).copied() == Some(rank))
-            })
-            .map(|e| flowchart_label_width(&e.label, visual_length))
-            .max()
-            .unwrap_or(0)
-            .max(0);
-        if widest > 0 {
-            spacious.max(flowchart_vertical_branch_label_gap(widest))
-        } else if widest_unlabeled > DEFAULT_MAX_UNLABELED_RANK_WIDTH {
-            min_node_gap
-        } else {
-            spacious
-        }
-    };
     let mut keys: Vec<i32> = by_index.keys().copied().collect();
     keys.sort();
-    let hgaps = if horizontal {
-        horizontal_rank_gaps(diagram, &nr, &keys, req_gap)
-    } else {
-        vec![]
+    let rl = RankLayout {
+        diagram,
+        by_index: &by_index,
+        nr: &nr,
+        keys: &keys,
+        sizes,
+        min_node_gap,
     };
-    let vgaps = if horizontal {
-        vec![]
-    } else {
-        vertical_rank_gaps(diagram, &nr, &keys, req_gap)
-    };
-    let mut bounds: OrderedMap<String, FlowchartNodeBounds> = OrderedMap::default();
-    let mut wrapped = false;
     if horizontal {
+        let hgaps = horizontal_rank_gaps(diagram, &nr, &keys, req_gap);
+        (rl.place_columns(&hgaps), false)
+    } else {
+        let vgaps = vertical_rank_gaps(diagram, &nr, &keys, req_gap);
+        let mut wrapped = false;
+        let rank_bands: Vec<(Vec<Band>, i32)> = keys
+            .iter()
+            .map(|rank| rl.rank_bands(*rank, target_width, &mut wrapped))
+            .collect();
+        (rl.place_bands(&rank_bands, &vgaps), wrapped)
+    }
+}
+
+/// Nodes grouped into normalized ranks, with what placing them needs.
+struct RankLayout<'a> {
+    diagram: &'a FlowchartDiagram,
+    by_index: &'a OrderedMap<i32, Vec<FlowchartNode>>,
+    /// Normalized rank of each node.
+    nr: &'a OrderedMap<String, i32>,
+    /// Sorted rank keys.
+    keys: &'a [i32],
+    sizes: &'a OrderedMap<String, FlowchartNodeSize>,
+    min_node_gap: i32,
+}
+
+/// One row of nodes within a rank of a vertical layout (ranks wrap into several rows at a target width).
+struct Band {
+    nodes: Vec<FlowchartNode>,
+    width: i32,
+    height: i32,
+}
+
+impl RankLayout<'_> {
+    fn bounds_at(&self, n: &FlowchartNode, left: i32, top: i32) -> FlowchartNodeBounds {
+        let sz = self.sizes.get(&n.id).unwrap().clone();
+        FlowchartNodeBounds {
+            id: n.id.clone(),
+            width: sz.width,
+            height: sz.height,
+            lines: sz.lines.clone(),
+            left,
+            top,
+            center_x: left + sz.width / 2,
+            center_y: top + sz.height / 2,
+        }
+    }
+
+    /// Horizontal layouts: one centered column per rank, separated by `hgaps`.
+    fn place_columns(&self, hgaps: &[i32]) -> OrderedMap<String, FlowchartNodeBounds> {
+        let (by_index, keys, sizes, min_node_gap) =
+            (self.by_index, self.keys, self.sizes, self.min_node_gap);
+        let mut bounds: OrderedMap<String, FlowchartNodeBounds> = OrderedMap::default();
         let colw: Vec<i32> = keys
             .iter()
             .map(|k| {
@@ -117,113 +131,158 @@ pub(super) fn layout_ranked_nodes(
             let cw = colw[ri];
             let mut y = baseline - colh[ri] / 2;
             for n in &nodes {
-                let sz = sizes.get(&n.id).unwrap().clone();
+                let sz = sizes.get(&n.id).unwrap();
                 let left = x + (cw - sz.width) / 2;
-                bounds.insert(
-                    n.id.clone(),
-                    FlowchartNodeBounds {
-                        id: n.id.clone(),
-                        width: sz.width,
-                        height: sz.height,
-                        lines: sz.lines.clone(),
-                        left,
-                        top: y,
-                        center_x: left + sz.width / 2,
-                        center_y: y + sz.height / 2,
-                    },
-                );
+                bounds.insert(n.id.clone(), self.bounds_at(n, left, y));
                 y += sz.height + min_node_gap;
             }
             x += cw + hgaps.get(ri).copied().unwrap_or(0);
         }
-    } else {
-        struct Band {
-            nodes: Vec<FlowchartNode>,
-            width: i32,
-            height: i32,
+        bounds
+    }
+
+    /// Roomy node gap of a vertical rank: wide enough for its edge labels.
+    fn vertical_node_gap(&self, rank: i32) -> i32 {
+        let (diagram, nr, sizes, min_node_gap) =
+            (self.diagram, self.nr, self.sizes, self.min_node_gap);
+        let spacious = min_node_gap.max(DEFAULT_MIN_BRANCH_LABEL_GAP);
+        let widest_unlabeled = self
+            .by_index
+            .values()
+            .map(|nodes| {
+                nodes
+                    .iter()
+                    .map(|n| sizes.get(&n.id).map(|s| s.width).unwrap_or(0))
+                    .sum::<i32>()
+                    + (nodes.len().saturating_sub(1) as i32 * spacious).max(0)
+            })
+            .max()
+            .unwrap_or(0)
+            .max(0);
+        let widest = diagram
+            .edges
+            .iter()
+            .filter(|e| {
+                !e.label.is_empty()
+                    && (nr.get(&e.from).copied() == Some(rank)
+                        || nr.get(&e.to).copied() == Some(rank))
+            })
+            .map(|e| flowchart_label_width(&e.label, visual_length))
+            .max()
+            .unwrap_or(0)
+            .max(0);
+        if widest > 0 {
+            spacious.max(flowchart_vertical_branch_label_gap(widest))
+        } else if widest_unlabeled > DEFAULT_MAX_UNLABELED_RANK_WIDTH {
+            min_node_gap
+        } else {
+            spacious
         }
-        let mut rank_bands: Vec<(Vec<Band>, i32)> = Vec::new();
-        for rank in &keys {
-            let nodes = by_index.get(rank).unwrap().clone();
-            let roomy = vertical_node_gap(*rank);
-            let natural: i32 = nodes
-                .iter()
-                .map(|n| sizes.get(&n.id).unwrap().width)
-                .sum::<i32>()
-                + (nodes.len().saturating_sub(1) as i32 * roomy).max(0);
-            let labeled: Vec<&FlowchartEdge> = diagram
-                .edges
-                .iter()
-                .filter(|e| {
-                    !e.label.is_empty()
-                        && (nr.get(&e.from).copied() == Some(*rank)
-                            || nr.get(&e.to).copied() == Some(*rank))
-                })
-                .collect();
-            let needs_lanes = labeled.len() > 1
-                && labeled.iter().any(|e| {
-                    let targets: HashSet<String> = labeled
-                        .iter()
-                        .filter(|c| c.from == e.from)
-                        .map(|c| c.to.clone())
-                        .collect();
-                    let sources: HashSet<String> = labeled
-                        .iter()
-                        .filter(|c| c.to == e.to)
-                        .map(|c| c.from.clone())
-                        .collect();
-                    let grouped = |ids: &[String]| {
-                        diagram.subgraphs.is_empty()
-                            || diagram
-                                .subgraphs
-                                .iter()
-                                .any(|sg| ids.iter().all(|id| sg.node_ids.iter().any(|n| n == id)))
-                    };
-                    let mut wf = vec![e.from.clone()];
-                    wf.extend(targets.iter().cloned());
-                    let mut wt = vec![e.to.clone()];
-                    wt.extend(sources.iter().cloned());
-                    (targets.len() > 1 && grouped(&wf)) || (sources.len() > 1 && grouped(&wt))
-                });
-            let node_gap = if let Some(tw) = target_width
-                && natural > tw
-                && (!needs_lanes || diagram.subgraphs.is_empty())
+    }
+
+    /// Whether the rank's labeled edges fan in or out within one group, so labels need separate lanes.
+    fn rank_needs_lanes(&self, rank: i32) -> bool {
+        let (diagram, nr) = (self.diagram, self.nr);
+        let labeled: Vec<&FlowchartEdge> = diagram
+            .edges
+            .iter()
+            .filter(|e| {
+                !e.label.is_empty()
+                    && (nr.get(&e.from).copied() == Some(rank)
+                        || nr.get(&e.to).copied() == Some(rank))
+            })
+            .collect();
+        labeled.len() > 1
+            && labeled.iter().any(|e| {
+                let targets: HashSet<String> = labeled
+                    .iter()
+                    .filter(|c| c.from == e.from)
+                    .map(|c| c.to.clone())
+                    .collect();
+                let sources: HashSet<String> = labeled
+                    .iter()
+                    .filter(|c| c.to == e.to)
+                    .map(|c| c.from.clone())
+                    .collect();
+                let grouped = |ids: &[String]| {
+                    diagram.subgraphs.is_empty()
+                        || diagram
+                            .subgraphs
+                            .iter()
+                            .any(|sg| ids.iter().all(|id| sg.node_ids.iter().any(|n| n == id)))
+                };
+                let mut wf = vec![e.from.clone()];
+                wf.extend(targets.iter().cloned());
+                let mut wt = vec![e.to.clone()];
+                wt.extend(sources.iter().cloned());
+                (targets.len() > 1 && grouped(&wf)) || (sources.len() > 1 && grouped(&wt))
+            })
+    }
+
+    /// The rank's nodes as rows wrapped at `target_width`, and the node gap used; sets `wrapped` on a wrap.
+    fn rank_bands(
+        &self,
+        rank: i32,
+        target_width: Option<i32>,
+        wrapped: &mut bool,
+    ) -> (Vec<Band>, i32) {
+        let (sizes, min_node_gap) = (self.sizes, self.min_node_gap);
+        let nodes = self.by_index.get(&rank).unwrap().clone();
+        let roomy = self.vertical_node_gap(rank);
+        let natural: i32 = nodes
+            .iter()
+            .map(|n| sizes.get(&n.id).unwrap().width)
+            .sum::<i32>()
+            + (nodes.len().saturating_sub(1) as i32 * roomy).max(0);
+        let needs_lanes = self.rank_needs_lanes(rank);
+        let node_gap = if let Some(tw) = target_width
+            && natural > tw
+            && (!needs_lanes || self.diagram.subgraphs.is_empty())
+        {
+            min_node_gap
+        } else {
+            roomy
+        };
+        let mut bands: Vec<Band> = Vec::new();
+        for n in &nodes {
+            let sz = sizes.get(&n.id).unwrap().clone();
+            let cur_w = bands.last().map(|b| b.width + node_gap + sz.width);
+            if bands.last().is_some()
+                && let Some(tw) = target_width
+                && cur_w.unwrap_or(0) > tw
             {
-                min_node_gap
-            } else {
-                roomy
-            };
-            let mut bands: Vec<Band> = Vec::new();
-            for n in &nodes {
-                let sz = sizes.get(&n.id).unwrap().clone();
-                let cur_w = bands.last().map(|b| b.width + node_gap + sz.width);
-                if bands.last().is_some()
-                    && let Some(tw) = target_width
-                    && cur_w.unwrap_or(0) > tw
-                {
-                    wrapped = true;
-                    bands.push(Band {
-                        nodes: vec![n.clone()],
-                        width: sz.width,
-                        height: sz.height,
-                    });
-                    continue;
-                }
-                match bands.last_mut() {
-                    None => bands.push(Band {
-                        nodes: vec![n.clone()],
-                        width: sz.width,
-                        height: sz.height,
-                    }),
-                    Some(c) => {
-                        c.nodes.push(n.clone());
-                        c.width = cur_w.unwrap_or(sz.width);
-                        c.height = c.height.max(sz.height);
-                    }
+                *wrapped = true;
+                bands.push(Band {
+                    nodes: vec![n.clone()],
+                    width: sz.width,
+                    height: sz.height,
+                });
+                continue;
+            }
+            match bands.last_mut() {
+                None => bands.push(Band {
+                    nodes: vec![n.clone()],
+                    width: sz.width,
+                    height: sz.height,
+                }),
+                Some(c) => {
+                    c.nodes.push(n.clone());
+                    c.width = cur_w.unwrap_or(sz.width);
+                    c.height = c.height.max(sz.height);
                 }
             }
-            rank_bands.push((bands, node_gap));
         }
+        (bands, node_gap)
+    }
+
+    /// Vertical layouts: stacks each rank's centered rows, separated by `vgaps`.
+    fn place_bands(
+        &self,
+        rank_bands: &[(Vec<Band>, i32)],
+        vgaps: &[i32],
+    ) -> OrderedMap<String, FlowchartNodeBounds> {
+        let (sizes, min_node_gap) = (self.sizes, self.min_node_gap);
+        let mut bounds: OrderedMap<String, FlowchartNodeBounds> = OrderedMap::default();
         let canvas_w = rank_bands
             .iter()
             .flat_map(|(bs, _)| bs.iter().map(|b| b.width))
@@ -233,27 +292,15 @@ pub(super) fn layout_ranked_nodes(
         let mut y = 0i32;
         for ((bands, node_gap), vgap) in rank_bands
             .iter()
-            .take(keys.len())
+            .take(self.keys.len())
             .zip(vgaps.iter().chain(std::iter::repeat(&0)))
         {
             for (bi, band) in bands.iter().enumerate() {
                 let mut x = (canvas_w - band.width) / 2;
                 for n in &band.nodes {
-                    let sz = sizes.get(&n.id).unwrap().clone();
+                    let sz = sizes.get(&n.id).unwrap();
                     let top = y + (band.height - sz.height) / 2;
-                    bounds.insert(
-                        n.id.clone(),
-                        FlowchartNodeBounds {
-                            id: n.id.clone(),
-                            width: sz.width,
-                            height: sz.height,
-                            lines: sz.lines.clone(),
-                            left: x,
-                            top,
-                            center_x: x + sz.width / 2,
-                            center_y: top + sz.height / 2,
-                        },
-                    );
+                    bounds.insert(n.id.clone(), self.bounds_at(n, x, top));
                     x += sz.width + node_gap;
                 }
                 y += band.height
@@ -265,8 +312,8 @@ pub(super) fn layout_ranked_nodes(
             }
             y += *vgap;
         }
+        bounds
     }
-    (bounds, wrapped)
 }
 
 const CROSSING_SWEEPS: usize = 8;
