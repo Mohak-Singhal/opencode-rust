@@ -64,6 +64,7 @@ pub mod step;
 pub mod subagent_report;
 pub mod thinking_signature;
 pub mod transfer;
+pub mod unsupported_media;
 pub mod usage;
 pub mod v1_import;
 pub mod vcs;

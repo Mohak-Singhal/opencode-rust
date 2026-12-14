@@ -18,6 +18,7 @@ pub mod ids;
 pub mod location;
 mod mcp_client;
 pub mod pty;
+mod remote_access;
 pub mod request_site;
 pub(crate) mod router;
 pub mod server;

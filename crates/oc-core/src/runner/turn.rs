@@ -176,11 +176,12 @@ impl Engine {
             // Upstream model-request.ts applies these transformations after the
             // context/model-request hooks, so plugin-generated parts are handled too.
             // Preserve the upstream order: unsupportedParts, then boundImages.
-            crate::prompt::unsupported_parts(
-                &mut request.messages,
-                &loaded.resolved.capabilities().input,
-                &loaded.resolved.model.provider_id,
-            );
+            let rules = crate::unsupported_media::MediaRules {
+                input: &loaded.resolved.capabilities().input,
+                provider: &loaded.resolved.model.provider_id,
+                protocol: Some(request.model.route.protocol.id()),
+            };
+            crate::unsupported_media::unsupported_parts(&mut request.messages, &rules);
             // v2.4.6 `boundMedia(..., mediaLimits.bounds(session, model))`: default image and audio/video budgets
             // plus what earlier media-limit / payload-too-large rejections taught this (session, route).
             let media_route = {

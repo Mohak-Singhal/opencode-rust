@@ -136,6 +136,10 @@ pub(super) async fn service_set(global: &Global, input: &Input) -> anyhow::Resul
             if value != "true" && value != "false" {
                 anyhow::bail!("Remote must be true or false");
             }
+            // Ask the running service first, if one is up, so a deny policy refuses before the tunnel is set up.
+            if value == "true" {
+                super::remote_policy::assert_remote_allowed(global, &config, None).await?;
+            }
             set_remote(&config, value == "true").await?;
         }
         "hostname" => {

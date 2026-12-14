@@ -12,6 +12,7 @@ mod api;
 mod debug;
 mod launch;
 mod pair;
+mod remote_policy;
 mod service_cmd;
 
 use api::{api, models, reload};

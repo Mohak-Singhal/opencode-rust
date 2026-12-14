@@ -19346,6 +19346,11 @@ pub const OPS: &[OpMeta] = &[
 pub trait Backend: Send + Sync + 'static {
     /// Install the server's in-process API router for Code Mode `opencode://` requests.
     fn set_code_mode_api(&self, _api: std::sync::Weak<oc_tools::host::CodeModeApiHandler>) {}
+    /// Why managed policy turns off remote access (`RemoteAccess.make`, v2.4.6 #68919), read from the server's base
+    /// config location as loaded now; `None` allows it.
+    async fn remote_access_denied(&self) -> Result<Option<String>, ApiError> {
+        Ok(None)
+    }
     /// `GET /api/info` — `server.info`: Get server info.
     ///
     /// Return the server identity, connection URLs, paths, and readiness status.

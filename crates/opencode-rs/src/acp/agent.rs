@@ -239,66 +239,6 @@ impl Agent {
         Ok(list)
     }
 
-    pub(super) async fn register_mcp(&self, id: &str, cwd: &str, servers: &[Value]) -> R<()> {
-        for server in servers {
-            let name = s(server, "name").to_string();
-            let pairs = |k: &str, kk: &str| -> Map<String, Value> {
-                server
-                    .get(k)
-                    .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .map(|e| {
-                                (
-                                    s(e, "name").to_string(),
-                                    e.get(kk).cloned().unwrap_or(Value::Null),
-                                )
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            };
-            let config = if server.get("type").is_some() {
-                json!({"type": "remote", "url": server.get("url"), "headers": pairs("headers", "value"), "oauth": false})
-            } else {
-                let mut cmd = vec![server.get("command").cloned().unwrap_or(Value::Null)];
-                cmd.extend(
-                    server
-                        .get("args")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default(),
-                );
-                json!({"type": "local", "command": cmd, "environment": pairs("env", "value")})
-            };
-            if self.mcp.lock().get(id).and_then(|m| m.get(&name)) == Some(&config) {
-                continue;
-            }
-            self.mcp
-                .lock()
-                .entry(id.to_string())
-                .or_default()
-                .insert(name.clone(), config.clone());
-            if let Err(e) = self
-                .client
-                .call(
-                    "experimental.mcp.add",
-                    Req::new()
-                        .path("server", &name)
-                        .location(cwd)
-                        .body(json!({"config": config})),
-                )
-                .await
-            {
-                if let Some(m) = self.mcp.lock().get_mut(id) {
-                    m.remove(&name);
-                }
-                return Err(classify(e));
-            }
-        }
-        Ok(())
-    }
-
     pub(super) async fn attach(
         &self,
         session: &Value,

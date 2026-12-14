@@ -290,7 +290,9 @@ pub(super) fn read_file(
 ) -> Result<ReadOutput, ReadError> {
     let first = range(FIRST_CHUNK).map_err(io_error)?;
     if let Some(media) =
-        crate::mime::detect_media(&first).filter(|media| MEDIA_MIMES.contains(media))
+        crate::mime::detect_media(&first).filter(|media| {
+            MEDIA_MIMES.contains(media) || crate::mime_inline::is_audio_video(media)
+        })
     {
         if size > MAX_MEDIA_INGEST_BYTES {
             return Err(ReadError::MediaLimit {

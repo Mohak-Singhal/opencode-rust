@@ -45,6 +45,7 @@ impl Agent {
         responded: watch::Receiver<bool>,
     ) -> R<Value> {
         let (cwd, sel) = self.selection(id)?;
+        self.restore_mcp(id, &cwd).await?;
         let scope = self
             .sessions
             .lock()

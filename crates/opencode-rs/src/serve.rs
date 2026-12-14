@@ -63,6 +63,14 @@ fn server_options(
 /// Wait for a stop signal (`signals.rs`: SIGINT, SIGTERM, and SIGHUP with a terminal) and log which one ended
 /// the server: a managed service is detached, so this line is the only trace of who stopped it. The teardown that
 /// follows gets `ShutdownDeadline`'s 10 s; a second signal exits at once. `main` then exits 130 or 143.
+/// `server.remoteAccessDenied`. Upstream dies when the policy cannot be read; here the tunnel stays off instead.
+async fn remote_access_denied(server: &oc_server::RunningServer) -> Option<String> {
+    server
+        .remote_access_denied()
+        .await
+        .unwrap_or_else(|error| Some(format!("The remote access policy could not be read ({error:?})")))
+}
+
 async fn wait_for_signal() {
     let name = crate::signals::stopped().await;
     tracing::info!(signal = name, "server stopping");
@@ -273,8 +281,16 @@ async fn run_service(
         attempt += 1;
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    // Remote access: the tunnel holds the service's route and its URL joins the server's URLs while attached.
-    let tunnel = info.remote.clone().map(|remote| {
+    // Remote access: the tunnel holds the service's route and its URL joins the server's URLs while attached. Managed
+    // policy can turn remote access off (v2.4.6 #68919), and then the tunnel does not start.
+    let remote = match (info.remote.clone(), remote_access_denied(&server).await) {
+        (Some(_), Some(denied)) => {
+            tracing::error!("{denied}; not starting the remote access tunnel");
+            None
+        }
+        (remote, _) => remote,
+    };
+    let tunnel = remote.map(|remote| {
         let addr = server.local_addr();
         // A wildcard bind also listens on loopback, which is all the tunnel needs to reach.
         let target = if addr.ip().is_unspecified() {

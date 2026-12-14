@@ -101,7 +101,7 @@ fn attachment_content(f: &FileAttachment) -> Vec<ContentPart> {
             Some(attachment_meta(f)),
         )];
     }
-    if IMAGE_MIMES.contains(&f.mime.as_str()) || f.mime == "application/pdf" {
+    if is_media_attachment(f) {
         let mut out = Vec::new();
         if let Some(loc) = location(f) {
             out.push(ContentPart::text(format!("Attached file: {loc}")));
@@ -122,8 +122,15 @@ fn attachment_content(f: &FileAttachment) -> Vec<ContentPart> {
     vec![]
 }
 
-fn eligible(f: &FileAttachment) -> bool {
+/// `isMediaAttachment` (v2.4.6 #68388: audio and video Gemini documents are media too).
+fn is_media_attachment(f: &FileAttachment) -> bool {
     IMAGE_MIMES.contains(&f.mime.as_str())
+        || f.mime == "application/pdf"
+        || oc_tools::mime_inline::is_audio_video(&f.mime)
+}
+
+fn eligible(f: &FileAttachment) -> bool {
+    is_media_attachment(f)
         && matches!(f.source, AttachmentSource::Inline)
         && f.mention.as_ref().is_some_and(|m| !m.text.is_empty())
 }

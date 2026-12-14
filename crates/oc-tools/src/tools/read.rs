@@ -18,6 +18,8 @@ mod instructions;
 mod missing;
 mod skill_uri;
 #[cfg(test)]
+mod audio_video_tests;
+#[cfg(test)]
 mod tests;
 
 pub use filesystem::{VirtualFiles, list_dir, read};
@@ -179,6 +181,19 @@ impl Page {
     }
 }
 
+/// `mediaKind` (`tool/plugin/read.ts`, v2.4.6 #68388): the label of a media read.
+fn media_kind(mime: &str) -> &'static str {
+    if mime == "application/pdf" {
+        "PDF"
+    } else if mime.starts_with("audio/") {
+        "Audio"
+    } else if mime.starts_with("video/") {
+        "Video"
+    } else {
+        "Image"
+    }
+}
+
 /// `toModelContent(path, offset, output)`.
 pub fn to_model_content(path: &str, offset: Option<i64>, output: &ReadOutput) -> Vec<ToolContent> {
     let continuation = |next: &Option<usize>| {
@@ -187,11 +202,7 @@ pub fn to_model_content(path: &str, offset: Option<i64>, output: &ReadOutput) ->
     match output {
         ReadOutput::Media { mime, bytes, .. } => vec![
             ToolContent::Text {
-                text: if mime == "application/pdf" {
-                    "PDF read successfully".into()
-                } else {
-                    "Image read successfully".into()
-                },
+                text: format!("{} read successfully", media_kind(mime)),
             },
             ToolContent::File {
                 uri: format!(

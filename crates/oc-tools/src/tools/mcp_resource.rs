@@ -153,16 +153,18 @@ impl Tool for ReadMcpResource {
                 parts
                     .iter()
                     .filter_map(|part| {
-                        let mime = part.get("mimeType").and_then(Value::as_str)?;
+                        let declared = part.get("mimeType").and_then(Value::as_str)?;
                         let blob = part.get("blob").and_then(Value::as_str)?;
+                        // v2.4.6 #69008: the bare type, so `IMAGE/PNG; x=1` is still media.
+                        let mime = crate::mime_inline::essence(declared);
                         if part.get("type").and_then(Value::as_str) != Some("blob")
-                            || !crate::tools::read::MEDIA_MIMES.contains(&mime)
+                            || !crate::tools::read::MEDIA_MIMES.contains(&mime.as_str())
                         {
                             return None;
                         }
                         Some(ToolContent::File {
                             uri: format!("data:{mime};base64,{blob}"),
-                            mime: mime.to_string(),
+                            mime,
                             name: None,
                         })
                     })

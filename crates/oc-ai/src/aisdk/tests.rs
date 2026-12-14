@@ -233,3 +233,37 @@ fn errors() {
     );
     assert_eq!(retryable.tag(), "Transport");
 }
+
+// v2.4.6 #68388 (`aisdk.ts` toolMessage): audio and video tool files are lifted like images and PDFs.
+#[test]
+fn lifts_audio_and_video_tool_files() {
+    let model = language_model(&info("aisdk:my-provider"), Arc::new(NoBridge));
+    let mut request = LLMRequest::new(model);
+    let file = |mime: &str, name: &str| ToolContent::File {
+        uri: format!("data:{mime};base64,AAAA"),
+        mime: mime.into(),
+        name: Some(name.into()),
+    };
+    request.messages = vec![Message::tool(ToolResultPart {
+        id: "c1".into(),
+        name: "read".into(),
+        namespace: None,
+        result: ToolResultValue::Content(vec![
+            file("audio/mp4", "clip.m4a"),
+            file("video/webm", "clip.webm"),
+            file("application/zip", "a.zip"),
+        ]),
+        provider_executed: None,
+        cache: None,
+        metadata: None,
+        provider_metadata: None,
+    })];
+    let prompt = prompt(&request).unwrap();
+    let lifted: Vec<&str> = prompt[1]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|part| part["mediaType"].as_str())
+        .collect();
+    assert_eq!(lifted, ["audio/mp4", "video/webm"]);
+}
