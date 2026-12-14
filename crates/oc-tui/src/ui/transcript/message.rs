@@ -4,7 +4,7 @@ use super::parts::{md_lines, user_images};
 use super::tools::{shell_display, str_of};
 use super::turns::{limit_notice, limit_notice_lines, retry_secs, turn_duration_at, turn_tps_at};
 use super::{RCtx, inline_row, pad, s, switch_label};
-use crate::api::types::ModelRef;
+use crate::api::types::{Message, ModelRef};
 use crate::theme::color::Rgba;
 use crate::ui::text::{Click, SLine, Seg, Wrap, clip, wrap};
 use crate::util::locale;
@@ -169,134 +169,8 @@ pub(super) fn render_message(ctx: &RCtx, id: &str, light: bool) -> Vec<SLine> {
     let th = ctx.t();
     let w = ctx.width;
     match m.kind.as_str() {
-        "user" => {
-            let files = m.files.clone().unwrap_or_default();
-            let skills = m.skills.clone().unwrap_or_default();
-            if m.text_str().trim().is_empty() && files.is_empty() && skills.is_empty() {
-                return vec![];
-            }
-            let delivery = ctx.pending_inputs.get(id);
-            let bar_c = if delivery.is_some() {
-                th.border
-            } else {
-                ctx.agent_color(ctx.session_agent.unwrap_or("build"))
-            };
-            let bg = th.background.raised.base.tui();
-            let bar = vec![
-                Seg::new("┃", Style::default().fg(bar_c.tui()).bg(bg)),
-                pad(2),
-            ];
-            let click = if delivery.map(|d| d.as_str()) == Some("steer") {
-                Click::PendingSteer(id.into())
-            } else {
-                Click::OpenMessage(id.into())
-            };
-            let mut out = vec![SLine::new(vec![bar[0].clone()])];
-            // `paddingLeft` 2 and (2.2.7) `paddingRight` 2 beside the bar.
-            for l in wrap(
-                &[s(m.text_str(), th.text.base)],
-                w.saturating_sub(5).max(1),
-                Wrap::Word,
-            ) {
-                out.push(SLine::new(l).prefixed(&bar));
-            }
-            let skill_chips: Vec<Vec<Seg>> = skills
-                .iter()
-                .map(|sk| chip("skill", sk.name.as_deref().unwrap_or(&sk.id), ctx, light))
-                .collect();
-            let file_chips: Vec<Vec<Seg>> = files
-                .iter()
-                .map(|f| {
-                    let label = if f.mime.as_deref() == Some("application/x-directory") {
-                        "dir"
-                    } else {
-                        "file"
-                    };
-                    let name = f
-                        .name
-                        .clone()
-                        .or_else(|| f.source_uri())
-                        .unwrap_or_else(|| "attachment".into());
-                    chip(label, &name, ctx, light)
-                })
-                .collect();
-            // Skills and files are two boxes, each `paddingTop 1`, `gap 1`, `flexWrap "wrap"`.
-            for chips in [skill_chips, file_chips] {
-                if chips.is_empty() {
-                    continue;
-                }
-                out.push(SLine::new(vec![bar[0].clone()]));
-                let mut line: Vec<Seg> = Vec::new();
-                let mut used = 0;
-                let avail = w.saturating_sub(5);
-                for c in chips {
-                    let cw: usize = c.iter().map(|x| x.width()).sum();
-                    if used > 0 && used + 1 + cw > avail {
-                        out.push(SLine::new(std::mem::take(&mut line)).prefixed(&bar));
-                        used = 0;
-                    }
-                    if used > 0 {
-                        line.push(pad(1));
-                        used += 1;
-                    }
-                    used += cw;
-                    line.extend(c);
-                }
-                if !line.is_empty() {
-                    out.push(SLine::new(line).prefixed(&bar));
-                }
-            }
-            out.push(SLine::new(vec![bar[0].clone()]));
-            let out = out
-                .into_iter()
-                .map(|l| l.with_bg(Some(bg)).on_click(Some(click.clone())));
-            // `SessionImages` (`paddingLeft 2` inside the bordered box) above the text.
-            let images = if ctx.image_height > 0 {
-                user_images(&files)
-            } else {
-                vec![]
-            };
-            crate::ui::images::session_lines(
-                images,
-                ctx.image_height,
-                3,
-                w.saturating_sub(5) as u16,
-                &[bar[0].clone()],
-                Some(bg),
-                None,
-            )
-            .into_iter()
-            .chain(out)
-            .collect()
-        }
-        "shell" => {
-            let error = match m.status.as_deref() {
-                Some("killed") => Some("Command cancelled".to_string()),
-                Some("timeout") => Some("Command timed out".to_string()),
-                _ => m
-                    .exit
-                    .filter(|e| *e != 0)
-                    .map(|e| format!("Command exited with code {e}")),
-            };
-            let status = if m.status.as_deref() == Some("running") {
-                "running"
-            } else {
-                "completed"
-            };
-            let output = m.output.as_ref().map(|o| o.output.clone());
-            shell_display(
-                ctx,
-                id,
-                None,
-                m.shell_id.as_deref(),
-                m.command.as_deref(),
-                None,
-                status,
-                false,
-                output.as_deref(),
-                error,
-            )
-        }
+        "user" => render_user(ctx, id, m, light),
+        "shell" => render_shell(ctx, id, m),
         "location-switched" => {
             let dir = m
                 .location
@@ -321,10 +195,7 @@ pub(super) fn render_message(ctx: &RCtx, id: &str, light: bool) -> Vec<SLine> {
                 }
                 _ => format!("Switched agent to {agent}"),
             };
-            wrap(&[s(text, th.text.muted)], w.saturating_sub(3), Wrap::Word)
-                .into_iter()
-                .map(|l| SLine::new(l).prefixed(&[pad(3)]))
-                .collect()
+            muted_note(ctx, text)
         }
         "model-switched" => {
             let prev: Option<ModelRef> = m
@@ -336,96 +207,9 @@ pub(super) fn render_message(ctx: &RCtx, id: &str, light: bool) -> Vec<SLine> {
                 .as_ref()
                 .map(|mr| switch_label(mr, ctx.models, prev.as_ref()))
                 .unwrap_or_default();
-            wrap(&[s(text, th.text.muted)], w.saturating_sub(3), Wrap::Word)
-                .into_iter()
-                .map(|l| SLine::new(l).prefixed(&[pad(3)]))
-                .collect()
+            muted_note(ctx, text)
         }
-        "system" | "synthetic" => {
-            let meta = if m.kind == "synthetic" {
-                m.metadata.clone()
-            } else {
-                None
-            };
-            let source = meta
-                .as_ref()
-                .and_then(|md| str_of(md, "source"))
-                .map(|s| s.to_string());
-            let text = if m.kind == "system" {
-                m.description
-                    .clone()
-                    .unwrap_or_else(|| "Instructions updated".into())
-            } else {
-                m.description.clone().unwrap_or_default()
-            };
-            if matches!(source.as_deref(), Some("subagent") | Some("shell")) {
-                let md = meta.unwrap_or(Value::Null);
-                let state = str_of(&md, "state").map(|s| s.to_string());
-                let actor = if source.as_deref() == Some("shell") {
-                    "Shell".to_string()
-                } else {
-                    titlecase(str_of(&md, "agent").unwrap_or("Subagent"))
-                };
-                let status = match state.as_deref() {
-                    Some("completed") => "finished".to_string(),
-                    Some("error") => "failed".to_string(),
-                    Some(o) => o.to_string(),
-                    None => "finished".to_string(),
-                };
-                let heading = format!(
-                    "{} {actor} {status}",
-                    if state.as_deref() == Some("completed") {
-                        "↳"
-                    } else {
-                        "!"
-                    }
-                );
-                let desc = if source.as_deref() == Some("shell") {
-                    locale::collapse_ws(&text)
-                } else {
-                    text
-                };
-                let suffix = locale::truncate_width(
-                    &format!(" · {desc}"),
-                    w.saturating_sub(3 + sw(&heading)),
-                );
-                let color = match state.as_deref() {
-                    Some("error") => th.text.feedback.error.base,
-                    Some("cancelled") => th.text.feedback.warning.base,
-                    _ => th.text.feedback.info.base,
-                };
-                let child = if source.as_deref() == Some("subagent") {
-                    str_of(&md, "childID").map(|s| Click::Navigate(s.to_string()))
-                } else {
-                    None
-                };
-                return vec![
-                    SLine::new(clip(
-                        &[pad(3), s(heading, color), s(suffix, th.text.muted)],
-                        w,
-                    ))
-                    .on_click(child),
-                ];
-            }
-            inline_row(
-                ctx,
-                if source.as_deref() == Some("goal") {
-                    "◎"
-                } else {
-                    "◈"
-                },
-                th.text.muted,
-                true,
-                false,
-                false,
-                false,
-                "Notice",
-                vec![s(text, th.text.muted)],
-                None,
-                None,
-                None,
-            )
-        }
+        "system" | "synthetic" => render_notice(ctx, m),
         "skill" => inline_row(
             ctx,
             "→",
@@ -443,76 +227,7 @@ pub(super) fn render_message(ctx: &RCtx, id: &str, light: bool) -> Vec<SLine> {
             None,
             None,
         ),
-        "compaction" => {
-            let status = m.status.as_deref().unwrap_or("running");
-            let cancelled =
-                status == "failed" && m.error.as_ref().is_some_and(|e| e.kind == "aborted");
-            let color = if status == "failed" && !cancelled {
-                th.text.feedback.error.base
-            } else {
-                th.text.muted
-            };
-            let mut center = Vec::new();
-            if status == "running" {
-                center.push(s(format!("{} ", ctx.spinner()), color));
-            } else if status == "failed" && !cancelled {
-                center.push(s("✗ ", color));
-            }
-            center.push(s(
-                if status == "completed"
-                    && m.native
-                        .as_ref()
-                        .is_some_and(|n| n.get("messages").is_some_and(|w| !w.is_null()))
-                {
-                    "Provider compaction"
-                } else {
-                    "Compaction"
-                },
-                color,
-            ));
-            if cancelled {
-                center.push(s(" · cancelled", color));
-            }
-            if status != "running"
-                && let Some(t) = &m.tokens
-            {
-                let input = t.input + t.cache.read + t.cache.write;
-                let output = t.output + t.reasoning;
-                if input + output > 0.0 {
-                    center.push(s(
-                        format!(
-                            " · {} in · {} out",
-                            locale::number(input),
-                            locale::number(output)
-                        ),
-                        color,
-                    ));
-                }
-            }
-            let mut out = vec![rule_line(ctx, center, color)];
-            let content = if status == "failed" {
-                if cancelled {
-                    String::new()
-                } else {
-                    m.error
-                        .as_ref()
-                        .map(|e| e.message.clone())
-                        .unwrap_or_default()
-                }
-            } else {
-                m.summary.clone().unwrap_or_default()
-            };
-            let content = content.trim();
-            if !content.is_empty() {
-                out.push(SLine::blank());
-                out.extend(
-                    md_lines(ctx, content, w.saturating_sub(3), false)
-                        .into_iter()
-                        .map(|l| l.prefixed(&[pad(3)])),
-                );
-            }
-            out
-        }
+        "compaction" => render_compaction(ctx, m),
         "idle" => match &m.error {
             Some(e) => wrap(
                 &[s(
@@ -529,4 +244,330 @@ pub(super) fn render_message(ctx: &RCtx, id: &str, light: bool) -> Vec<SLine> {
         },
         _ => vec![],
     }
+}
+
+/// Muted text wrapped and indented three columns.
+fn muted_note(ctx: &RCtx, text: String) -> Vec<SLine> {
+    wrap(
+        &[s(text, ctx.t().text.muted)],
+        ctx.width.saturating_sub(3),
+        Wrap::Word,
+    )
+    .into_iter()
+    .map(|l| SLine::new(l).prefixed(&[pad(3)]))
+    .collect()
+}
+
+/// A user message: the barred, raised box with its text, skill and file chips, and images above.
+fn render_user(ctx: &RCtx, id: &str, m: &Message, light: bool) -> Vec<SLine> {
+    let th = ctx.t();
+    let w = ctx.width;
+    let files = m.files.clone().unwrap_or_default();
+    let skills = m.skills.clone().unwrap_or_default();
+    if m.text_str().trim().is_empty() && files.is_empty() && skills.is_empty() {
+        return vec![];
+    }
+    let delivery = ctx.pending_inputs.get(id);
+    let bar_c = if delivery.is_some() {
+        th.border
+    } else {
+        ctx.agent_color(ctx.session_agent.unwrap_or("build"))
+    };
+    let bg = th.background.raised.base.tui();
+    let bar = vec![
+        Seg::new("┃", Style::default().fg(bar_c.tui()).bg(bg)),
+        pad(2),
+    ];
+    let click = if delivery.map(|d| d.as_str()) == Some("steer") {
+        Click::PendingSteer(id.into())
+    } else {
+        Click::OpenMessage(id.into())
+    };
+    let mut out = vec![SLine::new(vec![bar[0].clone()])];
+    // `paddingLeft` 2 and (2.2.7) `paddingRight` 2 beside the bar.
+    for l in wrap(
+        &[s(m.text_str(), th.text.base)],
+        w.saturating_sub(5).max(1),
+        Wrap::Word,
+    ) {
+        out.push(SLine::new(l).prefixed(&bar));
+    }
+    let skill_chips: Vec<Vec<Seg>> = skills
+        .iter()
+        .map(|sk| chip("skill", sk.name.as_deref().unwrap_or(&sk.id), ctx, light))
+        .collect();
+    let file_chips: Vec<Vec<Seg>> = files
+        .iter()
+        .map(|f| {
+            let label = if f.mime.as_deref() == Some("application/x-directory") {
+                "dir"
+            } else {
+                "file"
+            };
+            let name = f
+                .name
+                .clone()
+                .or_else(|| f.source_uri())
+                .unwrap_or_else(|| "attachment".into());
+            chip(label, &name, ctx, light)
+        })
+        .collect();
+    // Skills and files are two boxes, each `paddingTop 1`, `gap 1`, `flexWrap "wrap"`.
+    for chips in [skill_chips, file_chips] {
+        if chips.is_empty() {
+            continue;
+        }
+        out.push(SLine::new(vec![bar[0].clone()]));
+        chip_rows(chips, w.saturating_sub(5), &bar, &mut out);
+    }
+    out.push(SLine::new(vec![bar[0].clone()]));
+    let out = out
+        .into_iter()
+        .map(|l| l.with_bg(Some(bg)).on_click(Some(click.clone())));
+    // `SessionImages` (`paddingLeft 2` inside the bordered box) above the text.
+    let images = if ctx.image_height > 0 {
+        user_images(&files)
+    } else {
+        vec![]
+    };
+    crate::ui::images::session_lines(
+        images,
+        ctx.image_height,
+        3,
+        w.saturating_sub(5) as u16,
+        &[bar[0].clone()],
+        Some(bg),
+        None,
+    )
+    .into_iter()
+    .chain(out)
+    .collect()
+}
+
+/// Wrap chips into rows of `avail` columns with a one-column gap, each row behind `bar`.
+fn chip_rows(chips: Vec<Vec<Seg>>, avail: usize, bar: &[Seg], out: &mut Vec<SLine>) {
+    let mut line: Vec<Seg> = Vec::new();
+    let mut used = 0;
+    for c in chips {
+        let cw: usize = c.iter().map(|x| x.width()).sum();
+        if used > 0 && used + 1 + cw > avail {
+            out.push(SLine::new(std::mem::take(&mut line)).prefixed(bar));
+            used = 0;
+        }
+        if used > 0 {
+            line.push(pad(1));
+            used += 1;
+        }
+        used += cw;
+        line.extend(c);
+    }
+    if !line.is_empty() {
+        out.push(SLine::new(line).prefixed(bar));
+    }
+}
+
+/// A `!command` shell message.
+fn render_shell(ctx: &RCtx, id: &str, m: &Message) -> Vec<SLine> {
+    let error = match m.status.as_deref() {
+        Some("killed") => Some("Command cancelled".to_string()),
+        Some("timeout") => Some("Command timed out".to_string()),
+        _ => m
+            .exit
+            .filter(|e| *e != 0)
+            .map(|e| format!("Command exited with code {e}")),
+    };
+    let status = if m.status.as_deref() == Some("running") {
+        "running"
+    } else {
+        "completed"
+    };
+    let output = m.output.as_ref().map(|o| o.output.clone());
+    shell_display(
+        ctx,
+        id,
+        None,
+        m.shell_id.as_deref(),
+        m.command.as_deref(),
+        None,
+        status,
+        false,
+        output.as_deref(),
+        error,
+    )
+}
+
+/// A system or synthetic notice; a subagent or shell completion gets its own status row.
+fn render_notice(ctx: &RCtx, m: &Message) -> Vec<SLine> {
+    let th = ctx.t();
+    let meta = if m.kind == "synthetic" {
+        m.metadata.clone()
+    } else {
+        None
+    };
+    let source = meta
+        .as_ref()
+        .and_then(|md| str_of(md, "source"))
+        .map(|s| s.to_string());
+    let text = if m.kind == "system" {
+        m.description
+            .clone()
+            .unwrap_or_else(|| "Instructions updated".into())
+    } else {
+        m.description.clone().unwrap_or_default()
+    };
+    if matches!(source.as_deref(), Some("subagent") | Some("shell")) {
+        return background_notice(ctx, meta.unwrap_or(Value::Null), source.as_deref(), text);
+    }
+    inline_row(
+        ctx,
+        if source.as_deref() == Some("goal") {
+            "◎"
+        } else {
+            "◈"
+        },
+        th.text.muted,
+        true,
+        false,
+        false,
+        false,
+        "Notice",
+        vec![s(text, th.text.muted)],
+        None,
+        None,
+        None,
+    )
+}
+
+/// `↳ Actor finished · description`: a background subagent or shell settled.
+fn background_notice(ctx: &RCtx, md: Value, source: Option<&str>, text: String) -> Vec<SLine> {
+    let th = ctx.t();
+    let w = ctx.width;
+    let state = str_of(&md, "state").map(|s| s.to_string());
+    let actor = if source == Some("shell") {
+        "Shell".to_string()
+    } else {
+        titlecase(str_of(&md, "agent").unwrap_or("Subagent"))
+    };
+    let status = match state.as_deref() {
+        Some("completed") => "finished".to_string(),
+        Some("error") => "failed".to_string(),
+        Some(o) => o.to_string(),
+        None => "finished".to_string(),
+    };
+    let heading = format!(
+        "{} {actor} {status}",
+        if state.as_deref() == Some("completed") {
+            "↳"
+        } else {
+            "!"
+        }
+    );
+    let desc = if source == Some("shell") {
+        locale::collapse_ws(&text)
+    } else {
+        text
+    };
+    let suffix = locale::truncate_width(&format!(" · {desc}"), w.saturating_sub(3 + sw(&heading)));
+    let color = match state.as_deref() {
+        Some("error") => th.text.feedback.error.base,
+        Some("cancelled") => th.text.feedback.warning.base,
+        _ => th.text.feedback.info.base,
+    };
+    let child = if source == Some("subagent") {
+        str_of(&md, "childID").map(|s| Click::Navigate(s.to_string()))
+    } else {
+        None
+    };
+    vec![
+        SLine::new(clip(
+            &[pad(3), s(heading, color), s(suffix, th.text.muted)],
+            w,
+        ))
+        .on_click(child),
+    ]
+}
+
+/// A compaction: its rule line with status and token counts, then the summary or error.
+fn render_compaction(ctx: &RCtx, m: &Message) -> Vec<SLine> {
+    let th = ctx.t();
+    let w = ctx.width;
+    let status = m.status.as_deref().unwrap_or("running");
+    let cancelled = status == "failed" && m.error.as_ref().is_some_and(|e| e.kind == "aborted");
+    let color = if status == "failed" && !cancelled {
+        th.text.feedback.error.base
+    } else {
+        th.text.muted
+    };
+    let center = compaction_center(ctx, m, status, cancelled, color);
+    let mut out = vec![rule_line(ctx, center, color)];
+    let content = if status == "failed" {
+        if cancelled {
+            String::new()
+        } else {
+            m.error
+                .as_ref()
+                .map(|e| e.message.clone())
+                .unwrap_or_default()
+        }
+    } else {
+        m.summary.clone().unwrap_or_default()
+    };
+    let content = content.trim();
+    if !content.is_empty() {
+        out.push(SLine::blank());
+        out.extend(
+            md_lines(ctx, content, w.saturating_sub(3), false)
+                .into_iter()
+                .map(|l| l.prefixed(&[pad(3)])),
+        );
+    }
+    out
+}
+
+/// The compaction rule's center: spinner or failure mark, label, cancelled note, token counts.
+fn compaction_center(
+    ctx: &RCtx,
+    m: &Message,
+    status: &str,
+    cancelled: bool,
+    color: Rgba,
+) -> Vec<Seg> {
+    let mut center = Vec::new();
+    if status == "running" {
+        center.push(s(format!("{} ", ctx.spinner()), color));
+    } else if status == "failed" && !cancelled {
+        center.push(s("✗ ", color));
+    }
+    center.push(s(
+        if status == "completed"
+            && m.native
+                .as_ref()
+                .is_some_and(|n| n.get("messages").is_some_and(|w| !w.is_null()))
+        {
+            "Provider compaction"
+        } else {
+            "Compaction"
+        },
+        color,
+    ));
+    if cancelled {
+        center.push(s(" · cancelled", color));
+    }
+    if status != "running"
+        && let Some(t) = &m.tokens
+    {
+        let input = t.input + t.cache.read + t.cache.write;
+        let output = t.output + t.reasoning;
+        if input + output > 0.0 {
+            center.push(s(
+                format!(
+                    " · {} in · {} out",
+                    locale::number(input),
+                    locale::number(output)
+                ),
+                color,
+            ));
+        }
+    }
+    center
 }
