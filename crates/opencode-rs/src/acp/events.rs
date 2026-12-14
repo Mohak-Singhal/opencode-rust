@@ -81,6 +81,10 @@ pub(super) async fn watch_events(agent: Arc<Agent>) {
                     }
                 }
             }
+            "location.shutdown" => {
+                let directory = event.pointer("/location/directory").and_then(Value::as_str);
+                agent.location_shutdown(directory);
+            }
             "session.renamed" | super::goal_events::GOAL_CHANGED => {
                 let sid = s(&data, "sessionID").to_string();
                 if !agent.sessions.lock().contains_key(&sid) {

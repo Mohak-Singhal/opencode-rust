@@ -136,7 +136,7 @@ struct Agent {
     caps: Mutex<Caps>,
     catalogs: tokio::sync::Mutex<HashMap<String, Catalog>>,
     sessions: Mutex<HashMap<String, Attached>>,
-    mcp: Mutex<HashMap<String, HashMap<String, Value>>>,
+    mcp: Mutex<HashMap<String, mcp_state::McpState>>,
     turns: Mutex<HashMap<String, Arc<TurnCtl>>>,
     prompt_requests: Mutex<HashMap<String, String>>,
     /// Sessions `session/new` created that were not prompted yet: clients often open a session and close it
@@ -325,6 +325,7 @@ mod elicitation;
 mod events;
 mod forms;
 mod goal_events;
+mod mcp_state;
 mod protocol;
 mod tools;
 mod turn;
