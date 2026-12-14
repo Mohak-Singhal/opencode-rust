@@ -23,77 +23,13 @@ pub(super) fn layout_local_subgraph_directions(
     let sg_by_id: HashMap<String, FlowchartSubgraph> =
         sgs.iter().map(|s| (s.id.clone(), s.clone())).collect();
     for subgraph in sgs.iter().rev() {
-        let mut parent = subgraph.parent_id.as_ref().and_then(|p| sg_by_id.get(p));
-        while let Some(cp) = parent
-            && cp.direction.is_none()
-        {
-            parent = cp.parent_id.as_ref().and_then(|p| sg_by_id.get(p));
-        }
-        let direction = subgraph.direction.or_else(|| {
-            parent.and_then(|par| {
-                if sgs
-                    .iter()
-                    .filter(|c| c.parent_id.as_deref() == Some(par.id.as_str()))
-                    .count()
-                    > 1
-                {
-                    par.direction
-                } else {
-                    None
-                }
-            })
-        });
-        let Some(direction) = direction else { continue };
+        let Some(direction) = local_direction(subgraph, &sgs, &sg_by_id) else {
+            continue;
+        };
         if direction == diagram.direction {
             continue;
         }
-        let children: Vec<FlowchartSubgraph> = sgs
-            .iter()
-            .filter(|c| c.parent_id.as_deref() == Some(subgraph.id.as_str()))
-            .cloned()
-            .collect();
-        let covered: HashSet<String> = children
-            .iter()
-            .flat_map(|c| collect_subgraph_node_ids(diagram, &c.id))
-            .collect();
-        struct Item {
-            id: String,
-            node_ids: Vec<String>,
-            bounds: DiagramBounds,
-            child_id: Option<String>,
-        }
-        let mut items: Vec<Item> = Vec::new();
-        for child in &children {
-            let nids = collect_subgraph_node_ids(diagram, &child.id);
-            let content = bounds_from_children(
-                &nids
-                    .iter()
-                    .filter_map(|id| node_bounds.get(id).map(|b| b.rect()))
-                    .collect::<Vec<_>>(),
-            );
-            if let Some(content) = content {
-                let b = subgraph_bound_from_children(&child.id, &child.label, &[content]);
-                items.push(Item {
-                    id: format!("subgraph:{}", child.id),
-                    node_ids: nids,
-                    bounds: b.rect(),
-                    child_id: Some(child.id.clone()),
-                });
-            }
-        }
-        for nid in &subgraph.node_ids {
-            if covered.contains(nid) {
-                continue;
-            }
-            if let Some(b) = node_bounds.get(nid) {
-                items.push(Item {
-                    id: nid.clone(),
-                    node_ids: vec![nid.clone()],
-                    bounds: b.rect(),
-                    child_id: None,
-                });
-            }
-        }
+        let items = local_items(diagram, subgraph, &sgs, node_bounds);
         if items.is_empty() {
             continue;
         }
@@ -101,60 +37,7 @@ pub(super) fn layout_local_subgraph_directions(
         else {
             continue;
         };
-        let mut by_ep: HashMap<String, String> = HashMap::new();
-        for item in &items {
-            for nid in &item.node_ids {
-                by_ep.insert(nid.clone(), item.id.clone());
-            }
-            if let Some(cid) = &item.child_id {
-                by_ep.insert(cid.clone(), item.id.clone());
-                for nested in collect_descendant_subgraph_ids(diagram, cid) {
-                    by_ep.insert(nested, item.id.clone());
-                }
-            }
-        }
-        let local_nodes: Vec<FlowchartNode> = items
-            .iter()
-            .map(|i| FlowchartNode {
-                id: i.id.clone(),
-                label: i.id.clone(),
-                shape: super::super::types::FlowchartNodeShape::Box,
-            })
-            .collect();
-        let local_edges: Vec<FlowchartEdge> = diagram
-            .edges
-            .iter()
-            .filter_map(|e| {
-                let f = by_ep.get(&e.from)?;
-                let t = by_ep.get(&e.to)?;
-                if f == t {
-                    return None;
-                }
-                let mut n = e.clone();
-                n.from = f.clone();
-                n.to = t.clone();
-                Some(n)
-            })
-            .collect();
-        let local_diagram = FlowchartDiagram {
-            direction,
-            nodes: local_nodes,
-            edges: local_edges,
-            subgraphs: vec![],
-        };
-        let item_sizes: OrderedMap<String, FlowchartNodeSize> = items
-            .iter()
-            .map(|i| {
-                (
-                    i.id.clone(),
-                    FlowchartNodeSize {
-                        width: i.bounds.width,
-                        height: i.bounds.height,
-                        lines: vec![i.id.clone()],
-                    },
-                )
-            })
-            .collect();
+        let (local_diagram, item_sizes) = local_item_diagram(diagram, &items, direction);
         let (local_bounds, local_wrapped) = layout_ranked_nodes(
             &local_diagram,
             direction,
@@ -187,85 +70,18 @@ pub(super) fn layout_local_subgraph_directions(
                 );
             }
         }
-        let mut group_offset = Point { x: 0, y: 0 };
-        if target_width.is_some() {
-            let local_ids: HashSet<String> = translations.keys().cloned().collect();
-            let external: Vec<DiagramBounds> = node_bounds
-                .iter()
-                .filter(|(id, _)| !local_ids.contains(*id))
-                .map(|(_, b)| b.rect())
-                .collect();
-            let moved: Vec<(DiagramBounds, Point)> = translations
-                .iter()
-                .filter_map(|(id, t)| node_bounds.get(id).map(|b| (b.rect(), *t)))
-                .collect();
-            let overlaps = |off: Point| -> bool {
-                moved.iter().any(|(b, t)| {
-                    let l = b.left + t.x + off.x;
-                    let tp = b.top + t.y + off.y;
-                    external.iter().any(|o| {
-                        l < o.left + o.width + min_node_gap
-                            && l + b.width + min_node_gap > o.left
-                            && tp < o.top + o.height + min_node_gap
-                            && tp + b.height + min_node_gap > o.top
-                    })
-                })
-            };
-            if overlaps(group_offset) {
-                let vertical = !is_horizontal_direction(diagram.direction);
-                let sign = if diagram.direction == FlowchartDirection::Rl
-                    || diagram.direction == FlowchartDirection::Bt
-                {
-                    -1
-                } else {
-                    1
-                };
-                let mut found = false;
-                'search: for dist in 1..1000 {
-                    let cands = if vertical {
-                        vec![
-                            Point {
-                                x: 0,
-                                y: sign * dist,
-                            },
-                            Point {
-                                x: 0,
-                                y: -sign * dist,
-                            },
-                            Point { x: dist, y: 0 },
-                            Point { x: -dist, y: 0 },
-                        ]
-                    } else {
-                        vec![
-                            Point {
-                                x: sign * dist,
-                                y: 0,
-                            },
-                            Point {
-                                x: -sign * dist,
-                                y: 0,
-                            },
-                            Point { x: 0, y: dist },
-                            Point { x: 0, y: -dist },
-                        ]
-                    };
-                    for c in cands {
-                        if overlaps(c) {
-                            continue;
-                        }
-                        group_offset = c;
-                        found = true;
-                        break 'search;
-                    }
-                }
-                if !found {
-                    return Err(format!(
+        let group_offset = if target_width.is_some() {
+            responsive_group_offset(diagram, node_bounds, &translations, min_node_gap).ok_or_else(
+                || {
+                    format!(
                         "Subgraph {} has no collision-free responsive position",
                         subgraph.id
-                    ));
-                }
-            }
-        }
+                    )
+                },
+            )?
+        } else {
+            Point { x: 0, y: 0 }
+        };
         for (nid, t) in &translations {
             if let Some(b) = node_bounds.get_mut(nid) {
                 node_bounds_translate(b, t.x + group_offset.x, t.y + group_offset.y);
@@ -273,6 +89,235 @@ pub(super) fn layout_local_subgraph_directions(
         }
     }
     Ok(wrapped)
+}
+
+/// The subgraph's own direction, or that of its nearest directed ancestor when that ancestor has several
+/// child subgraphs.
+fn local_direction(
+    subgraph: &FlowchartSubgraph,
+    sgs: &[FlowchartSubgraph],
+    sg_by_id: &HashMap<String, FlowchartSubgraph>,
+) -> Option<FlowchartDirection> {
+    let mut parent = subgraph.parent_id.as_ref().and_then(|p| sg_by_id.get(p));
+    while let Some(cp) = parent
+        && cp.direction.is_none()
+    {
+        parent = cp.parent_id.as_ref().and_then(|p| sg_by_id.get(p));
+    }
+    subgraph.direction.or_else(|| {
+        parent.and_then(|par| {
+            if sgs
+                .iter()
+                .filter(|c| c.parent_id.as_deref() == Some(par.id.as_str()))
+                .count()
+                > 1
+            {
+                par.direction
+            } else {
+                None
+            }
+        })
+    })
+}
+
+/// One unit laid out inside a directed subgraph: a child subgraph or a direct node.
+struct LocalItem {
+    id: String,
+    node_ids: Vec<String>,
+    bounds: DiagramBounds,
+    child_id: Option<String>,
+}
+
+fn local_items(
+    diagram: &FlowchartDiagram,
+    subgraph: &FlowchartSubgraph,
+    sgs: &[FlowchartSubgraph],
+    node_bounds: &OrderedMap<String, FlowchartNodeBounds>,
+) -> Vec<LocalItem> {
+    let children: Vec<FlowchartSubgraph> = sgs
+        .iter()
+        .filter(|c| c.parent_id.as_deref() == Some(subgraph.id.as_str()))
+        .cloned()
+        .collect();
+    let covered: HashSet<String> = children
+        .iter()
+        .flat_map(|c| collect_subgraph_node_ids(diagram, &c.id))
+        .collect();
+    let mut items: Vec<LocalItem> = Vec::new();
+    for child in &children {
+        let nids = collect_subgraph_node_ids(diagram, &child.id);
+        let content = bounds_from_children(
+            &nids
+                .iter()
+                .filter_map(|id| node_bounds.get(id).map(|b| b.rect()))
+                .collect::<Vec<_>>(),
+        );
+        if let Some(content) = content {
+            let b = subgraph_bound_from_children(&child.id, &child.label, &[content]);
+            items.push(LocalItem {
+                id: format!("subgraph:{}", child.id),
+                node_ids: nids,
+                bounds: b.rect(),
+                child_id: Some(child.id.clone()),
+            });
+        }
+    }
+    for nid in &subgraph.node_ids {
+        if covered.contains(nid) {
+            continue;
+        }
+        if let Some(b) = node_bounds.get(nid) {
+            items.push(LocalItem {
+                id: nid.clone(),
+                node_ids: vec![nid.clone()],
+                bounds: b.rect(),
+                child_id: None,
+            });
+        }
+    }
+    items
+}
+
+/// A diagram with one box node per item (edges remapped to their items) and the items' sizes.
+fn local_item_diagram(
+    diagram: &FlowchartDiagram,
+    items: &[LocalItem],
+    direction: FlowchartDirection,
+) -> (FlowchartDiagram, OrderedMap<String, FlowchartNodeSize>) {
+    let mut by_ep: HashMap<String, String> = HashMap::new();
+    for item in items {
+        for nid in &item.node_ids {
+            by_ep.insert(nid.clone(), item.id.clone());
+        }
+        if let Some(cid) = &item.child_id {
+            by_ep.insert(cid.clone(), item.id.clone());
+            for nested in collect_descendant_subgraph_ids(diagram, cid) {
+                by_ep.insert(nested, item.id.clone());
+            }
+        }
+    }
+    let local_nodes: Vec<FlowchartNode> = items
+        .iter()
+        .map(|i| FlowchartNode {
+            id: i.id.clone(),
+            label: i.id.clone(),
+            shape: super::super::types::FlowchartNodeShape::Box,
+        })
+        .collect();
+    let local_edges: Vec<FlowchartEdge> = diagram
+        .edges
+        .iter()
+        .filter_map(|e| {
+            let f = by_ep.get(&e.from)?;
+            let t = by_ep.get(&e.to)?;
+            if f == t {
+                return None;
+            }
+            let mut n = e.clone();
+            n.from = f.clone();
+            n.to = t.clone();
+            Some(n)
+        })
+        .collect();
+    let local_diagram = FlowchartDiagram {
+        direction,
+        nodes: local_nodes,
+        edges: local_edges,
+        subgraphs: vec![],
+    };
+    let item_sizes: OrderedMap<String, FlowchartNodeSize> = items
+        .iter()
+        .map(|i| {
+            (
+                i.id.clone(),
+                FlowchartNodeSize {
+                    width: i.bounds.width,
+                    height: i.bounds.height,
+                    lines: vec![i.id.clone()],
+                },
+            )
+        })
+        .collect();
+    (local_diagram, item_sizes)
+}
+
+/// With a target width: an offset (searched outward up to 1000 cells) that keeps the translated nodes clear
+/// of all other nodes; `None` when there is none.
+fn responsive_group_offset(
+    diagram: &FlowchartDiagram,
+    node_bounds: &OrderedMap<String, FlowchartNodeBounds>,
+    translations: &OrderedMap<String, Point>,
+    min_node_gap: i32,
+) -> Option<Point> {
+    let group_offset = Point { x: 0, y: 0 };
+    let local_ids: HashSet<String> = translations.keys().cloned().collect();
+    let external: Vec<DiagramBounds> = node_bounds
+        .iter()
+        .filter(|(id, _)| !local_ids.contains(*id))
+        .map(|(_, b)| b.rect())
+        .collect();
+    let moved: Vec<(DiagramBounds, Point)> = translations
+        .iter()
+        .filter_map(|(id, t)| node_bounds.get(id).map(|b| (b.rect(), *t)))
+        .collect();
+    let overlaps = |off: Point| -> bool {
+        moved.iter().any(|(b, t)| {
+            let l = b.left + t.x + off.x;
+            let tp = b.top + t.y + off.y;
+            external.iter().any(|o| {
+                l < o.left + o.width + min_node_gap
+                    && l + b.width + min_node_gap > o.left
+                    && tp < o.top + o.height + min_node_gap
+                    && tp + b.height + min_node_gap > o.top
+            })
+        })
+    };
+    if !overlaps(group_offset) {
+        return Some(group_offset);
+    }
+    let vertical = !is_horizontal_direction(diagram.direction);
+    let sign = if diagram.direction == FlowchartDirection::Rl
+        || diagram.direction == FlowchartDirection::Bt
+    {
+        -1
+    } else {
+        1
+    };
+    for dist in 1..1000 {
+        let cands = if vertical {
+            vec![
+                Point {
+                    x: 0,
+                    y: sign * dist,
+                },
+                Point {
+                    x: 0,
+                    y: -sign * dist,
+                },
+                Point { x: dist, y: 0 },
+                Point { x: -dist, y: 0 },
+            ]
+        } else {
+            vec![
+                Point {
+                    x: sign * dist,
+                    y: 0,
+                },
+                Point {
+                    x: -sign * dist,
+                    y: 0,
+                },
+                Point { x: 0, y: dist },
+                Point { x: 0, y: -dist },
+            ]
+        };
+        for c in cands {
+            if !overlaps(c) {
+                return Some(c);
+            }
+        }
+    }
+    None
 }
 
 fn collect_descendant_subgraph_ids(diagram: &FlowchartDiagram, id: &str) -> Vec<String> {
