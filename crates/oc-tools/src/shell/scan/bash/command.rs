@@ -228,129 +228,13 @@ pub(super) fn finish_bash_command(
         state.set_invalid(O::InvalidStructure);
     }
     if name >= 0 && !in_header {
-        let n = name as usize;
-        let start = state.command_start.unwrap_or(0);
-        let resource = input
-            .slice(start, state.word_end)
-            .trim_matches([' ', '\t', '\n'])
-            .to_string();
-        let first_raw = state.raw_words.first().map(String::as_str).unwrap_or("");
-        let declaration = n == 0
-            && !state.has_redirect
-            && has(BASH_DECLARATIONS, first_raw)
-            && resource.starts_with(first_raw);
-        let redirect_word_count = match state.redirect_word_count {
-            Some(count) if count < state.words.len() => Some(count.saturating_sub(n)),
-            _ => None,
-        };
-        let command = Rc::new(RefCell::new(Command {
-            resource,
-            words: state
-                .words
-                .get(n..)
-                .map(<[String]>::to_vec)
-                .unwrap_or_default(),
-            raw_words: state
-                .raw_words
-                .get(n..)
-                .map(<[String]>::to_vec)
-                .unwrap_or_default(),
-            word_ends: None,
-            statement_head: false,
-            declaration,
-            redirect_word_count,
-            redirect_prefix_end: None,
-        }));
-        state.commands.push(command.clone());
-        let builtin = bash_builtin_index(state, ctx);
-        let builtin_name = state.word_at(builtin).map(str::to_string);
-        let builtin_args: Vec<String> = if builtin + 1 < state.words.len() as isize {
-            state.words[(builtin + 1) as usize..].to_vec()
-        } else {
-            vec![]
-        };
-        let builtin_name_str = builtin_name.as_deref();
-        if builtin_name_str == Some("eval") {
-            ctx.eval_sink = true;
-        }
-        if builtin_name_str == Some("set")
-            && builtin_args
-                .iter()
-                .any(|w| test(&RE_SET_K, w) || w == "keyword")
-        {
-            state.set_invalid(O::DynamicExecution);
-        }
-        // Dash expands an alias defined earlier in the same script, which can name any command.
-        if builtin_name_str == Some("alias") && builtin_args.iter().any(|w| w.contains('=')) {
-            state.set_invalid(O::DynamicExecution);
-        }
-        // Zsh options such as globsubst, kshglob, and promptsubst enable evaluation on expansions and print -P.
-        if ctx.dialect != Dialect::Bash
-            && (builtin_name_str == Some("emulate")
-                || ((builtin_name_str == Some("setopt")
-                    || builtin_name_str == Some("unsetopt")
-                    || (builtin_name_str == Some("set")
-                        && builtin_args.iter().any(|w| test(&RE_SET_O, w))))
-                    && builtin_args.iter().any(|w| {
-                        if test(&RE_SETOPT_M, w) {
-                            return true;
-                        }
-                        let stripped = RE_SETOPT_STRIP
-                            .replace(w, "")
-                            .to_lowercase()
-                            .replace(['_', '-'], "");
-                        test(&RE_SETOPT_NAMES, &stripped)
-                    })))
-        {
-            state.set_invalid(O::DynamicExecution);
-        }
-        // Bash compgen -C and -F execute their argument immediately to generate completions.
-        if ctx.dialect != Dialect::Zsh
-            && builtin_name_str == Some("compgen")
-            && builtin_args
-                .iter()
-                .any(|w| w.starts_with('-') && test(&RE_CF, w))
-        {
-            state.set_invalid(O::DynamicExecution);
-        }
-        if has(BASH_BINDING_BUILTINS, builtin_name_str.unwrap_or("")) {
-            for heredoc in state.heredocs.borrow_mut().iter_mut() {
-                if heredoc.binding.is_none() {
-                    heredoc.binding = Some(true);
-                }
-            }
-        }
-        own_heredocs(state, &command, newline);
+        register_named_command(input, state, ctx, name, newline);
     } else if name < 0
         && !in_header
         && state.command_start.is_some()
         && (state.has_file_redirect || (state.has_redirect && !state.compound_end))
     {
-        let command_start = state.command_start.unwrap();
-        let raw_span = input.slice(command_start, state.word_end);
-        let leading = raw_span.len() - raw_span.trim_start_matches([' ', '\t', '\n']).len();
-        let resource = raw_span[leading..]
-            .trim_end_matches([' ', '\t', '\n'])
-            .to_string();
-        if !resource.is_empty() {
-            let length = resource.chars().count();
-            let prefix_end = match state.redirect_prefix_end {
-                Some(end) => (end as isize - command_start as isize - leading as isize)
-                    .min(length as isize)
-                    .max(1) as usize,
-                None => length,
-            };
-            let prefix_token: String = resource.chars().take(prefix_end).collect();
-            let command = Rc::new(RefCell::new(Command {
-                resource,
-                words: vec![prefix_token.clone()],
-                raw_words: vec![prefix_token],
-                redirect_prefix_end: Some(prefix_end),
-                ..Default::default()
-            }));
-            state.commands.push(command.clone());
-            own_heredocs(state, &command, newline);
-        }
+        register_redirect_only_command(input, state, newline);
     }
     for heredoc in state.heredocs.borrow_mut().iter_mut() {
         heredoc.owned = true;
@@ -371,6 +255,148 @@ pub(super) fn finish_bash_command(
     if !in_header && (!state.words.is_empty() || state.has_redirect) {
         bash_statement(state);
     }
+    reset_command_state(state);
+}
+
+/// Records a command that has a name word, applies builtin effects, and claims heredocs.
+fn register_named_command(
+    input: &Input,
+    state: &mut BashState,
+    ctx: &mut BashContext,
+    name: isize,
+    newline: bool,
+) {
+    let n = name as usize;
+    let start = state.command_start.unwrap_or(0);
+    let resource = input
+        .slice(start, state.word_end)
+        .trim_matches([' ', '\t', '\n'])
+        .to_string();
+    let first_raw = state.raw_words.first().map(String::as_str).unwrap_or("");
+    let declaration = n == 0
+        && !state.has_redirect
+        && has(BASH_DECLARATIONS, first_raw)
+        && resource.starts_with(first_raw);
+    let redirect_word_count = match state.redirect_word_count {
+        Some(count) if count < state.words.len() => Some(count.saturating_sub(n)),
+        _ => None,
+    };
+    let command = Rc::new(RefCell::new(Command {
+        resource,
+        words: state
+            .words
+            .get(n..)
+            .map(<[String]>::to_vec)
+            .unwrap_or_default(),
+        raw_words: state
+            .raw_words
+            .get(n..)
+            .map(<[String]>::to_vec)
+            .unwrap_or_default(),
+        word_ends: None,
+        statement_head: false,
+        declaration,
+        redirect_word_count,
+        redirect_prefix_end: None,
+    }));
+    state.commands.push(command.clone());
+    apply_builtin_effects(state, ctx);
+    own_heredocs(state, &command, newline);
+}
+
+/// Flags dynamic-execution builtins and marks heredocs bound by binding builtins.
+fn apply_builtin_effects(state: &mut BashState, ctx: &mut BashContext) {
+    let builtin = bash_builtin_index(state, ctx);
+    let builtin_name = state.word_at(builtin).map(str::to_string);
+    let builtin_args: Vec<String> = if builtin + 1 < state.words.len() as isize {
+        state.words[(builtin + 1) as usize..].to_vec()
+    } else {
+        vec![]
+    };
+    let builtin_name_str = builtin_name.as_deref();
+    if builtin_name_str == Some("eval") {
+        ctx.eval_sink = true;
+    }
+    if builtin_name_str == Some("set")
+        && builtin_args
+            .iter()
+            .any(|w| test(&RE_SET_K, w) || w == "keyword")
+    {
+        state.set_invalid(O::DynamicExecution);
+    }
+    // Dash expands an alias defined earlier in the same script, which can name any command.
+    if builtin_name_str == Some("alias") && builtin_args.iter().any(|w| w.contains('=')) {
+        state.set_invalid(O::DynamicExecution);
+    }
+    // Zsh options such as globsubst, kshglob, and promptsubst enable evaluation on expansions and print -P.
+    if ctx.dialect != Dialect::Bash
+        && (builtin_name_str == Some("emulate")
+            || ((builtin_name_str == Some("setopt")
+                || builtin_name_str == Some("unsetopt")
+                || (builtin_name_str == Some("set")
+                    && builtin_args.iter().any(|w| test(&RE_SET_O, w))))
+                && builtin_args.iter().any(|w| {
+                    if test(&RE_SETOPT_M, w) {
+                        return true;
+                    }
+                    let stripped = RE_SETOPT_STRIP
+                        .replace(w, "")
+                        .to_lowercase()
+                        .replace(['_', '-'], "");
+                    test(&RE_SETOPT_NAMES, &stripped)
+                })))
+    {
+        state.set_invalid(O::DynamicExecution);
+    }
+    // Bash compgen -C and -F execute their argument immediately to generate completions.
+    if ctx.dialect != Dialect::Zsh
+        && builtin_name_str == Some("compgen")
+        && builtin_args
+            .iter()
+            .any(|w| w.starts_with('-') && test(&RE_CF, w))
+    {
+        state.set_invalid(O::DynamicExecution);
+    }
+    if has(BASH_BINDING_BUILTINS, builtin_name_str.unwrap_or("")) {
+        for heredoc in state.heredocs.borrow_mut().iter_mut() {
+            if heredoc.binding.is_none() {
+                heredoc.binding = Some(true);
+            }
+        }
+    }
+}
+
+/// Records a command made only of redirections (no command word).
+fn register_redirect_only_command(input: &Input, state: &mut BashState, newline: bool) {
+    let command_start = state.command_start.unwrap();
+    let raw_span = input.slice(command_start, state.word_end);
+    let leading = raw_span.len() - raw_span.trim_start_matches([' ', '\t', '\n']).len();
+    let resource = raw_span[leading..]
+        .trim_end_matches([' ', '\t', '\n'])
+        .to_string();
+    if !resource.is_empty() {
+        let length = resource.chars().count();
+        let prefix_end = match state.redirect_prefix_end {
+            Some(end) => (end as isize - command_start as isize - leading as isize)
+                .min(length as isize)
+                .max(1) as usize,
+            None => length,
+        };
+        let prefix_token: String = resource.chars().take(prefix_end).collect();
+        let command = Rc::new(RefCell::new(Command {
+            resource,
+            words: vec![prefix_token.clone()],
+            raw_words: vec![prefix_token],
+            redirect_prefix_end: Some(prefix_end),
+            ..Default::default()
+        }));
+        state.commands.push(command.clone());
+        own_heredocs(state, &command, newline);
+    }
+}
+
+/// Clears the per-command fields once a command is finished.
+fn reset_command_state(state: &mut BashState) {
     state.words.clear();
     state.raw_words.clear();
     state.command_word_index = -1;
