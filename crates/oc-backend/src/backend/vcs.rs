@@ -10,7 +10,6 @@ use serde_json::json;
 use crate::engine::Engine;
 use crate::util::{conv, defect};
 
-
 impl Engine {
     pub(super) async fn vcs_init_inherent(
         &self,
