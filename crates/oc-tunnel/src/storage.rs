@@ -278,7 +278,7 @@ impl Storage {
 
 /// `os.homedir()`: `$HOME` on Unix and `%USERPROFILE%` on Windows, then the account's home.
 fn home_dir() -> PathBuf {
-    #[allow(deprecated)]
+    #[allow(deprecated)] // reason: `std::env::home_dir` is the intended API here
     std::env::home_dir().unwrap_or_default()
 }
 
@@ -289,7 +289,7 @@ fn js_trim(value: &str) -> &str {
 
 /// `JSON.stringify(value, null, 2)`.
 fn pretty(value: &impl Serialize) -> String {
-    serde_json::to_string_pretty(value).expect("json")
+    serde_json::to_string_pretty(value).expect("storage records are plain serializable data")
 }
 
 fn make_dir(path: &Path) -> std::io::Result<()> {

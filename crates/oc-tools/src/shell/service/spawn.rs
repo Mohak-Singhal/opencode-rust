@@ -47,7 +47,9 @@ impl ShellService {
                 .await;
             let id = oc_schema::id::shell();
             let dir = self.output_dir(&placement.project_id);
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            tokio::fs::create_dir_all(&dir)
+                .await
+                .map_err(|e| e.to_string())?;
             let info = ShellInfo {
                 id: id.clone(),
                 status: ShellStatus::Running,
@@ -97,7 +99,9 @@ impl ShellService {
     ) -> Result<ShellInfo, String> {
         let id = oc_schema::id::shell();
         let dir = self.output_dir(project_id);
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .map_err(|e| e.to_string())?;
         let file = dir.join(format!("{id}.out"));
         let (child, reader) = start_process(invocation)?;
         let pid = child.id();

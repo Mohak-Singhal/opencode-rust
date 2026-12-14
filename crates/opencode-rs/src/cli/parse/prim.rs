@@ -39,7 +39,7 @@ pub enum PVal {
 
 fn finite_number(v: &str) -> bool {
     static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^[+-]?\d*\.?\d+(?:[Ee][+-]?\d+)?$").unwrap()
+        regex::Regex::new(r"^[+-]?\d*\.?\d+(?:[Ee][+-]?\d+)?$").expect("constant regex")
     });
     RE.is_match(v)
 }

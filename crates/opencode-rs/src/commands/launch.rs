@@ -105,7 +105,7 @@ fn service_hooks(options: service::EnsureOptions) -> oc_tui::ServiceHooks {
 pub(super) async fn default_command(global: &Global, input: &Input) -> anyhow::Result<i32> {
     if let Some(dir) = input.str("directory") {
         // `opencode-rs login` reads as a mistyped command more often than a directory, so answer with help, not ENOENT.
-        if !std::fs::metadata(&dir).is_ok_and(|m| m.is_dir()) {
+        if !tokio::fs::metadata(&dir).await.is_ok_and(|m| m.is_dir()) {
             let message = format!("No directory or command named \"{dir}\"");
             return Err(crate::cli::show_help(
                 &[crate::cli::spec::CLI_NAME],

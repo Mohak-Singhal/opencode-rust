@@ -57,7 +57,7 @@ impl Shared {
     }
 
     /// `text(part, start, end)`: prints the part's text beyond what was printed for it, once.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // reason: mirrors the upstream call shape; a parameter struct would touch every caller
     pub(super) fn text(
         &self,
         r: &mut Render,

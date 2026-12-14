@@ -151,7 +151,10 @@ fn candidates(members: &[Value], v: &Value) -> Vec<usize> {
             .map(|(_, s)| s.clone())
     };
     if by_sentinel.len() == 1 && !has_otherwise {
-        let (key, (values, _)) = by_sentinel.iter().next().unwrap();
+        let (key, (values, _)) = by_sentinel
+            .iter()
+            .next()
+            .expect("by_sentinel.len() == 1 was checked above");
         if let Some(obj) = v.as_object()
             && let Some(x) = obj.get(key)
         {

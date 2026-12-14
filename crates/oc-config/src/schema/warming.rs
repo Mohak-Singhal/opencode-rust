@@ -53,7 +53,7 @@ impl Duration {
             regex::Regex::new(
                 r"^(-?[0-9]+(?:\.[0-9]+)?)\s+(nanos?|micros?|millis?|seconds?|minutes?|hours?|days?|weeks?)$",
             )
-            .unwrap()
+            .expect("constant regex")
         });
         let caps = RE.captures(input)?;
         let value_str = caps.get(1)?.as_str();

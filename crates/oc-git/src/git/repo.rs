@@ -7,7 +7,7 @@ use crate::paths::resolve_git_path;
 use crate::process::{self, RunOptions, RunResult};
 
 use super::support::{
-    TempDirGuard, copy_index, execute, exists, failure_message, p, remove_file_force,
+    TempDirGuard, copy_index_async, execute, exists, failure_message, p, remove_file_force,
     repository_args, run, s, unique_suffix,
 };
 use super::{
@@ -240,14 +240,23 @@ impl Git {
                 OperationError::caused(Operation::Refresh, &store.git_directory, message, cause)
             }
         };
-        copy_index(&source.git_directory.join("index"), target)
+        copy_index_async(&source.git_directory.join("index"), target)
+            .await
             .map_err(failed("Failed to copy the source index"))?;
-        let mut shared: Vec<String> = std::fs::read_dir(&source.git_directory)
-            .map_err(failed("Failed to read the source Git directory"))?
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.starts_with("sharedindex."))
-            .collect();
+        let source_directory = source.git_directory.clone();
+        let mut shared: Vec<String> = tokio::task::spawn_blocking(move || {
+            std::fs::read_dir(&source_directory).map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.starts_with("sharedindex."))
+                    .collect::<Vec<String>>()
+            })
+        })
+        .await
+        .map_err(std::io::Error::other)
+        .and_then(|listed| listed)
+        .map_err(failed("Failed to read the source Git directory"))?;
         if shared.is_empty() {
             return Ok(());
         }
@@ -256,8 +265,10 @@ impl Git {
             for entry in &shared {
                 let from = source.git_directory.join(entry);
                 let to = store.git_directory.join(entry);
-                if std::fs::hard_link(&from, &to).is_err() {
-                    std::fs::copy(&from, &to).map_err(failed("Failed to link the shared index"))?;
+                if tokio::fs::hard_link(&from, &to).await.is_err() {
+                    tokio::fs::copy(&from, &to)
+                        .await
+                        .map_err(failed("Failed to link the shared index"))?;
                 }
             }
             self.repository_operation(

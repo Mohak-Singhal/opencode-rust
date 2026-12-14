@@ -36,10 +36,10 @@ pub fn windows_path(input: &str) -> String {
         return input.to_string();
     }
     let re = [
-        regex::Regex::new(r"^/([a-zA-Z]):(?:[\\/]|$)").unwrap(),
-        regex::Regex::new(r"^/([a-zA-Z])(?:/|$)").unwrap(),
-        regex::Regex::new(r"^/cygdrive/([a-zA-Z])(?:/|$)").unwrap(),
-        regex::Regex::new(r"^/mnt/([a-zA-Z])(?:/|$)").unwrap(),
+        regex::Regex::new(r"^/([a-zA-Z]):(?:[\\/]|$)").expect("constant regex"),
+        regex::Regex::new(r"^/([a-zA-Z])(?:/|$)").expect("constant regex"),
+        regex::Regex::new(r"^/cygdrive/([a-zA-Z])(?:/|$)").expect("constant regex"),
+        regex::Regex::new(r"^/mnt/([a-zA-Z])(?:/|$)").expect("constant regex"),
     ];
     let mut value = input.to_string();
     for r in &re {

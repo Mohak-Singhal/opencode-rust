@@ -77,7 +77,11 @@ impl FrameDecoder {
         if pending.len() < 4 {
             return Ok(None);
         }
-        let length = u32::from_be_bytes(pending[..4].try_into().expect("4 bytes")) as usize;
+        let length = u32::from_be_bytes(
+            pending[..4]
+                .try_into()
+                .expect("pending.len() >= 4 was checked"),
+        ) as usize;
         if length > MAX_FRAME_BYTES {
             return Err(FRAME_TOO_LARGE.to_string());
         }
@@ -172,8 +176,16 @@ pub fn parse_output_frame(frame: &[u8]) -> Option<Result<OutputFrame<'_>, String
         return Some(Err(INVALID_OUTPUT_FRAME.to_string()));
     }
     Some(Ok(OutputFrame {
-        start: u64::from_be_bytes(frame[1..9].try_into().expect("8 bytes")),
-        end: u64::from_be_bytes(frame[9..17].try_into().expect("8 bytes")),
+        start: u64::from_be_bytes(
+            frame[1..9]
+                .try_into()
+                .expect("frame.len() >= OUTPUT_HEADER_BYTES was checked"),
+        ),
+        end: u64::from_be_bytes(
+            frame[9..17]
+                .try_into()
+                .expect("frame.len() >= OUTPUT_HEADER_BYTES was checked"),
+        ),
         data: &frame[17..],
     }))
 }

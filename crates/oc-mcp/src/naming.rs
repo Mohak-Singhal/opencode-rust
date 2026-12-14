@@ -12,7 +12,7 @@ use crate::types::{
     CallToolContent, PromptResult, ResourceContent, ResourceContentPart, ToolResult,
 };
 
-static UNSAFE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[^a-zA-Z0-9_-]").unwrap());
+static UNSAFE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[^a-zA-Z0-9_-]").expect("constant regex"));
 
 /// `/[^a-zA-Z0-9_-]/g → "_"`. Works per UTF-16 code unit upstream; non-BMP characters (two code
 /// units) therefore become two underscores.
@@ -46,9 +46,11 @@ pub fn prompt_command_name(server: &str, prompt: &str) -> String {
     format!("{}:{}", sanitize(server), sanitize(prompt))
 }
 
-static ARGS: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#"(?i)(?:\[Image\s+\d+\]|"[^"]*"|'[^']*'|[^\s"']+)"#).unwrap());
-static QUOTE_TRIM: Lazy<Regex> = Lazy::new(|| Regex::new(r#"^["']|["']$"#).unwrap());
+static ARGS: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)(?:\[Image\s+\d+\]|"[^"]*"|'[^']*'|[^\s"']+)"#).expect("constant regex")
+});
+static QUOTE_TRIM: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"^["']|["']$"#).expect("constant regex"));
 
 /// Splits slash-command text into positional prompt arguments (`parseArguments`).
 pub fn parse_prompt_arguments(input: &str) -> Vec<String> {
@@ -267,7 +269,8 @@ fn instruction_entries(servers: &[InstructionSummary]) -> Vec<String> {
         if server.codemode {
             out.push(format!(
                 "    Use tools from this server through `execute` under `tools[{}]`.",
-                serde_json::to_string(&namespace(&server.server)).unwrap()
+                serde_json::to_string(&namespace(&server.server))
+                    .expect("serializing a string cannot fail")
             ));
         }
         out.extend(

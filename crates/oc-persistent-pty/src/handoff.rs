@@ -41,7 +41,7 @@ impl Handoff {
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string(self).expect("handoff serializes")
+        serde_json::to_string(self).expect("handoff is plain serializable data")
     }
 
     fn from_value(value: &Value) -> Option<Self> {
@@ -150,7 +150,7 @@ impl Sidecar {
             "handoff".into(),
             self.handoff
                 .as_ref()
-                .map(|h| serde_json::to_value(h).expect("handoff"))
+                .map(|h| serde_json::to_value(h).expect("handoff is plain serializable data"))
                 .unwrap_or(Value::Null),
         );
         map.insert("expiresAt".into(), js_number(self.expires_at));

@@ -59,7 +59,7 @@ impl Engine {
         to: api::SessionInboxDelivery,
     ) -> Result<(), ApiError> {
         self.session(id)?;
-        let d = delivery(Some(to)).unwrap();
+        let d = delivery(Some(to)).expect("delivery(Some(_)) always returns Some");
         match inbox::set_delivery(&self.app.bus, &self.app.sessions.locks, id, inbox_id, d).await {
             Ok(()) => {}
             Err(e) if is_lifecycle_conflict(&e) => {

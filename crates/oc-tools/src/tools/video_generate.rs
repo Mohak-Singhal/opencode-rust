@@ -31,9 +31,9 @@ const SCHEMA: &str = include_str!("../../schemas/generate_video.json");
 const LEAF: &str = "Unable to generate video";
 
 static ASPECT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\d+(?:\.\d+)?:\d+(?:\.\d+)?$").unwrap());
+    LazyLock::new(|| Regex::new(r"^\d+(?:\.\d+)?:\d+(?:\.\d+)?$").expect("constant regex"));
 static URL_EXT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\.([a-z0-9]+)(?:[?#]|$)").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\.([a-z0-9]+)(?:[?#]|$)").expect("constant regex"));
 
 fn url_type(url: &str) -> Option<&'static str> {
     let ext = URL_EXT_RE

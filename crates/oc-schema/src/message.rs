@@ -418,7 +418,7 @@ impl Message {
 
     /// Storage form: encoded message minus `id` and `type`.
     pub fn to_row_data(&self) -> String {
-        let mut v = serde_json::to_value(self).expect("message serializes");
+        let mut v = serde_json::to_value(self).expect("messages are plain serializable data");
         if let Value::Object(m) = &mut v {
             m.shift_remove("id");
             m.shift_remove("type");

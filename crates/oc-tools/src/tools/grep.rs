@@ -141,7 +141,7 @@ impl Tool for GrepTool {
         .await
         .map_err(super::perm(leaf.clone()))?;
         let root = target.absolute.clone();
-        let kind = match std::fs::metadata(&root) {
+        let kind = match tokio::fs::metadata(&root).await {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Err(ToolError::new(format!(

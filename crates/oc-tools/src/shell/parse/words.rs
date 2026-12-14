@@ -18,8 +18,9 @@ pub(super) struct Part {
 }
 
 static RE_POWERSHELL_PARAMETER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^-[A-Za-z_?][A-Za-z0-9_?-]*(?::|$)").unwrap());
-static RE_QUOTE_OR_BACKTICK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"['"`]"#).unwrap());
+    LazyLock::new(|| Regex::new(r"^-[A-Za-z_?][A-Za-z0-9_?-]*(?::|$)").expect("constant regex"));
+static RE_QUOTE_OR_BACKTICK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"['"`]"#).expect("constant regex"));
 
 /// `String.prototype.slice(0, end)` where `end` may be `-1` (`indexOf` miss): drops the last UTF-16 unit.
 fn js_slice_to(text: &str, end: Option<usize>) -> String {
@@ -116,7 +117,8 @@ pub(super) fn unwrap_directory_command(raw_words: &[String], powershell: bool) -
     if powershell {
         return None;
     }
-    static LOOKUP_FLAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^-[p]*[vV]").unwrap());
+    static LOOKUP_FLAG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^-[p]*[vV]").expect("constant regex"));
     let mut index = 0;
     while let Some(wrapper @ ("builtin" | "command")) = raw_words.get(index).map(String::as_str) {
         index += 1;
@@ -215,7 +217,9 @@ fn is_static_bash_word(raw: &str) -> bool {
             Some(Quote::Double) => {
                 if c == '\\' && next.is_some_and(|n| "$`\"\\\n".contains(n)) {
                     index += 1;
-                    if next != Some('\n') && !track.record(next.unwrap(), false) {
+                    if next != Some('\n')
+                        && !track.record(next.expect("is_some_and checked above"), false)
+                    {
                         return false;
                     }
                 } else if c == '"' {
@@ -259,7 +263,7 @@ fn is_static_bash_word(raw: &str) -> bool {
                     }
                 } else {
                     if !braces.is_empty() && (c == ',' || (c == '.' && next == Some('.'))) {
-                        *braces.last_mut().unwrap() = true;
+                        *braces.last_mut().expect("braces checked non-empty") = true;
                     }
                     if c == '}' && !braces.is_empty() {
                         if braces.pop() == Some(true) || !track.record(c, false) {

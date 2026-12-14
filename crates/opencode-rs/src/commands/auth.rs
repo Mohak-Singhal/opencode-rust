@@ -299,7 +299,7 @@ pub async fn import(global: &Global, input: &Input) -> anyhow::Result<i32> {
             anyhow::bail!("Pipe auth export output into stdin or pass a file to import");
         }
         let text = match &file {
-            Some(f) => std::fs::read_to_string(f)?,
+            Some(f) => tokio::fs::read_to_string(f).await?,
             None => {
                 let mut t = String::new();
                 std::io::Read::read_to_string(&mut std::io::stdin(), &mut t)?;

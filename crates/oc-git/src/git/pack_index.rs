@@ -3,7 +3,13 @@
 /// Object IDs from a version 2 pack index; `None` for version 1 indexes and for packs with
 /// 64-bit offsets, whose hash length this size check cannot derive.
 pub fn pack_index_object_ids(bytes: &[u8]) -> Option<Vec<String>> {
-    let u32_at = |offset: usize| u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap());
+    let u32_at = |offset: usize| {
+        u32::from_be_bytes(
+            bytes[offset..offset + 4]
+                .try_into()
+                .expect("slice is exactly 4 bytes"),
+        )
+    };
     if bytes.len() < 1032 || u32_at(0) != 0xff74_4f63 || u32_at(4) != 2 {
         return None;
     }

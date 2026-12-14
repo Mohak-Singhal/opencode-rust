@@ -69,7 +69,10 @@ impl PersistentPty {
     pub async fn create(&self, session_id: &str, input: CreateInput) -> Result<Info> {
         // Checked before any daemon request, so a bad cwd never spawns the daemon.
         let cwd = resolve_path(input.cwd.as_deref().unwrap_or("/"));
-        if !std::fs::metadata(&cwd).is_ok_and(|info| info.is_dir()) {
+        if !tokio::fs::metadata(&cwd)
+            .await
+            .is_ok_and(|info| info.is_dir())
+        {
             return Err(Error::InvalidCwd {
                 message: format!("cwd is not a directory: {cwd}"),
                 cwd,

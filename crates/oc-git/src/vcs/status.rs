@@ -68,13 +68,17 @@ impl GitVcs {
         {
             return (list, None);
         }
-        let mut names: Vec<String> = match std::fs::read_dir(&self.directory) {
-            Ok(entries) => entries
-                .flatten()
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect(),
-            Err(_) => Vec::new(),
-        };
+        let directory = self.directory.clone();
+        let mut names: Vec<String> =
+            tokio::task::spawn_blocking(move || match std::fs::read_dir(&directory) {
+                Ok(entries) => entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect::<Vec<String>>(),
+                Err(_) => Vec::new(),
+            })
+            .await
+            .unwrap_or_default();
         names.sort_by(|a, b| utf16_cmp(a, b));
         // Ignored entries do not list, so check entries a batch at a time until the listing fills,
         // the folder runs out, or the scan budget does.

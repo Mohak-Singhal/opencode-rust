@@ -111,7 +111,7 @@ pub(super) fn scan_bash_operator_or_separator(
         if !end_bash_list(input, state, ctx) {
             return Err(O::InvalidStructure);
         }
-        let s = state.structure().unwrap();
+        let s = state.structure().ok_or(O::InvalidStructure)?;
         s.phase = Phase::Pattern;
         s.pattern_started = false;
         return Ok((index + separator.len()) as isize - 1);
@@ -120,7 +120,8 @@ pub(super) fn scan_bash_operator_or_separator(
         if separator != "\n" {
             return Err(O::CompoundCommand);
         }
-        if structure.unwrap().1 == Phase::Pattern && (state.word_started || !state.words.is_empty())
+        if structure.expect("matched Some in the enclosing if-let").1 == Phase::Pattern
+            && (state.word_started || !state.words.is_empty())
         {
             return Err(O::CompoundCommand);
         }
@@ -144,7 +145,7 @@ pub(super) fn scan_bash_operator_or_separator(
     }
     finish_bash_command(input, state, ctx, true, separator == "\n");
     if let Some((Kind::For, Phase::Header, _)) = structure {
-        state.structure().unwrap().phase = Phase::Do;
+        state.structure().ok_or(O::InvalidStructure)?.phase = Phase::Do;
     }
     state.dangling = !(separator == ";"
         || separator == "\n"

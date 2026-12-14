@@ -153,10 +153,10 @@ pub(super) async fn pty_prepare(file: &Path, info: &Registration) {
         uuid::Uuid::new_v4()
     ));
     write_private_new(&tmp, &record.to_string());
-    if std::fs::rename(&tmp, sidecar(file)).is_err() {
+    if tokio::fs::rename(&tmp, sidecar(file)).await.is_err() {
         tracing::warn!("Failed to publish persistent terminal handoff");
     }
-    let _ = std::fs::remove_file(&tmp);
+    let _ = tokio::fs::remove_file(&tmp).await;
 }
 
 /// `shutdownPersistentPty(options)`: best-effort, against the discovered service.

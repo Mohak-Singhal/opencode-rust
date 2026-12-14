@@ -15,7 +15,7 @@ use crate::service::{self, EnsureOptions, OnStart, Pty, ServiceConfig};
 pub enum Mismatch {
     Replace,
     Ignore,
-    #[allow(dead_code)]
+    #[allow(dead_code)] // reason: matched below but no caller selects it yet
     Error,
 }
 
@@ -122,6 +122,7 @@ impl Drop for Standalone {
         // Closing the stdin lease ends the server; SIGTERM, then force-kill after 3 s.
         drop(self.child.stdin.take());
         #[cfg(unix)]
+        // SAFETY: kill(2) takes plain integers; the pid is our own child's, which has not been reaped yet (`wait` runs below).
         unsafe {
             libc::kill(self.child.id() as i32, libc::SIGTERM);
         }

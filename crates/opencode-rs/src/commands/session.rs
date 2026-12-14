@@ -97,19 +97,29 @@ pub async fn list(global: &Global, input: &Input) -> anyhow::Result<i32> {
         } else {
             ("less", vec!["-R", "-S"])
         };
-        match std::process::Command::new(pager.0)
-            .args(&pager.1)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-        {
-            Ok(mut child) => {
-                if let Some(mut stdin) = child.stdin.take() {
-                    use std::io::Write;
-                    let _ = stdin.write_all(output.as_bytes());
+        // The pager blocks until the user quits it, so it runs on the blocking pool.
+        let text = output.clone();
+        let paged = tokio::task::spawn_blocking(move || {
+            match std::process::Command::new(pager.0)
+                .args(&pager.1)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+            {
+                Ok(mut child) => {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        use std::io::Write;
+                        let _ = stdin.write_all(text.as_bytes());
+                    }
+                    let _ = child.wait();
+                    true
                 }
-                let _ = child.wait();
+                Err(_) => false,
             }
-            Err(_) => write_stdout(&output),
+        })
+        .await
+        .unwrap_or(false);
+        if !paged {
+            write_stdout(&output);
         }
         Ok(())
     };
@@ -266,7 +276,8 @@ pub async fn import(global: &Global, input: &Input) -> anyhow::Result<i32> {
             .await
             .map_err(|e| anyhow::anyhow!("Failed to read session data: {e}"))?
     } else {
-        std::fs::read_to_string(&file)
+        tokio::fs::read_to_string(&file)
+            .await
             .map_err(|e| anyhow::anyhow!("Failed to read session data: {e}"))?
     };
     // The server validates the transcript, including exports written by earlier releases.

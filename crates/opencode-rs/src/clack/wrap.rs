@@ -7,7 +7,7 @@ static ANSI: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(
         r"[\x1b\x{9b}][\[\]()#;?]*(?:(?:(?:(?:;[-a-zA-Z\d/#&.:=?%@~_]+)*|[a-zA-Z\d]+(?:;[-a-zA-Z\d/#&.:=?%@~_]*)*)?\x07)|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-ntqry=><~]))",
     )
-    .unwrap()
+    .expect("constant regex")
 });
 
 fn strip_ansi(s: &str) -> String {
@@ -39,11 +39,15 @@ fn wrap_word(rows: &mut Vec<String>, word: &str, columns: usize) {
     let chars: Vec<char> = word.chars().collect();
     let mut inside_escape = false;
     let mut inside_link = false;
-    let mut visible = string_width(&strip_ansi(rows.last().unwrap()));
+    let mut visible = string_width(&strip_ansi(
+        rows.last().expect("rows always has at least one row"),
+    ));
     for (index, &ch) in chars.iter().enumerate() {
         let len = string_width(ch.encode_utf8(&mut [0; 4]));
         if visible + len <= columns {
-            rows.last_mut().unwrap().push(ch);
+            rows.last_mut()
+                .expect("rows always has at least one row")
+                .push(ch);
         } else {
             rows.push(ch.to_string());
             visible = 0;
@@ -72,9 +76,17 @@ fn wrap_word(rows: &mut Vec<String>, word: &str, columns: usize) {
             visible = 0;
         }
     }
-    if visible == 0 && !rows.last().unwrap().is_empty() && rows.len() > 1 {
-        let last = rows.pop().unwrap();
-        rows.last_mut().unwrap().push_str(&last);
+    if visible == 0
+        && !rows
+            .last()
+            .expect("rows always has at least one row")
+            .is_empty()
+        && rows.len() > 1
+    {
+        let last = rows.pop().expect("rows.len() > 1 was checked");
+        rows.last_mut()
+            .expect("rows always has at least one row")
+            .push_str(&last);
     }
 }
 
@@ -107,8 +119,9 @@ fn close_code(code: u32) -> Option<u32> {
     })
 }
 
-static ESCAPE_CODE: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"(?:\[(?<code>\d+)m|\]8;;(?<uri>.*)\x07)").unwrap());
+static ESCAPE_CODE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(?:\[(?<code>\d+)m|\]8;;(?<uri>.*)\x07)").expect("constant regex")
+});
 
 /// One line of `wrapAnsi(line, columns, {hard: true})`. `columns: None` is
 /// `process.stdout.columns` being undefined: nothing wraps, but lines are still trimmed.
@@ -121,11 +134,17 @@ fn wrap_line(line: &str, columns: Option<usize>) -> String {
     let lengths: Vec<usize> = words.iter().map(|w| string_width(w)).collect();
     let mut rows: Vec<String> = vec![String::new()];
     for (index, word) in words.iter().enumerate() {
-        let trimmed = rows.last().unwrap().trim_start().to_string();
-        *rows.last_mut().unwrap() = trimmed;
-        let mut row_length = string_width(rows.last().unwrap());
+        let trimmed = rows
+            .last()
+            .expect("rows always has at least one row")
+            .trim_start()
+            .to_string();
+        *rows.last_mut().expect("rows always has at least one row") = trimmed;
+        let mut row_length = string_width(rows.last().expect("rows always has at least one row"));
         if index != 0 && row_length > 0 {
-            rows.last_mut().unwrap().push(' ');
+            rows.last_mut()
+                .expect("rows always has at least one row")
+                .push(' ');
             row_length += 1;
         }
         if let Some(c) = columns
@@ -143,7 +162,9 @@ fn wrap_line(line: &str, columns: Option<usize>) -> String {
         if gt(row_length + lengths[index]) && row_length > 0 && lengths[index] > 0 {
             rows.push(String::new());
         }
-        rows.last_mut().unwrap().push_str(word);
+        rows.last_mut()
+            .expect("rows always has at least one row")
+            .push_str(word);
     }
     let rows: Vec<String> = rows.iter().map(|r| trim_spaces_right(r)).collect();
     let pre: Vec<char> = rows.join("\n").chars().collect();

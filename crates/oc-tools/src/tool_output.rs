@@ -263,7 +263,7 @@ pub fn retention_cleanup(files: &[PathBuf], retention: Duration) {
 /// Hourly cleanup body: delete `tool_[0-9a-f]{12}*` files older than 7 days.
 pub fn cleanup(data: &Path) {
     let dir = directory(data);
-    let re = regex::Regex::new(r"^tool_[0-9a-f]{12}").unwrap();
+    let re = regex::Regex::new(r"^tool_[0-9a-f]{12}").expect("constant regex");
     let files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .map(|entries| {
             entries

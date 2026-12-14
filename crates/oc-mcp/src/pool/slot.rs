@@ -42,7 +42,9 @@ pub(super) struct Slot {
 
 impl Slot {
     pub(super) fn link(&self) -> &Arc<Link> {
-        self.link.get().expect("slot link")
+        self.link
+            .get()
+            .expect("link is set right after construction, before the slot is shared")
     }
 
     /// `Deferred.succeed`: the first outcome wins.

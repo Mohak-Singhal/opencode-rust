@@ -194,7 +194,7 @@ async fn reroot(ctx: &ToolContext, input: &str, requested: &Target) -> Vec<Strin
     }
     let candidate = root.join(util::relative(&parent, &requested.absolute));
     let target = file_access::resolve(ctx, &candidate.to_string_lossy(), None);
-    if std::fs::metadata(&target.absolute).is_err() {
+    if tokio::fs::metadata(&target.absolute).await.is_err() {
         return Vec::new();
     }
     let request = ctx.permission(

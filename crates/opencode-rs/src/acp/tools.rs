@@ -124,7 +124,7 @@ pub(super) fn running_update(id: &str, name: &str, input: &Value, cwd: &str) -> 
 
 fn tool_content(content: &Value) -> Vec<Value> {
     static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^data:([^;,]+)(?:;[^,]*)*;base64,(.*)$").unwrap()
+        regex::Regex::new(r"^data:([^;,]+)(?:;[^,]*)*;base64,(.*)$").expect("constant regex")
     });
     content
         .as_array()

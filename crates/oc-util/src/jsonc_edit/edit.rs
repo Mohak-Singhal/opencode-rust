@@ -77,7 +77,7 @@ pub fn modify(
         let missing = parent.is_none() && value.is_some();
         last_segment = Some(segment.clone());
         if missing {
-            let inner = value.take().unwrap();
+            let inner = value.take().expect("missing implies value.is_some()");
             value = Some(match segment {
                 Segment::Key(key) => {
                     let mut map = Map::new();
@@ -288,7 +288,11 @@ fn modify_array_item(
                 content: new_property,
             }
         } else {
-            let previous = tree.node(*children.last().unwrap());
+            let previous = tree.node(
+                *children
+                    .last()
+                    .expect("children is non-empty in this branch"),
+            );
             Edit {
                 offset: previous.offset + previous.length,
                 length: 0,
@@ -299,7 +303,7 @@ fn modify_array_item(
     } else if value.is_none() {
         remove_array_item(text, tree, p, insert_index, options)
     } else {
-        let value = value.unwrap();
+        let value = value.expect("the is_none() case was handled above");
         let new_property = stringify(&value);
         let last = insert_index.max(0) as usize;
         let edit = if !options.is_array_insertion && children.len() > last && insert_index >= 0 {

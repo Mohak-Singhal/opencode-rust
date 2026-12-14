@@ -512,7 +512,7 @@ impl SessionEvent {
     }
 
     pub fn type_name(&self) -> String {
-        let v = serde_json::to_value(self).expect("event serializes");
+        let v = serde_json::to_value(self).expect("events are plain serializable data");
         v["type"].as_str().unwrap_or_default().to_string()
     }
 
@@ -530,7 +530,7 @@ impl SessionEvent {
 
     /// Payload without the `type` tag.
     pub fn data(&self) -> Value {
-        let mut v = serde_json::to_value(self).expect("event serializes");
+        let mut v = serde_json::to_value(self).expect("events are plain serializable data");
         if let Value::Object(m) = &mut v {
             m.shift_remove("type");
         }

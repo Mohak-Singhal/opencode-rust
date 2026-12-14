@@ -509,7 +509,7 @@ impl ShellService {
     /// Every `<data>/shell/*/sh_*.out` file.
     pub fn output_files(data: &Path) -> Vec<PathBuf> {
         let directory = data.join(DIRECTORY);
-        let re = regex::Regex::new(r"^sh_[0-9a-f]{12}.*\.out$").unwrap();
+        let re = regex::Regex::new(r"^sh_[0-9a-f]{12}.*\.out$").expect("constant regex");
         let mut files = Vec::new();
         if let Ok(projects) = std::fs::read_dir(&directory) {
             for project in projects

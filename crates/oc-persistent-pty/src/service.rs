@@ -16,10 +16,13 @@ impl PersistentPty {
                 options.http.clone().unwrap_or_else(oc_util::http::client),
             )
         });
-        let binary = options
-            .binary
-            .clone()
-            .unwrap_or_else(|| memoized_binary(resolver.clone().expect("default resolver")));
+        let binary = options.binary.clone().unwrap_or_else(|| {
+            memoized_binary(
+                resolver
+                    .clone()
+                    .expect("resolver is built whenever options.binary is None"),
+            )
+        });
         let shell = options.shell.clone().unwrap_or_else(|| {
             let bin = global.bin.clone();
             Arc::new(move || shell_environment(&bin))

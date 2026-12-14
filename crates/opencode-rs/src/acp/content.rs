@@ -40,6 +40,7 @@ pub(super) enum Part {
         url: String,
         filename: String,
         #[allow(dead_code)]
+        // reason: carried with the part for parity; only `url` and `filename` are read
         mime: String,
     },
 }
@@ -305,7 +306,7 @@ pub(super) fn file_chunk(url: &str, filename: Option<&str>, mime: &str) -> Optio
             json!({"type": "resource_link", "uri": url, "name": filename.unwrap_or("file"), "mimeType": mime}),
         );
     }
-    let re = regex::Regex::new(r"^data:([^;]+);base64,(.*)$").unwrap();
+    let re = regex::Regex::new(r"^data:([^;]+);base64,(.*)$").expect("constant regex");
     let c = re.captures(url)?;
     let (m, data) = (c.get(1)?.as_str(), c.get(2)?.as_str());
     let file_url = |n: &str| {

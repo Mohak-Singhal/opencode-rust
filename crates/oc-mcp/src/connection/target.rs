@@ -80,8 +80,9 @@ pub fn rejects_unknown_query(url: &Url) -> bool {
         return true;
     }
     // Zoho MCP gateways (zohomcp.com, zohomcp.eu, ...) return 400.
-    static ZOHO: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(^|\.)zohomcp\.[a-z.]+$").unwrap());
+    static ZOHO: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(^|\.)zohomcp\.[a-z.]+$").expect("constant regex")
+    });
     if ZOHO.is_match(&host) {
         return true;
     }
@@ -92,6 +93,6 @@ pub fn rejects_unknown_query(url: &Url) -> bool {
     // Loopback servers run on this machine (Figma Desktop's Dev Mode MCP returns 404), so they are not
     // hosted Code Mode servers.
     static LOOPBACK: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"^127(\.\d+){3}$").unwrap());
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^127(\.\d+){3}$").expect("constant regex"));
     host == "localhost" || host == "[::1]" || LOOPBACK.is_match(&host)
 }

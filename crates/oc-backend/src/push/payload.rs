@@ -134,7 +134,9 @@ fn shorten(text: &str, bytes: usize) -> Option<String> {
     let mut chars = text.chars().collect::<Vec<_>>();
     let mut dropped = 0usize;
     while !chars.is_empty() && dropped < bytes.saturating_add(3) {
-        let ch = chars.pop().unwrap();
+        let ch = chars
+            .pop()
+            .expect("loop condition checked chars is non-empty");
         let quoted_len =
             serde_json::to_string(&ch.to_string()).map_or(ch.len_utf8() + 2, |quoted| quoted.len());
         dropped = dropped.saturating_add(quoted_len.saturating_sub(2));

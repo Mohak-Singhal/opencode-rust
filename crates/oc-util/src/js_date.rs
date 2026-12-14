@@ -18,7 +18,9 @@ fn make_day(year: i64, month: i64, date: i64) -> f64 {
     let Some(first) = chrono::NaiveDate::from_ymd_opt(ym as i32, mn + 1, 1) else {
         return f64::NAN;
     };
-    let days = (first - chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()).num_days() as f64;
+    let days = (first
+        - chrono::NaiveDate::from_ymd_opt(1970, 1, 1).expect("1970-01-01 is a valid date"))
+    .num_days() as f64;
     days + date as f64 - 1.0
 }
 

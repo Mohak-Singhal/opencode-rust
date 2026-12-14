@@ -292,8 +292,9 @@ fn normalize_item(item: ToolContent, limits: &ImageLimits) -> Result<ToolContent
     })
 }
 
-static DATA_URI_BASE64: std::sync::LazyLock<regex::Regex> =
-    std::sync::LazyLock::new(|| regex::Regex::new(r"(?s)^data:[^,]*;base64,(.*)$").unwrap());
+static DATA_URI_BASE64: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"(?s)^data:[^,]*;base64,(.*)$").expect("constant regex")
+});
 
 #[cfg(test)]
 mod sniff_tests;

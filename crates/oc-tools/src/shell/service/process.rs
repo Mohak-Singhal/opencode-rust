@@ -52,6 +52,7 @@ pub(super) mod windows_job {
 
     // SAFETY: a Job Object handle can be used and closed from any thread.
     unsafe impl Send for Job {}
+    // SAFETY: same as `Send`: the handle is only passed to thread-safe Win32 calls.
     unsafe impl Sync for Job {}
 
     impl Job {

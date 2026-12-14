@@ -24,7 +24,6 @@ pub(super) fn insert_message(
 /// `insertMessage`: the row (with `refs`, the user files a payload kept as refs, put back), its inline media
 /// externalized where the flag is on, then the refs it names recorded. An assistant message's content goes to
 /// `session_part` rows (ordinals from 0) and the row keeps an empty `content` envelope (2.2.7).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn insert_message_with(
     c: &Connection,
     session: &str,

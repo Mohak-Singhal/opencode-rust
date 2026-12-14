@@ -120,7 +120,7 @@ impl Visitor for TreeBuilder {
     }
     fn on_object_property(&mut self, name: &str, offset: usize, length: usize) {
         self.container(NodeType::Property, offset);
-        let prop = self.current.unwrap();
+        let prop = self.current.expect("container() just set current");
         let id = self.nodes.len();
         self.nodes.push(Node {
             kind: NodeType::String,

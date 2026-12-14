@@ -55,7 +55,7 @@ pub fn js_parse_int(s: &str) -> f64 {
 pub fn js_parse_float(s: &str) -> f64 {
     static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"^[+-]?(?:Infinity|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)")
-            .unwrap()
+            .expect("constant regex")
     });
     let s = js_trim_start(s);
     let Some(m) = RE.find(s) else { return f64::NAN };

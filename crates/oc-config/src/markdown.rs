@@ -87,7 +87,7 @@ pub fn matter(input: &str) -> Result<Markdown, MarkdownError> {
     let close_index = str.find(close).unwrap_or(len);
     let block = &str[..close_index];
     static COMMENT: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(?m)^\s*#[^\n]+").unwrap());
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?m)^\s*#[^\n]+").expect("constant regex"));
     let data = if COMMENT.replace_all(block, "").trim().is_empty() {
         Map::new()
     } else {
@@ -143,15 +143,16 @@ pub fn join_legacy_variant(mut data: Map<String, Value>) -> Map<String, Value> {
 /// block scalars: other coding agents accept them in frontmatter. Valid YAML flow collections, including ones
 /// spanning several lines, are left as they are (2.4.1).
 pub fn sanitize(content: &str) -> String {
-    static FRONT: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"^---\r?\n((?s:.*?))\r?\n---").unwrap());
+    static FRONT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^---\r?\n((?s:.*?))\r?\n---").expect("constant regex")
+    });
     static ENTRY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.*)$").unwrap()
+        regex::Regex::new(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.*)$").expect("constant regex")
     });
     let Some(caps) = FRONT.captures(content) else {
         return content.to_string();
     };
-    let frontmatter = caps.get(1).unwrap().as_str();
+    let frontmatter = caps.get(1).expect("group 1 is not optional").as_str();
     let mut flow: Option<FlowState> = None;
     let lines: Vec<String> = split_lines(frontmatter)
         .into_iter()
@@ -173,7 +174,11 @@ pub fn sanitize(content: &str) -> String {
             let Some(entry) = ENTRY.captures(line) else {
                 return vec![line.to_string()];
             };
-            let value = entry.get(2).unwrap().as_str().trim();
+            let value = entry
+                .get(2)
+                .expect("group 2 is not optional")
+                .as_str()
+                .trim();
             if value.is_empty() || value.starts_with('"') || value.starts_with('\'') {
                 return vec![line.to_string()];
             }

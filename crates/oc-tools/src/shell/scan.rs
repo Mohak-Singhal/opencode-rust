@@ -5,6 +5,7 @@
 //! values (`char`s), which is identical for BMP text. `Command::word_ends` are byte offsets into
 //! `Command::resource`.
 
+// reason: line-by-line port of the upstream scanner keeps its nested branches and explicit state parameters.
 #![allow(
     clippy::collapsible_if,
     clippy::if_same_then_else,

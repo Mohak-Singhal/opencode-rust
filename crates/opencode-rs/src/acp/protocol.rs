@@ -327,7 +327,9 @@ pub(super) fn resolve_change(
                     .filter(|m| variant_ids(m).iter().any(|v| v == suf))
                     .map(|_| (pre.to_string(), suf.to_string()))
             }) {
-                let (p, i) = prefix.split_once('/').unwrap();
+                let (p, i) = prefix
+                    .split_once('/')
+                    .expect("prefix was split on '/' above");
                 (p.to_string(), i.to_string(), Some(suffix))
             } else {
                 match value.split_once('/') {

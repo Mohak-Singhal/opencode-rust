@@ -201,6 +201,7 @@ pub(crate) struct RawMode {
 #[cfg(unix)]
 impl RawMode {
     pub(crate) fn enter() -> Option<RawMode> {
+        // SAFETY: `t` is a zeroed plain-C termios that tcgetattr fills in before it is read; all pointers refer to live locals.
         unsafe {
             let mut t: libc::termios = std::mem::zeroed();
             if libc::tcgetattr(0, &mut t) != 0 {
@@ -222,6 +223,7 @@ impl RawMode {
 #[cfg(unix)]
 impl Drop for RawMode {
     fn drop(&mut self) {
+        // SAFETY: restoring the attributes saved in `enter`; `self.orig` is a valid termios for the call.
         unsafe {
             libc::tcsetattr(0, libc::TCSADRAIN, &self.orig);
         }
@@ -263,6 +265,7 @@ struct Handler {
 #[cfg(unix)]
 impl Handler {
     fn install(signal: libc::c_int, f: extern "C" fn(libc::c_int)) -> Handler {
+        // SAFETY: `self.old` is the action sigaction(2) returned when this handler was installed; the pointer is valid for the call.
         unsafe {
             let mut action: libc::sigaction = std::mem::zeroed();
             action.sa_sigaction = f as usize;
@@ -277,6 +280,8 @@ impl Handler {
 #[cfg(unix)]
 impl Drop for Handler {
     fn drop(&mut self) {
+        // SAFETY: `sigaction` is a plain-C struct for which all-zero bytes is valid; the pointers passed to
+        // sigaction(2) refer to live locals, and the handlers only store to atomics (async-signal-safe).
         unsafe {
             libc::sigaction(self.signal, &self.old, std::ptr::null_mut());
         }
@@ -289,6 +294,7 @@ fn tty_rows(out: Out) -> Option<usize> {
         Out::Stdout => crate::term::rows(),
         Out::Stderr => {
             #[cfg(unix)]
+            // SAFETY: `ws` is a zeroed plain-C struct that TIOCGWINSZ fills in; fd 2 is only queried.
             unsafe {
                 if libc::isatty(2) != 1 {
                     return None;
@@ -308,6 +314,7 @@ fn tty_rows(out: Out) -> Option<usize> {
 /// Whether more input arrives within `ms` (readline's `escapeCodeTimeout` is 50 ms).
 pub(crate) fn input_within(ms: i32) -> bool {
     #[cfg(unix)]
+    // SAFETY: one valid pollfd lives for the duration of the call.
     unsafe {
         let mut fd = libc::pollfd {
             fd: 0,
@@ -327,6 +334,7 @@ pub(crate) fn input_within(ms: i32) -> bool {
 /// caller can look for a stop signal (`signals.rs`).
 pub(crate) fn wait_input() -> bool {
     #[cfg(unix)]
+    // SAFETY: one valid pollfd lives for the duration of the call.
     unsafe {
         let mut fd = libc::pollfd {
             fd: 0,

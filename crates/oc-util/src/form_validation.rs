@@ -204,9 +204,12 @@ pub fn field_issue(field: &Value, value: &Value, profile: Profile) -> Option<Str
                 return Some(format!("Too many selections for form field: {key}"));
             }
             if !yes(field, "custom")
-                && items
-                    .iter()
-                    .any(|item| !option_exists(field, item.as_str().unwrap()))
+                && items.iter().any(|item| {
+                    !option_exists(
+                        field,
+                        item.as_str().expect("all items were checked to be strings"),
+                    )
+                })
             {
                 return Some(format!("Invalid option for form field: {key}"));
             }

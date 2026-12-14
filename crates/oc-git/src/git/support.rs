@@ -86,16 +86,19 @@ pub fn unique_suffix() -> String {
     format!("{}-{}", std::process::id(), random)
 }
 
-pub(super) static TREE_ID: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[0-9a-f]{40,64}$").unwrap());
+pub(super) static TREE_ID: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^[0-9a-f]{40,64}$").expect("constant regex"));
 pub(super) static TREE_ENTRY_PREFIX: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^\d+\s+\w+\s+[0-9a-f]+\t").unwrap());
+    Lazy::new(|| Regex::new(r"^\d+\s+\w+\s+[0-9a-f]+\t").expect("constant regex"));
 pub(super) static TREE_ENTRY: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?s)^\d+ \w+ [0-9a-f]+\t(.*)$").unwrap());
-pub(super) static FANOUT: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[0-9a-f]{2}$").unwrap());
+    Lazy::new(|| Regex::new(r"(?s)^\d+ \w+ [0-9a-f]+\t(.*)$").expect("constant regex"));
+pub(super) static FANOUT: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^[0-9a-f]{2}$").expect("constant regex"));
 pub(super) static LOOSE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^[0-9a-f]{38}$|^[0-9a-f]{62}$").unwrap());
-pub(super) static FORCE_REQUIRED: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)contains modified or untracked files|is dirty").unwrap());
+    Lazy::new(|| Regex::new(r"^[0-9a-f]{38}$|^[0-9a-f]{62}$").expect("constant regex"));
+pub(super) static FORCE_REQUIRED: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)contains modified or untracked files|is dirty").expect("constant regex")
+});
 
 pub(super) fn repository_args(repository: &Repository, args: Vec<String>) -> Vec<String> {
     let mut out = vec![
@@ -141,6 +144,14 @@ pub(super) async fn remove_file_force(path: &Path) {
 }
 
 /// A copied index must keep the timestamp Git uses to detect racily clean entries.
+/// [`copy_index`] on the blocking pool, for callers on the async runtime.
+pub(super) async fn copy_index_async(from: &Path, to: &Path) -> std::io::Result<()> {
+    let (from, to) = (from.to_path_buf(), to.to_path_buf());
+    tokio::task::spawn_blocking(move || copy_index(&from, &to))
+        .await
+        .map_err(std::io::Error::other)?
+}
+
 pub(super) fn copy_index(from: &Path, to: &Path) -> std::io::Result<()> {
     let info = std::fs::metadata(from)?;
     std::fs::copy(from, to)?;

@@ -109,7 +109,7 @@ impl ShellTool {
     }
 
     /// The call once its command started: starts its job, then moves it to the background or waits for it.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // reason: mirrors the upstream call shape; a parameter struct would touch every caller
     pub(super) async fn started(
         &self,
         info: oc_schema::message::ShellInfo,

@@ -82,7 +82,9 @@ pub(super) fn permission_params(
         }
         locs = Value::Array(seen.into_iter().map(|p| json!({"path": p})).collect());
     }
-    let o = call.as_object_mut().unwrap();
+    let o = call
+        .as_object_mut()
+        .expect("call is built as a JSON object");
     match tool {
         Some(t) => {
             o.insert("name".into(), json!(t.name));
@@ -161,7 +163,9 @@ fn insert_field_property(f: &Value, properties: &mut Map<String, Value>) {
     let base = |extra: Value| {
         let mut o = json!({"title": f.get("title"), "description": f.get("description")});
         if let Value::Object(e) = extra {
-            o.as_object_mut().unwrap().extend(e);
+            o.as_object_mut()
+                .expect("o is a json! object literal")
+                .extend(e);
         }
         o
     };
@@ -177,7 +181,9 @@ fn insert_field_property(f: &Value, properties: &mut Map<String, Value>) {
         if s(f, "type") == "string"
             && let Value::Object(c) = string_constraints()
         {
-            o.as_object_mut().unwrap().extend(c);
+            o.as_object_mut()
+                .expect("o is a json! object literal")
+                .extend(c);
         }
         clean(o)
     };
@@ -185,7 +191,9 @@ fn insert_field_property(f: &Value, properties: &mut Map<String, Value>) {
         "string" if !has_options(f) => {
             let mut p = base(json!({"type": "string"}));
             if let Value::Object(c) = string_constraints() {
-                p.as_object_mut().unwrap().extend(c);
+                p.as_object_mut()
+                    .expect("base() returns an object")
+                    .extend(c);
             }
             p["default"] = f.get("default").cloned().unwrap_or(Value::Null);
             properties.insert(key.clone(), clean(reorder_type(p)));
@@ -226,7 +234,7 @@ fn has_unsupported_field(fields: &[Value]) -> bool {
     let credential = regex::Regex::new(
         r"(?i)password|passphrase|secret|token|api[_ -]?key|credential|private[_ -]?key",
     )
-    .unwrap();
+    .expect("constant regex");
     for f in fields {
         let mut texts = vec![
             s(f, "key").to_string(),

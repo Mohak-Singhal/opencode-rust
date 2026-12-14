@@ -84,7 +84,8 @@ pub struct FileUpdate {
 
 fn strip_heredoc(input: &str) -> String {
     // /^(?:cat\s+)?<<(['"]?)(\w+)\1\s*\n([\s\S]*?)\n\2\s*$/
-    let re = regex::Regex::new(r#"^(?:cat\s+)?<<(['"]?)(\w+)(['"]?)\s*\n"#).unwrap();
+    let re =
+        regex::Regex::new(r#"^(?:cat\s+)?<<(['"]?)(\w+)(['"]?)\s*\n"#).expect("constant regex");
     let Some(caps) = re.captures(input) else {
         return input.to_string();
     };
@@ -93,8 +94,8 @@ fn strip_heredoc(input: &str) -> String {
     if open != close {
         return input.to_string();
     }
-    let tag = caps.get(2).unwrap().as_str();
-    let body_start = caps.get(0).unwrap().end();
+    let tag = caps.get(2).expect("group 2 is not optional").as_str();
+    let body_start = caps.get(0).expect("group 0 always matches").end();
     let rest = &input[body_start..];
     // Lazy body: the first "\n<tag><ws>*$" that ends the input.
     let mut search = 0;
@@ -344,7 +345,9 @@ fn parse_update(
         if chunks.is_empty() {
             chunks.push(UpdateFileChunk::default());
         }
-        let chunk = chunks.last_mut().unwrap();
+        let chunk = chunks
+            .last_mut()
+            .expect("a chunk was pushed above if empty");
         if line.is_empty() {
             chunk.old_lines.push(String::new());
             chunk.new_lines.push(String::new());
@@ -385,7 +388,7 @@ fn parse_update(
             reason: Some(format!("Update file hunk for path '{path}' is empty")),
         });
     }
-    let last = chunks.last().unwrap();
+    let last = chunks.last().expect("empty chunks returned an error above");
     if last.old_lines.is_empty() && last.new_lines.is_empty() {
         let line = js::trim(lines.get(index).map(String::as_str).unwrap_or("")).to_string();
         let reason = if line == "*** End Patch" {

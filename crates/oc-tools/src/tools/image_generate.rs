@@ -368,7 +368,6 @@ fn permission_message(error: PermissionError) -> String {
 }
 
 /// The background generation: call the image model, then save the image with the extension of its real format.
-#[allow(clippy::too_many_arguments)]
 async fn run(
     host: Arc<dyn ToolHost>,
     ctx: ToolContext,

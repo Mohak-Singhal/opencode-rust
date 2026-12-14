@@ -165,7 +165,10 @@ impl StdioTransport {
         let drained_rx =
             spawn_stderr_drain(stderr, self.stderr.clone(), self.options.server.clone());
 
-        let this = self.this.upgrade().expect("transport alive");
+        let this = self
+            .this
+            .upgrade()
+            .expect("&self is reached through the owning Arc, so the Weak upgrades");
         tokio::spawn(pump_stdout(this, stdout, handle, drained_rx));
         Ok(())
     }
@@ -362,6 +365,8 @@ fn send_signal(pid: Option<u32>, signal: Signal, _child: Option<&mut tokio::proc
         Signal::Kill => libc::SIGKILL,
     };
     // The child leads its own process group: signal the whole group so descendants go too.
+    // SAFETY: kill(2) takes plain integers and touches no Rust memory. The negative pid targets the process group
+    // the child leads (it was spawned with setsid).
     unsafe {
         libc::kill(-(pid as i32), sig);
     }

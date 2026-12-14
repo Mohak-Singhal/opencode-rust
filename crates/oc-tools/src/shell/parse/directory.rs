@@ -134,11 +134,13 @@ fn directory_argument(
     // PowerShell exposes environment variables through $env:NAME and provides these
     // automatic directory variables. Expand only values we can determine without executing code.
     static BRACED_ENV: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)\$\{env:([^}]+)\}").unwrap());
-    static ENV: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)\$env:([A-Za-z_][A-Za-z0-9_]*)").unwrap());
-    static AUTOMATIC: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)\$(?:\{(HOME|PWD|PSHOME)\}|(HOME|PWD|PSHOME))").unwrap());
+        LazyLock::new(|| Regex::new(r"(?i)\$\{env:([^}]+)\}").expect("constant regex"));
+    static ENV: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\$env:([A-Za-z_][A-Za-z0-9_]*)").expect("constant regex")
+    });
+    static AUTOMATIC: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\$(?:\{(HOME|PWD|PSHOME)\}|(HOME|PWD|PSHOME))").expect("constant regex")
+    });
     let text = BRACED_ENV.replace_all(&text, |c: &regex::Captures| {
         environment(&c[1]).unwrap_or_default()
     });
@@ -149,7 +151,7 @@ fn directory_argument(
     let mut expanded = String::new();
     let mut last_end = 0;
     for captures in AUTOMATIC.captures_iter(&text) {
-        let whole = captures.get(0).unwrap();
+        let whole = captures.get(0).expect("group 0 always matches");
         if captures.get(2).is_some() {
             let after = &text[whole.end()..];
             if !(after.is_empty() || after.starts_with('/') || after.starts_with('\\')) {
@@ -209,9 +211,9 @@ fn expand_known_directory(
         }
         // `~-`, `~+N`, `~-N` and `~N` name directory-stack entries.
         static STACK: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^~(?:[-+][0-9]*|[0-9]+)").unwrap());
+            LazyLock::new(|| Regex::new(r"^~(?:[-+][0-9]*|[0-9]+)").expect("constant regex"));
         static USER: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^~([A-Za-z_][A-Za-z0-9._-]*)").unwrap());
+            LazyLock::new(|| Regex::new(r"^~([A-Za-z_][A-Za-z0-9._-]*)").expect("constant regex"));
         let bounded = |end: usize| resolved[end..].is_empty() || resolved[end..].starts_with('/');
         if STACK.find(&resolved).is_some_and(|m| bounded(m.end())) {
             return None;
@@ -252,6 +254,7 @@ fn current_username() -> Option<String> {
     #[cfg(unix)]
     {
         let mut buffer = vec![0 as libc::c_char; 16 * 1024];
+        // SAFETY: `passwd` is a plain C struct of integers and pointers, for which all-zero bytes is a valid value.
         let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
         let mut found: *mut libc::passwd = std::ptr::null_mut();
         // SAFETY: getpwuid_r writes into `entry` and `buffer`, which outlive the call and the reads below.

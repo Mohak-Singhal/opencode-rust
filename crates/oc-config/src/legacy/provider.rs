@@ -225,7 +225,7 @@ fn provider_options(
     let headers = options.get("headers").filter(|h| is_record(h)).map(|h| {
         Value::Object(
             h.as_object()
-                .unwrap()
+                .expect("filtered by is_record")
                 .iter()
                 .filter(|(_, v)| v.is_string())
                 .map(|(k, v)| (k.clone(), v.clone()))

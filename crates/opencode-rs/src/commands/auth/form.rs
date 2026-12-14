@@ -61,11 +61,15 @@ pub(super) fn validate_text(field: &Value, value: &str) -> Option<String> {
     text_issue(field, value, Profile::Cli).map(|issue| match issue {
         TextIssue::TooShort(_) => format!(
             "Must be at least {} characters",
-            field["minLength"].as_u64().unwrap()
+            field["minLength"]
+                .as_u64()
+                .expect("TooShort is only reported for a u64 bound under Profile::Cli")
         ),
         TextIssue::TooLong(_) => format!(
             "Must be at most {} characters",
-            field["maxLength"].as_u64().unwrap()
+            field["maxLength"]
+                .as_u64()
+                .expect("TooLong is only reported for a u64 bound under Profile::Cli")
         ),
         TextIssue::PatternMismatch | TextIssue::InvalidPattern => "Invalid format".into(),
         TextIssue::Email => "Expected an email address".into(),

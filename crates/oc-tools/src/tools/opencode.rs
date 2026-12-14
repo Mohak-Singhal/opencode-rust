@@ -137,7 +137,7 @@ pub fn remove_failure(directory: &str, error: &WorktreeRemoveError) -> String {
 }
 
 /// `models` filtering/sorting/paging.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // reason: mirrors the upstream call shape; a parameter struct would touch every caller
 pub fn models_page(
     models: Vec<ModelSummary>,
     names: &[(String, String)],

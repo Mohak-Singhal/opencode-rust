@@ -521,7 +521,10 @@ impl Live<'_> {
             return;
         };
         if channel.queued.load(Ordering::SeqCst) > STALLED_CHANNEL_BYTES {
-            let channel = self.channels.remove(&conn).expect("channel");
+            let channel = self
+                .channels
+                .remove(&conn)
+                .expect("the channel was looked up above");
             channel.task.abort();
             self.outbound
                 .control(bridge::reset(conn, code::UPSTREAM_IO_ERROR));
@@ -542,7 +545,7 @@ impl Live<'_> {
 
 /// Terminates TLS for one public connection and forwards it to the target, after writing `preamble` (a PROXY
 /// protocol header) when the route has one.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // reason: mirrors the upstream call shape; a parameter struct would touch every caller
 async fn channel(
     conn: u32,
     target: names::Target,

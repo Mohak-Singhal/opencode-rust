@@ -119,7 +119,7 @@ impl Input {
             .iter()
             .map(|(k, v)| (k.to_string(), conv(v)))
             .collect();
-        serde_json::to_string(&Value::Object(obj)).unwrap()
+        serde_json::to_string(&Value::Object(obj)).expect("serializing a JSON value cannot fail")
     }
 }
 

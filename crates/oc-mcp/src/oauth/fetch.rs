@@ -94,7 +94,7 @@ static CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
     oc_util::http::client_builder()
         .redirect(reqwest::redirect::Policy::limited(20))
         .build()
-        .expect("reqwest client")
+        .expect("reqwest client builder with static options cannot fail")
 });
 
 /// The process-wide HTTP client.
@@ -329,7 +329,10 @@ impl Fetcher {
 pub fn parse_error_response(status: u16, body: &str) -> McpError {
     match serde_json::from_str::<Value>(body) {
         Ok(Value::Object(obj)) if obj.get("error").is_some_and(Value::is_string) => {
-            let code = obj["error"].as_str().unwrap().to_string();
+            let code = obj["error"]
+                .as_str()
+                .expect("match guard checked error is a string")
+                .to_string();
             let message = obj
                 .get("error_description")
                 .and_then(Value::as_str)

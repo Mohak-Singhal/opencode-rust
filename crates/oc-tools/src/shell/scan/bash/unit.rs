@@ -37,7 +37,6 @@ pub(super) fn bash_append_char(text: &mut BashText, value: char) {
 
 // Scans one quoting or expansion unit at index into commands, appending its text when given a sink.
 // Returns the unit's last index, or None when the character is ordinary text.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn scan_bash_unit(
     input: &Input,
     index: usize,
@@ -178,7 +177,6 @@ pub(super) fn scan_bash_unit(
 }
 
 // Scans to the span's unnested close character and returns its index; a span without one runs to the end.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn scan_bash_span(
     input: &Input,
     start: usize,

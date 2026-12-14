@@ -371,19 +371,24 @@ pub(super) fn make_date_parts(mask: &str) -> Vec<DatePart> {
         regex::Regex::new(
             r#"\\(.)|"((?:\\["\\]|[^"])+)"|(D[Do]?|d{3,4}|d)|(M{1,4})|(YY(?:YY)?)|([aA])|([Hh]{1,2})|(m{1,2})|(s{1,2})|(S{1,4})|."#,
         )
-        .unwrap()
+        .expect("constant regex")
     });
     static UNESCAPE: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"\\(.)").unwrap());
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\\(.)").expect("constant regex"));
     let mut parts: Vec<DatePart> = vec![];
     for caps in RE.captures_iter(mask) {
-        let whole = caps.get(0).unwrap().as_str();
+        let whole = caps.get(0).expect("group 0 always matches").as_str();
         let group = (1..=10).find(|&i| caps.get(i).is_some());
         let part = match group {
             Some(2) => DatePart {
                 kind: PartKind::Token,
                 token: UNESCAPE
-                    .replace_all(caps.get(2).unwrap().as_str(), "$1")
+                    .replace_all(
+                        caps.get(2)
+                            .expect("group 2 is present in this alternation")
+                            .as_str(),
+                        "$1",
+                    )
                     .into_owned(),
             },
             Some(g @ 3..=10) => {
@@ -399,12 +404,20 @@ pub(super) fn make_date_parts(mask: &str) -> Vec<DatePart> {
                 };
                 DatePart {
                     kind,
-                    token: caps.get(g).unwrap().as_str().to_string(),
+                    token: caps
+                        .get(g)
+                        .expect("g was chosen from a group that matched")
+                        .as_str()
+                        .to_string(),
                 }
             }
             Some(1) => DatePart {
                 kind: PartKind::Token,
-                token: caps.get(1).unwrap().as_str().to_string(),
+                token: caps
+                    .get(1)
+                    .expect("group 1 is present in this alternation")
+                    .as_str()
+                    .to_string(),
             },
             _ => DatePart {
                 kind: PartKind::Token,
