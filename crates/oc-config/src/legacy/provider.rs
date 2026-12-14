@@ -300,21 +300,7 @@ fn migrate_model(info: &ModelV1, npm: Option<&str>) -> Map<String, Value> {
     if let Some(options) = options.as_mut()
         && disable_binding
     {
-        for key in ["thinking", "reasoningConfig"] {
-            let Some(Value::Object(inner)) = options.get(key) else {
-                continue;
-            };
-            if inner.get("blockBinding") != Some(&Value::Bool(false)) {
-                continue;
-            }
-            let mut rest = inner.clone();
-            rest.remove("blockBinding");
-            if !rest.is_empty() {
-                options.insert(key.into(), Value::Object(rest));
-                continue;
-            }
-            options.shift_remove(key);
-        }
+        drop_disabled_binding_flags(options);
     }
     let compatible = info.provider_npm.as_deref().or(npm) == Some("@ai-sdk/openai-compatible");
     let split = |input: &Map<String, Value>| -> (Map<String, Value>, Option<Map<String, Value>>) {
@@ -327,60 +313,9 @@ fn migrate_model(info: &ModelV1, npm: Option<&str>) -> Map<String, Value> {
     let migrated = options.as_ref().map(split);
     let settings = migrated.as_ref().map(|(s, _)| s.clone());
     let body = migrated.and_then(|(_, b)| b);
-    // Model.compatibility(interleaved)
-    let compatibility = match &info.interleaved {
-        Some(Value::String(s)) => Some(json!({ "reasoningField": s })),
-        Some(Value::Object(m)) => m
-            .get("field")
-            .and_then(Value::as_str)
-            .map(|f| json!({ "reasoningField": f })),
-        _ => None,
-    };
-    let compatibility = if disable_binding {
-        let mut c = compatibility
-            .and_then(|c| c.as_object().cloned())
-            .unwrap_or_default();
-        c.insert("supportsThinkingBlockBinding".into(), Value::Bool(false));
-        Some(Value::Object(c))
-    } else {
-        compatibility
-    };
-    let cost = info.cost.as_ref().map(|(base, over)| {
-        let tier = |c: &CostV1| {
-            let mut cache = Map::new();
-            insert_opt(&mut cache, "read", c.cache_read.clone().map(Value::Number));
-            insert_opt(&mut cache, "write", c.cache_write.clone().map(Value::Number));
-            (c.input.clone(), c.output.clone(), cache)
-        };
-        let (i, o, cache) = tier(base);
-        let mut list = vec![json!({ "input": i, "output": o, "cache": cache })];
-        if let Some(over) = over {
-            let (i, o, cache) = tier(over);
-            list.push(json!({ "tier": { "type": "context", "size": 200000 }, "input": i, "output": o, "cache": cache }));
-        }
-        Value::Array(list)
-    });
-    // Only the given capabilities (2.2.7): unset ones fall back to the base model's, then the defaults.
-    let capabilities = if info.tool_call.is_some()
-        || info.modalities_input.is_some()
-        || info.modalities_output.is_some()
-    {
-        let mut c = Map::new();
-        insert_opt(&mut c, "tools", info.tool_call.map(Value::Bool));
-        insert_opt(
-            &mut c,
-            "input",
-            info.modalities_input.as_ref().map(|v| json!(v)),
-        );
-        insert_opt(
-            &mut c,
-            "output",
-            info.modalities_output.as_ref().map(|v| json!(v)),
-        );
-        Some(Value::Object(c))
-    } else {
-        None
-    };
+    let compatibility = model_compatibility(info, disable_binding);
+    let cost = model_cost(info);
+    let capabilities = model_capabilities(info);
     let settings = match (&info.provider_api, settings) {
         (Some(api), s) => {
             let mut s = s.unwrap_or_default();
@@ -428,26 +363,114 @@ fn migrate_model(info: &ModelV1, npm: Option<&str>) -> Map<String, Value> {
     if info.status.as_deref() == Some("deprecated") {
         out.insert("disabled".into(), Value::Bool(true));
     }
-    if let Some((context, input, output)) = &info.limit {
-        let mut limit = Map::new();
-        insert_opt(
-            &mut limit,
-            "context",
-            context.as_ref().map(|c| json!(trunc_int(c))),
-        );
-        insert_opt(
-            &mut limit,
-            "input",
-            input.as_ref().map(|i| json!(trunc_int(i))),
-        );
-        insert_opt(
-            &mut limit,
-            "output",
-            output.as_ref().map(|o| json!(trunc_int(o))),
-        );
-        out.insert("limit".into(), Value::Object(limit));
+    if let Some(limit) = model_limit(info) {
+        out.insert("limit".into(), limit);
     }
     out
+}
+
+/// Removes the `blockBinding: false` marker from the thinking options, dropping keys left empty.
+fn drop_disabled_binding_flags(options: &mut Map<String, Value>) {
+    for key in ["thinking", "reasoningConfig"] {
+        let Some(Value::Object(inner)) = options.get(key) else {
+            continue;
+        };
+        if inner.get("blockBinding") != Some(&Value::Bool(false)) {
+            continue;
+        }
+        let mut rest = inner.clone();
+        rest.remove("blockBinding");
+        if !rest.is_empty() {
+            options.insert(key.into(), Value::Object(rest));
+            continue;
+        }
+        options.shift_remove(key);
+    }
+}
+
+/// `Model.compatibility(interleaved)` plus the thinking-block-binding switch.
+fn model_compatibility(info: &ModelV1, disable_binding: bool) -> Option<Value> {
+    let compatibility = match &info.interleaved {
+        Some(Value::String(s)) => Some(json!({ "reasoningField": s })),
+        Some(Value::Object(m)) => m
+            .get("field")
+            .and_then(Value::as_str)
+            .map(|f| json!({ "reasoningField": f })),
+        _ => None,
+    };
+    let compatibility = if disable_binding {
+        let mut c = compatibility
+            .and_then(|c| c.as_object().cloned())
+            .unwrap_or_default();
+        c.insert("supportsThinkingBlockBinding".into(), Value::Bool(false));
+        Some(Value::Object(c))
+    } else {
+        compatibility
+    };
+    compatibility
+}
+
+fn model_cost(info: &ModelV1) -> Option<Value> {
+    info.cost.as_ref().map(|(base, over)| {
+        let tier = |c: &CostV1| {
+            let mut cache = Map::new();
+            insert_opt(&mut cache, "read", c.cache_read.clone().map(Value::Number));
+            insert_opt(&mut cache, "write", c.cache_write.clone().map(Value::Number));
+            (c.input.clone(), c.output.clone(), cache)
+        };
+        let (i, o, cache) = tier(base);
+        let mut list = vec![json!({ "input": i, "output": o, "cache": cache })];
+        if let Some(over) = over {
+            let (i, o, cache) = tier(over);
+            list.push(json!({ "tier": { "type": "context", "size": 200000 }, "input": i, "output": o, "cache": cache }));
+        }
+        Value::Array(list)
+    })
+}
+
+fn model_capabilities(info: &ModelV1) -> Option<Value> {
+    // Only the given capabilities (2.2.7): unset ones fall back to the base model's, then the defaults.
+    if info.tool_call.is_some()
+        || info.modalities_input.is_some()
+        || info.modalities_output.is_some()
+    {
+        let mut c = Map::new();
+        insert_opt(&mut c, "tools", info.tool_call.map(Value::Bool));
+        insert_opt(
+            &mut c,
+            "input",
+            info.modalities_input.as_ref().map(|v| json!(v)),
+        );
+        insert_opt(
+            &mut c,
+            "output",
+            info.modalities_output.as_ref().map(|v| json!(v)),
+        );
+        Some(Value::Object(c))
+    } else {
+        None
+    }
+}
+
+fn model_limit(info: &ModelV1) -> Option<Value> {
+    let (context, input, output) = info.limit.as_ref()?;
+    let mut limit = Map::new();
+    insert_opt(
+        &mut limit,
+        "context",
+        context.as_ref().map(|c| json!(trunc_int(c))),
+    );
+    insert_opt(
+        &mut limit,
+        "input",
+        input.as_ref().map(|i| json!(trunc_int(i))),
+    );
+    insert_opt(
+        &mut limit,
+        "output",
+        output.as_ref().map(|o| json!(trunc_int(o))),
+    );
+    Some(Value::Object(limit))
 }
 
 /// `Math.max(MIN_SAFE_INTEGER, Math.min(MAX_SAFE_INTEGER, Math.trunc(value)))`
