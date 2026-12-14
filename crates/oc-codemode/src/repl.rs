@@ -23,9 +23,9 @@
 //! Mid-cell suspend/resume is intentionally NOT implemented here (deferred to
 //! leaf-1.2.3): interrupting a cell behaves exactly as in one-shot execution.
 
+use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
-use parking_lot::Mutex;
 use std::sync::{Arc, mpsc};
 
 use serde_json::Value as Json;

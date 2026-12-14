@@ -451,7 +451,11 @@ fn shortest_digits(x: f64) -> (String, i32) {
     let mut buffer = ryu_js::Buffer::new();
     let text = buffer.format(x);
     let (mantissa, exp) = match text.split_once('e') {
-        Some((m, e)) => (m, e.parse::<i32>().expect("ryu_js exponents are small integers")),
+        Some((m, e)) => (
+            m,
+            e.parse::<i32>()
+                .expect("ryu_js exponents are small integers"),
+        ),
         None => (text, 0),
     };
     let (int_part, frac_part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
@@ -559,7 +563,11 @@ pub fn to_radix_string(value: f64, radix: u32) -> String {
         let mut odd = false;
         if radix & 1 == 1 {
             for c in int_big.to_str_radix(radix).bytes() {
-                odd ^= ((c as char).to_digit(36).expect("to_str_radix emits base-36 digits") & 1) == 1;
+                odd ^= ((c as char)
+                    .to_digit(36)
+                    .expect("to_str_radix emits base-36 digits")
+                    & 1)
+                    == 1;
             }
         }
         loop {

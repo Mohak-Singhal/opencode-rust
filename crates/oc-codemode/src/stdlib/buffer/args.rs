@@ -32,7 +32,11 @@ pub(super) fn argument(value: &Value) -> Arg {
         Value::BigInt(n) => Arg::BigInt(n.clone()),
         Value::String(s) => Arg::String(s.clone()),
         Value::Symbol(s) => Arg::Symbol(s.description().to_string()),
-        Value::Object(o) if o.bytes().is_some() => Arg::Bytes(o.bytes().expect("the guard checked bytes() is Some").clone()),
+        Value::Object(o) if o.bytes().is_some() => Arg::Bytes(
+            o.bytes()
+                .expect("the guard checked bytes() is Some")
+                .clone(),
+        ),
         other => Arg::Number(coerce_to_number(other)),
     }
 }

@@ -239,7 +239,9 @@ pub fn to_host_regex(value: &Value, method: &str, extra_flags: &str) -> JsResult
 pub fn construct_regexp(args: &[Value], proto: &Obj) -> JsResult<Obj> {
     let first = arg(args, 0);
     let pattern = match &first {
-        v if as_regexp(v).is_some() => as_regexp(v).expect("the guard checked as_regexp is Some").source_js(),
+        v if as_regexp(v).is_some() => as_regexp(v)
+            .expect("the guard checked as_regexp is Some")
+            .source_js(),
         Value::Undefined => JsStr::empty(),
         other => coerce_to_string(other),
     };

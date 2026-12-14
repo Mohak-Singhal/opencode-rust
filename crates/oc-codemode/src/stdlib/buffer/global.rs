@@ -35,7 +35,11 @@ fn self_bytes(this: &Value, name: &str) -> JsResult<BytesData> {
     receiver(this, &format!("Buffer.prototype.{name}"), |o| {
         o.bytes().is_some()
     })
-    .map(|o| o.bytes().expect("the receiver check required bytes()").clone())
+    .map(|o| {
+        o.bytes()
+            .expect("the receiver check required bytes()")
+            .clone()
+    })
 }
 
 fn bytes_from(value: &Value, second: &Value, third: &Value) -> JsResult<Vec<u8>> {
@@ -262,7 +266,11 @@ fn buffer_concat(rt: &Rt, _site: Site, _this: Value, args: Vec<Value>) -> NResul
         let mut parts = Vec::with_capacity(items.len());
         for item in &items {
             match item {
-                Value::Object(o) if o.bytes().is_some() => parts.push(o.bytes().expect("the guard checked bytes() is Some").to_vec()),
+                Value::Object(o) if o.bytes().is_some() => parts.push(
+                    o.bytes()
+                        .expect("the guard checked bytes() is Some")
+                        .to_vec(),
+                ),
                 other => {
                     return Err(type_error(format!(
                         "Buffer.concat expects an array of Buffers, received {} in it.",

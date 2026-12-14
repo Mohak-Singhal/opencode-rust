@@ -228,7 +228,10 @@ fn construct_date(rt: &Rt, site: Site, args: Vec<Value>, proto: Obj) -> NResult 
     match args.len() {
         0 => NResult::Ready(Ok(new_date(&proto, now()))),
         1 => {
-            let value = args.into_iter().next().expect("args has exactly one element");
+            let value = args
+                .into_iter()
+                .next()
+                .expect("args has exactly one element");
             if let Value::Object(o) = &value
                 && let ObjKind::Date(t) = o.kind()
             {

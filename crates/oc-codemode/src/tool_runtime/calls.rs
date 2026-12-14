@@ -122,7 +122,10 @@ fn tool_work(
                 Vec::new(),
             ));
         }
-        let raw_input = normalized.into_iter().next().expect("normalized has exactly one element");
+        let raw_input = normalized
+            .into_iter()
+            .next()
+            .expect("normalized has exactly one element");
         // A freeform tool takes its one string field directly.
         let raw_input = match (&raw_input, def.as_ref().and_then(|d| d.string_parameter())) {
             (Some(Json::String(text)), Some(parameter)) => Some(json!({ (parameter.name): text })),
@@ -167,11 +170,18 @@ fn tool_work(
         let outcome: Result<Option<Json>, Thrown> = match search_request {
             Some(request) => Ok(Some(tools.prepared.search(&request))),
             None => match host.call(&name, input).await {
-                Ok(value) => Ok(if def.as_ref().expect("def is Some on the non-search path").output.is_none() {
-                    None
-                } else {
-                    value
-                }),
+                Ok(value) => Ok(
+                    if def
+                        .as_ref()
+                        .expect("def is Some on the non-search path")
+                        .output
+                        .is_none()
+                    {
+                        None
+                    } else {
+                        value
+                    },
+                ),
                 Err(ToolCallError::Failure(m)) => Err(Thrown::ToolFailure(m.into())),
                 Err(ToolCallError::InvalidOutput(m)) => Err(tool_runtime_error(
                     DiagnosticKind::InvalidToolOutput,
@@ -180,7 +190,10 @@ fn tool_work(
                 )),
             },
         };
-        let call = guard.call.take().expect("call was set when the guard was built");
+        let call = guard
+            .call
+            .take()
+            .expect("call was set when the guard was built");
         let result = match &outcome {
             Ok(v) => CallResult::Success(v.clone()),
             Err(Thrown::ToolFailure(m)) => CallResult::Failure(m.to_string()),

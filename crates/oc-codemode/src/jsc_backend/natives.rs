@@ -55,8 +55,9 @@ pub(super) unsafe extern "C-unwind" fn call_native(
     })) {
         Ok(Ok(value)) => value,
         Ok(Err(message)) => {
-            let text = CString::new(message)
-                .unwrap_or_else(|_| CString::new("Host call failed.").expect("the literal has no NUL byte"));
+            let text = CString::new(message).unwrap_or_else(|_| {
+                CString::new("Host call failed.").expect("the literal has no NUL byte")
+            });
             // SAFETY: `text` is a NUL-terminated CString that outlives the call.
             let js_string = unsafe { JSStringCreateWithUTF8CString(text.as_ptr()) };
             // SAFETY: `context` is the live context JavaScriptCore passed to this callback, and `js_string` was just created and is still live.

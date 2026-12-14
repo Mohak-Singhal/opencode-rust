@@ -1,11 +1,11 @@
 //! The Bun prototype backend: runs Code Mode programs and REPL session operations in sandboxed Bun worker
 //! processes, pooled per backend and pinned per session, bridging tools and extensions over JSON lines.
 
+use parking_lot::Mutex;
 use serde::Serialize;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ChildStdin;
-use parking_lot::Mutex;
 use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;

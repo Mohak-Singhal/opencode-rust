@@ -65,7 +65,10 @@ pub(crate) fn bound_output(result: ExecResult, max: usize) -> ExecResult {
     let mut kept_warnings = Vec::new();
     let mut warning_bytes = 0;
     for w in &warnings {
-        let bytes = serde_json::to_string(w).expect("plain data types serialize to JSON").len() + 1;
+        let bytes = serde_json::to_string(w)
+            .expect("plain data types serialize to JSON")
+            .len()
+            + 1;
         if warning_bytes + bytes > max {
             break;
         }

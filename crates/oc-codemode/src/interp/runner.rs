@@ -164,7 +164,11 @@ impl Wake for HostWaker {
         self.wake_by_ref()
     }
     fn wake_by_ref(self: &Arc<Self>) {
-        let mut queue = self.external.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let mut queue = self
+            .external
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         queue.push(self.id);
         self.external.cond.notify_all();
     }
@@ -353,7 +357,11 @@ impl Runner {
     /// blocking call's future was among them.
     fn wait_host(&self, limit: Option<Instant>) -> bool {
         let woken: Vec<usize> = {
-            let mut queue = self.external.queue.lock().unwrap_or_else(|e| e.into_inner());
+            let mut queue = self
+                .external
+                .queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if queue.is_empty() {
                 let wait = match limit {
                     Some(d) => d
@@ -362,11 +370,11 @@ impl Runner {
                     None => Duration::from_millis(50),
                 };
                 queue = self
-                .external
-                .cond
-                .wait_timeout(queue, wait)
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
+                    .external
+                    .cond
+                    .wait_timeout(queue, wait)
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
             }
             std::mem::take(&mut *queue)
         };
@@ -408,7 +416,11 @@ impl Runner {
 
     /// Wakes the main loop without resuming anything (cancellation).
     pub fn notify(&self) {
-        let _guard = self.external.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = self
+            .external
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         self.external.cond.notify_all();
     }
 

@@ -31,7 +31,10 @@ impl Parser<'_> {
             match char::from_u32(c) {
                 Some('|') => {
                     self.i += 1;
-                    let frame = self.frames.last_mut().expect("the root name frame is never popped");
+                    let frame = self
+                        .frames
+                        .last_mut()
+                        .expect("the root name frame is never popped");
                     let current = std::mem::take(&mut frame.current);
                     frame.done.extend(current);
                     last = Token::None;
