@@ -33,7 +33,9 @@ use self::container::{check_array, check_object};
 use self::describe::{
     deref, is_empty_object, js, literal, literals, mismatch, runtime_type, same_literal, type_of,
 };
-use self::scalar::{check_number, check_string, starts_with_prefix};
+#[cfg(test)]
+use self::scalar::starts_with_prefix;
+use self::scalar::{check_number, check_string};
 use self::union::check_union;
 
 struct Doc {

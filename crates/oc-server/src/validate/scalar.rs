@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::{Issue, Seg, issue, js, literal, mismatch};
+use super::{BETWEEN, Issue, Seg, issue, js, mismatch};
 
 pub(super) fn check_string(
     schema: &Value,
