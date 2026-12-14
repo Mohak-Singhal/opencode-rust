@@ -19,6 +19,7 @@ use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
+mod assistant;
 mod js;
 mod migrate;
 mod next_db;
