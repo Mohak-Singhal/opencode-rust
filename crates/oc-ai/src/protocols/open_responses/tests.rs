@@ -1,3 +1,5 @@
+//! Unit tests for `crate::protocols::open_responses`.
+
 use super::*;
 
 #[test]
