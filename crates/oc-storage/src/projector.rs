@@ -101,7 +101,7 @@ impl Database {
                 hook(c, i, seq)?;
                 seqs.push(seq);
             }
-            let last = *seqs.last().unwrap();
+            let last = *seqs.last().expect("events is non-empty, checked above");
             if events.len() == 1 {
                 store_seq(c, &aggregate, last)?;
             } else {
@@ -143,7 +143,8 @@ impl Database {
 }
 
 fn json_opt<T: serde::Serialize>(v: &Option<T>) -> Option<String> {
-    v.as_ref().map(|v| serde_json::to_string(v).unwrap())
+    v.as_ref()
+        .map(|v| serde_json::to_string(v).expect("event fields are plain serializable data"))
 }
 
 fn touch(c: &Connection, session: &str, created: u64) -> rusqlite::Result<()> {
@@ -179,7 +180,7 @@ fn apply_usage(
 
 fn fork_title(value: Option<String>) -> Option<String> {
     let value = value?;
-    let re = regex::Regex::new(r"^(.+) \(fork #(\d+)\)$").unwrap();
+    let re = regex::Regex::new(r"^(.+) \(fork #(\d+)\)$").expect("constant regex");
     if let Some(m) = re.captures(&value) {
         let n: u64 = m[2].parse().unwrap_or(0);
         return Some(format!("{} (fork #{})", &m[1], n + 1));
