@@ -166,6 +166,135 @@ async fn run_plain(
     Ok(0)
 }
 
+/// Waits until the fixed port can be bound. `Ok(true)` means a compatible service already owns it.
+async fn wait_for_free_port(
+    hostname: &str,
+    port: u16,
+    file: &std::path::Path,
+    url: &str,
+    deadline: Instant,
+) -> anyhow::Result<bool> {
+    let host = hostname
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    loop {
+        match std::net::TcpListener::bind((host.as_str(), port)) {
+            Ok(l) => {
+                drop(l);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                if Instant::now() >= deadline {
+                    anyhow::bail!(crate::port_owner::in_use_message(port, hostname));
+                }
+                let left = deadline.saturating_duration_since(Instant::now());
+                if service::incumbent(file, url, left.min(service::PROBE_TIMEOUT))
+                    .await
+                    .is_some()
+                {
+                    return Ok(true);
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(false)
+}
+
+/// Starts the server, retrying while the port is taken. `Ok(None)` means a compatible service took it.
+#[allow(clippy::too_many_arguments)]
+async fn serve_when_free(
+    rt: &crate::runtime::Runtime,
+    hostname: &str,
+    port: u16,
+    cors: &[String],
+    password: &str,
+    global: &Global,
+    web_ui: &WebUiSource,
+    file: &std::path::Path,
+    url: &str,
+    deadline: Instant,
+) -> anyhow::Result<Option<oc_server::RunningServer>> {
+    loop {
+        match crate::runtime::serve(
+            rt,
+            server_options(
+                hostname,
+                Some(port),
+                cors.to_vec(),
+                password,
+                global,
+                web_ui,
+            ),
+        )
+        .await
+        {
+            Ok((s, engine)) => {
+                // The managed service owns restart continuity.
+                oc_backend::resume_suspended(&engine);
+                oc_backend::prefetch_pty(&engine).await;
+                return Ok(Some(s));
+            }
+            Err(e) if addr_in_use(&e) => {
+                if Instant::now() >= deadline {
+                    anyhow::bail!(crate::port_owner::in_use_message(port, hostname));
+                }
+                if service::incumbent(file, url, service::PROBE_TIMEOUT)
+                    .await
+                    .is_some()
+                {
+                    return Ok(None);
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Writes the registration file, retrying like `fs.rename` upstream: a contender may poll it meanwhile.
+fn write_registration_with_retry(
+    file: &std::path::Path,
+    registration: &Registration,
+) -> anyhow::Result<()> {
+    let mut attempt = 0;
+    while let Err(e) = write_registration(file, registration) {
+        if attempt >= 20 {
+            return Err(e.into());
+        }
+        attempt += 1;
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+type Tunnel = (
+    tokio::sync::watch::Sender<bool>,
+    tokio::task::JoinHandle<()>,
+);
+
+/// Starts the remote access tunnel for `route` against the server's local address.
+fn start_tunnel(server: &oc_server::RunningServer, route: String) -> Tunnel {
+    let addr = server.local_addr();
+    // A wildcard bind also listens on loopback, which is all the tunnel needs to reach.
+    let target = if addr.ip().is_unspecified() {
+        format!("127.0.0.1:{}", addr.port())
+    } else {
+        addr.to_string()
+    };
+    let meta = server.meta();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(crate::remote_tunnel::run(
+        route,
+        target,
+        move |url| meta.set_extra_urls(url.into_iter().collect()),
+        stopped,
+    ));
+    (stop, task)
+}
+
 async fn run_service(
     global: &Global,
     hostname: Option<String>,
@@ -201,71 +330,26 @@ async fn run_service(
     let cors = cors.or(info.cors.clone()).unwrap_or_default();
 
     // Election: whoever binds the fixed port owns the service.
-    let host = hostname
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_string();
     let deadline = Instant::now() + Duration::from_secs(15);
-    let mut contended = false;
-    loop {
-        match std::net::TcpListener::bind((host.as_str(), port)) {
-            Ok(l) => {
-                drop(l);
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                contended = true;
-                if Instant::now() >= deadline {
-                    anyhow::bail!(crate::port_owner::in_use_message(port, &hostname));
-                }
-                let left = deadline.saturating_duration_since(Instant::now());
-                if service::incumbent(&options.file, &url, left.min(service::PROBE_TIMEOUT))
-                    .await
-                    .is_some()
-                {
-                    return Ok(0);
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            Err(e) => return Err(e.into()),
-        }
+    if wait_for_free_port(&hostname, port, &options.file, &url, deadline).await? {
+        return Ok(0);
     }
-    let _ = contended;
     let rt = crate::runtime::build(global)?;
-    let server = loop {
-        match crate::runtime::serve(
-            &rt,
-            server_options(
-                &hostname,
-                Some(port),
-                cors.clone(),
-                &password,
-                global,
-                &web_ui,
-            ),
-        )
-        .await
-        {
-            Ok((s, engine)) => {
-                // The managed service owns restart continuity.
-                oc_backend::resume_suspended(&engine);
-                oc_backend::prefetch_pty(&engine).await;
-                break s;
-            }
-            Err(e) if addr_in_use(&e) => {
-                if Instant::now() >= deadline {
-                    anyhow::bail!(crate::port_owner::in_use_message(port, &hostname));
-                }
-                if service::incumbent(&options.file, &url, service::PROBE_TIMEOUT)
-                    .await
-                    .is_some()
-                {
-                    return Ok(0);
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            Err(e) => return Err(e),
-        }
+    let Some(server) = serve_when_free(
+        &rt,
+        &hostname,
+        port,
+        &cors,
+        &password,
+        global,
+        &web_ui,
+        &options.file,
+        &url,
+        deadline,
+    )
+    .await?
+    else {
+        return Ok(0);
     };
     // onListen: persist the password, then register.
     if info.password.as_deref().is_none_or(str::is_empty) {
@@ -273,15 +357,7 @@ async fn run_service(
     }
     let bound = server.url().to_string();
     let registration = Registration::new(VERSION, &bound, &password);
-    // Retried like `fs.rename` upstream: a contender may poll the registration file meanwhile.
-    let mut attempt = 0;
-    while let Err(e) = write_registration(&options.file, &registration) {
-        if attempt >= 20 {
-            return Err(e.into());
-        }
-        attempt += 1;
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    write_registration_with_retry(&options.file, &registration)?;
     // Remote access: the tunnel holds the service's route and its URL joins the server's URLs while attached. Managed
     // policy can turn remote access off (v2.4.6 #68919), and then the tunnel does not start.
     let remote = match (info.remote.clone(), remote_access_denied(&server).await) {
@@ -291,24 +367,7 @@ async fn run_service(
         }
         (remote, _) => remote,
     };
-    let tunnel = remote.map(|remote| {
-        let addr = server.local_addr();
-        // A wildcard bind also listens on loopback, which is all the tunnel needs to reach.
-        let target = if addr.ip().is_unspecified() {
-            format!("127.0.0.1:{}", addr.port())
-        } else {
-            addr.to_string()
-        };
-        let meta = server.meta();
-        let (stop, stopped) = tokio::sync::watch::channel(false);
-        let task = tokio::spawn(crate::remote_tunnel::run(
-            remote.route,
-            target,
-            move |url| meta.set_extra_urls(url.into_iter().collect()),
-            stopped,
-        ));
-        (stop, task)
-    });
+    let tunnel = remote.map(|remote| start_tunnel(&server, remote.route));
     crate::term::write_stdout(&format!("server listening on {bound}\n"));
     let file = options.file.clone();
     tokio::select! {
