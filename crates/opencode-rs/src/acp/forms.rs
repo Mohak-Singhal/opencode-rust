@@ -8,9 +8,9 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use super::content::prepare;
+use super::content::{Prepared, prepare};
 use super::elicitation::{form_answer, form_schema, permission_params};
-use super::protocol::{R, Selection, TurnCtl, classify, find_model, s};
+use super::protocol::{Catalog, R, Selection, TurnCtl, classify, find_model, s};
 use super::turn::{
     Child, Ctx, Out, Tracked, TurnState, abandon, fold, inherit, pending, project_child,
 };
@@ -138,37 +138,10 @@ impl Agent {
             false,
         ));
         // submit
-        let c = &self.client;
-        if !prepared.synthetic.is_empty() {
-            c.call("session.synthetic", Req::new().path("sessionID", id).body(json!({"text": prepared.synthetic.join("\n\n"), "description": "ACP embedded context", "delivery": "steer", "resume": false})))
-                .await
-                .map_err(classify)?;
-        }
-        if prepared.start_compaction {
-            c.call(
-                "session.compact",
-                Req::new()
-                    .path("sessionID", id)
-                    .body(json!({"id": prepared.start_id})),
-            )
-            .await
-            .map_err(classify)?;
-        } else if let Some(cmd) = &prepared.command {
-            let args = prepared
-                .slash
-                .as_ref()
-                .map(|(_, a)| a.clone())
-                .unwrap_or_default();
-            c.call("session.command", Req::new().path("sessionID", id).body(json!({"name": cmd.get("name"), "text": args, "files": prepared.files, "delivery": "steer"})))
-                .await
-                .map_err(classify)?;
+        if self.submit(id, &prepared).await? {
             drop(ask_tx);
             let _ = worker.await;
             return Ok(json!({"stopReason": "end_turn", "_meta": {}}));
-        } else {
-            c.call("session.prompt", Req::new().path("sessionID", id).body(json!({"id": prepared.start_id, "text": prepared.text, "files": prepared.files, "delivery": "steer"})))
-                .await
-                .map_err(classify)?;
         }
         let emit = |outs: Vec<Out>, st_asks: &AskShared| self.emit(&ctx, outs, &ask_tx, st_asks);
         let mut interrupted = false;
@@ -216,86 +189,83 @@ impl Agent {
         if terminal != "interrupted"
             && let Some(error) = st.step_error.clone().or(st.execution_error.clone())
         {
-            let ty = s(&error, "type");
-            if ty == "provider.auth" {
-                return Err(AcpError::auth_required());
-            }
-            if ty != "aborted" && ty != "provider.content-filter" {
-                let msg = s(&error, "message");
-                return Err(AcpError::service_failure(
-                    if msg.is_empty() {
-                        "OpenCode prompt failed"
-                    } else {
-                        msg
-                    },
-                    Some("session"),
-                    Some(ty),
-                ));
-            }
+            check_terminal_error(&error)?;
         }
-        // usage update
         if let Some(last) = st.usage_last {
-            let used: i64 = last.iter().sum();
-            let model = sel
-                .model
-                .clone()
-                .or_else(|| self.selection(id).ok().and_then(|(_, s)| s.model))
-                .unwrap_or(catalog.default_model.clone());
-            let size = find_model(&catalog, s(&model, "providerID"), s(&model, "id"))
-                .and_then(|m| m.pointer("/limit/context"))
-                .and_then(Value::as_f64)
-                .filter(|c| *c > 0.0);
-            if used > 0
-                && let Some(size) = size
-            {
-                match self
-                    .client
-                    .call("session.get", Req::new().path("sessionID", id))
-                    .await
-                {
-                    Ok(v) => {
-                        let cost = v.pointer("/data/cost").cloned().unwrap_or(json!(0));
-                        self.conn.update(id, json!({"sessionUpdate": "usage_update", "used": used, "size": size as i64, "cost": {"amount": cost, "currency": "USD"}}));
-                    }
-                    Err(e) => tracing::warn!(cause = %e, "ACP usage update failed"),
-                }
-            }
+            self.send_usage_update(id, sel, &catalog, last).await;
         }
-        let error_type = st
-            .step_error
-            .as_ref()
-            .or(st.execution_error.as_ref())
-            .map(|e| s(e, "type").to_string());
-        let stop = if terminal == "interrupted" || error_type.as_deref() == Some("aborted") {
-            "cancelled"
-        } else if st.finish.as_deref() == Some("length") {
-            "max_tokens"
-        } else if st.finish.as_deref() == Some("content-filter")
-            || error_type.as_deref() == Some("provider.content-filter")
-        {
-            "refusal"
+        Ok(stop_response(&st, id, terminal))
+    }
+
+    /// Sends the turn's input (embedded context, then a compaction, a command or the prompt). Returns true when the
+    /// turn was a command, which ends without streaming.
+    async fn submit(&self, id: &str, prepared: &Prepared) -> R<bool> {
+        let c = &self.client;
+        if !prepared.synthetic.is_empty() {
+            c.call("session.synthetic", Req::new().path("sessionID", id).body(json!({"text": prepared.synthetic.join("\n\n"), "description": "ACP embedded context", "delivery": "steer", "resume": false})))
+                .await
+                .map_err(classify)?;
+        }
+        if prepared.start_compaction {
+            c.call(
+                "session.compact",
+                Req::new()
+                    .path("sessionID", id)
+                    .body(json!({"id": prepared.start_id})),
+            )
+            .await
+            .map_err(classify)?;
+        } else if let Some(cmd) = &prepared.command {
+            let args = prepared
+                .slash
+                .as_ref()
+                .map(|(_, a)| a.clone())
+                .unwrap_or_default();
+            c.call("session.command", Req::new().path("sessionID", id).body(json!({"name": cmd.get("name"), "text": args, "files": prepared.files, "delivery": "steer"})))
+                .await
+                .map_err(classify)?;
+            return Ok(true);
         } else {
-            "end_turn"
-        };
-        let mut response = json!({"stopReason": stop});
-        if let Some(t) = st.usage_turn {
-            let mut usage = json!({"inputTokens": t[0], "outputTokens": t[1], "totalTokens": t.iter().sum::<i64>()});
-            if t[2] > 0 {
-                usage["thoughtTokens"] = json!(t[2]);
-            }
-            if t[3] > 0 {
-                usage["cachedReadTokens"] = json!(t[3]);
-            }
-            if t[4] > 0 {
-                usage["cachedWriteTokens"] = json!(t[4]);
-            }
-            response["usage"] = usage;
+            c.call("session.prompt", Req::new().path("sessionID", id).body(json!({"id": prepared.start_id, "text": prepared.text, "files": prepared.files, "delivery": "steer"})))
+                .await
+                .map_err(classify)?;
         }
-        response["_meta"] = match st.retries.get(id) {
-            Some(r) => json!({"opencode/retry": r}),
-            None => json!({}),
-        };
-        Ok(response)
+        Ok(false)
+    }
+
+    /// Reports context usage once a turn ends, when the model's context size is known.
+    async fn send_usage_update(
+        &self,
+        id: &str,
+        sel: &Selection,
+        catalog: &Catalog,
+        last: [i64; 5],
+    ) {
+        let used: i64 = last.iter().sum();
+        let model = sel
+            .model
+            .clone()
+            .or_else(|| self.selection(id).ok().and_then(|(_, s)| s.model))
+            .unwrap_or(catalog.default_model.clone());
+        let size = find_model(catalog, s(&model, "providerID"), s(&model, "id"))
+            .and_then(|m| m.pointer("/limit/context"))
+            .and_then(Value::as_f64)
+            .filter(|c| *c > 0.0);
+        if used > 0
+            && let Some(size) = size
+        {
+            match self
+                .client
+                .call("session.get", Req::new().path("sessionID", id))
+                .await
+            {
+                Ok(v) => {
+                    let cost = v.pointer("/data/cost").cloned().unwrap_or(json!(0));
+                    self.conn.update(id, json!({"sessionUpdate": "usage_update", "used": used, "size": size as i64, "cost": {"amount": cost, "currency": "USD"}}));
+                }
+                Err(e) => tracing::warn!(cause = %e, "ACP usage update failed"),
+            }
+        }
     }
 
     /// `interpret`: sends a fold's outputs.
@@ -665,4 +635,63 @@ async fn cancel_form(client: &Client, form: &Value, unshown_question: bool) {
                 .await;
         }
     }
+}
+
+/// The error a failed turn ends with, unless it was an abort or a content filter.
+fn check_terminal_error(error: &Value) -> R<()> {
+    let ty = s(error, "type");
+    if ty == "provider.auth" {
+        return Err(AcpError::auth_required());
+    }
+    if ty != "aborted" && ty != "provider.content-filter" {
+        let msg = s(error, "message");
+        return Err(AcpError::service_failure(
+            if msg.is_empty() {
+                "OpenCode prompt failed"
+            } else {
+                msg
+            },
+            Some("session"),
+            Some(ty),
+        ));
+    }
+    Ok(())
+}
+
+fn stop_response(st: &TurnState, id: &str, terminal: &str) -> Value {
+    let error_type = st
+        .step_error
+        .as_ref()
+        .or(st.execution_error.as_ref())
+        .map(|e| s(e, "type").to_string());
+    let stop = if terminal == "interrupted" || error_type.as_deref() == Some("aborted") {
+        "cancelled"
+    } else if st.finish.as_deref() == Some("length") {
+        "max_tokens"
+    } else if st.finish.as_deref() == Some("content-filter")
+        || error_type.as_deref() == Some("provider.content-filter")
+    {
+        "refusal"
+    } else {
+        "end_turn"
+    };
+    let mut response = json!({"stopReason": stop});
+    if let Some(t) = st.usage_turn {
+        let mut usage = json!({"inputTokens": t[0], "outputTokens": t[1], "totalTokens": t.iter().sum::<i64>()});
+        if t[2] > 0 {
+            usage["thoughtTokens"] = json!(t[2]);
+        }
+        if t[3] > 0 {
+            usage["cachedReadTokens"] = json!(t[3]);
+        }
+        if t[4] > 0 {
+            usage["cachedWriteTokens"] = json!(t[4]);
+        }
+        response["usage"] = usage;
+    }
+    response["_meta"] = match st.retries.get(id) {
+        Some(r) => json!({"opencode/retry": r}),
+        None => json!({}),
+    };
+    response
 }

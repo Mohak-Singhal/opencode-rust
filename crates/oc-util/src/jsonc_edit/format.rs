@@ -105,211 +105,254 @@ pub fn format(document_text: &str, range: Option<Range>, options: &FormattingOpt
         range_start = 0;
         range_end = document_text.len();
     }
-    let has_range = range.is_some();
-    let eol = get_eol(options, document_text);
     let tab_size = if options.tab_size == 0 {
         4
     } else {
         options.tab_size
     };
-    let indent_value: String = if options.insert_spaces {
-        " ".repeat(tab_size)
-    } else {
-        "\t".into()
+    let mut formatter = Formatter {
+        options,
+        document_text,
+        has_range: range.is_some(),
+        range_start,
+        range_end,
+        eol: get_eol(options, document_text),
+        indent_value: if options.insert_spaces {
+            " ".repeat(tab_size)
+        } else {
+            "\t".into()
+        },
+        initial_indent_level,
+        format_text_start,
+        scanner: create_scanner(format_text, false),
+        number_line_breaks: 0,
+        indent_level: 0,
+        has_error: false,
+        edits: Vec::new(),
     };
 
-    let mut number_line_breaks: usize = 0;
-    let mut indent_level: isize = 0;
-    let mut scanner = create_scanner(format_text, false);
-    let mut has_error = false;
-
-    let new_lines_and_indent = |number_line_breaks: usize, indent_level: isize| -> String {
-        let level = (initial_indent_level + indent_level).max(0) as usize;
-        if number_line_breaks > 1 {
-            return eol.repeat(number_line_breaks) + &indent_value.repeat(level);
-        }
-        eol.clone() + &indent_value.repeat(level)
-    };
-
-    let scan_next =
-        |scanner: &mut Scanner, number_line_breaks: &mut usize, has_error: &mut bool| {
-            let mut token = scanner.scan();
-            *number_line_breaks = 0;
-            while token == Trivia || token == LineBreakTrivia {
-                if token == LineBreakTrivia && options.keep_lines {
-                    *number_line_breaks += 1;
-                } else if token == LineBreakTrivia {
-                    *number_line_breaks = 1;
-                }
-                token = scanner.scan();
-            }
-            *has_error = token == Unknown || scanner.get_token_error() != ScanError::None;
-            token
-        };
-
-    let mut edits: Vec<Edit> = Vec::new();
-    let add_edit =
-        |edits: &mut Vec<Edit>, has_error: bool, text: String, start: usize, end: usize| {
-            let in_range = !has_range || (start < range_end && end > range_start);
-            let current = document_text.get(start..end).unwrap_or("");
-            if !has_error && in_range && current != text {
-                edits.push(Edit {
-                    offset: start,
-                    length: end - start,
-                    content: text,
-                });
-            }
-        };
-
-    let mut first_token = scan_next(&mut scanner, &mut number_line_breaks, &mut has_error);
-    if options.keep_lines && number_line_breaks > 0 {
-        add_edit(&mut edits, has_error, eol.repeat(number_line_breaks), 0, 0);
+    let mut first_token = formatter.scan_next();
+    if options.keep_lines && formatter.number_line_breaks > 0 {
+        let breaks = formatter.eol.repeat(formatter.number_line_breaks);
+        formatter.add_edit(breaks, 0, 0);
     }
     if first_token != EOF {
-        let first_token_start = scanner.get_token_offset() + format_text_start;
-        let initial_indent = indent_value.repeat(initial_indent_level.max(0) as usize);
-        add_edit(
-            &mut edits,
-            has_error,
-            initial_indent,
-            format_text_start,
-            first_token_start,
-        );
+        let first_token_start = formatter.scanner.get_token_offset() + format_text_start;
+        let initial_indent = formatter
+            .indent_value
+            .repeat(initial_indent_level.max(0) as usize);
+        formatter.add_edit(initial_indent, format_text_start, first_token_start);
     }
     while first_token != EOF {
-        let mut first_token_end =
-            scanner.get_token_offset() + scanner.get_token_length() + format_text_start;
-        let mut second_token = scan_next(&mut scanner, &mut number_line_breaks, &mut has_error);
+        first_token = formatter.format_gap(first_token);
+    }
+    formatter.edits
+}
+
+/// State of one [`format`] run: the scanner over the text being formatted and the edits so far.
+struct Formatter<'a> {
+    options: &'a FormattingOptions,
+    document_text: &'a str,
+    has_range: bool,
+    range_start: usize,
+    range_end: usize,
+    eol: String,
+    indent_value: String,
+    initial_indent_level: isize,
+    format_text_start: usize,
+    scanner: Scanner<'a>,
+    number_line_breaks: usize,
+    indent_level: isize,
+    has_error: bool,
+    edits: Vec<Edit>,
+}
+
+impl Formatter<'_> {
+    fn new_lines_and_indent(&self) -> String {
+        let level = (self.initial_indent_level + self.indent_level).max(0) as usize;
+        if self.number_line_breaks > 1 {
+            return self.eol.repeat(self.number_line_breaks) + &self.indent_value.repeat(level);
+        }
+        self.eol.clone() + &self.indent_value.repeat(level)
+    }
+
+    /// The next non-trivia token, counting the line breaks skipped before it.
+    fn scan_next(&mut self) -> SyntaxKind {
+        use SyntaxKind::*;
+        let mut token = self.scanner.scan();
+        self.number_line_breaks = 0;
+        while token == Trivia || token == LineBreakTrivia {
+            if token == LineBreakTrivia && self.options.keep_lines {
+                self.number_line_breaks += 1;
+            } else if token == LineBreakTrivia {
+                self.number_line_breaks = 1;
+            }
+            token = self.scanner.scan();
+        }
+        self.has_error = token == Unknown || self.scanner.get_token_error() != ScanError::None;
+        token
+    }
+
+    fn add_edit(&mut self, text: String, start: usize, end: usize) {
+        let in_range = !self.has_range || (start < self.range_end && end > self.range_start);
+        let current = self.document_text.get(start..end).unwrap_or("");
+        if !self.has_error && in_range && current != text {
+            self.edits.push(Edit {
+                offset: start,
+                length: end - start,
+                content: text,
+            });
+        }
+    }
+
+    /// Formats the gap between `first_token` and the next token; returns that next token.
+    fn format_gap(&mut self, first_token: SyntaxKind) -> SyntaxKind {
+        use SyntaxKind::*;
+        let mut first_token_end = self.scanner.get_token_offset()
+            + self.scanner.get_token_length()
+            + self.format_text_start;
+        let mut second_token = self.scan_next();
         let mut replace_content = String::new();
         let mut needs_line_break = false;
-        while number_line_breaks == 0
+        while self.number_line_breaks == 0
             && (second_token == LineCommentTrivia || second_token == BlockCommentTrivia)
         {
-            let comment_token_start = scanner.get_token_offset() + format_text_start;
-            add_edit(
-                &mut edits,
-                has_error,
-                " ".into(),
-                first_token_end,
-                comment_token_start,
-            );
-            first_token_end =
-                scanner.get_token_offset() + scanner.get_token_length() + format_text_start;
+            let comment_token_start = self.scanner.get_token_offset() + self.format_text_start;
+            self.add_edit(" ".into(), first_token_end, comment_token_start);
+            first_token_end = self.scanner.get_token_offset()
+                + self.scanner.get_token_length()
+                + self.format_text_start;
             needs_line_break = second_token == LineCommentTrivia;
             replace_content = if needs_line_break {
-                new_lines_and_indent(number_line_breaks, indent_level)
+                self.new_lines_and_indent()
             } else {
                 String::new()
             };
-            second_token = scan_next(&mut scanner, &mut number_line_breaks, &mut has_error);
+            second_token = self.scan_next();
         }
         if second_token == CloseBraceToken {
-            if first_token != OpenBraceToken {
-                indent_level -= 1;
-            }
-            if (options.keep_lines && number_line_breaks > 0)
-                || (!options.keep_lines && first_token != OpenBraceToken)
-            {
-                replace_content = new_lines_and_indent(number_line_breaks, indent_level);
-            } else if options.keep_lines {
-                replace_content = " ".into();
-            }
+            replace_content =
+                self.content_before_close(first_token, OpenBraceToken, replace_content);
         } else if second_token == CloseBracketToken {
-            if first_token != OpenBracketToken {
-                indent_level -= 1;
-            }
-            if (options.keep_lines && number_line_breaks > 0)
-                || (!options.keep_lines && first_token != OpenBracketToken)
-            {
-                replace_content = new_lines_and_indent(number_line_breaks, indent_level);
-            } else if options.keep_lines {
-                replace_content = " ".into();
-            }
+            replace_content =
+                self.content_before_close(first_token, OpenBracketToken, replace_content);
         } else {
-            match first_token {
-                OpenBracketToken | OpenBraceToken => {
-                    indent_level += 1;
-                    if (options.keep_lines && number_line_breaks > 0) || !options.keep_lines {
-                        replace_content = new_lines_and_indent(number_line_breaks, indent_level);
-                    } else {
-                        replace_content = " ".into();
-                    }
-                }
-                CommaToken => {
-                    if (options.keep_lines && number_line_breaks > 0) || !options.keep_lines {
-                        replace_content = new_lines_and_indent(number_line_breaks, indent_level);
-                    } else {
-                        replace_content = " ".into();
-                    }
-                }
-                LineCommentTrivia => {
-                    replace_content = new_lines_and_indent(number_line_breaks, indent_level);
-                }
-                BlockCommentTrivia => {
-                    if number_line_breaks > 0 {
-                        replace_content = new_lines_and_indent(number_line_breaks, indent_level);
-                    } else if !needs_line_break {
-                        replace_content = " ".into();
-                    }
-                }
-                ColonToken => {
-                    if options.keep_lines && number_line_breaks > 0 {
-                        replace_content = new_lines_and_indent(number_line_breaks, indent_level);
-                    } else if !needs_line_break {
-                        replace_content = " ".into();
-                    }
-                }
-                StringLiteral => {
-                    if options.keep_lines && number_line_breaks > 0 {
-                        replace_content = new_lines_and_indent(number_line_breaks, indent_level);
-                    } else if second_token == ColonToken && !needs_line_break {
-                        replace_content = String::new();
-                    }
-                }
-                NullKeyword | TrueKeyword | FalseKeyword | NumericLiteral | CloseBraceToken
-                | CloseBracketToken => {
-                    if options.keep_lines && number_line_breaks > 0 {
-                        replace_content = new_lines_and_indent(number_line_breaks, indent_level);
-                    } else if (second_token == LineCommentTrivia
-                        || second_token == BlockCommentTrivia)
-                        && !needs_line_break
-                    {
-                        replace_content = " ".into();
-                    } else if second_token != CommaToken && second_token != EOF {
-                        has_error = true;
-                    }
-                }
-                Unknown => has_error = true,
-                _ => {}
-            }
-            if number_line_breaks > 0
+            replace_content = self.content_after_token(
+                first_token,
+                second_token,
+                needs_line_break,
+                replace_content,
+            );
+            if self.number_line_breaks > 0
                 && (second_token == LineCommentTrivia || second_token == BlockCommentTrivia)
             {
-                replace_content = new_lines_and_indent(number_line_breaks, indent_level);
+                replace_content = self.new_lines_and_indent();
             }
         }
         if second_token == EOF {
-            if options.keep_lines && number_line_breaks > 0 {
-                replace_content = new_lines_and_indent(number_line_breaks, indent_level);
+            if self.options.keep_lines && self.number_line_breaks > 0 {
+                replace_content = self.new_lines_and_indent();
             } else {
-                replace_content = if options.insert_final_newline {
-                    eol.clone()
+                replace_content = if self.options.insert_final_newline {
+                    self.eol.clone()
                 } else {
                     String::new()
                 };
             }
         }
-        let second_token_start = scanner.get_token_offset() + format_text_start;
-        add_edit(
-            &mut edits,
-            has_error,
-            replace_content,
-            first_token_end,
-            second_token_start,
-        );
-        first_token = second_token;
+        let second_token_start = self.scanner.get_token_offset() + self.format_text_start;
+        self.add_edit(replace_content, first_token_end, second_token_start);
+        second_token
     }
-    edits
+
+    /// Whitespace before a closing `}` or `]`; `open` is the matching opener (an empty body stays tight).
+    fn content_before_close(
+        &mut self,
+        first_token: SyntaxKind,
+        open: SyntaxKind,
+        mut replace_content: String,
+    ) -> String {
+        if first_token != open {
+            self.indent_level -= 1;
+        }
+        if (self.options.keep_lines && self.number_line_breaks > 0)
+            || (!self.options.keep_lines && first_token != open)
+        {
+            replace_content = self.new_lines_and_indent();
+        } else if self.options.keep_lines {
+            replace_content = " ".into();
+        }
+        replace_content
+    }
+
+    /// Whitespace after `first_token` when the next token is not a closing bracket.
+    fn content_after_token(
+        &mut self,
+        first_token: SyntaxKind,
+        second_token: SyntaxKind,
+        needs_line_break: bool,
+        mut replace_content: String,
+    ) -> String {
+        use SyntaxKind::*;
+        let keep_lines = self.options.keep_lines;
+        let breaks = self.number_line_breaks;
+        match first_token {
+            OpenBracketToken | OpenBraceToken => {
+                self.indent_level += 1;
+                if (keep_lines && breaks > 0) || !keep_lines {
+                    replace_content = self.new_lines_and_indent();
+                } else {
+                    replace_content = " ".into();
+                }
+            }
+            CommaToken => {
+                if (keep_lines && breaks > 0) || !keep_lines {
+                    replace_content = self.new_lines_and_indent();
+                } else {
+                    replace_content = " ".into();
+                }
+            }
+            LineCommentTrivia => {
+                replace_content = self.new_lines_and_indent();
+            }
+            BlockCommentTrivia => {
+                if breaks > 0 {
+                    replace_content = self.new_lines_and_indent();
+                } else if !needs_line_break {
+                    replace_content = " ".into();
+                }
+            }
+            ColonToken => {
+                if keep_lines && breaks > 0 {
+                    replace_content = self.new_lines_and_indent();
+                } else if !needs_line_break {
+                    replace_content = " ".into();
+                }
+            }
+            StringLiteral => {
+                if keep_lines && breaks > 0 {
+                    replace_content = self.new_lines_and_indent();
+                } else if second_token == ColonToken && !needs_line_break {
+                    replace_content = String::new();
+                }
+            }
+            NullKeyword | TrueKeyword | FalseKeyword | NumericLiteral | CloseBraceToken
+            | CloseBracketToken => {
+                if keep_lines && breaks > 0 {
+                    replace_content = self.new_lines_and_indent();
+                } else if (second_token == LineCommentTrivia || second_token == BlockCommentTrivia)
+                    && !needs_line_break
+                {
+                    replace_content = " ".into();
+                } else if second_token != CommaToken && second_token != EOF {
+                    self.has_error = true;
+                }
+            }
+            Unknown => self.has_error = true,
+            _ => {}
+        }
+        replace_content
+    }
 }
 
 // ---------------------------------------------------------------------------

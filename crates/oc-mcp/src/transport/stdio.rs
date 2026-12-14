@@ -134,42 +134,15 @@ impl StdioTransport {
         let stderr = child.stderr.take();
 
         let (exit_tx, exit_rx) = watch::channel(None);
-        let (kill_tx, mut kill_rx) = mpsc::unbounded_channel::<Signal>();
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    status = child.wait() => {
-                        let code = status.ok().and_then(|s| s.code());
-                        let _ = exit_tx.send(Some(code));
-                        // Keep serving kill requests so descendants in the group can be reaped.
-                        while let Some(signal) = kill_rx.recv().await {
-                            send_signal(pid, signal, None);
-                        }
-                        break;
-                    }
-                    signal = kill_rx.recv() => {
-                        if let Some(signal) = signal { send_signal(pid, signal, Some(&mut child)) }
-                    }
-                }
-            }
-        });
+        let (kill_tx, kill_rx) = mpsc::unbounded_channel::<Signal>();
+        spawn_reaper(child, pid, kill_rx, exit_tx);
         let handle = Arc::new(Handle {
             exit: exit_rx,
             kill: kill_tx,
         });
 
-        let (out_tx, mut out_rx) = mpsc::channel::<String>(OUTGOING_CAPACITY);
-        if let Some(mut stdin) = stdin {
-            tokio::spawn(async move {
-                while let Some(frame) = out_rx.recv().await {
-                    if stdin.write_all(frame.as_bytes()).await.is_err() {
-                        break;
-                    }
-                    let _ = stdin.flush().await;
-                }
-                let _ = stdin.shutdown().await;
-            });
-        }
+        let (out_tx, out_rx) = mpsc::channel::<String>(OUTGOING_CAPACITY);
+        spawn_stdin_writer(stdin, out_rx);
 
         let closed = {
             let mut state = self.state.lock();
@@ -189,117 +162,176 @@ impl StdioTransport {
         }
 
         // Drain stderr into the debug log so chatty servers cannot stall on a full pipe.
-        let (drained_tx, drained_rx) = watch::channel(false);
-        if let Some(mut stderr) = stderr {
-            let tail = self.stderr.clone();
-            let server = self.options.server.clone();
-            tokio::spawn(async move {
-                let mut buf = vec![0u8; 8192];
-                loop {
-                    match stderr.read(&mut buf).await {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            let output = String::from_utf8_lossy(&buf[..n]).into_owned();
-                            {
-                                let mut tail = tail.lock();
-                                tail.push_str(&output);
-                                let count = tail.chars().count();
-                                if count > STDERR_TAIL {
-                                    *tail = tail.chars().skip(count - STDERR_TAIL).collect();
-                                }
-                            }
-                            if !output.trim().is_empty() {
-                                tracing::debug!(server = %server, output = %output, "mcp server stderr");
-                            }
-                        }
-                    }
-                }
-                let _ = drained_tx.send(true);
-            });
-        } else {
-            let _ = drained_tx.send(true);
-        }
+        let drained_rx =
+            spawn_stderr_drain(stderr, self.stderr.clone(), self.options.server.clone());
 
         let this = self.this.upgrade().expect("transport alive");
+        tokio::spawn(pump_stdout(this, stdout, handle, drained_rx));
+        Ok(())
+    }
+}
+
+/// Waits for the child to exit, reporting its code, then keeps serving kill requests for its process group.
+fn spawn_reaper(
+    mut child: tokio::process::Child,
+    pid: Option<u32>,
+    mut kill_rx: mpsc::UnboundedReceiver<Signal>,
+    exit_tx: watch::Sender<Option<Option<i32>>>,
+) {
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                status = child.wait() => {
+                    let code = status.ok().and_then(|s| s.code());
+                    let _ = exit_tx.send(Some(code));
+                    // Keep serving kill requests so descendants in the group can be reaped.
+                    while let Some(signal) = kill_rx.recv().await {
+                        send_signal(pid, signal, None);
+                    }
+                    break;
+                }
+                signal = kill_rx.recv() => {
+                    if let Some(signal) = signal { send_signal(pid, signal, Some(&mut child)) }
+                }
+            }
+        }
+    });
+}
+
+fn spawn_stdin_writer(
+    stdin: Option<tokio::process::ChildStdin>,
+    mut out_rx: mpsc::Receiver<String>,
+) {
+    if let Some(mut stdin) = stdin {
         tokio::spawn(async move {
-            if let Some(mut stdout) = stdout {
-                let mut buffer = LineBuffer::new();
-                let mut chunk = vec![0u8; 64 * 1024];
-                loop {
-                    match stdout.read(&mut chunk).await {
-                        Ok(0) => break,
-                        Err(error) => {
-                            this.emit(TransportEvent::Error(McpError::other(error.to_string())));
-                            break;
+            while let Some(frame) = out_rx.recv().await {
+                if stdin.write_all(frame.as_bytes()).await.is_err() {
+                    break;
+                }
+                let _ = stdin.flush().await;
+            }
+            let _ = stdin.shutdown().await;
+        });
+    }
+}
+
+/// Drains stderr into the tail and the debug log. The receiver turns true once stderr has ended.
+fn spawn_stderr_drain(
+    stderr: Option<tokio::process::ChildStderr>,
+    tail: Arc<Mutex<String>>,
+    server: String,
+) -> watch::Receiver<bool> {
+    let (drained_tx, drained_rx) = watch::channel(false);
+    if let Some(mut stderr) = stderr {
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 8192];
+            loop {
+                match stderr.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        let output = String::from_utf8_lossy(&buf[..n]).into_owned();
+                        {
+                            let mut tail = tail.lock();
+                            tail.push_str(&output);
+                            let count = tail.chars().count();
+                            if count > STDERR_TAIL {
+                                *tail = tail.chars().skip(count - STDERR_TAIL).collect();
+                            }
                         }
-                        Ok(n) => {
-                            // Once closed, nothing more is delivered; reading goes on until stdout ends.
-                            if this.is_closed() {
-                                continue;
-                            }
-                            let delivered = buffer.push(&chunk[..n], |line| {
-                                if this.is_closed() {
-                                    return false;
-                                }
-                                match receive_line(line) {
-                                    None => {}
-                                    Some(Ok(message)) => {
-                                        this.emit(TransportEvent::Message(message))
-                                    }
-                                    Some(Err(cause)) => {
-                                        this.emit(TransportEvent::Error(McpError::other(format!(
-                                            "Invalid MCP stdio message from {}: {cause}",
-                                            this.options.server
-                                        ))))
-                                    }
-                                }
-                                true
-                            });
-                            if delivered == Err(Oversized) {
-                                // Closing fails every pending request at once rather than leaving the one this
-                                // line answered waiting.
-                                this.emit(TransportEvent::Error(McpError::other(format!(
-                                    "MCP server {} wrote more than 16 MiB to stdout without a message boundary",
-                                    this.options.server
-                                ))));
-                                this.begin_close();
-                                let closing = this.clone();
-                                tokio::spawn(async move { closing.close().await });
-                            }
+                        if !output.trim().is_empty() {
+                            tracing::debug!(server = %server, output = %output, "mcp server stderr");
                         }
                     }
                 }
             }
-            // stdout ending means the server is gone.
-            let unexpected = this.state.lock().phase != Phase::Closed;
-            if unexpected {
-                let mut drained = drained_rx;
-                let mut exit = handle.exit.clone();
-                let code = tokio::time::timeout(EXIT_WAIT, async {
-                    let _ = drained.wait_for(|d| *d).await;
-                    exit.wait_for(|e| e.is_some()).await.ok().and_then(|e| *e)
-                })
-                .await
-                .ok()
-                .flatten()
-                .flatten();
-                let exited = match code {
-                    Some(code) => format!("MCP server process exited with code {code}"),
-                    None => "MCP server process exited".to_string(),
-                };
-                let output = this.stderr.lock().trim().to_string();
-                let message = if output.is_empty() {
-                    exited
-                } else {
-                    format!("{exited}: {output}")
-                };
-                this.emit(TransportEvent::Error(McpError::other(message)));
-                this.close().await;
-            }
-            this.emit(TransportEvent::Closed);
+            let _ = drained_tx.send(true);
         });
-        Ok(())
+    } else {
+        let _ = drained_tx.send(true);
     }
+    drained_rx
+}
+
+/// Reads the server's stdout until it ends, delivering messages, then reports an unexpected exit.
+async fn pump_stdout(
+    this: Arc<StdioTransport>,
+    stdout: Option<tokio::process::ChildStdout>,
+    handle: Arc<Handle>,
+    drained_rx: watch::Receiver<bool>,
+) {
+    if let Some(mut stdout) = stdout {
+        let mut buffer = LineBuffer::new();
+        let mut chunk = vec![0u8; 64 * 1024];
+        loop {
+            match stdout.read(&mut chunk).await {
+                Ok(0) => break,
+                Err(error) => {
+                    this.emit(TransportEvent::Error(McpError::other(error.to_string())));
+                    break;
+                }
+                Ok(n) => {
+                    // Once closed, nothing more is delivered; reading goes on until stdout ends.
+                    if this.is_closed() {
+                        continue;
+                    }
+                    let delivered = buffer.push(&chunk[..n], |line| {
+                        if this.is_closed() {
+                            return false;
+                        }
+                        match receive_line(line) {
+                            None => {}
+                            Some(Ok(message)) => this.emit(TransportEvent::Message(message)),
+                            Some(Err(cause)) => {
+                                this.emit(TransportEvent::Error(McpError::other(format!(
+                                    "Invalid MCP stdio message from {}: {cause}",
+                                    this.options.server
+                                ))))
+                            }
+                        }
+                        true
+                    });
+                    if delivered == Err(Oversized) {
+                        // Closing fails every pending request at once rather than leaving the one this
+                        // line answered waiting.
+                        this.emit(TransportEvent::Error(McpError::other(format!(
+                                "MCP server {} wrote more than 16 MiB to stdout without a message boundary",
+                                this.options.server
+                            ))));
+                        this.begin_close();
+                        let closing = this.clone();
+                        tokio::spawn(async move { closing.close().await });
+                    }
+                }
+            }
+        }
+    }
+    // stdout ending means the server is gone.
+    let unexpected = this.state.lock().phase != Phase::Closed;
+    if unexpected {
+        let mut drained = drained_rx;
+        let mut exit = handle.exit.clone();
+        let code = tokio::time::timeout(EXIT_WAIT, async {
+            let _ = drained.wait_for(|d| *d).await;
+            exit.wait_for(|e| e.is_some()).await.ok().and_then(|e| *e)
+        })
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+        let exited = match code {
+            Some(code) => format!("MCP server process exited with code {code}"),
+            None => "MCP server process exited".to_string(),
+        };
+        let output = this.stderr.lock().trim().to_string();
+        let message = if output.is_empty() {
+            exited
+        } else {
+            format!("{exited}: {output}")
+        };
+        this.emit(TransportEvent::Error(McpError::other(message)));
+        this.close().await;
+    }
+    this.emit(TransportEvent::Closed);
 }
 
 fn spawn_error(command: &str, error: &std::io::Error) -> McpError {

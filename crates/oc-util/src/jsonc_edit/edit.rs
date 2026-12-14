@@ -3,7 +3,7 @@
 use serde_json::{Map, Value};
 
 use super::format::{Edit, FormattingOptions, Range, format, is_eol};
-use super::tree::{NodeId, NodeType, Segment, find_node_at_location, parse_tree};
+use super::tree::{Node, NodeId, NodeType, Segment, Tree, find_node_at_location, parse_tree};
 
 /// Custom insertion-index callback of [`ModifyOptions`].
 pub type InsertionIndexFn<'a> = dyn Fn(&[String]) -> usize;
@@ -92,219 +92,16 @@ pub fn modify(
     }
 
     let Some(parent) = parent else {
-        // empty document
-        let Some(value) = value else {
-            return Err("Can not delete in empty document".into());
-        };
-        let (offset, length) = match &tree {
-            Some(t) => (t.node(t.root).offset, t.node(t.root).length),
-            None => (0, 0),
-        };
-        return Ok(with_formatting(
-            text,
-            Edit {
-                offset,
-                length,
-                content: stringify(&value),
-            },
-            options,
-        ));
+        return modify_empty_document(text, tree.as_ref(), value, options);
     };
     let tree = tree.expect("parent implies tree");
     let p = tree.node(parent).clone();
     match (&p.kind, &last_segment) {
         (NodeType::Object, Some(Segment::Key(key))) => {
-            let existing = find_node_at_location(&tree, parent, &[Segment::Key(key.clone())]);
-            if let Some(existing) = existing {
-                match value {
-                    None => {
-                        let Some(prop) = tree.node(existing).parent else {
-                            return Err("Malformed AST".into());
-                        };
-                        let property_index =
-                            p.children.iter().position(|c| *c == prop).unwrap_or(0);
-                        let prop_node = tree.node(prop);
-                        let mut remove_end = prop_node.offset + prop_node.length;
-                        let remove_begin;
-                        if property_index > 0 {
-                            let previous = tree.node(p.children[property_index - 1]);
-                            remove_begin = previous.offset + previous.length;
-                        } else {
-                            remove_begin = p.offset + 1;
-                            if p.children.len() > 1 {
-                                remove_end = tree.node(p.children[1]).offset;
-                            }
-                        }
-                        Ok(with_formatting(
-                            text,
-                            Edit {
-                                offset: remove_begin,
-                                length: remove_end - remove_begin,
-                                content: String::new(),
-                            },
-                            options,
-                        ))
-                    }
-                    Some(value) => {
-                        let e = tree.node(existing);
-                        Ok(with_formatting(
-                            text,
-                            Edit {
-                                offset: e.offset,
-                                length: e.length,
-                                content: stringify(&value),
-                            },
-                            options,
-                        ))
-                    }
-                }
-            } else {
-                let Some(value) = value else {
-                    return Ok(vec![]);
-                };
-                let new_property = format!(
-                    "{}: {}",
-                    stringify(&Value::String(key.clone())),
-                    stringify(&value)
-                );
-                let index = match options.get_insertion_index {
-                    Some(f) => {
-                        let keys: Vec<String> = p
-                            .children
-                            .iter()
-                            .map(|c| {
-                                tree.node(*c)
-                                    .children
-                                    .first()
-                                    .and_then(|k| tree.node(*k).value.as_ref())
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string()
-                            })
-                            .collect();
-                        f(&keys)
-                    }
-                    None => p.children.len(),
-                };
-                let edit = if index > 0 {
-                    let previous =
-                        tree.node(p.children[(index - 1).min(p.children.len().saturating_sub(1))]);
-                    Edit {
-                        offset: previous.offset + previous.length,
-                        length: 0,
-                        content: format!(",{new_property}"),
-                    }
-                } else if p.children.is_empty() {
-                    Edit {
-                        offset: p.offset + 1,
-                        length: 0,
-                        content: new_property,
-                    }
-                } else {
-                    Edit {
-                        offset: p.offset + 1,
-                        length: 0,
-                        content: format!("{new_property},"),
-                    }
-                };
-                Ok(with_formatting(text, edit, options))
-            }
+            modify_object_property(text, &tree, &p, parent, key, value, options)
         }
         (NodeType::Array, Some(Segment::Index(index))) => {
-            let insert_index = *index;
-            let children = &p.children;
-            if insert_index == -1 {
-                // `${JSON.stringify(undefined)}` is the text "undefined" upstream.
-                let new_property = value
-                    .as_ref()
-                    .map(stringify)
-                    .unwrap_or_else(|| "undefined".into());
-                let edit = if children.is_empty() {
-                    Edit {
-                        offset: p.offset + 1,
-                        length: 0,
-                        content: new_property,
-                    }
-                } else {
-                    let previous = tree.node(*children.last().unwrap());
-                    Edit {
-                        offset: previous.offset + previous.length,
-                        length: 0,
-                        content: format!(",{new_property}"),
-                    }
-                };
-                Ok(with_formatting(text, edit, options))
-            } else if value.is_none() {
-                let removal_index = insert_index;
-                let out_of_range = || {
-                    format!("Can not remove Array index {insert_index} as length is not sufficient")
-                };
-                if removal_index < 0 || removal_index as usize >= children.len() {
-                    // upstream dereferences an undefined node (TypeError)
-                    return Err(out_of_range());
-                }
-                let removal_index = removal_index as usize;
-                let to_remove = tree.node(children[removal_index]);
-                let edit = if children.len() == 1 {
-                    Edit {
-                        offset: p.offset + 1,
-                        length: p.length - 2,
-                        content: String::new(),
-                    }
-                } else if children.len() - 1 == removal_index {
-                    let previous = tree.node(children[removal_index - 1]);
-                    let offset = previous.offset + previous.length;
-                    let parent_end_offset = p.offset + p.length;
-                    Edit {
-                        offset,
-                        length: parent_end_offset - 2 - offset,
-                        content: String::new(),
-                    }
-                } else {
-                    Edit {
-                        offset: to_remove.offset,
-                        length: tree.node(children[removal_index + 1]).offset - to_remove.offset,
-                        content: String::new(),
-                    }
-                };
-                Ok(with_formatting(text, edit, options))
-            } else {
-                let value = value.unwrap();
-                let new_property = stringify(&value);
-                let last = insert_index.max(0) as usize;
-                let edit =
-                    if !options.is_array_insertion && children.len() > last && insert_index >= 0 {
-                        let to_modify = tree.node(children[last]);
-                        Edit {
-                            offset: to_modify.offset,
-                            length: to_modify.length,
-                            content: new_property,
-                        }
-                    } else if children.is_empty() || insert_index == 0 {
-                        Edit {
-                            offset: p.offset + 1,
-                            length: 0,
-                            content: if children.is_empty() {
-                                new_property
-                            } else {
-                                format!("{new_property},")
-                            },
-                        }
-                    } else {
-                        let index = if last > children.len() {
-                            children.len()
-                        } else {
-                            last
-                        };
-                        let previous = tree.node(children[index - 1]);
-                        Edit {
-                            offset: previous.offset + previous.length,
-                            length: 0,
-                            content: format!(",{new_property}"),
-                        }
-                    };
-                Ok(with_formatting(text, edit, options))
-            }
+            modify_array_item(text, &tree, &p, *index, value, options)
         }
         _ => {
             let what = if matches!(last_segment, Some(Segment::Index(_))) {
@@ -318,6 +115,266 @@ pub fn modify(
             ))
         }
     }
+}
+
+/// No node holds the path's parent: replace the whole document.
+fn modify_empty_document(
+    text: &str,
+    tree: Option<&Tree>,
+    value: Option<Value>,
+    options: &ModifyOptions,
+) -> Result<Vec<Edit>, String> {
+    let Some(value) = value else {
+        return Err("Can not delete in empty document".into());
+    };
+    let (offset, length) = match tree {
+        Some(t) => (t.node(t.root).offset, t.node(t.root).length),
+        None => (0, 0),
+    };
+    Ok(with_formatting(
+        text,
+        Edit {
+            offset,
+            length,
+            content: stringify(&value),
+        },
+        options,
+    ))
+}
+
+fn modify_object_property(
+    text: &str,
+    tree: &Tree,
+    p: &Node,
+    parent: NodeId,
+    key: &str,
+    value: Option<Value>,
+    options: &ModifyOptions,
+) -> Result<Vec<Edit>, String> {
+    let existing = find_node_at_location(tree, parent, &[Segment::Key(key.to_string())]);
+    if let Some(existing) = existing {
+        match value {
+            None => remove_object_property(text, tree, p, existing, options),
+            Some(value) => {
+                let e = tree.node(existing);
+                Ok(with_formatting(
+                    text,
+                    Edit {
+                        offset: e.offset,
+                        length: e.length,
+                        content: stringify(&value),
+                    },
+                    options,
+                ))
+            }
+        }
+    } else {
+        let Some(value) = value else {
+            return Ok(vec![]);
+        };
+        Ok(insert_object_property(text, tree, p, key, &value, options))
+    }
+}
+
+/// Removes an object property together with the comma that separates it from a neighbour.
+fn remove_object_property(
+    text: &str,
+    tree: &Tree,
+    p: &Node,
+    existing: NodeId,
+    options: &ModifyOptions,
+) -> Result<Vec<Edit>, String> {
+    let Some(prop) = tree.node(existing).parent else {
+        return Err("Malformed AST".into());
+    };
+    let property_index = p.children.iter().position(|c| *c == prop).unwrap_or(0);
+    let prop_node = tree.node(prop);
+    let mut remove_end = prop_node.offset + prop_node.length;
+    let remove_begin;
+    if property_index > 0 {
+        let previous = tree.node(p.children[property_index - 1]);
+        remove_begin = previous.offset + previous.length;
+    } else {
+        remove_begin = p.offset + 1;
+        if p.children.len() > 1 {
+            remove_end = tree.node(p.children[1]).offset;
+        }
+    }
+    Ok(with_formatting(
+        text,
+        Edit {
+            offset: remove_begin,
+            length: remove_end - remove_begin,
+            content: String::new(),
+        },
+        options,
+    ))
+}
+
+fn insert_object_property(
+    text: &str,
+    tree: &Tree,
+    p: &Node,
+    key: &str,
+    value: &Value,
+    options: &ModifyOptions,
+) -> Vec<Edit> {
+    let new_property = format!(
+        "{}: {}",
+        stringify(&Value::String(key.to_string())),
+        stringify(value)
+    );
+    let index = match options.get_insertion_index {
+        Some(f) => {
+            let keys: Vec<String> = p
+                .children
+                .iter()
+                .map(|c| {
+                    tree.node(*c)
+                        .children
+                        .first()
+                        .and_then(|k| tree.node(*k).value.as_ref())
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                })
+                .collect();
+            f(&keys)
+        }
+        None => p.children.len(),
+    };
+    let edit = if index > 0 {
+        let previous = tree.node(p.children[(index - 1).min(p.children.len().saturating_sub(1))]);
+        Edit {
+            offset: previous.offset + previous.length,
+            length: 0,
+            content: format!(",{new_property}"),
+        }
+    } else if p.children.is_empty() {
+        Edit {
+            offset: p.offset + 1,
+            length: 0,
+            content: new_property,
+        }
+    } else {
+        Edit {
+            offset: p.offset + 1,
+            length: 0,
+            content: format!("{new_property},"),
+        }
+    };
+    with_formatting(text, edit, options)
+}
+
+fn modify_array_item(
+    text: &str,
+    tree: &Tree,
+    p: &Node,
+    insert_index: isize,
+    value: Option<Value>,
+    options: &ModifyOptions,
+) -> Result<Vec<Edit>, String> {
+    let children = &p.children;
+    if insert_index == -1 {
+        // `${JSON.stringify(undefined)}` is the text "undefined" upstream.
+        let new_property = value
+            .as_ref()
+            .map(stringify)
+            .unwrap_or_else(|| "undefined".into());
+        let edit = if children.is_empty() {
+            Edit {
+                offset: p.offset + 1,
+                length: 0,
+                content: new_property,
+            }
+        } else {
+            let previous = tree.node(*children.last().unwrap());
+            Edit {
+                offset: previous.offset + previous.length,
+                length: 0,
+                content: format!(",{new_property}"),
+            }
+        };
+        Ok(with_formatting(text, edit, options))
+    } else if value.is_none() {
+        remove_array_item(text, tree, p, insert_index, options)
+    } else {
+        let value = value.unwrap();
+        let new_property = stringify(&value);
+        let last = insert_index.max(0) as usize;
+        let edit = if !options.is_array_insertion && children.len() > last && insert_index >= 0 {
+            let to_modify = tree.node(children[last]);
+            Edit {
+                offset: to_modify.offset,
+                length: to_modify.length,
+                content: new_property,
+            }
+        } else if children.is_empty() || insert_index == 0 {
+            Edit {
+                offset: p.offset + 1,
+                length: 0,
+                content: if children.is_empty() {
+                    new_property
+                } else {
+                    format!("{new_property},")
+                },
+            }
+        } else {
+            let index = if last > children.len() {
+                children.len()
+            } else {
+                last
+            };
+            let previous = tree.node(children[index - 1]);
+            Edit {
+                offset: previous.offset + previous.length,
+                length: 0,
+                content: format!(",{new_property}"),
+            }
+        };
+        Ok(with_formatting(text, edit, options))
+    }
+}
+
+fn remove_array_item(
+    text: &str,
+    tree: &Tree,
+    p: &Node,
+    removal_index: isize,
+    options: &ModifyOptions,
+) -> Result<Vec<Edit>, String> {
+    let children = &p.children;
+    if removal_index < 0 || removal_index as usize >= children.len() {
+        // upstream dereferences an undefined node (TypeError)
+        return Err(format!(
+            "Can not remove Array index {removal_index} as length is not sufficient"
+        ));
+    }
+    let removal_index = removal_index as usize;
+    let to_remove = tree.node(children[removal_index]);
+    let edit = if children.len() == 1 {
+        Edit {
+            offset: p.offset + 1,
+            length: p.length - 2,
+            content: String::new(),
+        }
+    } else if children.len() - 1 == removal_index {
+        let previous = tree.node(children[removal_index - 1]);
+        let offset = previous.offset + previous.length;
+        let parent_end_offset = p.offset + p.length;
+        Edit {
+            offset,
+            length: parent_end_offset - 2 - offset,
+            content: String::new(),
+        }
+    } else {
+        Edit {
+            offset: to_remove.offset,
+            length: tree.node(children[removal_index + 1]).offset - to_remove.offset,
+            content: String::new(),
+        }
+    };
+    Ok(with_formatting(text, edit, options))
 }
 
 /// `removeProperty(text, path, options)`.

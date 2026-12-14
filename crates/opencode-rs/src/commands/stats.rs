@@ -425,172 +425,187 @@ pub fn render(stats: &Value, o: &Options) -> String {
         l
     };
     if o.cost {
-        lines.push(String::new());
-        let input = n(stats, "/tokens/input")
-            + n(stats, "/tokens/cache/read")
-            + n(stats, "/tokens/cache/write");
-        let cached = if input == 0.0 {
-            0.0
-        } else {
-            n(stats, "/tokens/cache/read") / input * 100.0
-        };
-        let row = |l: &str, v: String| format!("  {l:<20}{v}");
-        lines.push("COST & TOKENS".into());
-        lines.push(row("cost", format!("${:.2}", n(stats, "/cost"))));
-        lines.push(row("input", format_number(n(stats, "/tokens/input"))));
-        lines.push(row("output", format_number(n(stats, "/tokens/output"))));
-        lines.push(row(
-            "reasoning",
-            format_number(n(stats, "/tokens/reasoning")),
-        ));
-        lines.push(row(
-            "cache read",
-            format_number(n(stats, "/tokens/cache/read")),
-        ));
-        lines.push(row(
-            "cache write",
-            format_number(n(stats, "/tokens/cache/write")),
-        ));
-        lines.push(row("cached input", format_percent(cached)));
+        push_cost_section(&mut lines, stats, o);
     }
+
     if o.models {
-        lines.push(String::new());
-        let models = stats
-            .get("models")
+        push_models_section(&mut lines, stats, o);
+    }
+
+    if o.tools {
+        push_tools_section(&mut lines, o, &tools);
+    }
+
+    lines.join(EOL)
+}
+
+fn push_cost_section(lines: &mut Vec<String>, stats: &Value, o: &Options) {
+    lines.push(String::new());
+    let input = n(stats, "/tokens/input")
+        + n(stats, "/tokens/cache/read")
+        + n(stats, "/tokens/cache/write");
+    let cached = if input == 0.0 {
+        0.0
+    } else {
+        n(stats, "/tokens/cache/read") / input * 100.0
+    };
+    let row = |l: &str, v: String| format!("  {l:<20}{v}");
+    lines.push("COST & TOKENS".into());
+    lines.push(row("cost", format!("${:.2}", n(stats, "/cost"))));
+    lines.push(row("input", format_number(n(stats, "/tokens/input"))));
+    lines.push(row("output", format_number(n(stats, "/tokens/output"))));
+    lines.push(row(
+        "reasoning",
+        format_number(n(stats, "/tokens/reasoning")),
+    ));
+    lines.push(row(
+        "cache read",
+        format_number(n(stats, "/tokens/cache/read")),
+    ));
+    lines.push(row(
+        "cache write",
+        format_number(n(stats, "/tokens/cache/write")),
+    ));
+    lines.push(row("cached input", format_percent(cached)));
+}
+
+fn push_models_section(lines: &mut Vec<String>, stats: &Value, o: &Options) {
+    lines.push(String::new());
+    let models = stats
+        .get("models")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if models.is_empty() {
+        lines.extend(["MODELS".to_string(), "  no model usage".to_string()]);
+    } else {
+        let shown = &models[..models.len().min(o.limit)];
+        let more = models.len() - shown.len();
+        lines.push("MODELS".into());
+        let label = |m: &Value| {
+            let variant = m
+                .pointer("/model/variant")
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty());
+            format!(
+                "{}/{}{}",
+                m.pointer("/model/providerID")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+                m.pointer("/model/id").and_then(Value::as_str).unwrap_or(""),
+                variant.map(|v| format!("#{v}")).unwrap_or_default()
+            )
+        };
+        if o.width < 68 {
+            for m in shown {
+                lines.push(truncate(&label(m), o.width));
+                lines.push(format!(
+                    "  {} tokens · {} steps · ${:.2}",
+                    format_number(total_tokens(m.get("tokens").unwrap_or(&Value::Null))),
+                    format_number(n(m, "/steps")),
+                    n(m, "/cost")
+                ));
+            }
+        } else {
+            lines.push(table_row("model", "tokens", "steps", "cost"));
+            for m in shown {
+                lines.push(table_row(
+                    &label(m),
+                    &format_number(total_tokens(m.get("tokens").unwrap_or(&Value::Null))),
+                    &format_number(n(m, "/steps")),
+                    &format!("${:.2}", n(m, "/cost")),
+                ));
+            }
+        }
+        if more > 0 {
+            lines.push(String::new());
+            lines.push(format!(
+                "+{} more model{}",
+                grouped(more as i64),
+                if more == 1 { "" } else { "s" }
+            ));
+        }
+    }
+}
+
+fn push_tools_section(lines: &mut Vec<String>, o: &Options, tools: &Value) {
+    lines.push(String::new());
+    if tools.get("mode").and_then(Value::as_str) != Some("detail") {
+        lines.extend([
+            "TOOL RELIABILITY".to_string(),
+            "  tool details unavailable".to_string(),
+        ]);
+    } else {
+        let usage = tools
+            .get("usage")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        if models.is_empty() {
-            lines.extend(["MODELS".to_string(), "  no model usage".to_string()]);
+        if usage.is_empty() {
+            lines.extend([
+                "TOOL RELIABILITY".to_string(),
+                "  no tool calls".to_string(),
+            ]);
         } else {
-            let shown = &models[..models.len().min(o.limit)];
-            let more = models.len() - shown.len();
-            lines.push("MODELS".into());
-            let label = |m: &Value| {
-                let variant = m
-                    .pointer("/model/variant")
+            let shown = &usage[..usage.len().min(o.limit)];
+            let more = usage.len() - shown.len();
+            lines.push("TOOL RELIABILITY".into());
+            let err = |t: &Value| {
+                let terminal = n(t, "/succeeded") + n(t, "/failed");
+                if terminal == 0.0 {
+                    "-".to_string()
+                } else {
+                    format_percent(n(t, "/failed") / terminal * 100.0)
+                }
+            };
+            let p50 = |t: &Value| {
+                t.get("durationP50")
+                    .and_then(Value::as_f64)
+                    .map(format_duration)
+                    .unwrap_or_else(|| "-".into())
+            };
+            let name = |t: &Value| {
+                t.get("name")
                     .and_then(Value::as_str)
-                    .filter(|v| !v.is_empty());
-                format!(
-                    "{}/{}{}",
-                    m.pointer("/model/providerID")
-                        .and_then(Value::as_str)
-                        .unwrap_or(""),
-                    m.pointer("/model/id").and_then(Value::as_str).unwrap_or(""),
-                    variant.map(|v| format!("#{v}")).unwrap_or_default()
-                )
+                    .unwrap_or("")
+                    .to_string()
             };
             if o.width < 68 {
-                for m in shown {
-                    lines.push(truncate(&label(m), o.width));
+                for t in shown {
+                    lines.push(truncate(&name(t), o.width));
                     lines.push(format!(
-                        "  {} tokens · {} steps · ${:.2}",
-                        format_number(total_tokens(m.get("tokens").unwrap_or(&Value::Null))),
-                        format_number(n(m, "/steps")),
-                        n(m, "/cost")
+                        "  {} calls · {} error · {} p50",
+                        format_number(n(t, "/calls")),
+                        err(t),
+                        p50(t)
                     ));
                 }
             } else {
-                lines.push(table_row("model", "tokens", "steps", "cost"));
-                for m in shown {
+                lines.push(table_row("tool", "calls", "error", "p50"));
+                for t in shown {
                     lines.push(table_row(
-                        &label(m),
-                        &format_number(total_tokens(m.get("tokens").unwrap_or(&Value::Null))),
-                        &format_number(n(m, "/steps")),
-                        &format!("${:.2}", n(m, "/cost")),
+                        &name(t),
+                        &format_number(n(t, "/calls")),
+                        &err(t),
+                        &p50(t),
                     ));
                 }
             }
+            lines.push(String::new());
+            lines.push(format!(
+                "{} finished calls · {} unfinished",
+                format_number(n(&tools, "/totals/succeeded") + n(&tools, "/totals/failed")),
+                format_number(n(&tools, "/totals/unfinished"))
+            ));
             if more > 0 {
-                lines.push(String::new());
                 lines.push(format!(
-                    "+{} more model{}",
+                    "+{} more tool{}",
                     grouped(more as i64),
                     if more == 1 { "" } else { "s" }
                 ));
             }
         }
     }
-    if o.tools {
-        lines.push(String::new());
-        if tools.get("mode").and_then(Value::as_str) != Some("detail") {
-            lines.extend([
-                "TOOL RELIABILITY".to_string(),
-                "  tool details unavailable".to_string(),
-            ]);
-        } else {
-            let usage = tools
-                .get("usage")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            if usage.is_empty() {
-                lines.extend([
-                    "TOOL RELIABILITY".to_string(),
-                    "  no tool calls".to_string(),
-                ]);
-            } else {
-                let shown = &usage[..usage.len().min(o.limit)];
-                let more = usage.len() - shown.len();
-                lines.push("TOOL RELIABILITY".into());
-                let err = |t: &Value| {
-                    let terminal = n(t, "/succeeded") + n(t, "/failed");
-                    if terminal == 0.0 {
-                        "-".to_string()
-                    } else {
-                        format_percent(n(t, "/failed") / terminal * 100.0)
-                    }
-                };
-                let p50 = |t: &Value| {
-                    t.get("durationP50")
-                        .and_then(Value::as_f64)
-                        .map(format_duration)
-                        .unwrap_or_else(|| "-".into())
-                };
-                let name = |t: &Value| {
-                    t.get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string()
-                };
-                if o.width < 68 {
-                    for t in shown {
-                        lines.push(truncate(&name(t), o.width));
-                        lines.push(format!(
-                            "  {} calls · {} error · {} p50",
-                            format_number(n(t, "/calls")),
-                            err(t),
-                            p50(t)
-                        ));
-                    }
-                } else {
-                    lines.push(table_row("tool", "calls", "error", "p50"));
-                    for t in shown {
-                        lines.push(table_row(
-                            &name(t),
-                            &format_number(n(t, "/calls")),
-                            &err(t),
-                            &p50(t),
-                        ));
-                    }
-                }
-                lines.push(String::new());
-                lines.push(format!(
-                    "{} finished calls · {} unfinished",
-                    format_number(n(&tools, "/totals/succeeded") + n(&tools, "/totals/failed")),
-                    format_number(n(&tools, "/totals/unfinished"))
-                ));
-                if more > 0 {
-                    lines.push(format!(
-                        "+{} more tool{}",
-                        grouped(more as i64),
-                        if more == 1 { "" } else { "s" }
-                    ));
-                }
-            }
-        }
-    }
-    lines.join(EOL)
 }
 
 fn paint_activity(level: i64, color: bool, p: &Palette) -> String {

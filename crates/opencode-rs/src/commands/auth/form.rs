@@ -113,186 +113,201 @@ fn answer_field(field: &Value) -> Result<Option<Value>, Flow> {
         .unwrap_or(false);
     let ty = s(field, "type");
     match ty {
-        "external" => {
-            let url = s(field, "url");
-            ui::log::info(url);
-            ui::open_url(url);
-            let msg = if message.is_empty() {
-                "Continue after completing this step?".to_string()
+        "external" => answer_external(field, &message),
+
+        "boolean" => answer_boolean(field, &message, required),
+
+        "multiselect" => answer_multiselect(field, &message, required),
+
+        _ => answer_text(field, ty, &message, required),
+    }
+}
+
+fn answer_external(field: &Value, message: &str) -> Result<Option<Value>, Flow> {
+    let url = s(field, "url");
+    ui::log::info(url);
+    ui::open_url(url);
+    let msg = if message.is_empty() {
+        "Continue after completing this step?".to_string()
+    } else {
+        message.to_string()
+    };
+    if !ui::confirm(&msg, true)? {
+        return Err(Flow::Error(anyhow::anyhow!(
+            "{} is required",
+            if message.is_empty() {
+                "External step"
             } else {
-                message.clone()
-            };
-            if !ui::confirm(&msg, true)? {
-                return Err(Flow::Error(anyhow::anyhow!(
-                    "{} is required",
-                    if message.is_empty() {
-                        "External step"
-                    } else {
-                        &message
-                    }
-                )));
+                message
             }
-            Ok(Some(Value::Bool(true)))
-        }
-        "boolean" => {
-            if required {
-                return Ok(Some(Value::Bool(ui::confirm(
-                    &message,
-                    field
-                        .get("default")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(true),
-                )?)));
-            }
-            let choices =
-                [("true", "Yes"), ("false", "No"), ("skip", "Skip")].map(|(v, l)| ui::Choice {
-                    value: v.into(),
-                    label: l.into(),
-                    hint: None,
-                });
-            let initial = match field.get("default").and_then(Value::as_bool) {
-                Some(true) => "true",
-                Some(false) => "false",
-                None => "skip",
-            };
-            Ok(
-                match ui::select(&message, &choices, Some(initial))?.as_str() {
-                    "true" => Some(Value::Bool(true)),
-                    "false" => Some(Value::Bool(false)),
-                    _ => None,
-                },
-            )
-        }
-        "multiselect" => {
-            let mut choices: Vec<ui::Choice> = arr(field, "options")
-                .iter()
-                .map(|o| ui::Choice {
-                    value: s(o, "value").into(),
-                    label: s(o, "label").into(),
-                    hint: o
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .map(String::from),
-                })
-                .collect();
-            if field
-                .get("custom")
+        )));
+    }
+    Ok(Some(Value::Bool(true)))
+}
+
+fn answer_boolean(field: &Value, message: &str, required: bool) -> Result<Option<Value>, Flow> {
+    if required {
+        return Ok(Some(Value::Bool(ui::confirm(
+            &message,
+            field
+                .get("default")
                 .and_then(Value::as_bool)
-                .unwrap_or(false)
-            {
-                choices.push(ui::Choice {
-                    value: CUSTOM.into(),
-                    label: "Type another value".into(),
-                    hint: None,
-                });
-            }
-            let initial: Vec<String> = arr(field, "default")
-                .iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect();
-            let min_items = field.get("minItems").and_then(Value::as_u64).unwrap_or(0);
-            let values = ui::multiselect(&message, &choices, &initial, required || min_items > 0)?;
-            let mut selected: Vec<Value> = values
-                .iter()
-                .filter(|v| *v != CUSTOM)
-                .map(|v| Value::String(v.clone()))
-                .collect();
-            if values.iter().any(|v| v == CUSTOM) {
-                selected.push(Value::String(ui::text(
-                    "Enter value",
-                    ui::TextOptions::default(),
-                    &ui::required,
-                )?));
-            }
-            if let Some(min) = field.get("minItems").and_then(Value::as_u64)
-                && (selected.len() as u64) < min
-            {
-                return Err(Flow::Error(anyhow::anyhow!("Select at least {min}")));
-            }
-            if let Some(max) = field.get("maxItems").and_then(Value::as_u64)
-                && (selected.len() as u64) > max
-            {
-                return Err(Flow::Error(anyhow::anyhow!("Select at most {max}")));
-            }
-            Ok(Some(Value::Array(selected)))
+                .unwrap_or(true),
+        )?)));
+    }
+    let choices = [("true", "Yes"), ("false", "No"), ("skip", "Skip")].map(|(v, l)| ui::Choice {
+        value: v.into(),
+        label: l.into(),
+        hint: None,
+    });
+    let initial = match field.get("default").and_then(Value::as_bool) {
+        Some(true) => "true",
+        Some(false) => "false",
+        None => "skip",
+    };
+    Ok(
+        match ui::select(&message, &choices, Some(initial))?.as_str() {
+            "true" => Some(Value::Bool(true)),
+            "false" => Some(Value::Bool(false)),
+            _ => None,
+        },
+    )
+}
+
+fn answer_multiselect(field: &Value, message: &str, required: bool) -> Result<Option<Value>, Flow> {
+    let mut choices: Vec<ui::Choice> = arr(field, "options")
+        .iter()
+        .map(|o| ui::Choice {
+            value: s(o, "value").into(),
+            label: s(o, "label").into(),
+            hint: o
+                .get("description")
+                .and_then(Value::as_str)
+                .map(String::from),
+        })
+        .collect();
+    if field
+        .get("custom")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        choices.push(ui::Choice {
+            value: CUSTOM.into(),
+            label: "Type another value".into(),
+            hint: None,
+        });
+    }
+    let initial: Vec<String> = arr(field, "default")
+        .iter()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect();
+    let min_items = field.get("minItems").and_then(Value::as_u64).unwrap_or(0);
+    let values = ui::multiselect(&message, &choices, &initial, required || min_items > 0)?;
+    let mut selected: Vec<Value> = values
+        .iter()
+        .filter(|v| *v != CUSTOM)
+        .map(|v| Value::String(v.clone()))
+        .collect();
+    if values.iter().any(|v| v == CUSTOM) {
+        selected.push(Value::String(ui::text(
+            "Enter value",
+            ui::TextOptions::default(),
+            &ui::required,
+        )?));
+    }
+    if let Some(min) = field.get("minItems").and_then(Value::as_u64)
+        && (selected.len() as u64) < min
+    {
+        return Err(Flow::Error(anyhow::anyhow!("Select at least {min}")));
+    }
+    if let Some(max) = field.get("maxItems").and_then(Value::as_u64)
+        && (selected.len() as u64) > max
+    {
+        return Err(Flow::Error(anyhow::anyhow!("Select at most {max}")));
+    }
+    Ok(Some(Value::Array(selected)))
+}
+
+fn answer_text(
+    field: &Value,
+    ty: &str,
+    message: &str,
+    required: bool,
+) -> Result<Option<Value>, Flow> {
+    if ty == "string"
+        && let Some(options) = field.get("options").and_then(Value::as_array)
+    {
+        let mut choices: Vec<ui::Choice> = options
+            .iter()
+            .map(|o| ui::Choice {
+                value: s(o, "value").into(),
+                label: s(o, "label").into(),
+                hint: o
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(String::from),
+            })
+            .collect();
+        if field
+            .get("custom")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            choices.push(ui::Choice {
+                value: CUSTOM.into(),
+                label: "Type your own answer".into(),
+                hint: None,
+            });
         }
-        _ => {
-            if ty == "string"
-                && let Some(options) = field.get("options").and_then(Value::as_array)
-            {
-                let mut choices: Vec<ui::Choice> = options
-                    .iter()
-                    .map(|o| ui::Choice {
-                        value: s(o, "value").into(),
-                        label: s(o, "label").into(),
-                        hint: o
-                            .get("description")
-                            .and_then(Value::as_str)
-                            .map(String::from),
-                    })
-                    .collect();
-                if field
-                    .get("custom")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                {
-                    choices.push(ui::Choice {
-                        value: CUSTOM.into(),
-                        label: "Type your own answer".into(),
-                        hint: None,
-                    });
-                }
-                if !required {
-                    choices.push(ui::Choice {
-                        value: SKIP.into(),
-                        label: "Skip".into(),
-                        hint: None,
-                    });
-                }
-                let v = ui::select(
-                    &message,
-                    &choices,
-                    field.get("default").and_then(Value::as_str),
-                )?;
-                if v == SKIP {
-                    return Ok(None);
-                }
-                if v != CUSTOM {
-                    return Ok(Some(Value::String(v)));
-                }
-            }
-            let f = field.clone();
-            let default = match field.get("default") {
-                None | Some(Value::Null) => None,
-                Some(Value::String(v)) => Some(v.clone()),
-                Some(v) => Some(v.to_string()),
-            };
-            let opts = ui::TextOptions {
-                placeholder: if ty == "string" {
-                    field.get("placeholder").and_then(Value::as_str)
-                } else {
-                    None
-                },
-                initial_value: default.as_deref(),
-            };
-            let value = ui::text(&message, opts, &|v| validate_text(&f, v.unwrap_or("")))?;
-            if value.is_empty() && !required {
-                return Ok(None);
-            }
-            if ty == "string" {
-                return Ok(Some(Value::String(value)));
-            }
-            Ok(Some(
-                value
-                    .trim()
-                    .parse::<f64>()
-                    .ok()
-                    .and_then(serde_json::Number::from_f64)
-                    .map(Value::Number)
-                    .unwrap_or(Value::Null),
-            ))
+        if !required {
+            choices.push(ui::Choice {
+                value: SKIP.into(),
+                label: "Skip".into(),
+                hint: None,
+            });
+        }
+        let v = ui::select(
+            &message,
+            &choices,
+            field.get("default").and_then(Value::as_str),
+        )?;
+        if v == SKIP {
+            return Ok(None);
+        }
+        if v != CUSTOM {
+            return Ok(Some(Value::String(v)));
         }
     }
+    let f = field.clone();
+    let default = match field.get("default") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(v)) => Some(v.clone()),
+        Some(v) => Some(v.to_string()),
+    };
+    let opts = ui::TextOptions {
+        placeholder: if ty == "string" {
+            field.get("placeholder").and_then(Value::as_str)
+        } else {
+            None
+        },
+        initial_value: default.as_deref(),
+    };
+    let value = ui::text(&message, opts, &|v| validate_text(&f, v.unwrap_or("")))?;
+    if value.is_empty() && !required {
+        return Ok(None);
+    }
+    if ty == "string" {
+        return Ok(Some(Value::String(value)));
+    }
+    Ok(Some(
+        value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .and_then(serde_json::Number::from_f64)
+            .map(Value::Number)
+            .unwrap_or(Value::Null),
+    ))
 }
 
 /// `answerForm(fields, --answer items)`

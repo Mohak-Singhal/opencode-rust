@@ -45,214 +45,28 @@ pub(crate) async fn special(
         }
         Op::SessionList => session_list(app, &call).await,
         Op::SessionMessageList => session_message_list(app, &call).await,
-        Op::ExperimentalSessionLog => {
-            let req = ExperimentalSessionLogRequest {
-                session_id: call.path_str("sessionID", Some("^ses"))?,
-                after: call.query_int("after", Some(0), None)?,
-                follow: call.query_bool("follow")?,
-            };
-            let stream = app.backend.experimental_session_log(&call.ctx, req).await?;
-            Ok(crate::sse::session_log_response(stream))
-        }
-        Op::EventSubscribe => {
-            let types = event_types(&call)?;
-            let sub = app
-                .backend
-                .event_subscribe(&call.ctx, EventSubscribeRequest { location: None })
-                .await?;
-            // The stream's own ID addresses it to `experimental.space.subscribe`, which then sends it events.
-            let spaces = crate::backend::Spaces::spaces(&*app.backend);
-            let open: crate::sse::StreamOpen = std::sync::Arc::new(move |id, send| {
-                let stream = id.to_string();
-                match &spaces {
-                    Some(spaces) => {
-                        spaces.attach(
-                            &stream,
-                            std::sync::Arc::new(move |event| {
-                                if let Ok(value) = serde_json::to_value(&event) {
-                                    send(value);
-                                }
-                            }),
-                        );
-                    }
-                    None => tracing::debug!(
-                        "the backend holds no space store: the stream has no spaces"
-                    ),
-                }
-            });
-            Ok(crate::sse::event_response_with_open(sub, types, open))
-        }
-        Op::ExperimentalMachineFileRead => {
-            let req = crate::generated::ExperimentalMachineFileReadRequest {
-                path: crate::router::required(call.query_str("path", None)?, "path")?,
-                ticket: call.query_str("ticket", None)?,
-            };
-            let file = app
-                .backend
-                .experimental_machine_file_read(&call.ctx, req)
-                .await?;
-            Ok(crate::fsread::serve_machine_file(&call.method, &call.headers, file).await)
-        }
-        Op::ExperimentalMediaGet => {
-            let hash = call.path_str("hash", Some("^[0-9a-f]{64}$"))?;
-            let blob = app
-                .backend
-                .experimental_media_get(
-                    &call.ctx,
-                    ExperimentalMediaGetRequest { hash: hash.clone() },
-                )
-                .await?;
-            Ok(media_response(&hash, blob, &call.headers))
-        }
-        Op::ExperimentalBlobContent => {
-            let blob_id = call.path_str("blobID", Some(BLOB_ID_PATTERN))?;
-            let req = crate::generated::ExperimentalBlobContentRequest {
-                blob_id: blob_id.clone(),
-            };
-            let blob = app
-                .backend
-                .experimental_blob_content(&call.ctx, req)
-                .await?;
-            Ok(crate::fsread::serve_blob_content(&call.headers, &blob_id, blob).await)
-        }
+        Op::ExperimentalSessionLog => experimental_session_log(app, &call).await,
+
+        Op::EventSubscribe => event_subscribe(app, &call).await,
+
+        Op::ExperimentalMachineFileRead => machine_file_read(app, &call).await,
+
+        Op::ExperimentalMediaGet => media_get(app, &call).await,
+
+        Op::ExperimentalBlobContent => blob_content(app, &call).await,
+
         Op::ExperimentalBrowserTunnel => browser_tunnel(app, &call, uri, ws).await,
         Op::ExperimentalMachineLink => machine_link(app, &call, ws).await,
-        Op::ExperimentalArtifactsView => {
-            let artifact_id = call.path_str("artifactID", Some("^art_"))?;
-            // The raw (still percent-encoded) path parameter, as upstream re-encodes the decoded one.
-            let prefix = format!("/api/experimental/artifacts/{artifact_id}/view");
-            // `new URL(request.url).pathname`: dot segments (also percent-encoded ones) resolved.
-            let pathname = whatwg_pathname(uri.path());
-            let pathname = pathname.as_str();
-            let bare = pathname == prefix;
-            let path = pathname
-                .strip_prefix(&format!("{prefix}/"))
-                .filter(|raw| !raw.is_empty())
-                .map(|raw| decode_uri_component(raw).unwrap_or_else(|| raw.to_string()));
-            let search = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
-            let req = crate::backend::ArtifactViewRequest {
-                artifact_id,
-                path,
-                bare,
-                search,
-            };
-            match app
-                .backend
-                .experimental_artifacts_view(&call.ctx, req)
-                .await?
-            {
-                crate::backend::ArtifactView::Redirect(location) => {
-                    let mut res = StatusCode::PERMANENT_REDIRECT.into_response();
-                    if let Ok(v) = HeaderValue::from_str(&location) {
-                        res.headers_mut().insert(header::LOCATION, v);
-                    }
-                    Ok(res)
-                }
-                crate::backend::ArtifactView::File { mime, data } => {
-                    let mut res = (StatusCode::OK, data).into_response();
-                    let h = res.headers_mut();
-                    if let Ok(v) = HeaderValue::from_str(&mime) {
-                        h.insert(header::CONTENT_TYPE, v);
-                    }
-                    h.insert(
-                        header::ACCESS_CONTROL_ALLOW_ORIGIN,
-                        HeaderValue::from_static("*"),
-                    );
-                    h.insert(
-                        header::CACHE_CONTROL,
-                        HeaderValue::from_static("private, no-cache"),
-                    );
-                    h.insert(
-                        header::CONTENT_SECURITY_POLICY,
-                        HeaderValue::from_static("sandbox allow-scripts"),
-                    );
-                    h.insert(
-                        header::X_CONTENT_TYPE_OPTIONS,
-                        HeaderValue::from_static("nosniff"),
-                    );
-                    Ok(res)
-                }
-            }
-        }
-        Op::ExperimentalSkillFile => {
-            let skill_id = call.path_str("skillID", None)?;
-            let raw_path = uri
-                .path()
-                .split("/api/experimental/skill/")
-                .nth(1)
-                .and_then(|tail| tail.split_once("/file/").map(|(_, path)| path))
-                .unwrap_or("");
-            let path =
-                decode_uri_component(raw_path).ok_or_else(|| ApiError::file_not_found(raw_path))?;
-            let out = app
-                .backend
-                .experimental_skill_file(
-                    &call.ctx,
-                    crate::backend::SkillFileRequest { skill_id, path },
-                )
-                .await?;
-            let mut res = (StatusCode::OK, out).into_response();
-            res.headers_mut().insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("application/octet-stream"),
-            );
-            Ok(res)
-        }
-        Op::FsRead => {
-            let raw = uri
-                .path()
-                .get("/api/fs/read/".len()..)
-                .unwrap_or("")
-                .to_string();
-            let path =
-                decode_uri_component(&raw).ok_or_else(|| ApiError::file_not_found(raw.clone()))?;
-            let file = app
-                .backend
-                .fs_read(&call.ctx, FsReadRequest { path: path.clone() })
-                .await?;
-            Ok(crate::fsread::serve(&call.method, &call.headers, file, &path).await)
-        }
-        Op::PtyConnectToken => {
-            let pty_id = call.path_str("ptyID", Some("^pty"))?;
-            check_ticket_request(app, &call, "Invalid PTY connect token request")?;
-            app.backend
-                .pty_get(
-                    &call.ctx,
-                    PtyGetRequest {
-                        pty_id: pty_id.clone(),
-                    },
-                )
-                .await?;
-            let ticket = app.tickets.issue(TicketScope::pty(
-                &pty_id,
-                Some(call.ctx.location.directory.clone()),
-                call.ctx.location.workspace_id.clone(),
-            ));
-            Ok(respond::location(
-                &call.ctx,
-                &PtyTicketConnectToken {
-                    ticket,
-                    expires_in: TICKET_TTL_SECONDS,
-                },
-            ))
-        }
-        Op::ExperimentalPersistentPtyConnectToken => {
-            let pty_id = call.path_str("ptyID", Some("^pty"))?;
-            check_ticket_request(app, &call, "Invalid persistent PTY connect token request")?;
-            app.backend
-                .experimental_persistent_pty_get(
-                    &call.ctx,
-                    ExperimentalPersistentPtyGetRequest {
-                        pty_id: pty_id.clone(),
-                    },
-                )
-                .await?;
-            let ticket = app.tickets.issue(TicketScope::pty(&pty_id, None, None));
-            Ok(respond::data(&PtyTicketConnectToken {
-                ticket,
-                expires_in: TICKET_TTL_SECONDS,
-            }))
-        }
+        Op::ExperimentalArtifactsView => artifacts_view(app, &call, &uri).await,
+
+        Op::ExperimentalSkillFile => skill_file(app, &call, &uri).await,
+
+        Op::FsRead => fs_read(app, &call, &uri).await,
+
+        Op::PtyConnectToken => pty_connect_token(app, &call).await,
+
+        Op::ExperimentalPersistentPtyConnectToken => persistent_pty_connect_token(app, &call).await,
+
         Op::ExperimentalMcpClientToken => crate::mcp_client::token(app, &call),
         Op::ExperimentalMcpClient => crate::mcp_client::connect(app, call, ws).await,
         Op::PtyConnect => crate::pty::connect(app, call, ws).await,
@@ -263,6 +77,217 @@ pub(crate) async fn special(
     }
 }
 
+async fn experimental_session_log(app: &App, call: &Call) -> Result<Response, ApiError> {
+    let req = ExperimentalSessionLogRequest {
+        session_id: call.path_str("sessionID", Some("^ses"))?,
+        after: call.query_int("after", Some(0), None)?,
+        follow: call.query_bool("follow")?,
+    };
+    let stream = app.backend.experimental_session_log(&call.ctx, req).await?;
+    Ok(crate::sse::session_log_response(stream))
+}
+
+async fn event_subscribe(app: &App, call: &Call) -> Result<Response, ApiError> {
+    let types = event_types(&call)?;
+    let sub = app
+        .backend
+        .event_subscribe(&call.ctx, EventSubscribeRequest { location: None })
+        .await?;
+    // The stream's own ID addresses it to `experimental.space.subscribe`, which then sends it events.
+    let spaces = crate::backend::Spaces::spaces(&*app.backend);
+    let open: crate::sse::StreamOpen = std::sync::Arc::new(move |id, send| {
+        let stream = id.to_string();
+        match &spaces {
+            Some(spaces) => {
+                spaces.attach(
+                    &stream,
+                    std::sync::Arc::new(move |event| {
+                        if let Ok(value) = serde_json::to_value(&event) {
+                            send(value);
+                        }
+                    }),
+                );
+            }
+            None => tracing::debug!("the backend holds no space store: the stream has no spaces"),
+        }
+    });
+    Ok(crate::sse::event_response_with_open(sub, types, open))
+}
+
+async fn machine_file_read(app: &App, call: &Call) -> Result<Response, ApiError> {
+    let req = crate::generated::ExperimentalMachineFileReadRequest {
+        path: crate::router::required(call.query_str("path", None)?, "path")?,
+        ticket: call.query_str("ticket", None)?,
+    };
+    let file = app
+        .backend
+        .experimental_machine_file_read(&call.ctx, req)
+        .await?;
+    Ok(crate::fsread::serve_machine_file(&call.method, &call.headers, file).await)
+}
+
+async fn media_get(app: &App, call: &Call) -> Result<Response, ApiError> {
+    let hash = call.path_str("hash", Some("^[0-9a-f]{64}$"))?;
+    let blob = app
+        .backend
+        .experimental_media_get(
+            &call.ctx,
+            ExperimentalMediaGetRequest { hash: hash.clone() },
+        )
+        .await?;
+    Ok(media_response(&hash, blob, &call.headers))
+}
+
+async fn blob_content(app: &App, call: &Call) -> Result<Response, ApiError> {
+    let blob_id = call.path_str("blobID", Some(BLOB_ID_PATTERN))?;
+    let req = crate::generated::ExperimentalBlobContentRequest {
+        blob_id: blob_id.clone(),
+    };
+    let blob = app
+        .backend
+        .experimental_blob_content(&call.ctx, req)
+        .await?;
+    Ok(crate::fsread::serve_blob_content(&call.headers, &blob_id, blob).await)
+}
+
+async fn artifacts_view(app: &App, call: &Call, uri: &Uri) -> Result<Response, ApiError> {
+    let artifact_id = call.path_str("artifactID", Some("^art_"))?;
+    // The raw (still percent-encoded) path parameter, as upstream re-encodes the decoded one.
+    let prefix = format!("/api/experimental/artifacts/{artifact_id}/view");
+    // `new URL(request.url).pathname`: dot segments (also percent-encoded ones) resolved.
+    let pathname = whatwg_pathname(uri.path());
+    let pathname = pathname.as_str();
+    let bare = pathname == prefix;
+    let path = pathname
+        .strip_prefix(&format!("{prefix}/"))
+        .filter(|raw| !raw.is_empty())
+        .map(|raw| decode_uri_component(raw).unwrap_or_else(|| raw.to_string()));
+    let search = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
+    let req = crate::backend::ArtifactViewRequest {
+        artifact_id,
+        path,
+        bare,
+        search,
+    };
+    match app
+        .backend
+        .experimental_artifacts_view(&call.ctx, req)
+        .await?
+    {
+        crate::backend::ArtifactView::Redirect(location) => {
+            let mut res = StatusCode::PERMANENT_REDIRECT.into_response();
+            if let Ok(v) = HeaderValue::from_str(&location) {
+                res.headers_mut().insert(header::LOCATION, v);
+            }
+            Ok(res)
+        }
+        crate::backend::ArtifactView::File { mime, data } => {
+            let mut res = (StatusCode::OK, data).into_response();
+            let h = res.headers_mut();
+            if let Ok(v) = HeaderValue::from_str(&mime) {
+                h.insert(header::CONTENT_TYPE, v);
+            }
+            h.insert(
+                header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                HeaderValue::from_static("*"),
+            );
+            h.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-cache"),
+            );
+            h.insert(
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static("sandbox allow-scripts"),
+            );
+            h.insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            );
+            Ok(res)
+        }
+    }
+}
+
+async fn skill_file(app: &App, call: &Call, uri: &Uri) -> Result<Response, ApiError> {
+    let skill_id = call.path_str("skillID", None)?;
+    let raw_path = uri
+        .path()
+        .split("/api/experimental/skill/")
+        .nth(1)
+        .and_then(|tail| tail.split_once("/file/").map(|(_, path)| path))
+        .unwrap_or("");
+    let path = decode_uri_component(raw_path).ok_or_else(|| ApiError::file_not_found(raw_path))?;
+    let out = app
+        .backend
+        .experimental_skill_file(
+            &call.ctx,
+            crate::backend::SkillFileRequest { skill_id, path },
+        )
+        .await?;
+    let mut res = (StatusCode::OK, out).into_response();
+    res.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    Ok(res)
+}
+
+async fn fs_read(app: &App, call: &Call, uri: &Uri) -> Result<Response, ApiError> {
+    let raw = uri
+        .path()
+        .get("/api/fs/read/".len()..)
+        .unwrap_or("")
+        .to_string();
+    let path = decode_uri_component(&raw).ok_or_else(|| ApiError::file_not_found(raw.clone()))?;
+    let file = app
+        .backend
+        .fs_read(&call.ctx, FsReadRequest { path: path.clone() })
+        .await?;
+    Ok(crate::fsread::serve(&call.method, &call.headers, file, &path).await)
+}
+
+async fn pty_connect_token(app: &App, call: &Call) -> Result<Response, ApiError> {
+    let pty_id = call.path_str("ptyID", Some("^pty"))?;
+    check_ticket_request(app, &call, "Invalid PTY connect token request")?;
+    app.backend
+        .pty_get(
+            &call.ctx,
+            PtyGetRequest {
+                pty_id: pty_id.clone(),
+            },
+        )
+        .await?;
+    let ticket = app.tickets.issue(TicketScope::pty(
+        &pty_id,
+        Some(call.ctx.location.directory.clone()),
+        call.ctx.location.workspace_id.clone(),
+    ));
+    Ok(respond::location(
+        &call.ctx,
+        &PtyTicketConnectToken {
+            ticket,
+            expires_in: TICKET_TTL_SECONDS,
+        },
+    ))
+}
+
+async fn persistent_pty_connect_token(app: &App, call: &Call) -> Result<Response, ApiError> {
+    let pty_id = call.path_str("ptyID", Some("^pty"))?;
+    check_ticket_request(app, &call, "Invalid persistent PTY connect token request")?;
+    app.backend
+        .experimental_persistent_pty_get(
+            &call.ctx,
+            ExperimentalPersistentPtyGetRequest {
+                pty_id: pty_id.clone(),
+            },
+        )
+        .await?;
+    let ticket = app.tickets.issue(TicketScope::pty(&pty_id, None, None));
+    Ok(respond::data(&PtyTicketConnectToken {
+        ticket,
+        expires_in: TICKET_TTL_SECONDS,
+    }))
+}
 async fn browser_tunnel(
     app: &App,
     call: &Call,

@@ -284,126 +284,10 @@ fn check(schema: &Value, name: Option<&str>, v: &Value, path: &mut Vec<Seg>) -> 
         };
     }
     match type_of(schema) {
-        Some("string") => {
-            let Some(s) = v.as_str() else {
-                return Err(mismatch(path, schema, name));
-            };
-            if name == Some("Generate.ImageAspect") {
-                // `TemplateLiteral([Number, ":", Number])` (the document's pattern), then its `isPattern` check.
-                let template = schema
-                    .get("pattern")
-                    .and_then(Value::as_str)
-                    .and_then(|p| oc_util::regex_cache::get(p).ok());
-                if template.is_some_and(|re| !re.is_match(s)) {
-                    return Err(issue(
-                        path,
-                        "Expected a string matching template literal parts".into(),
-                    ));
-                }
-                let strict = r"^\d+(?:\.\d+)?:\d+(?:\.\d+)?$";
-                if !oc_util::regex_cache::get(strict).is_ok_and(|re| re.is_match(s)) {
-                    return Err(issue(
-                        path,
-                        format!("Expected a string matching the RegExp {strict}"),
-                    ));
-                }
-                return Ok(());
-            }
-            if let Some(p) = schema.get("pattern").and_then(Value::as_str) {
-                if let Some(prefix) = starts_with_prefix(p) {
-                    if !s.starts_with(&prefix) {
-                        return Err(issue(
-                            path,
-                            format!(
-                                "Expected a string starting with {}",
-                                js(&Value::String(prefix))
-                            ),
-                        ));
-                    }
-                } else if let Ok(re) = oc_util::regex_cache::get(p)
-                    && !re.is_match(s)
-                {
-                    return Err(issue(
-                        path,
-                        format!("Expected a string matching the RegExp {p}"),
-                    ));
-                }
-            }
-            let len = s.encode_utf16().count() as u64;
-            if let Some(min) = schema.get("minLength").and_then(Value::as_u64)
-                && len < min
-            {
-                return Err(issue(
-                    path,
-                    format!("Expected a value with a length of at least {min}"),
-                ));
-            }
-            if let Some(max) = schema.get("maxLength").and_then(Value::as_u64)
-                && len > max
-            {
-                return Err(issue(
-                    path,
-                    format!("Expected a value with a length of at most {max}"),
-                ));
-            }
-            Ok(())
-        }
-        Some(t @ ("number" | "integer")) => {
-            let Some(n) = v.as_f64() else {
-                return Err(mismatch(path, schema, name));
-            };
-            if t == "integer" && n.fract() != 0.0 {
-                return Err(issue(path, "Expected an integer".into()));
-            }
-            let fmt = crate::support::js_number_string;
-            if let Some(m) = schema.get("exclusiveMinimum").and_then(Value::as_f64)
-                && n <= m
-            {
-                return Err(issue(
-                    path,
-                    format!("Expected a value greater than {}", fmt(m)),
-                ));
-            }
-            // A plugin schema's bounded range is one `isBetween` check (the OpenAPI document's pairs are
-            // separate checks, such as an Int's safe range).
-            if BETWEEN.get()
-                && let (Some(min), Some(max)) = (
-                    schema.get("minimum").and_then(Value::as_f64),
-                    schema.get("maximum").and_then(Value::as_f64),
-                )
-                && !(n >= min && n <= max)
-            {
-                return Err(issue(
-                    path,
-                    format!("Expected a value between {} and {}", fmt(min), fmt(max)),
-                ));
-            }
-            if let Some(m) = schema.get("minimum").and_then(Value::as_f64)
-                && n < m
-            {
-                return Err(issue(
-                    path,
-                    format!("Expected a value greater than or equal to {}", fmt(m)),
-                ));
-            }
-            if let Some(m) = schema.get("exclusiveMaximum").and_then(Value::as_f64)
-                && n >= m
-            {
-                return Err(issue(
-                    path,
-                    format!("Expected a value less than {}", fmt(m)),
-                ));
-            }
-            if let Some(m) = schema.get("maximum").and_then(Value::as_f64)
-                && n > m
-            {
-                return Err(issue(
-                    path,
-                    format!("Expected a value less than or equal to {}", fmt(m)),
-                ));
-            }
-            Ok(())
-        }
+        Some("string") => check_string(schema, name, v, path),
+
+        Some(t @ ("number" | "integer")) => check_number(t, schema, name, v, path),
+
         Some("boolean") => {
             if v.is_boolean() {
                 Ok(())
@@ -418,95 +302,244 @@ fn check(schema: &Value, name: Option<&str>, v: &Value, path: &mut Vec<Seg>) -> 
                 Err(mismatch(path, schema, name))
             }
         }
-        Some("array") => {
-            let Some(items) = v.as_array() else {
-                return Err(mismatch(path, schema, name));
-            };
-            // `prefixItems` are tuple elements (`Schema.NonEmptyArray` exports `[X, ...X[]]` with
-            // minItems): a required element that is absent is a `Missing key` at its index.
-            let prefix = schema.get("prefixItems").and_then(Value::as_array);
-            let min_items = schema.get("minItems").and_then(Value::as_u64).unwrap_or(0) as usize;
-            for (i, element) in prefix.into_iter().flatten().enumerate() {
-                path.push(Seg::Index(i));
-                let r = match items.get(i) {
-                    None if i < min_items => Err(issue(path, "Missing key".into())),
-                    None => Ok(()),
-                    Some(x) => check(element, None, x, path),
-                };
-                path.pop();
-                r?;
-            }
-            let skip = prefix.map_or(0, Vec::len);
-            if let Some(item) = schema.get("items") {
-                for (i, x) in items.iter().enumerate().skip(skip) {
-                    path.push(Seg::Index(i));
-                    let r = check(item, None, x, path);
-                    path.pop();
-                    r?;
-                }
-            }
-            if let Some(min) = schema.get("minItems").and_then(Value::as_u64)
-                && prefix.is_none()
-                && (items.len() as u64) < min
-            {
-                return Err(issue(
-                    path,
-                    format!("Expected a value with a length of at least {min}"),
-                ));
-            }
-            if let Some(max) = schema.get("maxItems").and_then(Value::as_u64)
-                && (items.len() as u64) > max
-            {
-                return Err(issue(
-                    path,
-                    format!("Expected a value with a length of at most {max}"),
-                ));
-            }
-            Ok(())
-        }
-        Some("object") => {
-            let Some(obj) = v.as_object() else {
-                return Err(mismatch(path, schema, name));
-            };
-            let required: BTreeSet<&str> = schema
-                .get("required")
-                .and_then(Value::as_array)
-                .map(|r| r.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
-            let props = schema.get("properties").and_then(Value::as_object);
-            for (key, prop) in props.into_iter().flatten() {
-                match obj.get(key) {
-                    None if required.contains(key.as_str()) => {
-                        path.push(Seg::Key(key.clone()));
-                        let e = issue(path, "Missing key".into());
-                        path.pop();
-                        return Err(e);
-                    }
-                    None => {}
-                    Some(x) => {
-                        path.push(Seg::Key(key.clone()));
-                        let r = check(prop, None, x, path);
-                        path.pop();
-                        r?;
-                    }
-                }
-            }
-            if let Some(extra) = schema.get("additionalProperties").filter(|a| a.is_object()) {
-                for (key, x) in obj {
-                    if props.is_some_and(|p| p.contains_key(key)) {
-                        continue;
-                    }
-                    path.push(Seg::Key(key.clone()));
-                    let r = check(extra, None, x, path);
-                    path.pop();
-                    r?;
-                }
-            }
-            Ok(())
-        }
+        Some("array") => check_array(schema, name, v, path),
+
+        Some("object") => check_object(schema, name, v, path),
+
         // Untyped / allOf / other `not`s: accept.
         _ => Ok(()),
     }
+}
+
+fn check_string(
+    schema: &Value,
+    name: Option<&str>,
+    v: &Value,
+    path: &mut Vec<Seg>,
+) -> Result<(), Issue> {
+    let Some(s) = v.as_str() else {
+        return Err(mismatch(path, schema, name));
+    };
+    if name == Some("Generate.ImageAspect") {
+        // `TemplateLiteral([Number, ":", Number])` (the document's pattern), then its `isPattern` check.
+        let template = schema
+            .get("pattern")
+            .and_then(Value::as_str)
+            .and_then(|p| oc_util::regex_cache::get(p).ok());
+        if template.is_some_and(|re| !re.is_match(s)) {
+            return Err(issue(
+                path,
+                "Expected a string matching template literal parts".into(),
+            ));
+        }
+        let strict = r"^\d+(?:\.\d+)?:\d+(?:\.\d+)?$";
+        if !oc_util::regex_cache::get(strict).is_ok_and(|re| re.is_match(s)) {
+            return Err(issue(
+                path,
+                format!("Expected a string matching the RegExp {strict}"),
+            ));
+        }
+        return Ok(());
+    }
+    if let Some(p) = schema.get("pattern").and_then(Value::as_str) {
+        if let Some(prefix) = starts_with_prefix(p) {
+            if !s.starts_with(&prefix) {
+                return Err(issue(
+                    path,
+                    format!(
+                        "Expected a string starting with {}",
+                        js(&Value::String(prefix))
+                    ),
+                ));
+            }
+        } else if let Ok(re) = oc_util::regex_cache::get(p)
+            && !re.is_match(s)
+        {
+            return Err(issue(
+                path,
+                format!("Expected a string matching the RegExp {p}"),
+            ));
+        }
+    }
+    let len = s.encode_utf16().count() as u64;
+    if let Some(min) = schema.get("minLength").and_then(Value::as_u64)
+        && len < min
+    {
+        return Err(issue(
+            path,
+            format!("Expected a value with a length of at least {min}"),
+        ));
+    }
+    if let Some(max) = schema.get("maxLength").and_then(Value::as_u64)
+        && len > max
+    {
+        return Err(issue(
+            path,
+            format!("Expected a value with a length of at most {max}"),
+        ));
+    }
+    Ok(())
+}
+
+fn check_number(
+    t: &str,
+    schema: &Value,
+    name: Option<&str>,
+    v: &Value,
+    path: &mut Vec<Seg>,
+) -> Result<(), Issue> {
+    let Some(n) = v.as_f64() else {
+        return Err(mismatch(path, schema, name));
+    };
+    if t == "integer" && n.fract() != 0.0 {
+        return Err(issue(path, "Expected an integer".into()));
+    }
+    let fmt = crate::support::js_number_string;
+    if let Some(m) = schema.get("exclusiveMinimum").and_then(Value::as_f64)
+        && n <= m
+    {
+        return Err(issue(
+            path,
+            format!("Expected a value greater than {}", fmt(m)),
+        ));
+    }
+    // A plugin schema's bounded range is one `isBetween` check (the OpenAPI document's pairs are
+    // separate checks, such as an Int's safe range).
+    if BETWEEN.get()
+        && let (Some(min), Some(max)) = (
+            schema.get("minimum").and_then(Value::as_f64),
+            schema.get("maximum").and_then(Value::as_f64),
+        )
+        && !(n >= min && n <= max)
+    {
+        return Err(issue(
+            path,
+            format!("Expected a value between {} and {}", fmt(min), fmt(max)),
+        ));
+    }
+    if let Some(m) = schema.get("minimum").and_then(Value::as_f64)
+        && n < m
+    {
+        return Err(issue(
+            path,
+            format!("Expected a value greater than or equal to {}", fmt(m)),
+        ));
+    }
+    if let Some(m) = schema.get("exclusiveMaximum").and_then(Value::as_f64)
+        && n >= m
+    {
+        return Err(issue(
+            path,
+            format!("Expected a value less than {}", fmt(m)),
+        ));
+    }
+    if let Some(m) = schema.get("maximum").and_then(Value::as_f64)
+        && n > m
+    {
+        return Err(issue(
+            path,
+            format!("Expected a value less than or equal to {}", fmt(m)),
+        ));
+    }
+    Ok(())
+}
+
+fn check_array(
+    schema: &Value,
+    name: Option<&str>,
+    v: &Value,
+    path: &mut Vec<Seg>,
+) -> Result<(), Issue> {
+    let Some(items) = v.as_array() else {
+        return Err(mismatch(path, schema, name));
+    };
+    // `prefixItems` are tuple elements (`Schema.NonEmptyArray` exports `[X, ...X[]]` with
+    // minItems): a required element that is absent is a `Missing key` at its index.
+    let prefix = schema.get("prefixItems").and_then(Value::as_array);
+    let min_items = schema.get("minItems").and_then(Value::as_u64).unwrap_or(0) as usize;
+    for (i, element) in prefix.into_iter().flatten().enumerate() {
+        path.push(Seg::Index(i));
+        let r = match items.get(i) {
+            None if i < min_items => Err(issue(path, "Missing key".into())),
+            None => Ok(()),
+            Some(x) => check(element, None, x, path),
+        };
+        path.pop();
+        r?;
+    }
+    let skip = prefix.map_or(0, Vec::len);
+    if let Some(item) = schema.get("items") {
+        for (i, x) in items.iter().enumerate().skip(skip) {
+            path.push(Seg::Index(i));
+            let r = check(item, None, x, path);
+            path.pop();
+            r?;
+        }
+    }
+    if let Some(min) = schema.get("minItems").and_then(Value::as_u64)
+        && prefix.is_none()
+        && (items.len() as u64) < min
+    {
+        return Err(issue(
+            path,
+            format!("Expected a value with a length of at least {min}"),
+        ));
+    }
+    if let Some(max) = schema.get("maxItems").and_then(Value::as_u64)
+        && (items.len() as u64) > max
+    {
+        return Err(issue(
+            path,
+            format!("Expected a value with a length of at most {max}"),
+        ));
+    }
+    Ok(())
+}
+
+fn check_object(
+    schema: &Value,
+    name: Option<&str>,
+    v: &Value,
+    path: &mut Vec<Seg>,
+) -> Result<(), Issue> {
+    let Some(obj) = v.as_object() else {
+        return Err(mismatch(path, schema, name));
+    };
+    let required: BTreeSet<&str> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|r| r.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let props = schema.get("properties").and_then(Value::as_object);
+    for (key, prop) in props.into_iter().flatten() {
+        match obj.get(key) {
+            None if required.contains(key.as_str()) => {
+                path.push(Seg::Key(key.clone()));
+                let e = issue(path, "Missing key".into());
+                path.pop();
+                return Err(e);
+            }
+            None => {}
+            Some(x) => {
+                path.push(Seg::Key(key.clone()));
+                let r = check(prop, None, x, path);
+                path.pop();
+                r?;
+            }
+        }
+    }
+    if let Some(extra) = schema.get("additionalProperties").filter(|a| a.is_object()) {
+        for (key, x) in obj {
+            if props.is_some_and(|p| p.contains_key(key)) {
+                continue;
+            }
+            path.push(Seg::Key(key.clone()));
+            let r = check(extra, None, x, path);
+            path.pop();
+            r?;
+        }
+    }
+    Ok(())
 }
 
 /// `Schema.isStartingWith` exports `^<escaped prefix>`: recover the prefix when the pattern is exactly that.

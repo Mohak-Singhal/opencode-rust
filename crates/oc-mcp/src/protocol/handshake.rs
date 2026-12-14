@@ -135,154 +135,19 @@ impl Client {
         let mut probe_counter = 0;
         loop {
             probe_counter += 1;
-            let id = format!("server-discover-probe-{probe_counter}");
-            let probe = json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "method": "server/discover",
-                "params": {"_meta": {
-                    PROTOCOL_VERSION_META_KEY: requested,
-                    CLIENT_INFO_META_KEY: self.config.client_info,
-                    CLIENT_CAPABILITIES_META_KEY: self.capabilities,
-                }}
-            });
-            let key = jsonrpc::id_key(&json!(id));
-            let (tx, rx) = oneshot::channel();
-            self.pending
-                .lock()
-                .insert(key.clone(), Pending::Response(tx));
-            let transport = self.transport.clone();
-            let (err_tx, err_rx) = oneshot::channel::<McpError>();
-            tokio::spawn(async move {
-                if let Err(error) = transport.send(probe, SendOptions::default()).await {
-                    let _ = err_tx.send(error);
-                }
-            });
-            enum Outcome {
-                Result(Value),
-                Rpc(i64, String, Option<Value>),
-                Http(u16, Option<String>, String),
-                Auth(McpError),
-                Network(McpError),
-                Closed,
-                Timeout,
-            }
-            let outcome = tokio::select! {
-                response = rx => match response {
-                    Ok(response) => match response.get("error") {
-                        Some(error) => Outcome::Rpc(
-                            error.get("code").and_then(Value::as_i64).unwrap_or(0),
-                            error.get("message").and_then(Value::as_str).unwrap_or("").to_string(),
-                            error.get("data").cloned(),
-                        ),
-                        None => Outcome::Result(response.get("result").cloned().unwrap_or(Value::Null)),
-                    },
-                    Err(_) => Outcome::Closed,
-                },
-                Ok(error) = err_rx => match error {
-                    // Errors from the auth seam escape the probe as they are (`markAuthSeamEscape`).
-                    McpError::Unauthorized(_) | McpError::InsufficientScope(_) | McpError::OAuth { .. } => {
-                        Outcome::Auth(error)
-                    }
-                    McpError::Http { status, text, status_text, .. } => Outcome::Http(status, text, status_text),
-                    other => Outcome::Network(other),
-                },
-                _ = tokio::time::sleep(timeout) => Outcome::Timeout,
-            };
-            self.pending.lock().remove(&key);
+            let outcome = self.probe(probe_counter, &requested, timeout).await;
             // Upstream's stdio transport exposes `pid` and `stderr`, so the SDK classifies it as stdio: an unanswered
             // or closed probe there means a legacy server.
             let stdio = self.transport.kind() == TransportKind::Stdio;
             let closed = matches!(outcome, Outcome::Closed);
-            let verdict: Result<Verdict, McpError> = match outcome {
-                Outcome::Closed | Outcome::Timeout if stdio => Ok(Verdict::Legacy),
-                Outcome::Result(result) => Ok(classify_result(
-                    &result,
-                    &modern_versions,
-                    &requested,
-                    fallback_available,
-                )?),
-                Outcome::Rpc(code, message, data) => classify_rpc(
-                    code,
-                    message,
-                    data,
-                    &modern_versions,
-                    &requested,
-                    fallback_available,
-                ),
-                Outcome::Http(status, body, status_text) => {
-                    if status == 401 || status == 403 {
-                        let denial = status == 403;
-                        Err(McpError::Http {
-                            code: if denial {
-                                SdkErrorCode::ClientHttpForbidden
-                            } else {
-                                SdkErrorCode::ClientHttpAuthentication
-                            },
-                            message: format!(
-                                "Version negotiation failed: {}",
-                                if denial {
-                                    "the server denied access (HTTP 403)"
-                                } else {
-                                    "the server requires authorization (HTTP 401)"
-                                }
-                            ),
-                            status,
-                            status_text,
-                            text: body,
-                        })
-                    } else if status >= 500 {
-                        Err(McpError::Http {
-                            code: SdkErrorCode::EraNegotiationFailed,
-                            message: format!(
-                                "Version negotiation failed: the server answered the probe with HTTP {status}"
-                            ),
-                            status,
-                            status_text,
-                            text: body,
-                        })
-                    } else {
-                        match body
-                            .as_deref()
-                            .and_then(|b| serde_json::from_str::<Value>(b).ok())
-                            .and_then(|v| v.get("error").cloned())
-                        {
-                            Some(error) if error.get("code").is_some_and(Value::is_number) => {
-                                classify_rpc(
-                                    error["code"].as_i64().unwrap_or(0),
-                                    error
-                                        .get("message")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("")
-                                        .to_string(),
-                                    error.get("data").cloned(),
-                                    &modern_versions,
-                                    &requested,
-                                    fallback_available,
-                                )
-                            }
-                            _ => Ok(Verdict::Legacy),
-                        }
-                    }
-                }
-                Outcome::Auth(error) => Err(error),
-                Outcome::Network(error) => Err(McpError::sdk_caused(
-                    SdkErrorCode::EraNegotiationFailed,
-                    format!("Version negotiation probe failed: {error}"),
-                    error,
-                )),
-                Outcome::Closed => Err(McpError::sdk(
-                    SdkErrorCode::EraNegotiationFailed,
-                    "Version negotiation probe failed: Connection closed during the version negotiation probe",
-                )),
-                Outcome::Timeout => Err(McpError::sdk(
-                    SdkErrorCode::RequestTimeout,
-                    format!(
-                        "Version negotiation probe timed out after {}ms",
-                        timeout.as_millis()
-                    ),
-                )),
-            };
+            let verdict = probe_verdict(
+                outcome,
+                stdio,
+                &modern_versions,
+                &requested,
+                fallback_available,
+                timeout,
+            );
             match verdict? {
                 Verdict::Modern(version, discover) => return Ok(Some((version, discover))),
                 Verdict::Corrective(version, error) => {
@@ -292,35 +157,60 @@ impl Client {
                     corrective_used = true;
                     requested = version;
                 }
-                Verdict::Legacy => {
-                    if pin {
-                        return Err(McpError::sdk(
-                            SdkErrorCode::EraNegotiationFailed,
-                            if closed {
-                                format!(
-                                    "Version negotiation failed: the connection closed during the server/discover probe before the server offered pinned protocol version {MODERN_PROTOCOL_VERSION} (no fallback in pin mode)"
-                                )
-                            } else {
-                                format!(
-                                    "Version negotiation failed: the server did not offer pinned protocol version {MODERN_PROTOCOL_VERSION} via server/discover (no fallback in pin mode)"
-                                )
-                            },
-                        ));
-                    }
-                    if closed {
-                        // The transport died (e.g. the server process exited):
-                        // upstream surfaces the SDK's bare ConnectionClosed here,
-                        // and the connection layer's `explain` appends the
-                        // transport's own exit error as the reason.
-                        return Err(McpError::sdk(
-                            SdkErrorCode::ConnectionClosed,
-                            "Connection closed",
-                        ));
-                    }
-                    return Ok(None);
-                }
+                Verdict::Legacy => return legacy_verdict(pin, closed),
             }
         }
+    }
+
+    /// Sends one `server/discover` probe and waits for its answer, an error from the transport, or the timeout.
+    async fn probe(&self, probe_counter: usize, requested: &str, timeout: Duration) -> Outcome {
+        let id = format!("server-discover-probe-{probe_counter}");
+        let probe = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "server/discover",
+            "params": {"_meta": {
+                PROTOCOL_VERSION_META_KEY: requested,
+                CLIENT_INFO_META_KEY: self.config.client_info,
+                CLIENT_CAPABILITIES_META_KEY: self.capabilities,
+            }}
+        });
+        let key = jsonrpc::id_key(&json!(id));
+        let (tx, rx) = oneshot::channel();
+        self.pending
+            .lock()
+            .insert(key.clone(), Pending::Response(tx));
+        let transport = self.transport.clone();
+        let (err_tx, err_rx) = oneshot::channel::<McpError>();
+        tokio::spawn(async move {
+            if let Err(error) = transport.send(probe, SendOptions::default()).await {
+                let _ = err_tx.send(error);
+            }
+        });
+        let outcome = tokio::select! {
+            response = rx => match response {
+                Ok(response) => match response.get("error") {
+                    Some(error) => Outcome::Rpc(
+                        error.get("code").and_then(Value::as_i64).unwrap_or(0),
+                        error.get("message").and_then(Value::as_str).unwrap_or("").to_string(),
+                        error.get("data").cloned(),
+                    ),
+                    None => Outcome::Result(response.get("result").cloned().unwrap_or(Value::Null)),
+                },
+                Err(_) => Outcome::Closed,
+            },
+            Ok(error) = err_rx => match error {
+                // Errors from the auth seam escape the probe as they are (`markAuthSeamEscape`).
+                McpError::Unauthorized(_) | McpError::InsufficientScope(_) | McpError::OAuth { .. } => {
+                    Outcome::Auth(error)
+                }
+                McpError::Http { status, text, status_text, .. } => Outcome::Http(status, text, status_text),
+                other => Outcome::Network(other),
+            },
+            _ = tokio::time::sleep(timeout) => Outcome::Timeout,
+        };
+        self.pending.lock().remove(&key);
+        outcome
     }
 
     async fn apply_modern(&self, version: String, discover: Value, timeout: Duration) {
@@ -382,6 +272,160 @@ impl Client {
             self.on_error(&error);
         }
     }
+}
+
+/// How a `server/discover` probe ended.
+enum Outcome {
+    Result(Value),
+    Rpc(i64, String, Option<Value>),
+    Http(u16, Option<String>, String),
+    Auth(McpError),
+    Network(McpError),
+    Closed,
+    Timeout,
+}
+
+fn probe_verdict(
+    outcome: Outcome,
+    stdio: bool,
+    modern_versions: &[String],
+    requested: &str,
+    fallback_available: bool,
+    timeout: Duration,
+) -> Result<Verdict, McpError> {
+    match outcome {
+        Outcome::Closed | Outcome::Timeout if stdio => Ok(Verdict::Legacy),
+        Outcome::Result(result) => Ok(classify_result(
+            &result,
+            modern_versions,
+            requested,
+            fallback_available,
+        )?),
+        Outcome::Rpc(code, message, data) => classify_rpc(
+            code,
+            message,
+            data,
+            modern_versions,
+            requested,
+            fallback_available,
+        ),
+        Outcome::Http(status, body, status_text) => classify_http_probe(
+            status,
+            body,
+            status_text,
+            modern_versions,
+            requested,
+            fallback_available,
+        ),
+        Outcome::Auth(error) => Err(error),
+        Outcome::Network(error) => Err(McpError::sdk_caused(
+            SdkErrorCode::EraNegotiationFailed,
+            format!("Version negotiation probe failed: {error}"),
+            error,
+        )),
+        Outcome::Closed => Err(McpError::sdk(
+            SdkErrorCode::EraNegotiationFailed,
+            "Version negotiation probe failed: Connection closed during the version negotiation probe",
+        )),
+        Outcome::Timeout => Err(McpError::sdk(
+            SdkErrorCode::RequestTimeout,
+            format!(
+                "Version negotiation probe timed out after {}ms",
+                timeout.as_millis()
+            ),
+        )),
+    }
+}
+
+/// An HTTP error answer to the probe: auth and server errors fail, anything else may carry a JSON-RPC error.
+fn classify_http_probe(
+    status: u16,
+    body: Option<String>,
+    status_text: String,
+    modern_versions: &[String],
+    requested: &str,
+    fallback_available: bool,
+) -> Result<Verdict, McpError> {
+    if status == 401 || status == 403 {
+        let denial = status == 403;
+        Err(McpError::Http {
+            code: if denial {
+                SdkErrorCode::ClientHttpForbidden
+            } else {
+                SdkErrorCode::ClientHttpAuthentication
+            },
+            message: format!(
+                "Version negotiation failed: {}",
+                if denial {
+                    "the server denied access (HTTP 403)"
+                } else {
+                    "the server requires authorization (HTTP 401)"
+                }
+            ),
+            status,
+            status_text,
+            text: body,
+        })
+    } else if status >= 500 {
+        Err(McpError::Http {
+            code: SdkErrorCode::EraNegotiationFailed,
+            message: format!(
+                "Version negotiation failed: the server answered the probe with HTTP {status}"
+            ),
+            status,
+            status_text,
+            text: body,
+        })
+    } else {
+        match body
+            .as_deref()
+            .and_then(|b| serde_json::from_str::<Value>(b).ok())
+            .and_then(|v| v.get("error").cloned())
+        {
+            Some(error) if error.get("code").is_some_and(Value::is_number) => classify_rpc(
+                error["code"].as_i64().unwrap_or(0),
+                error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                error.get("data").cloned(),
+                modern_versions,
+                requested,
+                fallback_available,
+            ),
+            _ => Ok(Verdict::Legacy),
+        }
+    }
+}
+
+/// The result of negotiation when the server turned out to be legacy: fall back, unless pinned or closed.
+fn legacy_verdict(pin: bool, closed: bool) -> Result<Option<(String, Value)>, McpError> {
+    if pin {
+        return Err(McpError::sdk(
+            SdkErrorCode::EraNegotiationFailed,
+            if closed {
+                format!(
+                    "Version negotiation failed: the connection closed during the server/discover probe before the server offered pinned protocol version {MODERN_PROTOCOL_VERSION} (no fallback in pin mode)"
+                )
+            } else {
+                format!(
+                    "Version negotiation failed: the server did not offer pinned protocol version {MODERN_PROTOCOL_VERSION} via server/discover (no fallback in pin mode)"
+                )
+            },
+        ));
+    }
+    if closed {
+        // The transport died (e.g. the server process exited):
+        // upstream surfaces the SDK's bare ConnectionClosed here,
+        // and the connection layer's `explain` appends the
+        // transport's own exit error as the reason.
+        return Err(McpError::sdk(
+            SdkErrorCode::ConnectionClosed,
+            "Connection closed",
+        ));
+    }
+    Ok(None)
 }
 
 pub(super) enum Verdict {
