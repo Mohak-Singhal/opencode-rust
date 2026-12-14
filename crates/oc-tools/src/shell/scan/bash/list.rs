@@ -1,7 +1,28 @@
 //! The list-level scanner loop: operators, separators, command starts, reserved words and function
 //! heads.
 
-use super::*;
+use std::collections::HashSet;
+
+use super::command::{finish_bash_command, finish_bash_word};
+use super::expansion::{scan_bash_array_or_pattern, scan_bash_conditional};
+use super::heredoc::{bash_crosses_heredoc, bash_heredoc_delimiter, read_bash_heredocs};
+use super::unit::{
+    ListMode, Mode, SPAN_ARITHMETIC, SPAN_ASSIGNMENT_SUBSCRIPT, SPAN_FOR_ARITHMETIC, bash_append,
+    bash_append_char, bash_operator, scan_bash_arithmetic, scan_bash_nested, scan_bash_subscript,
+    scan_bash_unit,
+};
+use super::{
+    BASH_ASSIGNMENT_DECLARATIONS, BASH_CASE_OPERATORS, BASH_DECLARATIONS, BASH_LIST_OPERATORS,
+    BASH_NON_FUNCTION_KEYWORDS, BASH_REDIRECTS, BASH_UNIT_STARTS, BRACE_CLOSE_AHEAD_RE,
+    BashContext, BashState, BashText, COPROC_AHEAD_RE, Close, DO_AHEAD_RE, FUNCTION_BODY_RE,
+    FUNCTION_HEAD_RE, Heredocs, Kind, NEGATION_AHEAD_RE, Phase, RE_DOLLAR_BACKTICK, RE_FD_PREFIX,
+    RE_NAME, RE_NAME_PLUS, RE_PATTERN_TAIL, SPACE_CONTINUATION_AHEAD_RE, Structure, TIME_AHEAD_RE,
+    TOKEN_RE, ZSH_CASE_OPERATORS, ZSH_GLOB_QUALIFIER_RE, ZSH_LIST_OPERATORS, at_command_start,
+    bash_in_header, bash_statement, close_bash_list, end_bash_list, has, new_state, pending,
+};
+use crate::shell::scan::{
+    CmdRef, Dialect, Input, MAX_SUBSTITUTION_DEPTH, O, R, js_space, js_trim, test,
+};
 
 pub(super) fn scan_bash(
     input: &Input,

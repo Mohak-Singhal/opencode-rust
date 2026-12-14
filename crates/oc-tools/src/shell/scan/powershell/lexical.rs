@@ -1,7 +1,11 @@
 //! Lexical helpers for the PowerShell scanner: backtick escapes, braced variables, `$(...)`
 //! sub-expressions, stop-parsing tokens, here-strings, and redirects.
 
-use super::*;
+use super::{
+    Budget, Hash, POWERSHELL_HERE_HEADER_RE, POWERSHELL_UNICODE_ESCAPE_RE, RE_PS_REDIRECT, Skipped,
+    ps_escape_char, scan_powershell_list, skip,
+};
+use crate::shell::scan::{Command, Input, O, R, test};
 
 pub(super) fn powershell_escape(
     input: &Input,

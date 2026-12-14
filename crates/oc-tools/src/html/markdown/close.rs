@@ -1,6 +1,7 @@
 //! `Converter::close_tag`: the markdown each closing tag finishes.
 
-use super::*;
+use super::text::{escape_pipes, inline_marker, link_close, same_link, squash};
+use super::{Chunk, Converter, is_block, is_heading, is_omitted};
 
 impl Converter {
     pub(super) fn close_tag(&mut self, name: &str) {

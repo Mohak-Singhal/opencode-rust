@@ -1,9 +1,20 @@
 //! PowerShell command scanning.
 
-use super::*;
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use fancy_regex::Regex;
+
+use super::{
+    Command, Input, MAX_INPUT_LENGTH, MAX_SUBSTITUTION_DEPTH, O, R, ScanOutcome, js, js_space,
+    js_trim, js_trim_end, re, sticky, test, utf16_len,
+};
 
 mod lexical;
-use lexical::*;
+use lexical::{
+    PsRedirect, powershell_braced_variable, powershell_escape, powershell_here_string,
+    powershell_redirect, powershell_stop_parsing, powershell_sub_expression,
+};
 
 const PS_WS_NO_NEWLINE: &str =
     r"[\t\x0B\x0C \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]";

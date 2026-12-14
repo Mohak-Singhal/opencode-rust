@@ -1,7 +1,9 @@
 //! `InstructionDiscovery`: the AGENTS.md / CLAUDE.md files a read pulls in from the target's
 //! ancestor directories.
 
-use super::*;
+use std::path::{Path, PathBuf};
+
+use crate::util;
 
 /// `InstructionDiscovery.filenames`: CLAUDE.md stands in for AGENTS.md in a directory that has none.
 pub fn instruction_filenames(claude: bool) -> &'static [&'static str] {

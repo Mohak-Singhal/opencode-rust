@@ -1,6 +1,11 @@
 //! Draft state: rows, mention parts tracked by extmarks, restore, shell mode, and query refresh.
 
-use super::*;
+use super::{Composer, Host, MARK_TYPE, MenuMode, empty_prompt, selected_command};
+use crate::mini::cell::{Color, StyledChunk};
+use crate::mini::prompt_shared::{measure_edit_text, prompt_copy};
+use crate::mini::text::{WrapMode, layout};
+use crate::mini::types::{MentionRange, PromptPart, RunPrompt};
+use crate::mini::util::{mention_trigger_index, slash_trigger_index};
 
 impl Composer {
     pub fn hide(&mut self) {

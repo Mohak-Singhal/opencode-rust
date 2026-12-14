@@ -1,6 +1,11 @@
 //! Structured tool snapshots.
 
-use super::*;
+use super::inline::{display_path, input_str, list, patch_title};
+use super::{DiffItem, ToolFrame, ToolSnapshot};
+use crate::mini::util::text;
+use crate::util::locale;
+use crate::util::todo::parse_todos;
+use serde_json::Value;
 
 pub(super) fn snap(name: &str, p: &ToolFrame) -> Option<ToolSnapshot> {
     match name {

@@ -1,6 +1,8 @@
 //! Heredoc delimiters and bodies, read after the newline that ends their command.
 
-use super::*;
+use super::unit::{SPAN_HEREDOC, bash_ansi_quote, bash_evaluates_expansion, scan_bash_span};
+use super::{BashContext, BashHeredoc, BashState, BashText, Evaluation};
+use crate::shell::scan::{Dialect, Input, O, R, js_trim, utf16_len};
 
 // Reads the pending heredoc bodies after the newline at index and returns the last index they cover.
 pub(super) fn read_bash_heredocs(

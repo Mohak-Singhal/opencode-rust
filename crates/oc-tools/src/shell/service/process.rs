@@ -1,7 +1,10 @@
 //! Killing a spawned command's whole process tree: its process group on Unix, its job object on
 //! Windows.
 
-use super::*;
+#[cfg(unix)]
+use std::time::Duration;
+
+use super::Active;
 
 #[cfg(unix)]
 fn kill_group(pid: u32, signal: i32) {

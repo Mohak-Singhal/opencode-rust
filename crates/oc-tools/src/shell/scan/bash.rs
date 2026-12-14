@@ -1,17 +1,23 @@
 //! Bash, Zsh, and POSIX command scanning.
 
-use super::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::LazyLock;
+
+use fancy_regex::Regex;
+
+use super::{
+    CmdRef, Command, Dialect, Input, MAX_INPUT_LENGTH, MAX_SUBSTITUTION_DEPTH, O, OpaqueReason, R,
+    ScanOutcome, js, re, sticky, utf16_len,
+};
 
 mod command;
 mod expansion;
 mod heredoc;
 mod list;
 mod unit;
-use command::*;
-use expansion::*;
-use heredoc::*;
-use list::*;
-use unit::*;
+use command::finish_bash_command;
+use list::scan_bash;
 
 // ---------------------------------------------------------------------------------------------
 // Bash constants

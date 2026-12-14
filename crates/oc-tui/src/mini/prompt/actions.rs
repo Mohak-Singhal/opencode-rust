@@ -1,6 +1,17 @@
 //! Prompt actions: editor round-trips, option selection, submit rules, history, shell mode, autocomplete, and paste.
 
-use super::*;
+use super::{
+    Composer, Host, MARK_TYPE, MenuMode, OptionKind, Parsed, PromptOption, empty_prompt,
+    parse_slash_command, selected_command,
+};
+use crate::mini::prompt_shared::{
+    is_compact_command, is_exit_command, is_new_command, measure_edit_text, move_prompt_history,
+    normalize_prompt_content, prompt_copy, push_prompt_history, realign_editor_prompt_parts,
+    resolve_editor_slash_value,
+};
+use crate::mini::types::{Delivery, FooterPhase, MentionRange, PromptPart, RunPrompt};
+use crate::mini::util::parse_slash_head;
+use crate::util::locale;
 
 impl Composer {
     /// `openEditor({ value })`.

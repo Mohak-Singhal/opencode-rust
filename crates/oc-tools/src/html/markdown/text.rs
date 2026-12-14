@@ -1,7 +1,10 @@
 //! Free text helpers for the converter: link destinations and titles, escaping, code languages, and
 //! the whitespace and newline normalization of the final output.
 
-use super::*;
+use std::rc::Rc;
+
+use super::{Code, Link, Shared};
+use crate::html::js;
 
 pub(super) fn same_link(left: &Option<Rc<Link>>, right: &Option<Rc<Link>>) -> bool {
     match (left, right) {

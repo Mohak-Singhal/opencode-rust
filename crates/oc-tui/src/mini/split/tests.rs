@@ -1,6 +1,7 @@
 //! Tests for the split-footer renderer: scrollback, images, and footer pinning.
 
 use super::*;
+use crate::mini::cell::{Color, Glyph};
 
 fn commit(rows: &[&str], width: u16, sonl: bool, tnl: bool) -> Commit {
     let mut buf = Buffer::new(width, rows.len() as u16);

@@ -1,6 +1,13 @@
 //! Session, catalog, and model state, including saved model variants.
 
-use super::*;
+use super::boot::resolve_target;
+use super::{Msg, Resolved, Runtime, Sink2};
+use crate::mini::footer::FooterEvent;
+use crate::mini::types::ModelSel;
+use crate::mini::variant::{format_model_label, pick_variant};
+use crate::mini::{catalog, splash};
+use serde_json::{Value, json};
+use std::time::Instant;
 
 impl Runtime {
     pub(super) fn start_session(&mut self) {

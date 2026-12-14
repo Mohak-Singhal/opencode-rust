@@ -1,6 +1,11 @@
 //! Rendering of a panel: search row, list, and footer.
 
-use super::*;
+use super::{Panel, PanelAction, PanelData, PanelKind, count_label, panel_pad};
+use crate::mini::cell::{Buffer, Color, StyledChunk, attr};
+use crate::mini::menu::{FOOTER_COMPACT_WIDTH, MenuItem, MenuView, footer_menu_text};
+use crate::mini::theme::FooterTheme;
+use crate::mini::types::Delivery;
+use crate::util::locale::{self, width as sw};
 
 impl Panel {
     /// `PanelShell` + `RunFooterMenu` at row `y`. Returns the input cursor (x, y).

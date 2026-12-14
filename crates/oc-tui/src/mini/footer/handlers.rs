@@ -1,6 +1,9 @@
 //! Host-facing handlers: input clear, interrupt, exit, prompt submission, model/agent selection, settings, and the tick timer.
 
-use super::*;
+use super::{Footer, FooterAction};
+use crate::mini::theme::RunTheme;
+use crate::mini::types::{FooterPatch, FooterPhase, MiniSettings, ModelSel, RunPrompt};
+use std::time::{Duration, Instant};
 
 impl Footer {
     pub(super) fn handle_input_clear(&mut self) {

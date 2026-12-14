@@ -1,6 +1,16 @@
 //! The form blocker body (`footer.form.tsx`): field navigation, keys, choices, and submission.
 
-use super::*;
+use crate::keymap::Stroke;
+use crate::mini::form_shared::{
+    FormBodyState, FormReply, create_form_body_state, form_acknowledge, form_commit_input,
+    form_confirm, form_current, form_input, form_move, form_pick, form_reply, form_set_draft,
+    form_set_error, form_set_external_ready, form_set_field, form_set_selected,
+    form_set_submitting, form_single, form_unsupported, form_validate, form_visible_count,
+};
+use crate::mini::textarea::TextArea;
+use crate::mini::types::MiniForm;
+use crate::ui::form as uf;
+use serde_json::Value;
 
 mod render;
 

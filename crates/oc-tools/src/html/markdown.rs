@@ -11,7 +11,7 @@ mod close;
 mod open;
 mod text;
 
-use text::*;
+use text::{escape_text, flush_text, link_close, prefix_lines};
 
 pub const MAX_MARKDOWN_BYTES: i64 = 5 * 1024 * 1024;
 const CONTENT_BYTES: i64 = MAX_MARKDOWN_BYTES - 64 * 1024;

@@ -1,5 +1,7 @@
 //! Unit tests for the `read` tool.
 
+use std::path::{Path, PathBuf};
+
 use super::filesystem::*;
 use super::missing::*;
 use super::skill_uri::*;

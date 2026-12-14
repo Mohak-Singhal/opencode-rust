@@ -1,6 +1,13 @@
 //! Reduction of child session events into frames and blockers.
 
-use super::*;
+use super::{FALLBACK_LABEL, SubagentTracker, s, source_key, text};
+use crate::api::types::{Event, FormInfo, PermissionRequest};
+use crate::mini::transport::fragment_ref;
+use crate::mini::types::{
+    EntryKind, MiniForm, MiniPermission, Phase, Source, StreamCommit, SubagentStatus, ToolPart,
+    ToolStatus,
+};
+use serde_json::Value;
 
 impl SubagentTracker {
     pub(super) fn reduce(&mut self, sid: &str, event: &Event) {

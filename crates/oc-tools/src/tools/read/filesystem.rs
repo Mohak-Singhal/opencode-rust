@@ -1,7 +1,13 @@
 //! Filesystem reads (`read-filesystem.ts`): line paging of text files, directory
 //! listings, and the in-memory `VirtualFiles` a `skill://` read sees.
 
-use super::*;
+use std::path::Path;
+
+use super::{
+    FIRST_CHUNK, ListType, MAX_LINE_LENGTH, MAX_LINE_SUFFIX, MAX_MEDIA_INGEST_BYTES,
+    MAX_READ_BYTES, MAX_READ_LINES, MAX_SCAN_CHUNK, MEDIA_MIMES, Page, ReadError, ReadOutput,
+};
+use crate::util::js;
 
 /// `clampLine`: the cut never splits a surrogate pair (#62575), since `utf16_prefix` keeps whole characters.
 fn clamp_line(line: &str) -> String {

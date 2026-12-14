@@ -2,10 +2,8 @@
 //! of the root session as footer tabs, their transcripts (frames) and blockers. HTTP work is returned
 //! as [`Job`]s for the runtime; results come back through [`SubagentTracker::apply`].
 
-use super::tool::{normalize_tool, tool_display_content, tool_output_text};
-use super::transport::{
-    Fragments, fragment_ref, tool_commit, tool_final_phase, tool_image_commits, user_image_commits,
-};
+use super::tool::normalize_tool;
+use super::transport::Fragments;
 use super::types::*;
 use crate::api::types::{Event, FormInfo, PermissionRequest, SessionInfo};
 use serde_json::Value;

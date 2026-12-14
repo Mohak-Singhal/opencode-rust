@@ -1,6 +1,13 @@
 //! Footer actions and interrupt handling.
 
-use super::*;
+use super::boot::err_text;
+use super::{Msg, Runtime};
+use crate::mini::footer::FooterAction;
+use crate::mini::types::QueuedPromptAction;
+use crate::mini::variant::{cycle_variant, format_model_label, resolve_variant};
+use crate::mini::verbosity::{change_writes, resolve_mini_settings};
+use serde_json::Value;
+use std::time::Instant;
 
 impl Runtime {
     pub(super) fn footer_action(&mut self, a: FooterAction) {

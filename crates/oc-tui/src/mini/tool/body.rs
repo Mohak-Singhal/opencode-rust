@@ -1,6 +1,13 @@
 //! Scrollback entry bodies for finished tools.
 
-use super::*;
+use super::scroll::trim_newlines;
+use super::snapshot::snap;
+use super::{
+    EntryBody, ToolPhase, rule_exists, tool_frame, tool_scroll, tool_structured_final, tool_view,
+};
+use crate::mini::types::{Phase, StreamCommit, ToolStateKind};
+use crate::util::locale;
+use serde_json::{Map, Value};
 
 fn text_body(content: String) -> Option<EntryBody> {
     if content.is_empty() {

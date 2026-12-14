@@ -1,6 +1,13 @@
 //! The footer height policy: status rows, prompt layout, placed images, and resize.
 
-use super::*;
+use super::{FORM_ROWS, Footer, PERMISSION_ROWS};
+use crate::mini::cell::{Color, StyledChunk};
+use crate::mini::panels::{self, footer_panel_layout};
+use crate::mini::prompt::{PromptLayout, TEXTAREA_MIN_ROWS, footer_prompt_layout};
+use crate::mini::subagent_view::SUBAGENT_INSPECTOR_ROWS;
+use crate::mini::text::{WrapMode, layout};
+use crate::mini::types::{FooterView, PromptRoute};
+use crate::util::locale::width as sw;
 
 impl Footer {
     pub(super) fn status_rows(&self) -> usize {

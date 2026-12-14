@@ -1,6 +1,18 @@
 //! Rendering of the form body: field list, choices, text areas, and the scroll view.
 
-use super::*;
+use super::FormBody;
+use crate::mini::blocker::{Block, ChoiceRow, chunk_rows, draw_rows, scroll_view, text_rows};
+use crate::mini::cell::{Buffer, Color, StyledChunk};
+use crate::mini::form_shared::{
+    form_confirm, form_current, form_display, form_placeholder, form_single, form_unsupported,
+    form_visible_count, form_visible_fields,
+};
+use crate::mini::text::{WrapMode, layout};
+use crate::mini::theme::FooterTheme;
+use crate::mini::types::MiniForm;
+use crate::ui::form as uf;
+use crate::util::locale::width as sw;
+use serde_json::Value;
 
 impl FormBody {
     #[allow(clippy::too_many_arguments)]

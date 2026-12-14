@@ -1,6 +1,14 @@
 //! The footer frame: startup row, composer/panel/blocker, autocomplete, and the statusline.
 
-use super::*;
+use super::Footer;
+use crate::mini::cell::{Buffer, Color, Glyph, StyledChunk};
+use crate::mini::footer_width::Tone;
+use crate::mini::menu::{FOOTER_MENU_ROWS, MenuView};
+use crate::mini::split::CursorReq;
+use crate::mini::text::{WrapMode, layout};
+use crate::mini::types::{FooterView, PromptRoute};
+use crate::mini::{motion, splash};
+use std::time::Instant;
 
 impl Footer {
     /// Render the footer frame at the current height.

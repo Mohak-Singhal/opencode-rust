@@ -1,6 +1,11 @@
 //! Panel entries for each panel kind, and the filtered item list.
 
-use super::*;
+use super::{Panel, PanelAction, PanelData, PanelEntry, PanelKind, subagent_status_label};
+use crate::mini::menu::FooterTone;
+use crate::mini::types::{Delivery, ModelSel, SubagentStatus};
+use crate::mini::verbosity::{match_mini_verbosity, verbosity_label};
+use crate::mini::{fuzzysort, motion};
+use crate::util::locale;
 
 impl Panel {
     pub fn entries(&self, d: &PanelData) -> Vec<PanelEntry> {

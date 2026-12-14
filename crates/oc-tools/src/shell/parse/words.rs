@@ -1,7 +1,12 @@
 //! Command words as the directory analysis sees them: PowerShell and bash parts, directory-command
 //! unwrapping, and checks for static words and wildcards.
 
-use super::*;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use super::CWD;
+use crate::shell::scan;
 
 /// A command word as the directory analysis sees it: `command_parameter` for PowerShell `-Name` tokens, else `word`.
 #[derive(Clone)]

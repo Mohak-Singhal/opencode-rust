@@ -1,6 +1,7 @@
 //! ANSI output helpers: cursor moves, colors, attributes, and cell runs.
 
-use super::*;
+use crate::mini::cell::{Buffer, Color, Glyph, Intent, attr};
+use std::fmt::Write as _;
 
 /// `moveToSplitOutputCursor`.
 pub(super) fn move_to_output_cursor(

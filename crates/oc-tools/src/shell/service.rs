@@ -7,24 +7,21 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use oc_schema::Metadata;
-use oc_schema::message::{ShellInfo, ShellOutput, ShellStatus, ShellTime};
+use oc_schema::message::{ShellInfo, ShellOutput, ShellStatus};
 use parking_lot::Mutex;
 use tokio::sync::watch;
 
-use super::daemon::{CreateRun, Daemon, Placement, Run, ToolCall};
-use super::result::{ShellResult, Tail, Written, capture_start, capture_tail, capture_tail_of};
+use super::daemon::{Daemon, Run, ToolCall};
+use super::result::{ShellResult, Written, capture_start, capture_tail};
 
 /// `Signal number → name`, as a process killed by it reports it.
 pub fn signal_name(signal: i32) -> String {
     super::result::signal_name(signal)
 }
-use crate::host::ShellInvocation;
 
 mod page;
 mod process;
@@ -32,8 +29,10 @@ mod spawn;
 #[cfg(all(test, unix))]
 mod tests;
 
-use page::*;
-use process::*;
+use page::{daemon_capture, file_size, output_page, read_range};
+use process::kill_tree;
+#[cfg(windows)]
+use process::windows_job;
 
 pub const EXITED_LIMIT: usize = 25;
 pub const RETENTION: Duration = Duration::from_secs(7 * 24 * 3600);

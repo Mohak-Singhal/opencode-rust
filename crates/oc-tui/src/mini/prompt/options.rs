@@ -1,6 +1,15 @@
 //! Autocomplete options for agents, references, files, and slash commands, and the prompt layout.
 
-use super::*;
+use super::{
+    Composer, Host, MenuMode, OptionKind, PromptLayout, PromptOption, file_url,
+    footer_prompt_layout,
+};
+use crate::mini::fuzzysort;
+use crate::mini::menu::{FOOTER_COMPACT_WIDTH, MenuItem};
+use crate::mini::prompt_shared::EXIT_COMMANDS;
+use crate::mini::types::{MentionRange, PromptPart};
+use crate::mini::util::{parse_file_line_range, strip_file_line_range};
+use crate::util::locale;
 
 impl Composer {
     /// Menu width for display trimming (`width()` in createPromptState).

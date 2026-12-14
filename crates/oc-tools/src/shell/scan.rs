@@ -13,9 +13,7 @@
 )]
 
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 

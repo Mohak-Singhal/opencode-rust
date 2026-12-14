@@ -1,8 +1,13 @@
 //! Directory changes: the operands of `cd`-like commands resolved against the cwd, `~user` homes,
 //! known directory variables, and the environment.
 
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 use super::words::{Part, has_powershell_dot_wildcard};
-use super::*;
+use super::{POWERSHELL_LITERAL_FLAG_RE, POWERSHELL_PATH_FLAG_RE, POWERSHELL_STACK_FLAG_RE};
 
 /// The directories a directory command changes to, and whether they are all it can change to (a dynamic or
 /// unresolvable operand, `cd -`, `popd`, or a missing operand leaves the command as a permission resource).
