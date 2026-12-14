@@ -58,16 +58,16 @@ impl CoreHost {
             })
             .flatten()
             .collect();
-        let files: Vec<crate::instructions::File> = paths
+        let mut files: Vec<crate::instructions::File> = Vec::new();
+        for p in paths
             .into_iter()
             .map(|p| p.display().to_string())
             .filter(|p| !loaded.contains(p))
-            .filter_map(|p| {
-                std::fs::read_to_string(&p)
-                    .ok()
-                    .map(|content| crate::instructions::File { path: p, content })
-            })
-            .collect();
+        {
+            if let Ok(content) = tokio::fs::read_to_string(&p).await {
+                files.push(crate::instructions::File { path: p, content });
+            }
+        }
         if files.is_empty() {
             return Ok(());
         }

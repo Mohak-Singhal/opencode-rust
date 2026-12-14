@@ -340,7 +340,7 @@ impl<'a> Service<'a> {
                 .acquire_owned()
                 .await
                 .map_err(|_| Error::Defect("artifact write lock closed".into()))?;
-            match std::fs::remove_dir_all(self.item_dir(id)) {
+            match tokio::fs::remove_dir_all(self.item_dir(id)).await {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(Error::Defect(e.to_string())),

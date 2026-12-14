@@ -1,6 +1,5 @@
 //! `Bun.file` / `Bun.write` values: file sinks, reads, writes, mutation previews, and removal.
 
-use std::fs;
 use std::sync::Arc;
 
 use oc_codemode::host::{HostCall, HostValue};
@@ -154,7 +153,7 @@ pub(super) fn file_value(
         let path = read_target.absolute.clone();
         Box::pin(async move {
             Ok(HostValue::Bool(
-                fs::metadata(path).is_ok_and(|m| m.is_file()),
+                tokio::fs::metadata(path).await.is_ok_and(|m| m.is_file()),
             ))
         })
     });
@@ -483,12 +482,12 @@ pub(super) async fn write_target(
         .await
         .map_err(permission_error)?;
     let _lock = oc_tools::file_mutation::with_lock(std::slice::from_ref(&target.absolute)).await;
-    match fs::symlink_metadata(&target.absolute) {
+    match tokio::fs::symlink_metadata(&target.absolute).await {
         Ok(meta) if meta.is_dir() => return Err(node_error("EISDIR", "open", name)),
         Ok(_) => {}
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             if !create_path && let Some(parent) = target.absolute.parent() {
-                match fs::metadata(parent) {
+                match tokio::fs::metadata(parent).await {
                     Ok(meta) if meta.is_dir() => {}
                     Ok(_) => return Err(node_error("ENOTDIR", "open", name)),
                     Err(e) => return Err(io_node_error(&e, "open", name)),
@@ -498,7 +497,7 @@ pub(super) async fn write_target(
         Err(err) => return Err(io_node_error(&err, "open", name)),
     }
     let before = if append {
-        if fs::symlink_metadata(&target.absolute).is_ok() {
+        if tokio::fs::symlink_metadata(&target.absolute).await.is_ok() {
             Some(Vec::new())
         } else {
             None
@@ -545,7 +544,9 @@ pub(super) async fn write_target(
             .await
             .map_err(|e| HostValue::error("Error", e.patch_message()))?;
     } else {
-        fs::write(&target.absolute, bytes).map_err(|e| io_node_error(&e, "open", name))?;
+        tokio::fs::write(&target.absolute, bytes)
+            .await
+            .map_err(|e| io_node_error(&e, "open", name))?;
     }
     ctx.host
         .files_changed(&ctx.session_id, std::slice::from_ref(&target.absolute))
@@ -612,7 +613,7 @@ pub(super) async fn remove_file(
         .await
         .map_err(permission_error)?;
     let _lock = oc_tools::file_mutation::with_lock(std::slice::from_ref(&target.absolute)).await;
-    match fs::symlink_metadata(&target.absolute) {
+    match tokio::fs::symlink_metadata(&target.absolute).await {
         Ok(meta) if meta.is_dir() => return Err(node_error("EISDIR", "unlink", name)),
         Ok(_) => {}
         Err(e) => return Err(io_node_error(&e, "unlink", name)),

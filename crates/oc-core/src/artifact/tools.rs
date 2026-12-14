@@ -179,7 +179,7 @@ async fn read_folder(directory: &str, ctx: &ToolContext) -> Result<super::Files,
             format!("{}/{rel}", folder.resource.trim_end_matches('/'))
         }
     };
-    match std::fs::metadata(&root) {
+    match tokio::fs::metadata(&root).await {
         Ok(m) if m.is_dir() => {}
         Ok(_) => {
             return Err(ToolError::new(format!(
@@ -191,7 +191,7 @@ async fn read_folder(directory: &str, ctx: &ToolContext) -> Result<super::Files,
     }
     // The manifest, when it is a regular file, declares what else may be read.
     let manifest_path = root.join(super::MANIFEST_FILE);
-    let declared = match std::fs::symlink_metadata(&manifest_path) {
+    let declared = match tokio::fs::symlink_metadata(&manifest_path).await {
         Ok(m) if m.is_file() => {
             let rel = super::MANIFEST_FILE;
             ctx.host
@@ -203,7 +203,9 @@ async fn read_folder(directory: &str, ctx: &ToolContext) -> Result<super::Files,
                 ))
                 .await
                 .map_err(permission_failure)?;
-            let raw = std::fs::read(&manifest_path).map_err(|_| unable())?;
+            let raw = tokio::fs::read(&manifest_path)
+                .await
+                .map_err(|_| unable())?;
             Some(super::read_manifest(&raw).map_err(failure)?)
         }
         Ok(_) => {
@@ -238,18 +240,24 @@ async fn read_folder(directory: &str, ctx: &ToolContext) -> Result<super::Files,
         } else {
             root.join(&rel)
         };
-        let meta = match std::fs::symlink_metadata(&abs) {
+        let meta = match tokio::fs::symlink_metadata(&abs).await {
             Ok(m) => m,
             Err(_) => continue,
         };
         if meta.is_dir() {
-            let mut entries: Vec<_> = match std::fs::read_dir(&abs) {
-                Ok(rd) => rd.flatten().collect(),
-                Err(_) => return Err(unable()),
-            };
-            entries.sort_by_key(|e| e.file_name());
+            let dir = abs.clone();
+            let mut entries: Vec<std::ffi::OsString> =
+                match tokio::task::spawn_blocking(move || {
+                    std::fs::read_dir(&dir).map(|rd| rd.flatten().map(|e| e.file_name()).collect())
+                })
+                .await
+                {
+                    Ok(Ok(names)) => names,
+                    _ => return Err(unable()),
+                };
+            entries.sort();
             for entry in entries {
-                let name = entry.file_name().to_string_lossy().into_owned();
+                let name = entry.to_string_lossy().into_owned();
                 if name.starts_with('.') || name == "node_modules" {
                     continue;
                 }
@@ -287,7 +295,9 @@ async fn read_folder(directory: &str, ctx: &ToolContext) -> Result<super::Files,
     let mut out: super::Files = Vec::new();
     if let Some(parsed) = &declared {
         let _ = parsed;
-        let raw = std::fs::read(&manifest_path).map_err(|_| unable())?;
+        let raw = tokio::fs::read(&manifest_path)
+            .await
+            .map_err(|_| unable())?;
         out.push((super::MANIFEST_FILE.to_string(), raw));
     }
     // `artifact.json` itself is read above; the walk re-discovers it only in the no-manifest
@@ -296,7 +306,9 @@ async fn read_folder(directory: &str, ctx: &ToolContext) -> Result<super::Files,
         if rel == super::MANIFEST_FILE {
             continue;
         }
-        let bytes = std::fs::read(root.join(rel)).map_err(|_| unable())?;
+        let bytes = tokio::fs::read(root.join(rel))
+            .await
+            .map_err(|_| unable())?;
         out.push((rel.clone(), bytes));
     }
     Ok(out)

@@ -243,7 +243,9 @@ pub async fn create(
             source.display().to_string(),
         ));
     }
-    std::fs::create_dir_all(&parent).map_err(|e| WorktreeError::Operation(e.to_string()))?;
+    tokio::fs::create_dir_all(&parent)
+        .await
+        .map_err(|e| WorktreeError::Operation(e.to_string()))?;
     let target = oc_git::worktree::allocate_directory(&parent, name).map_err(|_| {
         WorktreeError::DestinationExists(parent.join(name.unwrap_or("")).display().to_string())
     })?;
