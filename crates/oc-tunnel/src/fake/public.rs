@@ -8,7 +8,7 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
-use super::{Inner, ToBridge, ToPublic, bridge};
+use super::{Inner, ToBridge, ToPublic};
 
 /// The SNI in a TLS ClientHello record, or `None` if there is none (or more bytes are needed).
 pub fn client_hello_sni(data: &[u8]) -> Option<String> {
