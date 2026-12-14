@@ -298,7 +298,7 @@ struct Tail<'a> {
     tool_choice_none: bool,
 }
 
-async fn attempt_inner(mut input: Input<'_>) -> Result<Outcome, StepError> {
+async fn attempt_inner(input: Input<'_>) -> Result<Outcome, StepError> {
     let snapshots = input.snapshots.clone();
     let start_snapshot = capture_start_snapshot(&snapshots);
     let publisher = new_publisher(&input, &start_snapshot);

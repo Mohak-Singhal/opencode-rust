@@ -373,7 +373,7 @@ impl Query {
         let (exit_tx, exit_rx) = watch::channel(None);
         let (exited_tx, exited_rx) = watch::channel(false);
         let stderr_tail = Arc::new(Mutex::new(String::new()));
-        let (writer, mut writes) = mpsc::unbounded_channel::<Write>();
+        let (writer, writes) = mpsc::unbounded_channel::<Write>();
         let (io, pid) = match cmd.spawn() {
             Err(error) => {
                 let _ = exit_tx.send(Some(Exit::Code(-1)));
@@ -392,7 +392,7 @@ impl Query {
                 let pid = child.id();
                 track(pid);
                 let stdout = child.stdout.take();
-                let mut stdin = child.stdin.take();
+                let stdin = child.stdin.take();
                 if let Some(stderr) = child.stderr.take() {
                     spawn_stderr_tail(stderr, stderr_tail.clone());
                 }

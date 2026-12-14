@@ -253,7 +253,6 @@ impl ToolRunner for LocalTools {
         let hooks: Arc<dyn oc_tools::registry::ExecuteHooks> = core_hooks.clone();
         // `Snapshot.execute` (core/src/tool.ts): before hook, availability for this request, then the tool.
         let (mut name, mut input) = (call.name.clone(), call.input);
-        let execute_enabled = self.snapshot.execute_enabled;
         let misplaced = core_hooks.misplaced(&name);
         // A Code Mode tool called by its path is repaired against that tool's schema (an alias is renamed, then
         // repaired, in the before hook).
