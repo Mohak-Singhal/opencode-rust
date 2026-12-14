@@ -26,7 +26,7 @@ impl AppHost {
             app: Arc::downgrade(app),
             db: app.db.clone(),
             bus: app.bus.clone(),
-            namespace: oc_plugin::storage::namespace(crate::console_config::PLUGIN_ID),
+            namespace: oc_plugin::storage::namespace(crate::console::config::PLUGIN_ID),
             user_agent,
         })
     }

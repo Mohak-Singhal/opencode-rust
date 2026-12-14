@@ -6,6 +6,8 @@ use std::cmp::Ordering;
 use serde_json::{Map, Value};
 use sha2::Digest;
 
+pub mod state;
+
 pub const REMOVED: &str = "removed";
 
 pub enum Read {

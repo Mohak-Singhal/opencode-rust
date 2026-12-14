@@ -4,7 +4,7 @@ use once_cell::sync::Lazy;
 use serde_json::{Value, json};
 use sha2::Digest;
 
-use crate::console_watches::stream::WatchEvent;
+use crate::console::watches::stream::WatchEvent;
 
 // ---- auto-watches -------------------------------------------------------------------------------
 

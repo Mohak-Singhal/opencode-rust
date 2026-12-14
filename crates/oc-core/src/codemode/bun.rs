@@ -15,7 +15,7 @@ mod glob;
 use file::{call_value, data_bytes, file_value, write_target};
 use glob::glob_value;
 
-type RecordChange = Arc<dyn Fn(crate::codemode_diffs::Change) + Send + Sync>;
+type RecordChange = Arc<dyn Fn(crate::codemode::diffs::Change) + Send + Sync>;
 
 fn error(message: impl Into<String>) -> HostValue {
     HostValue::error("Error", message)

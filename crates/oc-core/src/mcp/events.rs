@@ -27,7 +27,7 @@ const DATA_LIMIT: usize = 16_384;
 /// The tool's JSON Schemas as upstream's `definition` emits them (`scripts/mcp-events-schemas.ts`).
 static SCHEMAS: LazyLock<(Value, Value)> = LazyLock::new(|| {
     let value: Value =
-        serde_json::from_str(include_str!("../../../assets/mcp/watch-mcp-event.json"))
+        serde_json::from_str(include_str!("../../../../assets/mcp/watch-mcp-event.json"))
             .expect("watch_mcp_event schemas");
     (value["inputSchema"].clone(), value["outputSchema"].clone())
 });

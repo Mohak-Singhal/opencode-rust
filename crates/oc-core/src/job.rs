@@ -111,7 +111,7 @@ fn recovery_title<'a>(job: &'a Active, recovery: &'a JobRecovery) -> &'a str {
         JobRecovery::Shell { command, .. } => command,
         JobRecovery::Subagent { description, .. } => description,
         JobRecovery::Image { path, .. } | JobRecovery::Video { path, .. } => path,
-        JobRecovery::Codemode { .. } => crate::codemode_job::TITLE,
+        JobRecovery::Codemode { .. } => crate::codemode::job::TITLE,
     }
 }
 

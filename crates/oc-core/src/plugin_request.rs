@@ -442,10 +442,10 @@ pub fn http_hooks(
     // The built-in Copilot plugin registers `http.request` for its provider, the Azure plugin for `azure`.
     let copilot = (model.provider_id == oc_ai::catalog::copilot::PROVIDER_ID
         && plugins.copilot_enabled(key))
-    .then(|| crate::copilot::user_agent(plugins.version()));
+    .then(|| crate::provider_plugins::copilot::user_agent(plugins.version()));
     let azure = plugins
         .azure_hooks(key, &model.provider_id)
-        .then(|| crate::copilot::user_agent(plugins.version()));
+        .then(|| crate::provider_plugins::copilot::user_agent(plugins.version()));
     if !request && !response && copilot.is_none() && azure.is_none() {
         return None;
     }
@@ -500,12 +500,12 @@ fn request_json(request: &WireRequest) -> Value {
 impl HttpHook for PluginHttp {
     async fn request(&self, mut request: WireRequest) -> Result<WireRequest, String> {
         if let Some(user_agent) = &self.copilot {
-            crate::copilot::http_request(&mut request, user_agent);
+            crate::provider_plugins::copilot::http_request(&mut request, user_agent);
         }
         if let Some(user_agent) = &self.azure
             && let Some(authorization) = self.plugins.azure.bearer(&self.key, &request.url).await?
         {
-            crate::azure::apply(&mut request.headers, &authorization, user_agent);
+            crate::provider_plugins::azure::apply(&mut request.headers, &authorization, user_agent);
         }
         if !self.request {
             return Ok(request);
@@ -605,7 +605,7 @@ pub fn ws_hooks(
     // The built-in Azure plugin registers `experimental.ws.handshake` for its provider.
     let azure = plugins
         .azure_hooks(key, &model.provider_id)
-        .then(|| crate::copilot::user_agent(plugins.version()));
+        .then(|| crate::provider_plugins::copilot::user_agent(plugins.version()));
     if !has.iter().any(|h| *h) && azure.is_none() {
         return None;
     }
@@ -662,7 +662,7 @@ impl crate::model_transport::Interceptor for PluginWs {
         if let Some(user_agent) = &self.azure
             && let Some(authorization) = self.plugins.azure.bearer(&self.key, &url).await?
         {
-            crate::azure::apply(&mut headers, &authorization, user_agent);
+            crate::provider_plugins::azure::apply(&mut headers, &authorization, user_agent);
         }
         if !self.has[0] {
             return Ok((url, headers));
@@ -740,9 +740,12 @@ pub async fn resolve_model(
 
 /// The session context's last user message (`ctx.session.context`): its text and whether a file is an image.
 fn last_prompt(plugins: &Arc<Plugins>, session_id: &str) -> (String, bool) {
-    let entries =
-        crate::history::entries(plugins.db(), session_id, crate::history::Boundary::Latest)
-            .unwrap_or_default();
+    let entries = crate::session::history::entries(
+        plugins.db(),
+        session_id,
+        crate::session::history::Boundary::Latest,
+    )
+    .unwrap_or_default();
     entries
         .iter()
         .rev()
@@ -770,7 +773,12 @@ pub async fn model_request(
         let mut http = req.http.clone().unwrap_or_default();
         let mut headers = http.headers.clone().unwrap_or_default();
         let token = plugins.copilot.session_token(key, session_id, &model.id);
-        crate::copilot::model_request_headers(&mut headers, kind, session_id, token);
+        crate::provider_plugins::copilot::model_request_headers(
+            &mut headers,
+            kind,
+            session_id,
+            token,
+        );
         http.headers = Some(headers);
         req.http = Some(http);
     }

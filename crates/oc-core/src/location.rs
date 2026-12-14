@@ -105,7 +105,7 @@ impl Location {
             directory.clone(),
             oc_config::discovery::Options::from_env(),
         )
-        .with_integrations(crate::console_config::documents(&key))
+        .with_integrations(crate::console::config::documents(&key))
         .with_project_id(project.id.clone());
         if let Some(wellknown) = wellknown {
             loader = loader.with_wellknown(wellknown);

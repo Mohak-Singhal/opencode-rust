@@ -87,8 +87,8 @@ impl Plugins {
             builtin.clear();
         }
         // The OpenCode Console plugin (a provider plugin, after `opencode.skill`) adds the workspace's skills.
-        if self.builtin_enabled(&location.key, crate::console_config::PLUGIN_ID) {
-            for item in crate::console_config::skills(&location.key) {
+        if self.builtin_enabled(&location.key, crate::console::config::PLUGIN_ID) {
+            for item in crate::console::config::skills(&location.key) {
                 let mut skill = item.skill;
                 skill.files = item
                     .files

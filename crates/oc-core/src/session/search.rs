@@ -10,9 +10,9 @@ use rusqlite::{OptionalExtension, params, params_from_iter};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
-const SOURCE: &str = include_str!("../assets/session_search_source.sql");
-const INIT: &str = include_str!("../assets/session_search_init.sql");
-const TRIGGERS: &str = include_str!("../assets/session_search_triggers.sql");
+const SOURCE: &str = include_str!("../../assets/session_search_source.sql");
+const INIT: &str = include_str!("../../assets/session_search_init.sql");
+const TRIGGERS: &str = include_str!("../../assets/session_search_triggers.sql");
 const INDEX_UNAVAILABLE: &str = "Session search index is unavailable.";
 
 fn sql_error(error: impl std::fmt::Display) -> String {

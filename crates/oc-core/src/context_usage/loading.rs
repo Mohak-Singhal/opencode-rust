@@ -12,13 +12,13 @@ use super::{
     PromptSource, RawInfo, RawInput, RawPart, RawRole, RawSlot, Result, Window,
 };
 use crate::context_usage::attribution::{ResolvedPrompt, Slice, attribute_epoch, tools_len};
+use crate::context_usage::classify::{
+    BucketID, GlobalPaths, bucket_for_source, estimate_tokens, is_global_agents_path, js_len,
+    prompt_chars_per_token,
+};
 use crate::context_usage::wire::{
     BlobMeta, EpochItem, RawDraft, RowMsg, is_native_compaction, is_tool_file_ref, non_neg,
     project_messages, ref_hash, safe_json, same_model, str_at, to_model_ref,
-};
-use crate::context_usage_classify::{
-    BucketID, GlobalPaths, bucket_for_source, estimate_tokens, is_global_agents_path, js_len,
-    prompt_chars_per_token,
 };
 
 fn optimize_base(model: &ModelRef, model_name: &str, tools: &[String]) -> String {
@@ -113,25 +113,11 @@ fn resolve_prompt(
         "core/system".into()
     };
 
-    let mut system: Vec<Slice> = Vec::new();
-    let add = |system: &mut Vec<Slice>,
-               wire: String,
-               source: &str,
-               label: String,
-               category: BucketID,
-               text: &str,
-               r#ref: ItemRef| {
-        let tokens = estimate_tokens(js_len(text) as i64, prompt_chars_per_token(source));
-        system.push(Slice {
-            wire,
-            source: source.to_string(),
-            label,
-            category,
-            chars: js_len(text) as i64,
-            tokens,
-            text: keep.then(|| text.to_string()),
-            r#ref,
-        });
+    let mut slices = SystemSlices {
+        system: Vec::new(),
+        keep,
+        paths,
+        slot: 0,
     };
     if !base_text.is_empty() {
         let label = if agent_system.is_some() {
@@ -144,8 +130,7 @@ fn resolve_prompt(
         } else {
             "Base harness prompt".into()
         };
-        add(
-            &mut system,
+        slices.add(
             "system[0]".into(),
             &base_src,
             label,
@@ -156,9 +141,8 @@ fn resolve_prompt(
     }
     if let (Some(model), Some(name)) = (model, &model_name) {
         let id_text = identity_text(name, model);
-        let wire = format!("system[{}]", system.len());
-        add(
-            &mut system,
+        let wire = format!("system[{}]", slices.system.len());
+        slices.add(
             wire,
             "plugin/identity",
             "Model identity".into(),
@@ -168,12 +152,66 @@ fn resolve_prompt(
         );
     }
 
-    let slot = system.len();
-    let push_instr = |system: &mut Vec<Slice>, key: &str, text: &str| {
+    slices.slot = slices.system.len();
+    match live {
+        Some(l) => {
+            for (key, text) in &l.rendered {
+                slices.push_instr(key, text);
+            }
+        }
+        None => push_raw_instructions(&mut slices, raw_values),
+    }
+
+    let tools = live_tools(live, keep);
+    ResolvedPrompt {
+        source: if live.is_some() {
+            PromptSource::Live
+        } else {
+            PromptSource::Estimated
+        },
+        system: slices.system,
+        tools,
+    }
+}
+
+/// The system prompt's slices as they are resolved, each at the wire slot it is sent in.
+struct SystemSlices<'p> {
+    system: Vec<Slice>,
+    keep: bool,
+    paths: &'p GlobalPaths,
+    /// The wire slot of the instruction slices.
+    slot: usize,
+}
+
+impl SystemSlices<'_> {
+    fn add(
+        &mut self,
+        wire: String,
+        source: &str,
+        label: String,
+        category: BucketID,
+        text: &str,
+        r#ref: ItemRef,
+    ) {
+        let tokens = estimate_tokens(js_len(text) as i64, prompt_chars_per_token(source));
+        self.system.push(Slice {
+            wire,
+            source: source.to_string(),
+            label,
+            category,
+            chars: js_len(text) as i64,
+            tokens,
+            text: self.keep.then(|| text.to_string()),
+            r#ref,
+        });
+    }
+
+    /// One instruction source; AGENTS-style instruction files split into a slice per file.
+    fn push_instr(&mut self, key: &str, text: &str) {
         if text.is_empty() {
             return;
         }
-        let wire = format!("system[{slot}] · {key}");
+        let wire = format!("system[{}] · {key}", self.slot);
         if key == "core/instructions" || key == "core/cwd-instructions" {
             for block in split_blocks(text) {
                 if block.is_empty() {
@@ -184,13 +222,12 @@ fn resolve_prompt(
                     .strip_prefix("Instructions from: ")
                     .map(|f| f.trim().to_string())
                     .unwrap_or_default();
-                let cat = if !file.is_empty() && is_global_agents_path(&file, paths) {
+                let cat = if !file.is_empty() && is_global_agents_path(&file, self.paths) {
                     BucketID::AgentsGlobal
                 } else {
                     BucketID::AgentsLocal
                 };
-                add(
-                    system,
+                self.add(
                     wire.clone(),
                     key,
                     if file.is_empty() {
@@ -210,8 +247,7 @@ fn resolve_prompt(
         } else {
             (key.strip_prefix("core/").unwrap_or(key).to_string(), None)
         };
-        add(
-            system,
+        self.add(
             wire,
             key,
             label,
@@ -219,56 +255,56 @@ fn resolve_prompt(
             text,
             ItemRef::instruction(key, name),
         );
-    };
-
-    match live {
-        Some(l) => {
-            for (key, text) in &l.rendered {
-                push_instr(&mut system, key, text);
-            }
-        }
-        None => {
-            for (key, val) in raw_values {
-                if key == "core/codemode"
-                    && let Ok(summary) =
-                        serde_json::from_value::<oc_codemode::catalog::Summary>(val.clone())
-                {
-                    let rendered = oc_codemode::catalog::render(&summary);
-                    push_instr(&mut system, key, &rendered);
-                    continue;
-                }
-                if key == "core/instructions" || key == "core/cwd-instructions" {
-                    let files: Vec<&Value> = match val {
-                        Value::Array(a) => a.iter().filter(|v| is_file_entry(v)).collect(),
-                        v if is_file_entry(v) => vec![v],
-                        _ => Vec::new(),
-                    };
-                    if !files.is_empty() {
-                        let text = files
-                            .iter()
-                            .map(|f| {
-                                format!(
-                                    "Instructions from: {}\n{}",
-                                    str_at(f, "path"),
-                                    str_at(f, "content")
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n\n");
-                        push_instr(&mut system, key, &text);
-                        continue;
-                    }
-                }
-                let text = match val {
-                    Value::String(s) => s.clone(),
-                    other => safe_json(other),
-                };
-                push_instr(&mut system, key, &text);
-            }
-        }
     }
+}
 
-    let tools: Vec<PromptPart> = match live {
+/// Without a live prompt: the stored instruction values, rendered as the runner would send them.
+fn push_raw_instructions(
+    slices: &mut SystemSlices<'_>,
+    raw_values: &std::collections::BTreeMap<String, Value>,
+) {
+    for (key, val) in raw_values {
+        if key == "core/codemode"
+            && let Ok(summary) =
+                serde_json::from_value::<oc_codemode::catalog::Summary>(val.clone())
+        {
+            let rendered = oc_codemode::catalog::render(&summary);
+            slices.push_instr(key, &rendered);
+            continue;
+        }
+        if key == "core/instructions" || key == "core/cwd-instructions" {
+            let files: Vec<&Value> = match val {
+                Value::Array(a) => a.iter().filter(|v| is_file_entry(v)).collect(),
+                v if is_file_entry(v) => vec![v],
+                _ => Vec::new(),
+            };
+            if !files.is_empty() {
+                let text = files
+                    .iter()
+                    .map(|f| {
+                        format!(
+                            "Instructions from: {}\n{}",
+                            str_at(f, "path"),
+                            str_at(f, "content")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                slices.push_instr(key, &text);
+                continue;
+            }
+        }
+        let text = match val {
+            Value::String(s) => s.clone(),
+            other => safe_json(other),
+        };
+        slices.push_instr(key, &text);
+    }
+}
+
+/// The live prompt's tool definitions as sent.
+fn live_tools(live: Option<&LivePrompt>, keep: bool) -> Vec<PromptPart> {
+    match live {
         Some(l) => l
             .tools
             .iter()
@@ -292,15 +328,6 @@ fn resolve_prompt(
             })
             .collect(),
         None => Vec::new(),
-    };
-    ResolvedPrompt {
-        source: if live.is_some() {
-            PromptSource::Live
-        } else {
-            PromptSource::Estimated
-        },
-        system,
-        tools,
     }
 }
 
@@ -729,10 +756,10 @@ fn fallback_model() -> ModelRef {
 fn native_window_decodes(data: &Value) -> bool {
     data.get("native")
         .and_then(|n| n.get("messages"))
-        .is_some_and(|v| crate::history::decode_window(v).is_some())
+        .is_some_and(|v| crate::session::history::decode_window(v).is_some())
         || data
             .get("providerContext")
-            .is_some_and(|v| crate::history::decode_window(v).is_some())
+            .is_some_and(|v| crate::session::history::decode_window(v).is_some())
 }
 
 // ---------------------------------------------------------------------------------------------

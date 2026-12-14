@@ -10,7 +10,7 @@ use oc_ai::catalog::local::{Discovered, Kind, Source};
 use serde_json::Value;
 
 use super::{Cached, Loaded, LocalProviders, Location, Shows, Slot};
-use crate::local_providers::discovery::{
+use crate::provider_plugins::local::discovery::{
     Client, has, index, lmstudio, model, ollama_show, ollama_tags, sort_by_key, str_of, vllm,
 };
 

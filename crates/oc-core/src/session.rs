@@ -13,6 +13,10 @@ use oc_schema::types::*;
 use crate::bus::Bus;
 use crate::inbox::{self, InboxRow, Locks};
 
+pub mod history;
+pub mod search;
+pub mod title;
+
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
     #[error("Session not found: {0}")]
@@ -53,7 +57,7 @@ pub struct Sessions {
     pub version: String,
     /// Persistent Code Mode REPL service (leaf-1.2.2): warm sessions are
     /// forgotten on revert stage/clear; persisted cleanup rides the projector.
-    pub repl: Option<Arc<crate::codemode::codemode_repl::ReplService>>,
+    pub repl: Option<Arc<crate::codemode::repl::ReplService>>,
 }
 
 /// `path.resolve(base, rel)` (lexical).
@@ -102,7 +106,7 @@ impl Sessions {
     }
 
     /// Attaches the shared REPL service (called by the engine at startup).
-    pub fn with_repl(mut self, repl: Arc<crate::codemode::codemode_repl::ReplService>) -> Sessions {
+    pub fn with_repl(mut self, repl: Arc<crate::codemode::repl::ReplService>) -> Sessions {
         self.repl = Some(repl);
         self
     }
@@ -558,7 +562,7 @@ impl Sessions {
                 }
             }
         };
-        let instructions = crate::instruction_state::current(&self.bus, session_id)?;
+        let instructions = crate::instructions::state::current(&self.bus, session_id)?;
         let entries: Vec<oc_schema::event::InstructionEntryValue> = self.bus.db().with(|c| {
             let mut s = c.prepare("SELECT key, value, removed FROM instruction_entry WHERE session_id = ? ORDER BY key")?;
 

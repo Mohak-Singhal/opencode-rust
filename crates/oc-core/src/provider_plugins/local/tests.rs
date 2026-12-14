@@ -1,4 +1,4 @@
-//! Unit tests for `local_providers`.
+//! Unit tests for `provider_plugins::local`.
 
 use super::discovery::{decode, lmstudio_response, model, vllm_response};
 use super::*;

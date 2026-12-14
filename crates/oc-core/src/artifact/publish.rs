@@ -106,7 +106,7 @@ impl<'a> Service<'a> {
         let destination = if provider.is_local() {
             LOCAL.to_string()
         } else if provider.is_console() {
-            crate::console_artifacts::destination(self.key())
+            crate::console::artifacts::destination(self.key())
                 .await
                 .map_err(|m| provider_error(provider, m))?
         } else {
@@ -181,7 +181,7 @@ impl<'a> Service<'a> {
         row: &Row,
     ) -> Result<Vec<(String, Vec<u8>)>, Error> {
         if provider.is_console() {
-            return crate::console_artifacts::read(&self.app.db, self.key(), &row.id)
+            return crate::console::artifacts::read(&self.app.db, self.key(), &row.id)
                 .await
                 .map_err(|m| provider_error(provider, m));
         }
@@ -214,7 +214,7 @@ impl<'a> Service<'a> {
         row: &Row,
     ) -> Result<(), Error> {
         if provider.is_console() {
-            return crate::console_artifacts::delete(&self.app.db, self.key(), &row.id)
+            return crate::console::artifacts::delete(&self.app.db, self.key(), &row.id)
                 .await
                 .map_err(|m| provider_error(provider, m));
         }
@@ -241,13 +241,13 @@ impl<'a> Service<'a> {
                 .map(|(p, b, _)| (p.clone(), b.clone()))
                 .collect();
             let session_id = match call.session_id {
-                Some(session) if crate::console_artifacts::wakes(self.key()) => {
+                Some(session) if crate::console::artifacts::wakes(self.key()) => {
                     Some(self.root_session(session))
                 }
                 other => other.map(str::to_string),
             };
             let url = if create {
-                crate::console_artifacts::create(
+                crate::console::artifacts::create(
                     &self.app.db,
                     self.key(),
                     call.id,
@@ -258,7 +258,7 @@ impl<'a> Service<'a> {
                 )
                 .await
             } else {
-                crate::console_artifacts::update(
+                crate::console::artifacts::update(
                     &self.app.db,
                     self.key(),
                     call.id,

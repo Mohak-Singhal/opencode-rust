@@ -206,7 +206,11 @@ impl Engine {
         let text = if is_untitled(&session) {
             message_prompt(&first)
         } else {
-            match crate::history::load(&self.app.db, session_id, crate::history::Boundary::Latest) {
+            match crate::session::history::load(
+                &self.app.db,
+                session_id,
+                crate::session::history::Boundary::Latest,
+            ) {
                 Ok(messages) => conversation_text(&first_id, &first, &messages),
                 Err(_) => message_prompt(&first),
             }

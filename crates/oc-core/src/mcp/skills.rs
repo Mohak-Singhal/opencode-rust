@@ -98,7 +98,7 @@ pub fn register(skills: &[McpSkill]) -> (Vec<Skill>, HashMap<String, McpSkill>) 
     let mut registered = Vec::new();
     let mut by_id = HashMap::new();
     for (id, skill) in ids(skills) {
-        if !crate::skill_discovery::is_safe_segment(&id) {
+        if !crate::skills::discovery::is_safe_segment(&id) {
             continue;
         }
         let SkillResources::Manifest(resources) = &skill.entry.resources else {
@@ -115,7 +115,7 @@ pub fn register(skills: &[McpSkill]) -> (Vec<Skill>, HashMap<String, McpSkill>) 
             let Some(file) = resource.uri.strip_prefix(&root) else {
                 continue;
             };
-            if file == "SKILL.md" || !crate::skill_discovery::is_safe_relative_path(file) {
+            if file == "SKILL.md" || !crate::skills::discovery::is_safe_relative_path(file) {
                 continue;
             }
             files.push((file.to_string(), String::new()));
@@ -156,7 +156,7 @@ pub fn confirmed_id(server: &str, uri: &str) -> Option<String> {
     if parts.is_empty()
         || parts
             .iter()
-            .any(|part| !crate::skill_discovery::is_safe_segment(part))
+            .any(|part| !crate::skills::discovery::is_safe_segment(part))
     {
         return None;
     }

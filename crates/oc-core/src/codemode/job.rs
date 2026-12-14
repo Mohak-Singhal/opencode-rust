@@ -28,7 +28,7 @@ pub struct Options {
     pub timeout_ms: Option<u64>,
     pub background: bool,
     /// Persistent REPL service to mark this job background in (leaf-1.2.2).
-    pub repl: Option<Arc<crate::codemode::codemode_repl::ReplService>>,
+    pub repl: Option<Arc<crate::codemode::repl::ReplService>>,
 }
 
 /// A new script's job ID (`cm_<ascending>`).

@@ -187,7 +187,7 @@ impl Engine {
     ) -> anyhow::Result<SessionGenerated> {
         let sel = self.select(session_id).await?;
         let (_, update) =
-            crate::instruction_state::preview(&self.app.bus, session_id, &sel.sources)?;
+            crate::instructions::state::preview(&self.app.bus, session_id, &sel.sources)?;
         let loaded = self
             .load_for(sel, crate::plugin_request::Kind::Generate)
             .await?;

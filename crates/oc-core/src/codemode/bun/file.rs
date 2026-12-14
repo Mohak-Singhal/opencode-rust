@@ -506,21 +506,21 @@ pub(super) async fn write_target(
         .await;
     if append {
         let change = match (status, preview) {
-            ("added", Some(p)) => crate::codemode_diffs::Change {
+            ("added", Some(p)) => crate::codemode::diffs::Change {
                 file: p.file,
                 status: p.status,
                 additions: Some(p.additions as f64),
                 deletions: Some(p.deletions as f64),
                 patch: Some(p.patch),
             },
-            ("modified", Some(p)) => crate::codemode_diffs::Change {
+            ("modified", Some(p)) => crate::codemode::diffs::Change {
                 file: target.resource.clone(),
                 status: "modified".into(),
                 additions: Some(p.additions as f64),
                 deletions: None,
                 patch: None,
             },
-            _ => crate::codemode_diffs::Change {
+            _ => crate::codemode::diffs::Change {
                 file: target.resource.clone(),
                 status: status.into(),
                 additions: None,
@@ -535,7 +535,7 @@ pub(super) async fn write_target(
             .is_some_and(|preview| preview.additions == 0 && preview.deletions == 0)
     {
         let change = if let Some(preview) = preview {
-            crate::codemode_diffs::Change {
+            crate::codemode::diffs::Change {
                 file: preview.file,
                 status: preview.status,
                 additions: Some(preview.additions as f64),
@@ -543,7 +543,7 @@ pub(super) async fn write_target(
                 patch: Some(preview.patch),
             }
         } else {
-            crate::codemode_diffs::Change {
+            crate::codemode::diffs::Change {
                 file: target.resource.clone(),
                 status: status.into(),
                 additions: None,
@@ -585,7 +585,7 @@ pub(super) async fn remove_file(
     ctx.host
         .files_changed(&ctx.session_id, std::slice::from_ref(&target.absolute))
         .await;
-    record(crate::codemode_diffs::Change {
+    record(crate::codemode::diffs::Change {
         file: target.resource.clone(),
         status: "deleted".into(),
         additions: None,

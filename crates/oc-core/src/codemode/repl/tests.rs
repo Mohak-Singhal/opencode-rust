@@ -1,4 +1,4 @@
-//! Unit tests for `codemode_repl`.
+//! Unit tests for `codemode::repl`.
 
 use super::*;
 use futures::future::BoxFuture;

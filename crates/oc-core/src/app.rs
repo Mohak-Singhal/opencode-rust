@@ -34,7 +34,7 @@ pub struct App {
         >,
     >,
     /// Content-addressed blob store (uploaded images, generated video, attachments).
-    pub blobs: crate::blob_store::BlobStore,
+    pub blobs: crate::blob::store::BlobStore,
     /// `experimental.space.*`: client-defined state served to the app's database.
     pub spaces: crate::space::SpaceStore,
     /// `Machine` worker registry & remote execution drivers.
@@ -221,7 +221,7 @@ impl App {
         })));
         let jobs = Arc::new(crate::job::Jobs::new(db.clone()));
         let machines = crate::machine::Machines::new(db.clone(), &global.data);
-        let blobs = crate::blob_store::BlobStore::new(db.clone(), &global.data);
+        let blobs = crate::blob::store::BlobStore::new(db.clone(), &global.data);
         let spaces = crate::space::SpaceStore::open(db.clone());
         let workspace_drivers = crate::workspace::WorkspaceDriverRegistry::new();
         let workspaces = crate::workspace::Workspaces::new(
@@ -231,7 +231,7 @@ impl App {
         );
         // Single shared REPL service: Sessions forgets warm entries on revert,
         // the Engine runs cells through the same instance (leaf-1.2.2).
-        let repl = crate::codemode::codemode_repl::ReplService::new(db.clone());
+        let repl = crate::codemode::repl::ReplService::new(db.clone());
         let updates = bus.clone();
         let sessions = db.clone();
         jobs.on_updated(Arc::new(move |listed, located| {

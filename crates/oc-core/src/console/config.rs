@@ -10,8 +10,8 @@
 //! a minute; each list keeps its last copy through a failure, so a failing list never holds back the config and its
 //! policies. Each request times out after 5 seconds.
 
+use crate::console::usage_limits::Http;
 use crate::shared_cache::{self, SharedCache};
-use crate::usage_limits::Http;
 use indexmap::IndexMap;
 use oc_ai::credentials::CredentialValue;
 use oc_ai::credentials::flows::console::{SIGNED_OUT_MESSAGE, credential_headers, server_url};
@@ -358,7 +358,7 @@ pub struct Remote {
 /// `fetchConfig`: the Console's config, `None` when it has none (404). A Console that accepts the connection but
 /// never answers would otherwise hold the load, including the one at startup, so it times out after 5 seconds.
 pub async fn fetch_config(
-    http: &dyn crate::usage_limits::Http,
+    http: &dyn crate::console::usage_limits::Http,
     user_agent: &str,
     credential: &CredentialValue,
 ) -> Result<Option<Remote>, LoadError> {
@@ -384,7 +384,7 @@ fn status_failure(status: u16, url: &str) -> LoadError {
 }
 
 async fn fetch_config_now(
-    http: &dyn crate::usage_limits::Http,
+    http: &dyn crate::console::usage_limits::Http,
     user_agent: &str,
     credential: &CredentialValue,
 ) -> Result<Option<Remote>, LoadError> {
@@ -425,9 +425,9 @@ async fn fetch_config_now(
     if !(200..300).contains(&response.status) {
         return Err(status_failure(response.status, &url));
     }
-    let watches = response.header(crate::console_watches::HEADER).is_some();
+    let watches = response.header(crate::console::watches::HEADER).is_some();
     let lists = response.header(LISTS_HEADER).is_some();
-    let artifacts = response.header(crate::console_artifacts::HEADER).is_some();
+    let artifacts = response.header(crate::console::artifacts::HEADER).is_some();
     let body: Value =
         serde_json::from_str(&response.body).map_err(|e| LoadError::Other(e.to_string()))?;
     let info = oc_config::integration::decode_remote(&body).map_err(LoadError::Other)?;
@@ -745,7 +745,7 @@ async fn download_skill(
     slug: &str,
     credential: &[(String, String)],
 ) -> Result<ConsoleSkill, String> {
-    if !crate::skill_discovery::is_safe_segment(slug) {
+    if !crate::skills::discovery::is_safe_segment(slug) {
         return Err(format!("unsafe skill slug: {slug}"));
     }
     let url = format!(
@@ -794,7 +794,7 @@ async fn download_skill(
     }
     if let Some((path, _)) = files
         .iter()
-        .find(|(path, _)| !crate::skill_discovery::is_safe_relative_path(path))
+        .find(|(path, _)| !crate::skills::discovery::is_safe_relative_path(path))
     {
         return Err(format!("unsafe skill file path: {path}"));
     }
