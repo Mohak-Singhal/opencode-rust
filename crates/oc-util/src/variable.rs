@@ -24,7 +24,7 @@ pub type References = std::sync::Mutex<std::collections::BTreeSet<PathBuf>>;
 /// with a warning). `{env:}` values are JSON-escaped only when the raw values break the JSON (e.g.
 /// Windows paths), so configs that parse today keep their meaning.
 pub fn substitute(input: Input) -> String {
-    let env_re = regex::Regex::new(r"\{env:([^}]+)\}").unwrap();
+    let env_re = regex::Regex::new(r"\{env:([^}]+)\}").expect("constant regex");
     let env = |escape: bool| -> String {
         env_re
             .replace_all(input.text, |c: &regex::Captures| {
@@ -35,7 +35,8 @@ pub fn substitute(input: Input) -> String {
                     .or_else(|| std::env::var(name).ok())
                     .unwrap_or_default();
                 if escape {
-                    let json = serde_json::to_string(&value).unwrap();
+                    let json =
+                        serde_json::to_string(&value).expect("serializing a String cannot fail");
                     json[1..json.len() - 1].to_string()
                 } else {
                     value
@@ -51,7 +52,7 @@ pub fn substitute(input: Input) -> String {
 }
 
 fn substitute_files(input: &Input, text: &str) -> String {
-    let file_re = regex::Regex::new(r"\{file:[^}]+\}").unwrap();
+    let file_re = regex::Regex::new(r"\{file:[^}]+\}").expect("constant regex");
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     for m in file_re.find_iter(text) {
@@ -91,7 +92,7 @@ fn substitute_files(input: &Input, text: &str) -> String {
                 String::new()
             }
         };
-        let json = serde_json::to_string(js_trim(&content)).unwrap();
+        let json = serde_json::to_string(js_trim(&content)).expect("serializing a str cannot fail");
         out.push_str(&json[1..json.len() - 1]);
     }
     out.push_str(&text[last..]);

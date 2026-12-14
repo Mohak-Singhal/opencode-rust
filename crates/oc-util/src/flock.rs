@@ -164,9 +164,13 @@ pub async fn acquire(root: &Path, key: &str, opts: Options) -> anyhow::Result<Le
             tokio::select! {
                 _ = &mut rx => break,
                 _ = tick.tick() => {
-                    if let Ok(f) = std::fs::File::options().write(true).open(&heartbeat) {
-                        let _ = f.set_modified(SystemTime::now());
-                    }
+                    let path = heartbeat.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        if let Ok(f) = std::fs::File::options().write(true).open(&path) {
+                            let _ = f.set_modified(SystemTime::now());
+                        }
+                    })
+                    .await;
                 }
             }
         }

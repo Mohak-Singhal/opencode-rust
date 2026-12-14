@@ -45,7 +45,7 @@ pub fn encode(value: &str) -> String {
     {
         value.to_string()
     } else {
-        serde_json::to_string(value).unwrap()
+        serde_json::to_string(value).expect("serializing a str cannot fail")
     }
 }
 
