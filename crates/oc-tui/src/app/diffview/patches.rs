@@ -1,6 +1,13 @@
 //! Drawing the patch list and building diff lines (unified and split).
 
-use super::*;
+use super::{DiffLayout, DiffViewer, is_image};
+use crate::app::App;
+use crate::theme::{Rgba, Theme};
+use crate::ui::text::{Click, SLine, Seg, Wrap, clip, draw_lines, fg, fill, seg, wrap};
+use crate::util::locale;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
 
 impl App {
     /// The patch column: the fixed top edge, then the cards.

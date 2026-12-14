@@ -1,6 +1,9 @@
 //! The sidebar's getting-started card.
 
-use super::*;
+use super::{ONBOARDING, has_connected_provider};
+use crate::app::App;
+use crate::ui::text::{SLine, Seg, Wrap, fg, seg, wrap};
+use serde_json::json;
 
 impl App {
     /// `SidebarOnboarding`: shown while nothing is connected (and not dismissed) on tall terminals.

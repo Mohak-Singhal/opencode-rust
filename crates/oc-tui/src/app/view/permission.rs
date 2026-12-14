@@ -1,6 +1,12 @@
 //! Permission prompt lines.
 
-use super::*;
+use super::{pad, s};
+use crate::api::types::{Content, PermissionRequest};
+use crate::app::App;
+use crate::theme::Theme;
+use crate::ui::text::{SLine, Seg, Wrap, fg_bg, wrap};
+use crate::ui::{form as F, transcript};
+use ratatui::style::Style;
 
 impl App {
     /// The request's metadata with the input of its source tool call (`source` in `permission.tsx`: the call's part,

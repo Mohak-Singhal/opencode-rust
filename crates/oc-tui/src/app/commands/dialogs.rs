@@ -1,6 +1,10 @@
 //! Theme, settings, timeline, fork, queue, stash, MCP, status, and debug dialogs.
 
-use super::*;
+use super::{debug_dialog, settings};
+use crate::app::{App, Route, Toast};
+use crate::ui::dialog::{Action, Dialog, Opt, Select, Size, TextDialog};
+use crate::util::locale;
+use serde_json::json;
 
 impl App {
     pub fn open_theme_dialog(&mut self) {

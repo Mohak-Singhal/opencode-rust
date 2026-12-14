@@ -1,6 +1,6 @@
 //! The settings table (`dialog-config.tsx`): every configurable row with its values and labels.
 
-use super::*;
+use serde_json::{Value, json};
 
 /// One settings row (`dialog-config.tsx`): (category, title, path, values, labels, default).
 pub type SettingsRow = (

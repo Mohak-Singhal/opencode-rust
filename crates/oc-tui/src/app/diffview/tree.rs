@@ -1,6 +1,13 @@
 //! Drawing the file tree.
 
-use super::*;
+use super::{DiffViewer, FILE_TREE_STATUS_WIDTH, source_label, tree_rows, truncate_chain};
+use crate::app::App;
+use crate::theme::{Theme, tint};
+use crate::ui::text::{Click, Seg, bold, clip, fg, fill, put, put_segs, seg};
+use crate::util::locale::{self, width as sw};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Modifier;
 
 impl App {
     pub(super) fn draw_diff_tree(

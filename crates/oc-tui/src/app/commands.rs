@@ -1,14 +1,9 @@
 //! Command registry (palette + slash, spec §5.10) and command execution.
 
-use super::{App, Route, Toast};
+use super::App;
 use crate::api::types::*;
-use crate::state::cycle_variant;
-use crate::ui::dialog::{
-    Action, Body, DIALOG_INSET, Dialog, Footer, FooterItem, Opt, PromptDialog, Select, Size,
-    TextDialog,
-};
-use crate::util::locale::{self, titlecase};
-use serde_json::{Value, json};
+use crate::ui::dialog::{DIALOG_INSET, Dialog, Footer, FooterItem, Size, TextDialog};
+use serde_json::json;
 
 mod dialogs;
 mod helpers;

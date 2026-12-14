@@ -1,6 +1,11 @@
 //! Flow plumbing: showing flow dialogs, tracking the live top dialog, reconciling with catalog changes, and auto-connect.
 
-use super::*;
+use super::{
+    Ctx, Live, PURPOSE, Step, connect_methods, credential_connections, listed_integrations, s,
+};
+use crate::app::App;
+use crate::ui::dialog::{Dialog, Select};
+use serde_json::json;
 
 impl App {
     pub(super) fn integration_show(&mut self, ctx: Ctx, step: Step, mut d: Dialog) -> u64 {

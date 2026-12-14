@@ -1,6 +1,13 @@
 //! The cached-row pool and the per-row render context: fingerprints, content keys, dependency hashes, and relinking.
 
-use super::*;
+use super::{CRow, DepView, Env, RowInfo, Stats, has_text, hash_ser, walk_row};
+use crate::api::types::{Content, Message};
+use crate::app::App;
+use crate::ui::markdown::SessionLinks;
+use crate::ui::text::SLine;
+use crate::ui::transcript::{self, Entry, Node, Row};
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// A user message the row list can be split at: rows before it never depend on what follows.
 /// It must not be a pending input, and with turn-token rows on it must directly follow an `idle`

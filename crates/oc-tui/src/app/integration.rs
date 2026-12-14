@@ -7,16 +7,12 @@
 //! stack (closed, cleared or replaced by anything else) is cleaned up like upstream's `onCleanup`:
 //! a form stops, an unsettled sign-in attempt is cancelled.
 
-use super::{App, Toast};
-use crate::ui::choice::ChoiceField;
-use crate::ui::dialog::{
-    Action, Body, DIALOG_INSET, Dialog, Footer, FooterItem, Opt, Outcome, PromptDialog, Select,
-    Size, TextDialog,
-};
+use super::App;
+use crate::ui::dialog::{DIALOG_INSET, Dialog, Size};
 use crate::ui::form;
-use crate::ui::text::{SLine, Seg, Wrap, fg, seg, wrap};
+use crate::ui::text::{SLine, Seg};
 use crate::util::locale;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 mod accounts;
 mod forms;

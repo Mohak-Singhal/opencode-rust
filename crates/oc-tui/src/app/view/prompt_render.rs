@@ -1,6 +1,13 @@
 //! Drawing the prompt box and the autocomplete popup.
 
-use super::*;
+use super::{pad, s};
+use crate::app::App;
+use crate::theme::Theme;
+use crate::ui::text::{Click, SLine, draw_lines, fill, put};
+use crate::util::locale::{self, width as sw};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
 
 impl App {
     pub(super) fn frame_index(&self) -> usize {

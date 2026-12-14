@@ -1,6 +1,11 @@
 //! The command palette and the model picker dialog.
 
-use super::*;
+use super::{Cmd, settings};
+use crate::api::types::{ModelInfo, ProviderInfo};
+use crate::app::App;
+use crate::ui::dialog::{Action, Dialog, Opt, Select, Size};
+use crate::util::locale;
+use serde_json::json;
 
 impl App {
     pub fn open_palette(&mut self) {

@@ -1,6 +1,12 @@
 //! The home screen.
 
-use super::*;
+use super::{pad, s};
+use crate::app::App;
+use crate::theme::Theme;
+use crate::ui::text::{Click, SLine, Seg, draw_lines, fill};
+use crate::util::locale::width as sw;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 
 impl App {
     pub(super) fn draw_home(

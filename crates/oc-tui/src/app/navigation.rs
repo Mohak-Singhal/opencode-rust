@@ -1,6 +1,8 @@
 //! Route navigation and persisted session tabs.
 
-use super::*;
+use super::{App, Route};
+use crate::ui::prompt::Editor;
+use serde_json::Value;
 
 impl App {
     pub fn navigate(&mut self, route: Route) {

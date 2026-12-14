@@ -1,6 +1,10 @@
 //! Session operations: rename, title generation, transcript export, side questions, directory change, editor, and clipboard paste.
 
-use super::*;
+use super::{btw_answer, export_path};
+use crate::api::types::Content;
+use crate::app::{App, Toast};
+use crate::ui::dialog::{Dialog, TextDialog};
+use serde_json::{Value, json};
 
 impl App {
     pub fn rename(&mut self, sid: &str, title: &str) {

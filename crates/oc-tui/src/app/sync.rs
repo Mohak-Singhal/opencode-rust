@@ -1,6 +1,8 @@
 //! Data sync: running store effects, background jobs, and fetching sessions, messages, pending items, and catalogs.
 
-use super::*;
+use super::App;
+use crate::api::types::{Message, ModelRef};
+use crate::store::{Catalog, Effect};
 
 impl App {
     pub fn run_effects(&mut self, fx: Vec<Effect>) {

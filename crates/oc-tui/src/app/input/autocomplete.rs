@@ -1,6 +1,10 @@
 //! Prompt autocomplete (spec §4.7): slash commands, `@` references, and selection.
 
-use super::*;
+use crate::app::{AcItem, App, Autocomplete};
+use crate::keymap::{Match, Stroke};
+use crate::ui::dialog;
+use crate::ui::prompt::ChipKind;
+use serde_json::{Value, json};
 
 impl App {
     pub fn after_edit(&mut self) {

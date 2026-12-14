@@ -1,6 +1,18 @@
 //! The session view: layout, transcript lines, and the transcript pane.
 
-use super::*;
+use super::{SLINE_BLANK, pad, s};
+use crate::api::types::{Content, Message};
+use crate::app::App;
+use crate::theme::Theme;
+use crate::ui::text::{
+    Click, SLine, SPINNER_FRAMES, Seg, clip, dim, draw_line_iter, draw_lines, fg, put,
+};
+use crate::ui::transcript;
+use crate::util::locale::width as sw;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use std::collections::HashSet;
 
 impl App {
     pub(super) fn draw_session(

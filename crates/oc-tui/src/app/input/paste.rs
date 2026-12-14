@@ -1,6 +1,9 @@
 //! Bracketed-paste handling, including pasted file paths.
 
-use super::*;
+use crate::app::App;
+use crate::ui::dialog;
+use crate::ui::prompt::ChipKind;
+use serde_json::json;
 
 impl App {
     pub fn paste(&mut self, text: &str) {

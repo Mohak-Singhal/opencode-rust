@@ -1,6 +1,6 @@
 //! Transcript scrolling, wheel handling, and jumping between messages.
 
-use super::*;
+use crate::app::App;
 
 impl App {
     pub fn scroll(&mut self, up: bool, amount: usize) {

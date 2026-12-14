@@ -1,6 +1,10 @@
 //! Mouse events, pane hit-testing, and transcript link clicks.
 
-use super::*;
+use crate::app::{App, Route};
+use crate::ui::dialog::{self, Body, DialogHit, Outcome};
+use crate::ui::text::Click;
+use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use serde_json::json;
 
 impl App {
     pub fn on_mouse(&mut self, m: MouseEvent) {

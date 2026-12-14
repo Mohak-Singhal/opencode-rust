@@ -1,16 +1,8 @@
 //! Keyboard/mouse/paste dispatch (spec §5.7–5.8), prompt submission (§4.9), autocomplete (§4.7),
 //! permission (§2.8) and form (§2.9) interaction.
 
-use super::{AcItem, App, Autocomplete, FormUi, PermissionUi, Route, Toast};
+use super::App;
 use crate::api::types::*;
-use crate::keymap::{Match, Stroke};
-use crate::ui::dialog::{self, Body, DialogHit, Outcome};
-use crate::ui::form as F;
-use crate::ui::prompt::ChipKind;
-use crate::ui::text::Click;
-use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use serde_json::{Value, json};
-use std::time::{Duration, Instant};
 
 mod autocomplete;
 mod dialogs;

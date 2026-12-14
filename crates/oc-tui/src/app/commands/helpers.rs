@@ -1,6 +1,8 @@
 //! Model info, favorites and speed accessors, queue and sidebar queries, and small dialog/clipboard helpers.
 
-use super::*;
+use crate::api::types::{InboxItem, ModelInfo, ModelRef, ModelSpeed};
+use crate::app::App;
+use crate::ui::dialog::Dialog;
 
 impl App {
     pub fn current_model_info(&self) -> Option<ModelInfo> {

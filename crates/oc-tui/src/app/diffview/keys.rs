@@ -1,6 +1,10 @@
 //! Diff viewer keys and commands, diff source/base selection, and the help dialog.
 
-use super::*;
+use super::{DIFF_IDS, DiffLayout, MIN_SPLIT_WIDTH, patch_order, source_label};
+use crate::app::App;
+use crate::keymap::{Match, Stroke};
+use crate::ui::dialog::{Dialog, Opt, Select, Size};
+use crate::ui::text::{SLine, Seg, bold, fg, seg};
 
 impl App {
     /// Keys while the diff viewer has focus.

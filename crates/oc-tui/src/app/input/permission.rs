@@ -1,6 +1,8 @@
 //! Permission prompt interaction (spec §2.8).
 
-use super::*;
+use crate::api::types::PermissionRequest;
+use crate::app::{App, PermissionUi};
+use crate::keymap::{Match, Stroke};
 
 impl App {
     pub(super) fn permission_key(&mut self, s: &Stroke) -> bool {

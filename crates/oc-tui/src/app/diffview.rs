@@ -5,14 +5,8 @@
 
 use super::{App, Route, Toast};
 use crate::api::types::FileDiff;
-use crate::keymap::{Match, Stroke};
-use crate::theme::{Rgba, Theme, tint};
-use crate::ui::dialog::{Dialog, Opt, Select, Size};
-use crate::ui::text::*;
+use crate::theme::{Rgba, Theme};
 use crate::util::locale::{self, width as sw};
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
 use std::collections::{BTreeMap, HashSet};
 
 mod keys;

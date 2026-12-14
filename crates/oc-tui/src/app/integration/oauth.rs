@@ -1,6 +1,13 @@
 //! API keys, external credential sources, browser and device OAuth, and pasted authorization codes.
 
-use super::*;
+use super::{
+    Ctx, Live, OAUTH_CODE, PASTE_WAITING, PURPOSE, Step, dialog_inner, open_url, s, wrap_opentui,
+    wrapped,
+};
+use crate::app::{App, Toast};
+use crate::ui::dialog::{Body, Dialog, Footer, FooterItem, PromptDialog, Size, TextDialog};
+use crate::ui::text::{SLine, fg};
+use serde_json::Value;
 
 impl App {
     pub(super) fn key_prompt(

@@ -28,20 +28,18 @@
 //! ([`App::transcript_complete`]) only for a target above every rendered row. Drawing reads the
 //! visible window by reference.
 
+#[cfg(test)]
 use super::App;
 use crate::api::types::*;
-use crate::ui::markdown::SessionLinks;
 use crate::ui::text::*;
-use crate::ui::transcript::{self, Entry, Node, RCtx, Row};
+use crate::ui::transcript::{self, Entry, Node, Row};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{DefaultHasher, Hasher};
 
 mod env;
 mod rows;
 mod sync;
-
-use rows::{Cx, Pool, qualifies};
 
 static BLANK: SLine = SLine {
     segs: Vec::new(),
