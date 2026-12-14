@@ -189,49 +189,6 @@ pub fn output_limit(
     requested.min(room.max(1_024) as u64)
 }
 
-fn modality(mime: &str) -> Option<&'static str> {
-    if mime.starts_with("image/") {
-        Some("image")
-    } else if mime.starts_with("audio/") {
-        Some("audio")
-    } else if mime.starts_with("video/") {
-        Some("video")
-    } else if mime == "application/pdf" {
-        Some("pdf")
-    } else {
-        None
-    }
-}
-
-/// xAI rejects any other image type (e.g. GIF) with invalid_image, and the stored image would fail every later turn.
-const XAI_IMAGE_MIMES: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
-
-/// `unsupportedMedia`
-fn unsupported_media(
-    mime: &str,
-    name: Option<&str>,
-    capabilities_input: &[String],
-    provider: &str,
-) -> Option<String> {
-    let md = modality(mime)?;
-    let input = if !capabilities_input.iter().any(|c| c.starts_with(md)) {
-        md.to_string()
-    } else if provider == "xai"
-        && md == "image"
-        && !XAI_IMAGE_MIMES.contains(&mime.to_lowercase().as_str())
-    {
-        mime.to_string()
-    } else {
-        return None;
-    };
-    let what = name
-        .map(|n| format!("\"{n}\""))
-        .unwrap_or_else(|| md.to_string());
-    Some(format!(
-        "ERROR: Cannot read {what} (this model does not support {input} input). Inform the user."
-    ))
-}
-
 /// A media item as `replaceMedia` hands it to its callback.
 pub(crate) struct MediaItem<'a> {
     pub(crate) mime: String,
@@ -278,11 +235,15 @@ pub(crate) fn replace_media(
     }
 }
 
-/// `unsupportedParts`: replace media the model cannot read.
+/// `unsupportedParts` without an API (audio and video are not refused for the protocol); see
+/// [`crate::unsupported_media`] for the rules.
 pub fn unsupported_parts(messages: &mut [Message], capabilities_input: &[String], provider: &str) {
-    replace_media(messages, |m| {
-        unsupported_media(&m.mime, m.name, capabilities_input, provider)
-    });
+    let rules = crate::unsupported_media::MediaRules {
+        input: capabilities_input,
+        provider,
+        protocol: None,
+    };
+    crate::unsupported_media::unsupported_parts(messages, &rules);
 }
 
 /// Remote and provider-referenced media carry no local payload and never count toward the inline budget.

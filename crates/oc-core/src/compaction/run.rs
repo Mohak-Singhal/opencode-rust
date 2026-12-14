@@ -263,11 +263,12 @@ impl Run<'_> {
         .map_err(|e| Fail::Failure(SessionError::new("unknown", e.to_string())))?;
         // The model-facing compaction hook may add multimodal parts. Transform
         // unsupported content and bound images only after it has shaped the request.
-        crate::prompt::unsupported_parts(
-            &mut req.messages,
-            &model.capabilities().input,
-            &model.model.provider_id,
-        );
+        let rules = crate::unsupported_media::MediaRules {
+            input: &model.capabilities().input,
+            provider: &model.model.provider_id,
+            protocol: Some(req.model.route.protocol.id()),
+        };
+        crate::unsupported_media::unsupported_parts(&mut req.messages, &rules);
         crate::prompt::bound_images(&mut req.messages);
         Ok(Prepared {
             request: req,

@@ -83,6 +83,7 @@ pub mod subagent_report;
 pub mod thinking_signature;
 pub mod title;
 pub mod transfer;
+pub mod unsupported_media;
 pub mod usage;
 pub mod usage_limits;
 pub mod v1_import;

@@ -217,7 +217,8 @@ fn tool_message(input: &Message) -> Result<(Vec<Value>, Vec<Value>), AIError> {
         for item in items {
             match item {
                 ToolContent::File { uri, mime, name }
-                    if mime.starts_with("image/") || mime == "application/pdf" =>
+                    if ["image/", "audio/", "video/"].iter().any(|p| mime.starts_with(p))
+                        || mime == "application/pdf" =>
                 {
                     let lifted = tool_file_media(uri, mime, name.as_deref());
                     let mut file = Object::new();

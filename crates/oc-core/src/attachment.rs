@@ -14,58 +14,32 @@ pub struct AttachmentError {
     pub message: String,
 }
 
-/// `Mime.detect`
+/// `Mime.detect` (shared with the read tool, so attachments and reads agree on every media type).
 pub fn detect(bytes: &[u8]) -> &'static str {
-    let at = |off: usize, p: &[u8]| bytes.len() >= off + p.len() && &bytes[off..off + p.len()] == p;
-    if at(0, &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) {
-        return "image/png";
-    }
-    if at(0, &[0xff, 0xd8, 0xff]) {
-        return "image/jpeg";
-    }
-    if at(0, b"GIF8") {
-        return "image/gif";
-    }
-    if at(0, b"BM") {
-        return "image/bmp";
-    }
-    if at(0, b"%PDF-") {
-        return "application/pdf";
-    }
-    if at(0, b"RIFF") && at(8, b"WEBP") {
-        return "image/webp";
-    }
-    if let Some(mime) = oc_ai::media::iso_bmff_media_type(bytes) {
-        return mime;
-    }
-    if oc_tools::mime::offset_pdf_signature(bytes) {
-        return "application/pdf";
-    }
-    if is_text(bytes) {
-        "text/plain"
-    } else {
-        "application/octet-stream"
-    }
+    oc_tools::mime::detect(bytes)
 }
 
-fn is_text(bytes: &[u8]) -> bool {
-    if bytes.is_empty() {
-        return true;
-    }
-    if bytes.contains(&0) {
-        return false;
-    }
-    // TextDecoder fatal + stream: an incomplete trailing sequence is allowed.
-    match std::str::from_utf8(bytes) {
-        Ok(_) => {}
-        Err(e) if e.error_len().is_none() => {}
-        Err(_) => return false,
-    }
-    let controls = bytes
+/// `fallbackMime` (v2.4.6 #68384): unrecognized bytes take the client's declared type, then the file extension's.
+/// Sniffing already recognizes every image, PDF and UTF-8 text the session can use, so those labels are not trusted
+/// on bytes it rejected.
+fn fallback_mime(candidates: &[Option<&str>]) -> String {
+    candidates
         .iter()
-        .filter(|b| **b < 9 || (**b > 13 && **b < 32))
-        .count();
-    controls as f64 / bytes.len() as f64 <= 0.3
+        .flatten()
+        .find(|mime| {
+            !mime.is_empty()
+                && **mime != "application/octet-stream"
+                && !mime.starts_with("image/")
+                && **mime != "application/pdf"
+                && !oc_tools::mime::is_textual(mime)
+        })
+        .map_or_else(|| "application/octet-stream".to_string(), |mime| mime.to_string())
+}
+
+/// The bare type a data URL declares (`uri.slice(5, uri.indexOf(",")).split(";")[0].trim().toLowerCase()`).
+fn declared_type(uri: &str) -> Option<String> {
+    let comma = uri.find(',')?;
+    Some(uri.get(5..comma)?.split(';').next()?.trim().to_lowercase())
 }
 
 pub struct Input {
@@ -280,10 +254,18 @@ pub fn materialize_with(
             message: format!("Attachment exceeds the {MAX_ATTACHMENT_BYTES} byte limit: {label}"),
         });
     }
-    let mime = resolved
+    let detected = resolved
         .mime
         .clone()
         .unwrap_or_else(|| detect(&resolved.bytes).to_string());
+    let mime = if detected == "application/octet-stream" {
+        let declared = input.uri.starts_with("data:").then(|| declared_type(&input.uri)).flatten();
+        let file_name = resolved.name.as_deref().or(input.name.as_deref());
+        let by_extension = file_name.map(|n| oc_tools::mime::lookup(Path::new(n)));
+        fallback_mime(&[declared.as_deref(), by_extension.as_deref()])
+    } else {
+        detected
+    };
     let content = match (mime.as_str(), resolved.start) {
         ("text/plain", Some(start)) => {
             let text = String::from_utf8_lossy(&resolved.bytes);
@@ -320,8 +302,8 @@ pub fn materialize_with(
     })
 }
 
-#[allow(dead_code)]
-fn _p(_: &Path) {}
+#[cfg(test)]
+mod fallback_tests;
 
 #[cfg(test)]
 mod tests {
