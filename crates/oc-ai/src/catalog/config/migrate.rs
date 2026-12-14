@@ -119,45 +119,30 @@ fn int(value: &Value) -> Option<Value> {
     value.as_f64().map(|v| json!(v.trunc() as i64))
 }
 
-fn migrate_model(info: &Object, npm: Option<&str>) -> Object {
-    let options = obj(info.get("options"));
-    let block_binding_off = |key: &str| {
-        options
-            .and_then(|o| o.get(key))
-            .and_then(|v| v.get("blockBinding"))
-            == Some(&Value::Bool(false))
-    };
-    let disable_binding = block_binding_off("thinking") || block_binding_off("reasoningConfig");
-    let mut settings: Option<Object> = options.cloned();
-    if let (Some(settings), true) = (settings.as_mut(), disable_binding) {
-        for key in ["thinking", "reasoningConfig"] {
-            let Some(Value::Object(inner)) = settings.get(key) else {
-                continue;
-            };
-            if inner.get("blockBinding") != Some(&Value::Bool(false)) {
-                continue;
-            }
-            let rest: Object = inner
-                .iter()
-                .filter(|(k, _)| k.as_str() != "blockBinding")
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            if rest.is_empty() {
-                settings.shift_remove(key);
-            } else {
-                settings.insert(key.into(), Value::Object(rest));
-            }
+/// Drop `blockBinding: false` markers from the `thinking` / `reasoningConfig` settings.
+fn strip_block_binding(settings: &mut Object) {
+    for key in ["thinking", "reasoningConfig"] {
+        let Some(Value::Object(inner)) = settings.get(key) else {
+            continue;
+        };
+        if inner.get("blockBinding") != Some(&Value::Bool(false)) {
+            continue;
+        }
+        let rest: Object = inner
+            .iter()
+            .filter(|(k, _)| k.as_str() != "blockBinding")
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        if rest.is_empty() {
+            settings.shift_remove(key);
+        } else {
+            settings.insert(key.into(), Value::Object(rest));
         }
     }
-    let mut compatibility = info
-        .get("interleaved")
-        .and_then(compatibility_from_interleaved);
-    if disable_binding {
-        let mut c = compatibility.unwrap_or_default();
-        c.supports_thinking_block_binding = Some(false);
-        compatibility = Some(c);
-    }
-    let cost = obj(info.get("cost")).map(|cost| {
+}
+
+fn migrate_cost(info: &Object) -> Option<Value> {
+    obj(info.get("cost")).map(|cost| {
         let entry = |c: &Object, tier: Option<Value>| {
             let mut e = Object::new();
             put(&mut e, "tier", tier);
@@ -177,9 +162,12 @@ fn migrate_model(info: &Object, npm: Option<&str>) -> Object {
             ));
         }
         Value::Array(items)
-    });
+    })
+}
+
+fn migrate_capabilities(info: &Object) -> Option<Value> {
     let modalities = obj(info.get("modalities"));
-    let capabilities = if info.get("tool_call").is_some()
+    if info.get("tool_call").is_some()
         || modalities.and_then(|m| m.get("input")).is_some()
         || modalities.and_then(|m| m.get("output")).is_some()
     {
@@ -190,7 +178,32 @@ fn migrate_model(info: &Object, npm: Option<&str>) -> Object {
         }))
     } else {
         None
+    }
+}
+
+fn migrate_model(info: &Object, npm: Option<&str>) -> Object {
+    let options = obj(info.get("options"));
+    let block_binding_off = |key: &str| {
+        options
+            .and_then(|o| o.get(key))
+            .and_then(|v| v.get("blockBinding"))
+            == Some(&Value::Bool(false))
     };
+    let disable_binding = block_binding_off("thinking") || block_binding_off("reasoningConfig");
+    let mut settings: Option<Object> = options.cloned();
+    if let (Some(settings), true) = (settings.as_mut(), disable_binding) {
+        strip_block_binding(settings);
+    }
+    let mut compatibility = info
+        .get("interleaved")
+        .and_then(compatibility_from_interleaved);
+    if disable_binding {
+        let mut c = compatibility.unwrap_or_default();
+        c.supports_thinking_block_binding = Some(false);
+        compatibility = Some(c);
+    }
+    let cost = migrate_cost(info);
+    let capabilities = migrate_capabilities(info);
     let provider = obj(info.get("provider"));
     let model_npm = provider.and_then(|p| p.get("npm")).and_then(Value::as_str);
     let compatible = model_npm.or(npm) == Some("@ai-sdk/openai-compatible");
