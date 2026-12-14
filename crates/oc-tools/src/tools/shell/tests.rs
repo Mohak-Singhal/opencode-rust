@@ -1,6 +1,9 @@
 //! Unit tests for the `shell` tool.
 
+use super::description::os_name;
 use super::*;
+use crate::shell::result::Output;
+use oc_schema::ToolContent;
 
 #[test]
 fn descriptions() {

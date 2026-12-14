@@ -1,12 +1,11 @@
 //! The call flow of `ShellTool`: invocation, start, interruption and timeout settlement.
 
 use super::{
-    Input, ShellOutput, ShellTool, StopOnDrop, background_result, job, result_messages,
+    Input, ShellJob, ShellOutput, ShellTool, StopOnDrop, background_result, job, result_messages,
     spawn_notifier, tool_result, wall_time_seconds,
 };
 use crate::host::{JobBlockResult, JobRecovery, JobStart, JobStatus, ShellInvocation};
 use crate::shell::result as shell_result;
-use crate::shell::select;
 use crate::tool::{ErrorCause, ToolContext, ToolError, ToolResult, meta};
 use futures::FutureExt;
 use serde_json::json;

@@ -41,10 +41,10 @@ pub(super) async fn unanalyzable(
             ErrorCause::Error(unverifiable_message(&opaque.reason)),
         ));
     }
-    super::assert(ctx, "external_directory", vec!["*".into()], None, None)
+    crate::tools::assert(ctx, "external_directory", vec!["*".into()], None, None)
         .await
-        .map_err(super::perm(leaf))?;
-    super::assert(
+        .map_err(crate::tools::perm(leaf))?;
+    crate::tools::assert(
         ctx,
         "shell",
         vec![command.to_string()],
@@ -52,5 +52,5 @@ pub(super) async fn unanalyzable(
         Some(meta(vec![("reason", json!(opaque.reason))])),
     )
     .await
-    .map_err(super::perm(leaf))
+    .map_err(crate::tools::perm(leaf))
 }

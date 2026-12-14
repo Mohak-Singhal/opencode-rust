@@ -76,10 +76,10 @@ pub fn code_mode_definition_for(shell: Option<&str>) -> ToolDefinition {
             select::name(&fallback)
         }
     };
-    let mut definition = super::definition(
+    let mut definition = crate::tools::definition(
         "shell",
         description_for(Some(&shell), true),
-        include_str!("../../schemas/shell.json"),
+        include_str!("../../../schemas/shell.json"),
     );
     if let Some(properties) = definition
         .input_schema

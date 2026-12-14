@@ -5,7 +5,6 @@ use crate::file_access::Kind;
 use crate::host::ShellInvocation;
 use crate::shell::daemon::{Placement, ToolCall};
 use crate::shell::result as shell_result;
-use crate::shell::result::Output;
 use crate::shell::service::ShellService;
 use crate::shell::{parse, select};
 use crate::tool::{
@@ -13,7 +12,6 @@ use crate::tool::{
     ToolResult, decode, meta,
 };
 use async_trait::async_trait;
-use oc_schema::ToolContent;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -24,7 +22,6 @@ mod output;
 mod permission;
 mod run;
 
-use self::description::os_name;
 pub use self::description::{
     BACKGROUND_INSTRUCTION, CODE_MODE_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, INTERRUPT_WAIT,
     code_mode_definition, code_mode_definition_for, description, description_for,
