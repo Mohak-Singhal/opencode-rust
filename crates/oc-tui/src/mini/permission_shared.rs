@@ -117,7 +117,7 @@ fn wildcard_directory(value: &str) -> String {
     let prefix = &value[..w];
     let only_seps = !prefix.is_empty() && prefix.chars().all(|c| c == '/' || c == '\\');
     let drive = regex::Regex::new(r"^[A-Za-z]:[\\/]$")
-        .unwrap()
+        .expect("constant regex pattern is valid")
         .is_match(prefix);
     if only_seps || drive {
         return prefix.to_string();

@@ -392,7 +392,11 @@ pub fn wrap_opentui(text: &str, w: usize) -> Vec<String> {
                 None => false,
             };
             if open {
-                tokens.last_mut().unwrap().1.push_str(g);
+                tokens
+                    .last_mut()
+                    .expect("open is only true when tokens.last() is Some")
+                    .1
+                    .push_str(g);
             } else {
                 tokens.push((space, g.to_string()));
             }

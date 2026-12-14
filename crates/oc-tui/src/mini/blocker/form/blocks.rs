@@ -194,7 +194,9 @@ impl FormBody {
                     chunk_rows(&main, avail, WrapMode::Word),
                     vec![],
                     Some(vec![StyledChunk::plain(
-                        description.clone().unwrap(),
+                        description
+                            .clone()
+                            .expect("inline implies description is Some"),
                         t.muted,
                     )]),
                     active,

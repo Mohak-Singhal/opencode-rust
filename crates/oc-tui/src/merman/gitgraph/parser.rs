@@ -11,13 +11,17 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 fn header_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^gitGraph(?:\s+(LR|TB|BT))?\s*:?$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^gitGraph(?:\s+(LR|TB|BT))?\s*:?$")
+            .expect("constant regex pattern is valid")
+    });
     &R
 }
 fn accessibility_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^acc(?:Title|Descr)(?::|\s|$)").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^acc(?:Title|Descr)(?::|\s|$)")
+            .expect("constant regex pattern is valid")
+    });
     &R
 }
 
@@ -71,7 +75,7 @@ pub fn parse_mermaid_gitgraph_diagram(
             continue;
         }
         if FancyRegex::new(r"(?i)^accDescr\s*\{$")
-            .unwrap()
+            .expect("constant regex pattern is valid")
             .is_match(&line)
             .unwrap_or(false)
         {
@@ -81,7 +85,7 @@ pub fn parse_mermaid_gitgraph_diagram(
         if line.is_empty()
             || accessibility_re().is_match(&line).unwrap_or(false)
             || FancyRegex::new(r"(?i)^title(?:\s|$)")
-                .unwrap()
+                .expect("constant regex pattern is valid")
                 .is_match(&line)
                 .unwrap_or(false)
         {

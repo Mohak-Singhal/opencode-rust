@@ -96,9 +96,19 @@ pub(super) fn layout_scripts(
             .and_then(|n| script_text(n, false, ctx.inline))
             .unwrap_or_default();
         let sup_ok = superscript_node.is_none()
-            || script_text(superscript_node.unwrap(), true, ctx.inline).is_some();
+            || script_text(
+                superscript_node.expect("checked is_none just before"),
+                true,
+                ctx.inline,
+            )
+            .is_some();
         let sub_ok = subscript_node.is_none()
-            || script_text(subscript_node.unwrap(), false, ctx.inline).is_some();
+            || script_text(
+                subscript_node.expect("checked is_none just before"),
+                false,
+                ctx.inline,
+            )
+            .is_some();
         if sup_ok && sub_ok {
             return hpack(&[
                 base,

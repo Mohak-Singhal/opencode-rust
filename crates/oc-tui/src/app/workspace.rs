@@ -31,7 +31,7 @@ pub fn time_ago(ms: i64, now: i64) -> String {
 /// Worktree slug: lowercase, `[^a-z0-9]+` → `-`, edges trimmed.
 pub fn slugify(s: &str) -> String {
     let lower = s.to_lowercase();
-    let re = regex::Regex::new(r"[^a-z0-9]+").unwrap();
+    let re = regex::Regex::new(r"[^a-z0-9]+").expect("constant regex pattern is valid");
     re.replace_all(&lower, "-").trim_matches('-').to_string()
 }
 

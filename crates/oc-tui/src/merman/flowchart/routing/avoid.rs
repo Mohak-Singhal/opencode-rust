@@ -49,7 +49,13 @@ pub(super) fn avoid_node_obstacles(
             .or_else(|| shortest(&loops, structural))
             .unwrap_or_else(|| route.clone());
     }
-    let cur_side = side_for_outside_point(&to, *route.points.last().unwrap());
+    let cur_side = side_for_outside_point(
+        &to,
+        *route
+            .points
+            .last()
+            .expect("routes always have at least one point"),
+    );
     let preserved_targets: Vec<FlowchartEdgeRoute> = buses
         .iter()
         .map(|b| route_via_bus(route, &to, route.points[0], cur_side, *b))

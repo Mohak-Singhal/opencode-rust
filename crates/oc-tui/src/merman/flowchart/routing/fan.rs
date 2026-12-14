@@ -279,7 +279,9 @@ fn align_clustered(recs: &[EdgeRecord]) -> Vec<EdgeRecord> {
         return vec![];
     }
     let xs: Vec<i32> = recs.iter().map(|r| r.source_port.x).collect();
-    if *xs.iter().max().unwrap() - *xs.iter().min().unwrap() > 1 {
+    if *xs.iter().max().expect("recs is non-empty") - *xs.iter().min().expect("recs is non-empty")
+        > 1
+    {
         return recs.to_vec();
     }
     let x = ((xs.iter().sum::<i32>() as f64 / xs.len() as f64) + 0.5).floor() as i32;
@@ -328,7 +330,7 @@ pub(super) fn route_horizontal_fan_out(
                 handled.insert(rec.edge.id);
                 continue;
             }
-            let target = target.unwrap();
+            let target = target.expect("target is Some on this path");
             let tside = if sp.y < rec.target_port.y {
                 Side::Top
             } else {

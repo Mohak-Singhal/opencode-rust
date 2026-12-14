@@ -41,7 +41,7 @@ pub fn form_initial_values(fields: &[Value]) -> (Map<String, Value>, Map<String,
             continue;
         };
         if uf::options(f)
-            .unwrap()
+            .expect("field has options (checked above)")
             .iter()
             .any(|o| o.get("value") == Some(&Value::String(d.clone())))
         {

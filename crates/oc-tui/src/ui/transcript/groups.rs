@@ -444,7 +444,8 @@ fn activity_group(g: &Group, out: &mut Vec<SLine>) {
 }
 
 pub fn reasoning_title(text: &str) -> Option<String> {
-    let re = regex::Regex::new(r"^\*\*([^*\n]+)\*\*(?:\r?\n\r?\n|$)").unwrap();
+    let re = regex::Regex::new(r"^\*\*([^*\n]+)\*\*(?:\r?\n\r?\n|$)")
+        .expect("constant regex pattern is valid");
     re.captures(text.trim()).map(|c| c[1].trim().to_string())
 }
 

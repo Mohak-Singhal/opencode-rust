@@ -82,7 +82,11 @@ struct Band {
 
 impl RankLayout<'_> {
     fn bounds_at(&self, n: &FlowchartNode, left: i32, top: i32) -> FlowchartNodeBounds {
-        let sz = self.sizes.get(&n.id).unwrap().clone();
+        let sz = self
+            .sizes
+            .get(&n.id)
+            .expect("sizes has an entry for every ranked node")
+            .clone();
         FlowchartNodeBounds {
             id: n.id.clone(),
             width: sz.width,
@@ -105,9 +109,14 @@ impl RankLayout<'_> {
             .map(|k| {
                 by_index
                     .get(k)
-                    .unwrap()
+                    .expect("keys come from by_index")
                     .iter()
-                    .map(|n| sizes.get(&n.id).unwrap().width)
+                    .map(|n| {
+                        sizes
+                            .get(&n.id)
+                            .expect("sizes has an entry for every ranked node")
+                            .width
+                    })
                     .max()
                     .unwrap_or(0)
             })
@@ -115,10 +124,15 @@ impl RankLayout<'_> {
         let colh: Vec<i32> = keys
             .iter()
             .map(|k| {
-                let nodes = by_index.get(k).unwrap();
+                let nodes = by_index.get(k).expect("keys come from by_index");
                 nodes
                     .iter()
-                    .map(|n| sizes.get(&n.id).unwrap().height)
+                    .map(|n| {
+                        sizes
+                            .get(&n.id)
+                            .expect("sizes has an entry for every ranked node")
+                            .height
+                    })
                     .sum::<i32>()
                     + (nodes.len().saturating_sub(1) as i32 * min_node_gap).max(0)
             })
@@ -127,11 +141,16 @@ impl RankLayout<'_> {
         let baseline = canvas_h / 2;
         let mut x = 0i32;
         for ri in 0..keys.len() {
-            let nodes = by_index.get(&keys[ri]).unwrap().clone();
+            let nodes = by_index
+                .get(&keys[ri])
+                .expect("keys come from by_index")
+                .clone();
             let cw = colw[ri];
             let mut y = baseline - colh[ri] / 2;
             for n in &nodes {
-                let sz = sizes.get(&n.id).unwrap();
+                let sz = sizes
+                    .get(&n.id)
+                    .expect("sizes has an entry for every ranked node");
                 let left = x + (cw - sz.width) / 2;
                 bounds.insert(n.id.clone(), self.bounds_at(n, left, y));
                 y += sz.height + min_node_gap;
@@ -227,11 +246,20 @@ impl RankLayout<'_> {
         wrapped: &mut bool,
     ) -> (Vec<Band>, i32) {
         let (sizes, min_node_gap) = (self.sizes, self.min_node_gap);
-        let nodes = self.by_index.get(&rank).unwrap().clone();
+        let nodes = self
+            .by_index
+            .get(&rank)
+            .expect("rank comes from by_index keys")
+            .clone();
         let roomy = self.vertical_node_gap(rank);
         let natural: i32 = nodes
             .iter()
-            .map(|n| sizes.get(&n.id).unwrap().width)
+            .map(|n| {
+                sizes
+                    .get(&n.id)
+                    .expect("sizes has an entry for every ranked node")
+                    .width
+            })
             .sum::<i32>()
             + (nodes.len().saturating_sub(1) as i32 * roomy).max(0);
         let needs_lanes = self.rank_needs_lanes(rank);
@@ -245,7 +273,10 @@ impl RankLayout<'_> {
         };
         let mut bands: Vec<Band> = Vec::new();
         for n in &nodes {
-            let sz = sizes.get(&n.id).unwrap().clone();
+            let sz = sizes
+                .get(&n.id)
+                .expect("sizes has an entry for every ranked node")
+                .clone();
             let cur_w = bands.last().map(|b| b.width + node_gap + sz.width);
             if bands.last().is_some()
                 && let Some(tw) = target_width
@@ -298,7 +329,9 @@ impl RankLayout<'_> {
             for (bi, band) in bands.iter().enumerate() {
                 let mut x = (canvas_w - band.width) / 2;
                 for n in &band.nodes {
-                    let sz = sizes.get(&n.id).unwrap();
+                    let sz = sizes
+                        .get(&n.id)
+                        .expect("sizes has an entry for every ranked node");
                     let top = y + (band.height - sz.height) / 2;
                     bounds.insert(n.id.clone(), self.bounds_at(n, x, top));
                     x += sz.width + node_gap;
@@ -368,7 +401,7 @@ fn reduce_rank_crossings(
         .map(|k| {
             by_index
                 .get(k)
-                .unwrap()
+                .expect("keys come from by_index")
                 .iter()
                 .map(|n| n.id.clone())
                 .collect()

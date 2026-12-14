@@ -247,7 +247,7 @@ impl Runtime {
         let k = format!("{}/{}", model.provider_id, model.model_id);
         let map = v
             .as_object_mut()
-            .unwrap()
+            .expect("v was just made an object")
             .entry("variant")
             .or_insert(json!({}));
         if let Some(m) = map.as_object_mut() {

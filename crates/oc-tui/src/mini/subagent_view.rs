@@ -58,6 +58,7 @@ impl SubagentInspector {
         }
     }
 
+    // reason: many independent inputs; kept as a flat parameter list like its callers.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
@@ -201,12 +202,15 @@ impl SubagentInspector {
                 if lw > 0 {
                     lines
                         .last_mut()
-                        .unwrap()
+                        .expect("lines always holds at least one line")
                         .push(StyledChunk::plain(" ", t.muted));
                     lw += 1;
                 }
                 lw += sw(&text);
-                lines.last_mut().unwrap().push(StyledChunk::plain(text, c));
+                lines
+                    .last_mut()
+                    .expect("lines always holds at least one line")
+                    .push(StyledChunk::plain(text, c));
             }
             hint_rows = lines.len();
             for (i, l) in lines.iter().enumerate() {

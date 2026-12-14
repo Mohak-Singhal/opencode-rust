@@ -11,59 +11,72 @@ use std::sync::LazyLock;
 fn message_re() -> &'static FancyRegex {
     static R: LazyLock<FancyRegex> = LazyLock::new(|| {
         FancyRegex::new(r"^(.+?)\s*(-->>|->>|--x|-x|--\)|-\)|-->|->)([+-]?)\s*(.+?)\s*:\s*(.*)$")
-            .unwrap()
+            .expect("constant regex pattern is valid")
     });
     &R
 }
 fn note_re() -> &'static FancyRegex {
     static R: LazyLock<FancyRegex> = LazyLock::new(|| {
-        FancyRegex::new(r"(?i)^note\s+(over|left\s+of|right\s+of)\s+(.+?)\s*:\s*(.*)$").unwrap()
+        FancyRegex::new(r"(?i)^note\s+(over|left\s+of|right\s+of)\s+(.+?)\s*:\s*(.*)$")
+            .expect("constant regex pattern is valid")
     });
     &R
 }
 fn participant_re() -> &'static FancyRegex {
     static R: LazyLock<FancyRegex> = LazyLock::new(|| {
-        FancyRegex::new(r"(?i)^(?:participant|actor)\s+(\S+)(?:\s+as\s+(.+))?$").unwrap()
+        FancyRegex::new(r"(?i)^(?:participant|actor)\s+(\S+)(?:\s+as\s+(.+))?$")
+            .expect("constant regex pattern is valid")
     });
     &R
 }
 fn activation_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^(activate|deactivate)\s+(.+)$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^(activate|deactivate)\s+(.+)$")
+            .expect("constant regex pattern is valid")
+    });
     &R
 }
 fn box_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^box(?:\s+(.+))?$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^box(?:\s+(.+))?$").expect("constant regex pattern is valid")
+    });
     &R
 }
 fn alt_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^alt\s+(.+)$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^alt\s+(.+)$").expect("constant regex pattern is valid")
+    });
     &R
 }
 fn else_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^else(?:\s+(.+))?$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^else(?:\s+(.+))?$").expect("constant regex pattern is valid")
+    });
     &R
 }
 fn loop_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^loop\s+(.+)$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^loop\s+(.+)$").expect("constant regex pattern is valid")
+    });
     &R
 }
 fn autonumber_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^autonumber(?:\s+(\d+)(?:\s+(\d+))?)?$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^autonumber(?:\s+(\d+)(?:\s+(\d+))?)?$")
+            .expect("constant regex pattern is valid")
+    });
     &R
 }
 fn bidir_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> = LazyLock::new(|| FancyRegex::new(r"<<-{1,2}>>").unwrap());
+    static R: LazyLock<FancyRegex> =
+        LazyLock::new(|| FancyRegex::new(r"<<-{1,2}>>").expect("constant regex pattern is valid"));
     &R
 }
 fn operator_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"-->>|->>|--x|-x|--\)|-\)|-->|->").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"-->>|->>|--x|-x|--\)|-\)|-->|->")
+            .expect("constant regex pattern is valid")
+    });
     &R
 }
 
@@ -122,17 +135,17 @@ fn is_box_color_token(v: &str) -> bool {
     l == "transparent"
         || CSS_COLOR_NAMES.contains(&l.as_str())
         || FancyRegex::new(r"(?i)^#[0-9a-f]{3,8}$")
-            .unwrap()
+            .expect("constant regex pattern is valid")
             .is_match(v)
             .unwrap_or(false)
         || FancyRegex::new(r"(?i)^rgba?\(.+\)$")
-            .unwrap()
+            .expect("constant regex pattern is valid")
             .is_match(v)
             .unwrap_or(false)
 }
 fn split_leading_box_token(v: &str) -> (String, String) {
     if FancyRegex::new(r"(?i)^rgba?\(")
-        .unwrap()
+        .expect("constant regex pattern is valid")
         .is_match(v)
         .unwrap_or(false)
         && let Some(p) = v.find(')')
@@ -229,14 +242,22 @@ pub fn parse_mermaid_sequence_diagram(
             continue;
         }
         if let Ok(Some(m)) = participant_re().captures(line) {
-            let id = strip_mermaid_quotes(m.get(1).unwrap().as_str());
+            let id = strip_mermaid_quotes(
+                m.get(1)
+                    .expect("capture group is mandatory in the pattern")
+                    .as_str(),
+            );
             let label = strip_mermaid_quotes(m.get(2).map(|g| g.as_str()).unwrap_or(&id));
             ensure_participant(&mut participants, &id, &label, true);
             add_to_group(group_stack.last().copied(), &mut groups, &id);
             continue;
         }
         if let Ok(Some(m)) = note_re().captures(line) {
-            let pos_raw = m.get(1).unwrap().as_str().to_ascii_lowercase();
+            let pos_raw = m
+                .get(1)
+                .expect("capture group is mandatory in the pattern")
+                .as_str()
+                .to_ascii_lowercase();
             let pos_str = pos_raw.trim_end_matches(" of").trim().to_string();
             let position = match pos_str.as_str() {
                 "left" => Some(NotePosition::Left),
@@ -245,7 +266,7 @@ pub fn parse_mermaid_sequence_diagram(
             };
             let over: Vec<String> = m
                 .get(2)
-                .unwrap()
+                .expect("capture group is mandatory in the pattern")
                 .as_str()
                 .split(',')
                 .map(strip_mermaid_quotes)
@@ -256,17 +277,29 @@ pub fn parse_mermaid_sequence_diagram(
             }
             steps.push(SequenceStep::Note(SequenceNote {
                 over,
-                label: strip_mermaid_quotes(m.get(3).unwrap().as_str()),
+                label: strip_mermaid_quotes(
+                    m.get(3)
+                        .expect("capture group is mandatory in the pattern")
+                        .as_str(),
+                ),
                 position,
             }));
             continue;
         }
         if let Ok(Some(m)) = activation_re().captures(line) {
-            let p = strip_mermaid_quotes(m.get(2).unwrap().as_str());
+            let p = strip_mermaid_quotes(
+                m.get(2)
+                    .expect("capture group is mandatory in the pattern")
+                    .as_str(),
+            );
             ensure_participant(&mut participants, &p, &p, false);
             steps.push(SequenceStep::Activation(SequenceActivation {
                 participant: p,
-                active: m.get(1).unwrap().as_str().eq_ignore_ascii_case("activate"),
+                active: m
+                    .get(1)
+                    .expect("capture group is mandatory in the pattern")
+                    .as_str()
+                    .eq_ignore_ascii_case("activate"),
             }));
             continue;
         }
@@ -274,7 +307,11 @@ pub fn parse_mermaid_sequence_diagram(
             block_stack.push(("alt", source.line_number, line.clone()));
             steps.push(SequenceStep::Fragment(SequenceFragment {
                 kind: FragmentKind::Alt,
-                label: strip_mermaid_quotes(m.get(1).unwrap().as_str()),
+                label: strip_mermaid_quotes(
+                    m.get(1)
+                        .expect("capture group is mandatory in the pattern")
+                        .as_str(),
+                ),
             }));
             continue;
         }
@@ -282,7 +319,11 @@ pub fn parse_mermaid_sequence_diagram(
             block_stack.push(("loop", source.line_number, line.clone()));
             steps.push(SequenceStep::Fragment(SequenceFragment {
                 kind: FragmentKind::Loop,
-                label: strip_mermaid_quotes(m.get(1).unwrap().as_str()),
+                label: strip_mermaid_quotes(
+                    m.get(1)
+                        .expect("capture group is mandatory in the pattern")
+                        .as_str(),
+                ),
             }));
             continue;
         }
@@ -312,21 +353,34 @@ pub fn parse_mermaid_sequence_diagram(
                 group_stack.pop();
                 continue;
             }
+            // Upstream stores the ended block kind as the end fragment label ("alt"/"loop").
             steps.push(SequenceStep::Fragment(SequenceFragment {
                 kind: FragmentKind::End,
                 label: kind.to_string(),
             }));
-            // Upstream stores the ended block kind as the end fragment label ("alt"/"loop").
-            if let SequenceStep::Fragment(f) = steps.last_mut().unwrap() {
-                f.label = kind.to_string();
-            }
             continue;
         }
         if let Ok(Some(m)) = message_re().captures(line) {
-            let from = strip_mermaid_quotes(m.get(1).unwrap().as_str());
-            let arrow = m.get(2).unwrap().as_str().to_string();
-            let marker = m.get(3).unwrap().as_str().to_string();
-            let to = strip_mermaid_quotes(m.get(4).unwrap().as_str());
+            let from = strip_mermaid_quotes(
+                m.get(1)
+                    .expect("capture group is mandatory in the pattern")
+                    .as_str(),
+            );
+            let arrow = m
+                .get(2)
+                .expect("capture group is mandatory in the pattern")
+                .as_str()
+                .to_string();
+            let marker = m
+                .get(3)
+                .expect("capture group is mandatory in the pattern")
+                .as_str()
+                .to_string();
+            let to = strip_mermaid_quotes(
+                m.get(4)
+                    .expect("capture group is mandatory in the pattern")
+                    .as_str(),
+            );
             if operator_re().is_match(&from).unwrap_or(false)
                 || operator_re().is_match(&to).unwrap_or(false)
             {
@@ -335,7 +389,11 @@ pub fn parse_mermaid_sequence_diagram(
             let mut message = SequenceMessage {
                 from: from.clone(),
                 to: to.clone(),
-                label: strip_mermaid_quotes(m.get(5).unwrap().as_str()),
+                label: strip_mermaid_quotes(
+                    m.get(5)
+                        .expect("capture group is mandatory in the pattern")
+                        .as_str(),
+                ),
                 style: if arrow.starts_with("--") {
                     SequenceMessageStyle::Dashed
                 } else {

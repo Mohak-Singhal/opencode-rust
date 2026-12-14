@@ -35,8 +35,14 @@ pub fn avoid_flowchart_frame_borders(
         for frame in &frames {
             let inward = source.is_some()
                 && target.is_some()
-                && inside(source.as_ref().unwrap(), frame)
-                && inside(target.as_ref().unwrap(), frame);
+                && inside(
+                    source.as_ref().expect("source checked is_some above"),
+                    frame,
+                )
+                && inside(
+                    target.as_ref().expect("target checked is_some above"),
+                    frame,
+                );
             let right = frame.left + frame.width - 1;
             let bottom = frame.top + frame.height - 1;
             let mut pts: Vec<FlowchartPoint> = vec![route.points[0]];

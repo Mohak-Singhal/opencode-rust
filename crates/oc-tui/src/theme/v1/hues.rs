@@ -23,7 +23,7 @@ fn hue_angles(light: bool) -> [f64; 7] {
     let refs = if light { LIGHT_REFS } else { DARK_REFS };
     let mut out = [0.0; 7];
     for (i, r) in refs.iter().enumerate() {
-        out[i] = to_oklch(&Rgba::from_hex(r).unwrap()).h;
+        out[i] = to_oklch(&Rgba::from_hex(r).expect("reference colors are valid hex constants")).h;
     }
     out
 }
@@ -167,8 +167,14 @@ pub(super) fn neutral_scale(t: &V1Resolved) -> anyhow::Result<Map<String, Value>
         } else if step > last.0 {
             (anchors[anchors.len() - 2], last)
         } else {
-            let lower = *anchors.iter().rfind(|(s, _)| *s < step).unwrap();
-            let upper = *anchors.iter().find(|(s, _)| *s > step).unwrap();
+            let lower = *anchors
+                .iter()
+                .rfind(|(s, _)| *s < step)
+                .expect("step lies inside the anchor range so a lower anchor exists");
+            let upper = *anchors
+                .iter()
+                .find(|(s, _)| *s > step)
+                .expect("step lies inside the anchor range so an upper anchor exists");
             (lower, upper)
         };
         let amount = (step as f64 - lower.0 as f64) / (upper.0 as f64 - lower.0 as f64);

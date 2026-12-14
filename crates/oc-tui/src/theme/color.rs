@@ -249,7 +249,7 @@ pub fn ansi(code: i64) -> Rgba {
         return Rgba::rgb(0, 0, 0);
     }
     if code < 16 {
-        return Rgba::from_hex(BASE[code as usize]).unwrap();
+        return Rgba::from_hex(BASE[code as usize]).expect("BASE entries are valid hex");
     }
     if code < 232 {
         let i = code - 16;

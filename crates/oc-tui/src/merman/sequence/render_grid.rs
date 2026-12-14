@@ -28,7 +28,7 @@ pub fn render_sequence_styled(
             lines
                 .borrow_mut()
                 .last_mut()
-                .unwrap()
+                .expect("lines always holds at least one line")
                 .push(SequenceStyledRun {
                     fg: run.style.map(|s| colors.color_for(s)),
                     bg: run.style.and_then(|s| colors.background_for(s)),

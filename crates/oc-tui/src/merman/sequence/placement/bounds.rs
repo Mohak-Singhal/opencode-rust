@@ -47,8 +47,8 @@ pub(super) fn get_group_ranges(
             } else {
                 Some(GroupRange {
                     group: g.clone(),
-                    start: *ix.iter().min().unwrap(),
-                    end: *ix.iter().max().unwrap(),
+                    start: *ix.iter().min().expect("ix is non-empty"),
+                    end: *ix.iter().max().expect("ix is non-empty"),
                 })
             }
         })
@@ -92,8 +92,8 @@ fn get_step_content_bounds(
             if ix.is_empty() {
                 return None;
             }
-            let cx = (centers[*ix.iter().min().unwrap() as usize]
-                + centers[*ix.iter().max().unwrap() as usize])
+            let cx = (centers[*ix.iter().min().expect("ix is non-empty") as usize]
+                + centers[*ix.iter().max().expect("ix is non-empty") as usize])
                 / 2;
             let lines = note_label_lines(&n.label);
             let w = label_lines_width(&lines);
@@ -228,7 +228,9 @@ pub(super) fn fragment_bounds_by_step(
         if frag.kind != FragmentKind::End {
             continue;
         }
-        let (start_idx, fb) = active.pop().unwrap();
+        let (start_idx, fb) = active
+            .pop()
+            .expect("every End fragment closes a fragment the parser opened");
         by_step.insert(start_idx, fb);
         if let Some(parent) = active.last_mut() {
             expand_bounds(&mut parent.1, fb.left_x - 1, fb.right_x + 1);

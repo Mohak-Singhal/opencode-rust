@@ -189,15 +189,21 @@ pub fn wrap(segs: &[Seg], w: usize, mode: Wrap) -> Vec<Vec<Seg>> {
             paragraphs.push(Vec::new());
         } else if c.g == "\t" {
             for _ in 0..2 {
-                paragraphs.last_mut().unwrap().push(Cell {
-                    g: " ".into(),
-                    style: c.style,
-                    w: 1,
-                    link: c.link,
-                });
+                paragraphs
+                    .last_mut()
+                    .expect("paragraphs always holds at least one paragraph")
+                    .push(Cell {
+                        g: " ".into(),
+                        style: c.style,
+                        w: 1,
+                        link: c.link,
+                    });
             }
         } else {
-            paragraphs.last_mut().unwrap().push(c);
+            paragraphs
+                .last_mut()
+                .expect("paragraphs always holds at least one paragraph")
+                .push(c);
         }
     }
     let mut out = Vec::new();

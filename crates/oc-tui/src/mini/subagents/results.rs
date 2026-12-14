@@ -27,7 +27,9 @@ impl SubagentTracker {
                 }
                 let messages: Vec<Value> = messages_desc.into_iter().rev().collect();
                 self.rebuild(&session_id, &messages);
-                let child = self.children.get_mut(&session_id).unwrap();
+                let Some(child) = self.children.get_mut(&session_id) else {
+                    return jobs;
+                };
                 let sources = child.tool_sources.clone();
                 for p in child.permissions.iter_mut() {
                     if p.tool.is_none() {
@@ -40,7 +42,9 @@ impl SubagentTracker {
                 for e in buffered {
                     self.reduce(&session_id, &e);
                 }
-                let child = self.children.get_mut(&session_id).unwrap();
+                let Some(child) = self.children.get_mut(&session_id) else {
+                    return jobs;
+                };
                 child.hydrated = true;
                 child.detail_stale = false;
                 self.notify_detail(&session_id);
@@ -100,7 +104,10 @@ impl SubagentTracker {
                             if !self.admit(&sess.id) {
                                 break;
                             }
-                            let c = self.children.get_mut(&sess.id).unwrap();
+                            let c = self
+                                .children
+                                .get_mut(&sess.id)
+                                .expect("child session was registered before");
                             if let Some(a) = &sess.agent {
                                 c.label = crate::util::locale::titlecase(a);
                             }
@@ -113,8 +120,9 @@ impl SubagentTracker {
                             }
                             self.emit();
                             jobs.push(Job::HydrateBlockers(session_id.clone()));
-                            let c = self.children.get_mut(&session_id).unwrap();
-                            if !c.hydrating {
+                            if let Some(c) = self.children.get_mut(&session_id)
+                                && !c.hydrating
+                            {
                                 c.hydrating = true;
                                 jobs.push(Job::HydrateChild(session_id));
                             }
@@ -145,7 +153,10 @@ impl SubagentTracker {
                     if !self.admit(&sess.id) {
                         break;
                     }
-                    let c = self.children.get_mut(&sess.id).unwrap();
+                    let c = self
+                        .children
+                        .get_mut(&sess.id)
+                        .expect("child session was registered before");
                     if let Some(a) = &sess.agent
                         && c.label == FALLBACK_LABEL
                     {

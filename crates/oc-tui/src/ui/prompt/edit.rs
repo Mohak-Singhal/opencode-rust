@@ -124,7 +124,8 @@ impl Editor {
 
     /// Label for the next attachment chip of a kind (`[Image N]`).
     pub fn next_attachment_label(&self, kind: &str) -> String {
-        let re = regex::Regex::new(&format!(r"^\[{kind} (\d+)\]$")).unwrap();
+        let re = regex::Regex::new(&format!(r"^\[{} (\d+)\]$", regex::escape(kind)))
+            .expect("escaped kind makes the pattern valid");
         let max = self
             .chips
             .iter()

@@ -233,7 +233,9 @@ fn algorithm(
                     break;
                 }
                 si -= 1;
-                let last = strict.pop().unwrap();
+                let last = strict
+                    .pop()
+                    .expect("strict has an entry for every matched char");
                 ti = next[last];
             } else if sc[si] == tc[ti] {
                 strict.push(ti);
@@ -256,7 +258,7 @@ fn algorithm(
     let is_substring = substring_index.is_some();
     let mut is_substring_beginning = substring_index.is_some_and(|s| s == 0 || next[s - 1] == s);
     if is_substring && !is_substring_beginning {
-        let si0 = substring_index.unwrap();
+        let si0 = substring_index.expect("is_substring implies substring_index is Some");
         let mut i = 0;
         while i < next.len() {
             if i > si0 {
@@ -319,7 +321,7 @@ fn algorithm(
         let sc = calc(&simple);
         (simple, sc)
     } else if is_substring_beginning {
-        let s = substring_index.unwrap();
+        let s = substring_index.expect("is_substring_beginning implies substring_index is Some");
         for (i, m) in simple.iter_mut().enumerate() {
             *m = s + i;
         }
@@ -438,7 +440,7 @@ impl Queue {
             return None;
         }
         let top = self.e[0];
-        let last = self.e.pop().unwrap();
+        let last = self.e.pop().expect("heap checked non-empty above");
         let o = self.e.len();
         if o > 0 {
             self.e[0] = last;
@@ -551,7 +553,7 @@ pub fn go_scored<T>(
     let n = q.e.len();
     let mut out = vec![(0, 0.0); n];
     for k in (0..n).rev() {
-        let (score, i) = q.poll().unwrap();
+        let (score, i) = q.poll().expect("heap holds n entries");
         out[k] = (i, score);
     }
     out

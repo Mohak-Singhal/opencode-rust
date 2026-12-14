@@ -8,7 +8,8 @@ pub(super) fn re(s: &str) -> Regex {
     Regex::new(s).unwrap_or_else(|e| panic!("bad regex {s}: {e}"))
 }
 
-pub(super) static BLANK: Lazy<regex::Regex> = Lazy::new(|| regex::Regex::new(r"^[ \t]*$").unwrap());
+pub(super) static BLANK: Lazy<regex::Regex> =
+    Lazy::new(|| regex::Regex::new(r"^[ \t]*$").expect("constant regex pattern is valid"));
 pub(super) static NEWLINE: Lazy<Regex> = Lazy::new(|| re(rules::NEWLINE));
 pub(super) static CODE: Lazy<Regex> = Lazy::new(|| re(rules::CODE));
 pub(super) static FENCES: Lazy<Regex> = Lazy::new(|| re(rules::FENCES));
@@ -24,22 +25,24 @@ pub(super) static PARAGRAPH: Lazy<Regex> = Lazy::new(|| re(rules::PARAGRAPH));
 pub(super) static TEXT: Lazy<Regex> = Lazy::new(|| re(rules::TEXT));
 pub(super) static ANY_PUNCT: Lazy<Regex> = Lazy::new(|| re(rules::ANY_PUNCTUATION));
 
-pub(super) static CODE_REMOVE_INDENT: Lazy<regex::Regex> =
-    Lazy::new(|| regex::Regex::new(r"(?m)^(?: {1,4}| {0,3}\t)").unwrap());
+pub(super) static CODE_REMOVE_INDENT: Lazy<regex::Regex> = Lazy::new(|| {
+    regex::Regex::new(r"(?m)^(?: {1,4}| {0,3}\t)").expect("constant regex pattern is valid")
+});
 pub(super) static INDENT_CODE_COMP: Lazy<regex::Regex> =
-    Lazy::new(|| regex::Regex::new(r"^(\s+)(?:```)").unwrap());
+    Lazy::new(|| regex::Regex::new(r"^(\s+)(?:```)").expect("constant regex pattern is valid"));
 pub(super) static BLOCKQUOTE_START: Lazy<regex::Regex> =
-    Lazy::new(|| regex::Regex::new(r"^ {0,3}>").unwrap());
+    Lazy::new(|| regex::Regex::new(r"^ {0,3}>").expect("constant regex pattern is valid"));
 pub(super) static BQ_SETEXT: Lazy<Regex> = Lazy::new(|| re(r"\n {0,3}((?:=+|-+) *)(?=\n|$)"));
-pub(super) static BQ_SETEXT2: Lazy<regex::Regex> =
-    Lazy::new(|| regex::Regex::new(r"(?m)^ {0,3}>[ \t]?").unwrap());
+pub(super) static BQ_SETEXT2: Lazy<regex::Regex> = Lazy::new(|| {
+    regex::Regex::new(r"(?m)^ {0,3}>[ \t]?").expect("constant regex pattern is valid")
+});
 pub(super) static LIST_IS_TASK: Lazy<regex::Regex> =
-    Lazy::new(|| regex::Regex::new(r"^\[[ xX]\] +\S").unwrap());
+    Lazy::new(|| regex::Regex::new(r"^\[[ xX]\] +\S").expect("constant regex pattern is valid"));
 pub(super) static LIST_REPLACE_TASK: Lazy<regex::Regex> =
-    Lazy::new(|| regex::Regex::new(r"^\[[ xX]\] +").unwrap());
+    Lazy::new(|| regex::Regex::new(r"^\[[ xX]\] +").expect("constant regex pattern is valid"));
 pub(super) static LIST_TASK_CHECKBOX: Lazy<regex::Regex> =
-    Lazy::new(|| regex::Regex::new(r"\[[ xX]\]").unwrap());
+    Lazy::new(|| regex::Regex::new(r"\[[ xX]\]").expect("constant regex pattern is valid"));
 pub(super) static DOUBLE_BLANK: Lazy<regex::Regex> =
-    Lazy::new(|| regex::Regex::new(r"\n[ \t]*\n[ \t]*$").unwrap());
+    Lazy::new(|| regex::Regex::new(r"\n[ \t]*\n[ \t]*$").expect("constant regex pattern is valid"));
 pub(super) static ANY_LINE: Lazy<regex::Regex> =
-    Lazy::new(|| regex::Regex::new(r"\n.*\n").unwrap());
+    Lazy::new(|| regex::Regex::new(r"\n.*\n").expect("constant regex pattern is valid"));

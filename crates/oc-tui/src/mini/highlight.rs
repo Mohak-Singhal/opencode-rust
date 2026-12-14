@@ -263,7 +263,10 @@ pub fn markdown_highlights(content: &str) -> Vec<Highlight> {
             continue;
         }
         if indent <= 3 && (trimmed.starts_with("```") || trimmed.starts_with("~~~")) {
-            let ch = trimmed.chars().next().unwrap();
+            let ch = trimmed
+                .chars()
+                .next()
+                .expect("trimmed starts with a fence char");
             in_fence = Some((ch, trimmed.chars().take_while(|c| *c == ch).count()));
             continue;
         }

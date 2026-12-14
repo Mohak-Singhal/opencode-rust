@@ -328,7 +328,7 @@ pub fn build_rows_with(
             _ => {
                 let mut v = Vec::new();
                 append_node(&mut v, p.entry, &p.path);
-                nodes.push((v.pop().unwrap(), vec![meta]));
+                nodes.push((v.pop().expect("append_node pushed one node"), vec![meta]));
             }
         }
     }

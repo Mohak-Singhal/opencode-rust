@@ -119,7 +119,11 @@ fn set_title(app: &App, last: &mut String) {
                     !t.is_empty() && !crate::util::locale::is_default_title(t)
                 }) =>
             {
-                crate::util::locale::session_terminal_title(s.title.as_deref().unwrap())
+                crate::util::locale::session_terminal_title(
+                    s.title
+                        .as_deref()
+                        .expect("match guard checked title is Some"),
+                )
             }
             _ => "OpenCode".to_string(),
         },
@@ -228,6 +232,7 @@ fn suspend(app: &mut App, screen: &Screen, term: &mut Term) {
     app.suspend_requested = false;
     graphics_leave(app);
     screen.leave();
+    // SAFETY: `raise` with a valid signal number has no memory-safety preconditions.
     unsafe {
         libc::raise(libc::SIGTSTP);
     }

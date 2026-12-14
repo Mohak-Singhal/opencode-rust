@@ -16,46 +16,58 @@ use std::sync::LazyLock;
 const DEFAULT_DIRECTION: StateDirection = StateDirection::Lr;
 
 fn state_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r#"(?i)^state\s+"([^"]+)"\s+as\s+(\S+)$"#).unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r#"(?i)^state\s+"([^"]+)"\s+as\s+(\S+)$"#)
+            .expect("constant regex pattern is valid")
+    });
     &R
 }
 fn composite_re() -> &'static FancyRegex {
     static R: LazyLock<FancyRegex> = LazyLock::new(|| {
-        FancyRegex::new(r#"(?i)^state\s+(?:"([^"]+)"\s+as\s+)?(\S+)\s*\{$"#).unwrap()
+        FancyRegex::new(r#"(?i)^state\s+(?:"([^"]+)"\s+as\s+)?(\S+)\s*\{$"#)
+            .expect("constant regex pattern is valid")
     });
     &R
 }
 fn choice_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^state\s+(\S+)\s+<<choice>>$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^state\s+(\S+)\s+<<choice>>$")
+            .expect("constant regex pattern is valid")
+    });
     &R
 }
 fn transition_re() -> &'static FancyRegex {
     static R: LazyLock<FancyRegex> = LazyLock::new(|| {
-        FancyRegex::new(r"^(\[\*\]|[^\s:]+)\s*-->\s*(\[\*\]|[^\s:]+)(?:\s*:\s*(.*))?$").unwrap()
+        FancyRegex::new(r"^(\[\*\]|[^\s:]+)\s*-->\s*(\[\*\]|[^\s:]+)(?:\s*:\s*(.*))?$")
+            .expect("constant regex pattern is valid")
     });
     &R
 }
 fn direction_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^direction\s+(TB|TD|BT|LR|RL)$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^direction\s+(TB|TD|BT|LR|RL)$")
+            .expect("constant regex pattern is valid")
+    });
     &R
 }
 fn note_inline_re() -> &'static FancyRegex {
     static R: LazyLock<FancyRegex> = LazyLock::new(|| {
-        FancyRegex::new(r"(?i)^note\s+(left|right)\s+of\s+(\S+)\s*:\s*(.*)$").unwrap()
+        FancyRegex::new(r"(?i)^note\s+(left|right)\s+of\s+(\S+)\s*:\s*(.*)$")
+            .expect("constant regex pattern is valid")
     });
     &R
 }
 fn note_start_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^note\s+(left|right)\s+of\s+(\S+)\s*$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^note\s+(left|right)\s+of\s+(\S+)\s*$")
+            .expect("constant regex pattern is valid")
+    });
     &R
 }
 fn note_end_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^end\s+note$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^end\s+note$").expect("constant regex pattern is valid")
+    });
     &R
 }
 
@@ -195,26 +207,48 @@ pub fn parse_mermaid_state_diagram(content: &str) -> Result<StateDiagram, Mermai
             continue;
         }
         if let Ok(Some(m)) = note_inline_re().captures(line) {
-            let position = if m.get(1).unwrap().as_str().eq_ignore_ascii_case("left") {
+            let position = if m
+                .get(1)
+                .expect("capture group is mandatory in the pattern")
+                .as_str()
+                .eq_ignore_ascii_case("left")
+            {
                 NotePositionSide::Left
             } else {
                 NotePositionSide::Right
             };
             notes.push(StateNote {
-                target: m.get(2).unwrap().as_str().to_string(),
+                target: m
+                    .get(2)
+                    .expect("capture group is mandatory in the pattern")
+                    .as_str()
+                    .to_string(),
                 position,
-                lines: split_diagram_lines(&decode_mermaid_text(m.get(3).unwrap().as_str().trim())),
+                lines: split_diagram_lines(&decode_mermaid_text(
+                    m.get(3)
+                        .expect("capture group is mandatory in the pattern")
+                        .as_str()
+                        .trim(),
+                )),
             });
             continue;
         }
         if let Ok(Some(m)) = note_start_re().captures(line) {
-            let position = if m.get(1).unwrap().as_str().eq_ignore_ascii_case("left") {
+            let position = if m
+                .get(1)
+                .expect("capture group is mandatory in the pattern")
+                .as_str()
+                .eq_ignore_ascii_case("left")
+            {
                 NotePositionSide::Left
             } else {
                 NotePositionSide::Right
             };
             pending_note = Some((
-                m.get(2).unwrap().as_str().to_string(),
+                m.get(2)
+                    .expect("capture group is mandatory in the pattern")
+                    .as_str()
+                    .to_string(),
                 position,
                 Vec::new(),
                 source.line_number,
@@ -223,7 +257,11 @@ pub fn parse_mermaid_state_diagram(content: &str) -> Result<StateDiagram, Mermai
             continue;
         }
         if let Ok(Some(m)) = composite_re().captures(line) {
-            let id = m.get(2).unwrap().as_str().to_string();
+            let id = m
+                .get(2)
+                .expect("capture group is mandatory in the pattern")
+                .as_str()
+                .to_string();
             let label = decode_mermaid_text(m.get(1).map(|g| g.as_str()).unwrap_or(&id));
             composites.push(StateComposite {
                 id: id.clone(),
@@ -236,8 +274,14 @@ pub fn parse_mermaid_state_diagram(content: &str) -> Result<StateDiagram, Mermai
         if let Ok(Some(m)) = state_re().captures(line) {
             ensure_state(
                 &mut states,
-                m.get(2).unwrap().as_str(),
-                &decode_mermaid_text(m.get(1).unwrap().as_str()),
+                m.get(2)
+                    .expect("capture group is mandatory in the pattern")
+                    .as_str(),
+                &decode_mermaid_text(
+                    m.get(1)
+                        .expect("capture group is mandatory in the pattern")
+                        .as_str(),
+                ),
                 StateKind::State,
                 parent_id.as_deref(),
             );
@@ -246,7 +290,9 @@ pub fn parse_mermaid_state_diagram(content: &str) -> Result<StateDiagram, Mermai
         if let Ok(Some(m)) = choice_re().captures(line) {
             ensure_state(
                 &mut states,
-                m.get(1).unwrap().as_str(),
+                m.get(1)
+                    .expect("capture group is mandatory in the pattern")
+                    .as_str(),
                 "",
                 StateKind::Choice,
                 parent_id.as_deref(),
@@ -254,8 +300,14 @@ pub fn parse_mermaid_state_diagram(content: &str) -> Result<StateDiagram, Mermai
             continue;
         }
         if let Ok(Some(m)) = transition_re().captures(line) {
-            let raw_from = m.get(1).unwrap().as_str();
-            let raw_to = m.get(2).unwrap().as_str();
+            let raw_from = m
+                .get(1)
+                .expect("capture group is mandatory in the pattern")
+                .as_str();
+            let raw_to = m
+                .get(2)
+                .expect("capture group is mandatory in the pattern")
+                .as_str();
             if raw_from.contains("-->") || raw_to.contains("-->") {
                 return Err(err(source.line_number, line));
             }

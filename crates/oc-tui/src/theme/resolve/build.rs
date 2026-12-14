@@ -22,7 +22,7 @@ impl<'a> Resolver<'a> {
             return Ok(Rgba::TRANSPARENT);
         }
         if Rgba::is_hex(value) {
-            return Ok(Rgba::from_hex(value).unwrap());
+            return Ok(Rgba::from_hex(value).expect("is_hex was checked just above"));
         }
         let Some(target) = value.strip_prefix('$') else {
             anyhow::bail!("Invalid color \"{value}\" at \"{path}\"");
@@ -41,7 +41,10 @@ impl<'a> Resolver<'a> {
                 && let Ok(step) = step.parse::<u32>()
                 && STEPS.contains(&step)
             {
-                let pos = STEPS.iter().position(|s| *s == step).unwrap();
+                let pos = STEPS
+                    .iter()
+                    .position(|s| *s == step)
+                    .expect("STEPS.contains was checked just above");
                 let Some((_, scale)) = self.hues.iter().find(|(n, _)| n == name) else {
                     anyhow::bail!("Theme reference \"{value}\" was not found");
                 };

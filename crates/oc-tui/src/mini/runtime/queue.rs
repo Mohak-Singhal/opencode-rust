@@ -206,7 +206,10 @@ impl Runtime {
             });
             return;
         }
-        let mid = sent.message_id.clone().unwrap();
+        let mid = sent
+            .message_id
+            .clone()
+            .expect("message_id was assigned above for non-shell prompts");
         if let Some(t) = self.transport.as_mut() {
             t.wait = Some(Wait {
                 message_id: mid.clone(),

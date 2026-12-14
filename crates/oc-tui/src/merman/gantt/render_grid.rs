@@ -27,11 +27,15 @@ pub fn render_gantt_styled(
     grid.for_each_run_keyed(
         |c| Some(format!("{:?}", c.style)),
         &mut |run| {
-            lines.borrow_mut().last_mut().unwrap().push(GanttStyledRun {
-                fg: run.style.map(|s| colors.color_for(s)),
-                text: run.text,
-                style: run.style,
-            })
+            lines
+                .borrow_mut()
+                .last_mut()
+                .expect("lines always holds at least one line")
+                .push(GanttStyledRun {
+                    fg: run.style.map(|s| colors.color_for(s)),
+                    text: run.text,
+                    style: run.style,
+                })
         },
         &mut || lines.borrow_mut().push(Vec::new()),
         RunKeyMode::Keyed,

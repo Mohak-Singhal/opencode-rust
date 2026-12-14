@@ -46,10 +46,10 @@ fn endpoint_rank_span(
         return None;
     }
     let (fs, fe, rs, re) = (
-        *fr.iter().max().unwrap(),
-        *tr.iter().min().unwrap(),
-        *tr.iter().max().unwrap(),
-        *fr.iter().min().unwrap(),
+        *fr.iter().max().expect("fr is non-empty"),
+        *tr.iter().min().expect("tr is non-empty"),
+        *tr.iter().max().expect("tr is non-empty"),
+        *fr.iter().min().expect("fr is non-empty"),
     );
     let span = if fs < fe {
         Some((fs, fe))

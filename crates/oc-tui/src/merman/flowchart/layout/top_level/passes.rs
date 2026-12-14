@@ -162,7 +162,9 @@ pub(super) fn rank_top_items(
         if f == t || !ranked_ids.contains(f) || !ranked_ids.contains(t) {
             continue;
         }
-        let v = outgoing.get_mut(f).unwrap();
+        let Some(v) = outgoing.get_mut(f) else {
+            continue;
+        };
         if !v.contains(t) {
             v.push(t.clone());
         }
@@ -198,7 +200,10 @@ pub(super) fn separate_ranks_along(
     let mut prev_items: Vec<usize> = Vec::new();
     let mut moved = false;
     for rank in rkeys {
-        let ritems = by_rank.get(rank).unwrap().clone();
+        let ritems = by_rank
+            .get(rank)
+            .expect("ranks come from by_rank keys")
+            .clone();
         let start = ritems
             .iter()
             .map(|i| sep.pstart(&top_bounds(&items[*i], nb, sb)))
@@ -253,7 +258,10 @@ pub(super) fn separate_ranks_across(
     let (gap, horizontal) = (sep.gap, sep.horizontal);
     let mut moved = false;
     for rank in rkeys {
-        let mut ritems = by_rank.get(rank).unwrap().clone();
+        let mut ritems = by_rank
+            .get(rank)
+            .expect("ranks come from by_rank keys")
+            .clone();
         ritems.sort_by_key(|i| {
             let b = top_bounds(&items[*i], nb, sb);
             if horizontal { b.top } else { b.left }
@@ -299,9 +307,15 @@ pub(super) fn resolve_wrapped_overlaps(
     for ri in 1..items.len() {
         for li in 0..ri {
             let intersects = items[li].node_ids.iter().any(|lid| {
-                let lb = nb.get(lid).unwrap().rect();
+                let lb = nb
+                    .get(lid)
+                    .expect("nb holds bounds for every placed id")
+                    .rect();
                 items[ri].node_ids.iter().any(|rid| {
-                    let rb = nb.get(rid).unwrap().rect();
+                    let rb = nb
+                        .get(rid)
+                        .expect("nb holds bounds for every placed id")
+                        .rect();
                     lb.left < rb.left + rb.width
                         && lb.left + lb.width > rb.left
                         && lb.top < rb.top + rb.height
@@ -315,18 +329,26 @@ pub(super) fn resolve_wrapped_overlaps(
                 &items[li]
                     .node_ids
                     .iter()
-                    .map(|id| nb.get(id).unwrap().rect())
+                    .map(|id| {
+                        nb.get(id)
+                            .expect("nb holds bounds for every placed id")
+                            .rect()
+                    })
                     .collect::<Vec<_>>(),
             )
-            .unwrap();
+            .expect("item list is non-empty");
             let rb = bounds_from_children(
                 &items[ri]
                     .node_ids
                     .iter()
-                    .map(|id| nb.get(id).unwrap().rect())
+                    .map(|id| {
+                        nb.get(id)
+                            .expect("nb holds bounds for every placed id")
+                            .rect()
+                    })
                     .collect::<Vec<_>>(),
             )
-            .unwrap();
+            .expect("item list is non-empty");
             let shift = if reversed {
                 lb.top - gap - (rb.top + rb.height)
             } else {

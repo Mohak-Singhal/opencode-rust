@@ -203,7 +203,8 @@ pub fn tool_label(t: &ToolPart, cwd: Option<&str>) -> String {
         "write" => with("Writing", path("path")),
         "edit" => with("Editing", path("path")),
         "patch" => {
-            let re = regex::Regex::new(r"\*\*\* (?:Add|Update|Delete) File: ([^\r\n]+)").unwrap();
+            let re = regex::Regex::new(r"\*\*\* (?:Add|Update|Delete) File: ([^\r\n]+)")
+                .expect("constant regex pattern is valid");
             let targets: Vec<String> = get("patchText")
                 .map(|p| {
                     re.captures_iter(p)
@@ -277,6 +278,7 @@ pub fn tokens(cur: &[&Message]) -> Option<(f64, bool)> {
                             Value::Null => 0,
                             v => v.to_string().chars().count(),
                         },
+                        // reason: fallback arm keeps the match total if variants are added.
                         #[allow(unreachable_patterns)]
                         _ => 0,
                     };

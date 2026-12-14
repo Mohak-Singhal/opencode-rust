@@ -18,28 +18,35 @@ const EDGE_OPERATOR_PATTERN: &str = r"(-\.(?!->)(.+?)\.(?:->|-))|(?<![-=.])(--|=
 
 fn header_re() -> &'static FancyRegex {
     static R: LazyLock<FancyRegex> = LazyLock::new(|| {
-        FancyRegex::new(r"(?i)^(flowchart|graph)(?:\s+(TB|TD|BT|LR|RL))?$").unwrap()
+        FancyRegex::new(r"(?i)^(flowchart|graph)(?:\s+(TB|TD|BT|LR|RL))?$")
+            .expect("constant regex pattern is valid")
     });
     &R
 }
 fn subgraph_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^subgraph\s+(.+)$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^subgraph\s+(.+)$").expect("constant regex pattern is valid")
+    });
     &R
 }
 fn subgraph_direction_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^direction\s+(TB|TD|BT|LR|RL)$").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^direction\s+(TB|TD|BT|LR|RL)$")
+            .expect("constant regex pattern is valid")
+    });
     &R
 }
 fn ignored_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(r"(?i)^(classDef|class|style|linkStyle)\b").unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(r"(?i)^(classDef|class|style|linkStyle)\b")
+            .expect("constant regex pattern is valid")
+    });
     &R
 }
 fn edge_op_re() -> &'static FancyRegex {
-    static R: LazyLock<FancyRegex> =
-        LazyLock::new(|| FancyRegex::new(EDGE_OPERATOR_PATTERN).unwrap());
+    static R: LazyLock<FancyRegex> = LazyLock::new(|| {
+        FancyRegex::new(EDGE_OPERATOR_PATTERN).expect("constant regex pattern is valid")
+    });
     &R
 }
 
@@ -52,7 +59,7 @@ fn normalize_direction(v: Option<&str>) -> FlowchartDirection {
 }
 fn is_id_only(v: &str) -> bool {
     FancyRegex::new(&format!("^{ID_PATTERN}$"))
-        .unwrap()
+        .expect("constant regex pattern is valid")
         .is_match(v)
         .unwrap_or(false)
 }
@@ -83,11 +90,14 @@ fn strip_class_semi(token: &str) -> String {
 
 fn parse_subgraph_token(token: &str, idx: usize) -> (String, String) {
     let trimmed = strip_class_semi(token.trim());
-    let re = FancyRegex::new(&format!(r"^({ID_PATTERN})\s*\[(.+)\]$")).unwrap();
+    let re = FancyRegex::new(&format!(r"^({ID_PATTERN})\s*\[(.+)\]$"))
+        .expect("constant regex pattern is valid");
     if let Ok(Some(c)) = re.captures(&trimmed) {
         return (
-            cap(&c, 1).unwrap().into(),
-            strip_mermaid_quotes(cap(&c, 2).unwrap()),
+            cap(&c, 1)
+                .expect("capture group is mandatory in the pattern")
+                .into(),
+            strip_mermaid_quotes(cap(&c, 2).expect("capture group is mandatory in the pattern")),
         );
     }
     (
@@ -97,7 +107,7 @@ fn parse_subgraph_token(token: &str, idx: usize) -> (String, String) {
 }
 
 fn node_re(p: &str) -> FancyRegex {
-    FancyRegex::new(&format!("^{p}$")).unwrap()
+    FancyRegex::new(&format!("^{p}$")).expect("constant regex pattern is valid")
 }
 fn shape_checks() -> Vec<(FancyRegex, FlowchartNodeShape)> {
     vec![
@@ -133,8 +143,12 @@ fn parse_node_token(token: &str) -> FlowchartNode {
     for (re, shape) in shape_checks() {
         if let Ok(Some(c)) = re.captures(trimmed) {
             return FlowchartNode {
-                id: cap(&c, 1).unwrap().into(),
-                label: strip_mermaid_quotes(cap(&c, 2).unwrap()),
+                id: cap(&c, 1)
+                    .expect("capture group is mandatory in the pattern")
+                    .into(),
+                label: strip_mermaid_quotes(
+                    cap(&c, 2).expect("capture group is mandatory in the pattern"),
+                ),
                 shape,
             };
         }
@@ -153,7 +167,7 @@ fn strip_node_token(token: &str) -> String {
 fn is_supported_node_token(token: &str) -> bool {
     let t = strip_node_token(token);
     if FancyRegex::new(&format!("^{ID_PATTERN}\\(\\(.+\\)\\)$"))
-        .unwrap()
+        .expect("constant regex pattern is valid")
         .is_match(&t)
         .unwrap_or(false)
     {
@@ -168,7 +182,7 @@ fn is_supported_node_token(token: &str) -> bool {
 }
 fn has_explicit_shape(token: &str) -> bool {
     FancyRegex::new(&format!("^{ID_PATTERN}(?:\\[|\\(|\\{{)"))
-        .unwrap()
+        .expect("constant regex pattern is valid")
         .is_match(token.trim())
         .unwrap_or(false)
 }
@@ -269,7 +283,7 @@ fn parse_edge_operators(line: &str) -> Vec<ParsedEdgeOperator> {
     let mut out = Vec::new();
     for res in edge_op_re().captures_iter(&masked) {
         let Ok(c) = res else { continue };
-        let whole = c.get(0).unwrap();
+        let whole = c.get(0).expect("capture group is mandatory in the pattern");
         let inline = cap(&c, 1);
         let start = inline
             .or_else(|| cap(&c, 3))
@@ -290,7 +304,7 @@ fn parse_edge_operators(line: &str) -> Vec<ParsedEdgeOperator> {
         };
         let label = match lg {
             Some(g) => {
-                let m = c.get(g).unwrap();
+                let m = c.get(g).expect("group was checked by cap() above");
                 strip_mermaid_quotes(&line[m.start()..m.end()])
             }
             None => strip_mermaid_quotes(""),
@@ -505,7 +519,10 @@ pub fn parse_mermaid_flowchart_diagram(
             continue;
         }
         if let Ok(Some(m)) = subgraph_re().captures(line) {
-            let (id, label) = parse_subgraph_token(cap(&m, 1).unwrap(), subgraphs.len());
+            let (id, label) = parse_subgraph_token(
+                cap(&m, 1).expect("capture group is mandatory in the pattern"),
+                subgraphs.len(),
+            );
             let parent = stack.last().map(|(i, _, _)| subgraphs[*i].id.clone());
             subgraphs.push(FlowchartSubgraph {
                 id,

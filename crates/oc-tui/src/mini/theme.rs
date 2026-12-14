@@ -345,8 +345,10 @@ pub fn mono_theme(mode: Mode) -> RunTheme {
 
 /// `RUN_THEME_FALLBACK` (opencode theme, dark, default palette, no syntax).
 pub fn fallback(mode: Mode) -> RunTheme {
-    let doc: serde_json::Value = serde_json::from_str(crate::theme::OPENCODE_V2).unwrap();
-    let t = crate::theme::resolve::resolve_document(&doc, mode).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(crate::theme::OPENCODE_V2)
+        .expect("embedded default theme is valid JSON");
+    let t = crate::theme::resolve::resolve_document(&doc, mode)
+        .expect("embedded default theme resolves");
     map(&t, &ansi_palette(), false, false)
 }
 

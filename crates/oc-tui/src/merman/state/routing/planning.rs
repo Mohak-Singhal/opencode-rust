@@ -90,14 +90,24 @@ pub(super) fn create_feedback_allocations(
         let Some(side) = side else { continue };
         canonical.insert(key, side);
         interval.side = Some(side);
-        sided.get_mut(&side).unwrap().push(interval.clone());
+        sided
+            .get_mut(&side)
+            .expect("sided holds both feedback sides")
+            .push(interval.clone());
     }
     for (side, list) in [
         (
             FeedbackSide::Bottom,
-            sided.remove(&FeedbackSide::Bottom).unwrap(),
+            sided
+                .remove(&FeedbackSide::Bottom)
+                .expect("sided holds both feedback sides"),
         ),
-        (FeedbackSide::Top, sided.remove(&FeedbackSide::Top).unwrap()),
+        (
+            FeedbackSide::Top,
+            sided
+                .remove(&FeedbackSide::Top)
+                .expect("sided holds both feedback sides"),
+        ),
     ] {
         let mut by_width = list;
         by_width.sort_by_key(|i| i.right - i.left);

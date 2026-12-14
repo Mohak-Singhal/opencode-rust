@@ -56,7 +56,10 @@ impl App {
             }
             let kb = self.keybinds.clone();
             let outcome = {
-                let d = self.dialogs.last_mut().unwrap();
+                let d = self
+                    .dialogs
+                    .last_mut()
+                    .expect("dialogs was checked non-empty above");
                 dialog::handle_key(d, &s, &kb)
             };
             if outcome != Outcome::None {

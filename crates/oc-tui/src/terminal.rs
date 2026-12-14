@@ -30,7 +30,8 @@ pub fn parse_replies(data: &str) -> TerminalColors {
         palette: vec![None; 16],
         ..Default::default()
     };
-    let re = regex::Regex::new(r"\x1b\](4;(\d+)|10|11);([^\x07\x1b]+)(?:\x07|\x1b\\)").unwrap();
+    let re = regex::Regex::new(r"\x1b\](4;(\d+)|10|11);([^\x07\x1b]+)(?:\x07|\x1b\\)")
+        .expect("constant regex pattern is valid");
     for c in re.captures_iter(data) {
         let Some(hex) = parse_rgb(&c[3]) else {
             continue;
@@ -78,7 +79,8 @@ pub fn probe_with(timeout_ms: u64, extra: &str) -> (Option<TerminalColors>, Vec<
     let fd = stdin.as_raw_fd();
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
     let mut data: Vec<u8> = Vec::new();
-    let da1 = regex::bytes::Regex::new(r"\x1b\[\?[0-9;]*c").unwrap();
+    let da1 =
+        regex::bytes::Regex::new(r"\x1b\[\?[0-9;]*c").expect("constant regex pattern is valid");
     loop {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
@@ -89,6 +91,7 @@ pub fn probe_with(timeout_ms: u64, extra: &str) -> (Option<TerminalColors>, Vec<
             events: libc::POLLIN,
             revents: 0,
         };
+        // SAFETY: `pfd` is a live local pollfd and nfds is 1, so poll reads and writes one valid struct.
         let r = unsafe { libc::poll(&mut pfd, 1, remaining.as_millis() as i32) };
         if r <= 0 {
             break;

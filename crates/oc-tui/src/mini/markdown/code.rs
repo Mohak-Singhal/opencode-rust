@@ -7,7 +7,9 @@ use crate::mini::highlight::{code_highlights, to_chunks};
 use crate::mini::text::WrapMode;
 
 pub(super) static BLANK_END: once_cell::sync::Lazy<regex::Regex> =
-    once_cell::sync::Lazy::new(|| regex::Regex::new(r"\n[ \t]*\n$").unwrap());
+    once_cell::sync::Lazy::new(|| {
+        regex::Regex::new(r"\n[ \t]*\n$").expect("constant regex pattern is valid")
+    });
 
 /// `infoStringToFiletype(lang)`.
 pub fn info_string_filetype(lang: &str) -> Option<String> {

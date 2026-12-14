@@ -37,7 +37,10 @@ struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     fn style(&self) -> Style {
-        *self.styles.last().unwrap()
+        *self
+            .styles
+            .last()
+            .expect("style stack always holds the base style")
     }
     fn st(&self, c: crate::theme::Rgba) -> Style {
         if self.o.mono {

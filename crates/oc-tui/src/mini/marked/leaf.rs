@@ -96,13 +96,13 @@ impl Lexer {
         }
         let headers = split_cells(cap(&c, 1)?, None);
         let aligns_src = regex::Regex::new(r"^\||\| *$")
-            .unwrap()
+            .expect("constant regex pattern is valid")
             .replace_all(c2, "")
             .to_string();
         let aligns: Vec<&str> = aligns_src.split('|').collect();
         let rows: Vec<String> = match cap(&c, 3) {
             Some(r) if !js_trim(r).is_empty() => regex::Regex::new(r"\n[ \t]*$")
-                .unwrap()
+                .expect("constant regex pattern is valid")
                 .replace(r, "")
                 .split('\n')
                 .map(|s| s.to_string())
@@ -115,11 +115,20 @@ impl Lexer {
         let align = aligns
             .iter()
             .map(|a| {
-                if regex::Regex::new(r"^ *-+: *$").unwrap().is_match(a) {
+                if regex::Regex::new(r"^ *-+: *$")
+                    .expect("constant regex pattern is valid")
+                    .is_match(a)
+                {
                     Some("right")
-                } else if regex::Regex::new(r"^ *:-+: *$").unwrap().is_match(a) {
+                } else if regex::Regex::new(r"^ *:-+: *$")
+                    .expect("constant regex pattern is valid")
+                    .is_match(a)
+                {
                     Some("center")
-                } else if regex::Regex::new(r"^ *:-+ *$").unwrap().is_match(a) {
+                } else if regex::Regex::new(r"^ *:-+ *$")
+                    .expect("constant regex pattern is valid")
+                    .is_match(a)
+                {
                     Some("left")
                 } else {
                     None

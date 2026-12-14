@@ -616,7 +616,8 @@ impl App {
                     .unwrap_or("");
                 static CODE: once_cell::sync::Lazy<regex::Regex> =
                     once_cell::sync::Lazy::new(|| {
-                        regex::Regex::new(r"[A-Z0-9]{4}-[A-Z0-9]{4,5}").unwrap()
+                        regex::Regex::new(r"[A-Z0-9]{4}-[A-Z0-9]{4,5}")
+                            .expect("constant regex pattern is valid")
                     });
                 let value = CODE
                     .find(instructions)

@@ -85,7 +85,9 @@ impl Store {
             "projectID": current.project_id,
             "subpath": current.subpath,
         });
-        let info = self.sessions.get_mut(sid).unwrap();
+        let Some(info) = self.sessions.get_mut(sid) else {
+            return;
+        };
         info.location = location.clone();
         info.project_id = d
             .get("projectID")

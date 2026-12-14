@@ -369,7 +369,7 @@ pub fn strip_ansi(s: &str) -> String {
         regex::Regex::new(
             r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]",
         )
-        .unwrap()
+        .expect("constant regex pattern is valid")
     });
     RE.replace_all(s, "").to_string()
 }
@@ -380,7 +380,7 @@ pub fn is_default_title(title: &str) -> bool {
         regex::Regex::new(
             r"^(New session - |Child session - )\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$",
         )
-        .unwrap()
+        .expect("constant regex pattern is valid")
     });
     RE.is_match(title)
 }

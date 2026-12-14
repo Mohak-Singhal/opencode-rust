@@ -144,7 +144,7 @@ impl App {
             .map(|s| (s.id.clone(), s.parent_id.clone()))
             .collect();
         let tree = self.store.jobs_for(&self.store.root(sid));
-        let re = regex::Regex::new(r"@(\w+) subagent").unwrap();
+        let re = regex::Regex::new(r"@(\w+) subagent").expect("constant regex pattern is valid");
         session_family(&sessions, sid)
             .into_iter()
             .filter_map(|(id, prefix)| {

@@ -27,7 +27,11 @@ pub(super) fn render_table(t: &Table, width: usize, border: Style) -> Vec<SLine>
     // Shrink columns to fit: each column has padding 1 on both sides plus borders.
     let overhead = cols * 3 + 1;
     while widths.iter().sum::<usize>() + overhead > width && widths.iter().any(|w| *w > 3) {
-        let (i, _) = widths.iter().enumerate().max_by_key(|(_, w)| **w).unwrap();
+        let (i, _) = widths
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, w)| **w)
+            .expect("widths is non-empty");
         widths[i] -= 1;
     }
     let rule = |l: &str, m: &str, r: &str| -> SLine {

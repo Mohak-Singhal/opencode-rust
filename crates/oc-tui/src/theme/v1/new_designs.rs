@@ -28,7 +28,10 @@ pub fn migrate_resolved_new_designs(
         if lm == dm {
             let mut definition =
                 migrate_mode_new_designs(if lm == "light" { light } else { dark }, lm)?;
-            let hue = definition.as_object_mut().unwrap().remove("hue").unwrap();
+            let hue = definition
+                .as_object_mut()
+                .and_then(|o| o.remove("hue"))
+                .ok_or_else(|| anyhow::anyhow!("migrated theme definition has no hue"))?;
             let mut doc = Map::new();
             doc.insert("base".into(), definition);
             if lm == "light" {
@@ -41,7 +44,10 @@ pub fn migrate_resolved_new_designs(
     }
     let mut ld = migrate_mode_new_designs(light, "light")?;
     let dd = migrate_mode_new_designs(dark, "dark")?;
-    let hue = ld.as_object_mut().unwrap().remove("hue").unwrap();
+    let hue = ld
+        .as_object_mut()
+        .and_then(|o| o.remove("hue"))
+        .ok_or_else(|| anyhow::anyhow!("migrated theme definition has no hue"))?;
     Ok(json!({ "base": ld, "light": new_light_overrides(light, hue), "dark": dd }))
 }
 

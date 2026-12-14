@@ -186,7 +186,8 @@ fn applied_blocks(ctx: &RCtx, applied: &[(String, String)]) -> Vec<SLine> {
 fn pending_patch(ctx: &RCtx, c: &Call) -> Vec<SLine> {
     let th = ctx.t();
     let status = c.status;
-    let re = regex::Regex::new(r"\*\*\* (?:Add|Update|Delete) File: ([^\r\n]+)").unwrap();
+    let re = regex::Regex::new(r"\*\*\* (?:Add|Update|Delete) File: ([^\r\n]+)")
+        .expect("constant regex pattern is valid");
     let targets: Vec<String> = str_of(&c.input, "patchText")
         .map(|p| {
             re.captures_iter(p)

@@ -82,7 +82,11 @@ fn nearest(settings: &MiniSettings) -> usize {
 /// `cycleMiniVerbosity(settings, direction)`: a clamped slider.
 pub fn cycle_mini_verbosity(settings: &MiniSettings, direction: i32) -> Verbosity {
     let index = match match_mini_verbosity(settings) {
-        Some(level) => LEVELS.iter().position(|l| *l == level).unwrap() as i32,
+        Some(level) => LEVELS
+            .iter()
+            .position(|l| *l == level)
+            .expect("match_mini_verbosity returns a member of LEVELS")
+            as i32,
         None => nearest(settings) as i32,
     };
     let next = index + direction;

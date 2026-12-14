@@ -206,7 +206,10 @@ pub fn migrate_resolved(light: &V1Resolved, dark: &V1Resolved) -> anyhow::Result
         if lm == dm {
             let src = if lm == "light" { light } else { dark };
             let mut def = migrate_mode(src, lm)?;
-            let hue = def.as_object_mut().unwrap().remove("hue").unwrap();
+            let hue = def
+                .as_object_mut()
+                .and_then(|o| o.remove("hue"))
+                .ok_or_else(|| anyhow::anyhow!("migrated theme definition has no hue"))?;
             let mut doc = Map::new();
             doc.insert("base".into(), def);
             doc.insert(lm.into(), json!({ "hue": hue }));
@@ -215,7 +218,10 @@ pub fn migrate_resolved(light: &V1Resolved, dark: &V1Resolved) -> anyhow::Result
     }
     let mut ld = migrate_mode(light, "light")?;
     let dd = migrate_mode(dark, "dark")?;
-    let lhue = ld.as_object_mut().unwrap().remove("hue").unwrap();
+    let lhue = ld
+        .as_object_mut()
+        .and_then(|o| o.remove("hue"))
+        .ok_or_else(|| anyhow::anyhow!("migrated theme definition has no hue"))?;
     Ok(json!({ "base": ld, "light": { "hue": lhue }, "dark": dd }))
 }
 
@@ -470,7 +476,6 @@ fn reference_hues(mut theme: Value) -> Value {
     theme
 }
 
-#[allow(dead_code)]
 pub fn oklch_of_hex(hex: &str) -> Oklch {
     let c = Rgba::from_hex(hex).unwrap_or_default();
     rgb_to_oklch(c.r as f64 / 255.0, c.g as f64 / 255.0, c.b as f64 / 255.0)

@@ -59,10 +59,30 @@ pub(super) fn add_composite_bounds(diagram: &StateDiagram, layout: &mut StateDia
         if child_bounds.is_empty() {
             return;
         }
-        let left = child_bounds.iter().map(|b| b.left).min().unwrap() - 2;
-        let top = child_bounds.iter().map(|b| b.top).min().unwrap() - 2;
-        let right = child_bounds.iter().map(|b| b.left + b.width).max().unwrap() + 2;
-        let bottom = child_bounds.iter().map(|b| b.top + b.height).max().unwrap() + 2;
+        let left = child_bounds
+            .iter()
+            .map(|b| b.left)
+            .min()
+            .expect("child_bounds is non-empty")
+            - 2;
+        let top = child_bounds
+            .iter()
+            .map(|b| b.top)
+            .min()
+            .expect("child_bounds is non-empty")
+            - 2;
+        let right = child_bounds
+            .iter()
+            .map(|b| b.left + b.width)
+            .max()
+            .expect("child_bounds is non-empty")
+            + 2;
+        let bottom = child_bounds
+            .iter()
+            .map(|b| b.top + b.height)
+            .max()
+            .expect("child_bounds is non-empty")
+            + 2;
         let width = (right - left).max(diagram_text_width(&comp.label) + 5);
         let bound = StateDiagramBoxBounds {
             id: comp.id.clone(),
@@ -185,16 +205,34 @@ pub(super) fn enforce_composite_margins(
         if children.is_empty() {
             return Some(bound);
         }
-        bound.left = bound
-            .left
-            .min(children.iter().map(|c| c.left - 2).min().unwrap());
-        bound.top = bound
-            .top
-            .min(children.iter().map(|c| c.top - 2).min().unwrap());
-        let right = (bound.left + bound.width)
-            .max(children.iter().map(|c| c.left + c.width + 2).max().unwrap());
-        let bottom = (bound.top + bound.height)
-            .max(children.iter().map(|c| c.top + c.height + 2).max().unwrap());
+        bound.left = bound.left.min(
+            children
+                .iter()
+                .map(|c| c.left - 2)
+                .min()
+                .expect("children is non-empty"),
+        );
+        bound.top = bound.top.min(
+            children
+                .iter()
+                .map(|c| c.top - 2)
+                .min()
+                .expect("children is non-empty"),
+        );
+        let right = (bound.left + bound.width).max(
+            children
+                .iter()
+                .map(|c| c.left + c.width + 2)
+                .max()
+                .expect("children is non-empty"),
+        );
+        let bottom = (bound.top + bound.height).max(
+            children
+                .iter()
+                .map(|c| c.top + c.height + 2)
+                .max()
+                .expect("children is non-empty"),
+        );
         bound.width = right - bound.left;
         bound.height = bottom - bound.top;
         bound.center_x = bound.left + bound.width / 2;

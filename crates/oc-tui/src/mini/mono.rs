@@ -84,7 +84,7 @@ pub fn mono_tool_text(value: &str, mono: bool) -> String {
         return result;
     };
     let head = &result[..index];
-    let questions = regex::Regex::new(r"^\d+ questions$").unwrap();
+    let questions = regex::Regex::new(r"^\d+ questions$").expect("constant regex pattern is valid");
     if !head.contains(" completed") && head != "patch" && !questions.is_match(head) {
         return result;
     }

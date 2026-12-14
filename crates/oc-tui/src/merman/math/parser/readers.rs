@@ -123,15 +123,24 @@ impl Parser {
     pub(super) fn apply_limits_modifier(&mut self, body: &mut [MathNode]) -> bool {
         let rest = self.slice(self.position, self.chars.len());
         let Some(m) = fancy_regex::Regex::new(r"^\\(limits|nolimits)(?![A-Za-z@])")
-            .unwrap()
+            .expect("constant regex pattern is valid")
             .captures(&rest)
             .ok()
             .flatten()
         else {
             return false;
         };
-        let name = m.get(1).unwrap().as_str().to_string();
-        self.position += m.get(0).unwrap().as_str().chars().count();
+        let name = m
+            .get(1)
+            .expect("capture group is mandatory in the pattern")
+            .as_str()
+            .to_string();
+        self.position += m
+            .get(0)
+            .expect("group 0 is the whole match")
+            .as_str()
+            .chars()
+            .count();
         let set_limits = |node: &mut MathNode| match node {
             MathNode::Operator { limits, .. } => *limits = name == "limits",
             MathNode::Scripts { base, .. } => {

@@ -3,8 +3,9 @@
 /// Bare `http(s)://` URLs in plain text as `detectLinks` (OpenTUI 0.7) finds them: up to whitespace, `<`, `>`, `"`
 /// or a backtick, without trailing `.,!?;:]}'` or an unbalanced `)`. Byte ranges.
 pub fn bare_urls(text: &str) -> Vec<(usize, usize)> {
-    static BARE: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r#"(?i)https?://[^\s<>"`]+"#).unwrap());
+    static BARE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?i)https?://[^\s<>"`]+"#).expect("constant regex pattern is valid")
+    });
     let mut out = Vec::new();
     for m in BARE.find_iter(text) {
         let mut url = m.as_str();

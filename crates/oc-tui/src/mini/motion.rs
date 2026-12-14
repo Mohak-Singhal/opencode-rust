@@ -100,7 +100,7 @@ pub fn one_cell_frame(m: &Motion, elapsed: f64) -> Frame {
         .unwrap_or(0.0);
     let intro = elapsed < intro_duration;
     let (frames, interval, levels) = if intro {
-        let i = m.intro.as_ref().unwrap();
+        let i = m.intro.as_ref().expect("intro is Some while intro is true");
         (&i.frames, i.interval, i.levels.as_ref())
     } else {
         (&m.frames, m.interval, m.levels.as_ref())

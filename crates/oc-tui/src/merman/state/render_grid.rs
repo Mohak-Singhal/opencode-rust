@@ -29,14 +29,18 @@ pub fn render_state_styled(
     grid.for_each_run_keyed(
         |c| Some(format!("{:?}", c.style)),
         &mut |run| {
-            lines.borrow_mut().last_mut().unwrap().push(StateStyledRun {
-                fg: run.style.map(|s| colors.color_for(s)),
-                bg: run
-                    .style
-                    .and_then(|s| backgrounds.iter().find(|(x, _)| *x == s).map(|(_, c)| *c)),
-                text: run.text,
-                style: run.style,
-            })
+            lines
+                .borrow_mut()
+                .last_mut()
+                .expect("lines always holds at least one line")
+                .push(StateStyledRun {
+                    fg: run.style.map(|s| colors.color_for(s)),
+                    bg: run
+                        .style
+                        .and_then(|s| backgrounds.iter().find(|(x, _)| *x == s).map(|(_, c)| *c)),
+                    text: run.text,
+                    style: run.style,
+                })
         },
         &mut || lines.borrow_mut().push(Vec::new()),
         RunKeyMode::Keyed,

@@ -236,7 +236,10 @@ fn logical_lines(chunks: &[StyledChunk]) -> Vec<(usize, Vec<G>)> {
                 if !prev_cr || g == "\r\n" {
                     lines.push((pos + g.len(), Vec::new()));
                 } else {
-                    lines.last_mut().unwrap().0 = pos + g.len();
+                    lines
+                        .last_mut()
+                        .expect("lines always holds at least one line")
+                        .0 = pos + g.len();
                 }
                 prev_cr = false;
                 continue;
@@ -247,12 +250,16 @@ fn logical_lines(chunks: &[StyledChunk]) -> Vec<(usize, Vec<G>)> {
                 continue;
             }
             prev_cr = false;
-            lines.last_mut().unwrap().1.push(G {
-                text: g.to_string(),
-                w: grapheme_width(g),
-                style: i,
-                pos,
-            });
+            lines
+                .last_mut()
+                .expect("lines always holds at least one line")
+                .1
+                .push(G {
+                    text: g.to_string(),
+                    w: grapheme_width(g),
+                    style: i,
+                    pos,
+                });
         }
         base += c.text.len();
     }
