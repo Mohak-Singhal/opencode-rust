@@ -6,10 +6,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use futures::stream::SplitSink;
 use futures::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -92,6 +94,9 @@ struct ChannelClosed {
     reset: Option<&'static str>,
 }
 
+type BridgeSocket = WebSocketStream<crate::ws::Io>;
+type BridgeSink = SplitSink<BridgeSocket, Message>;
+
 pub(super) async fn session(
     shared: &Arc<Shared>,
     ready: &Arc<Mutex<Option<oneshot::Sender<Closed>>>>,
@@ -112,13 +117,105 @@ pub(super) async fn session(
             identity.hostname.clone(),
         )
     };
-    let url = shared.api.connect_url(&id);
+    let socket = match connect_bridge(shared, &id, attach_deadline, &mut interrupt_rx).await {
+        Ok(socket) => socket,
+        Err(end) => return end,
+    };
+    let (sink, mut stream) = socket.split();
+
+    let (open_tx, open_rx) = watch::channel(true);
+    let (out_tx, out_rx) = mpsc::unbounded_channel::<Message>();
+    let outbound = Outbound {
+        tx: out_tx,
+        buffered: Arc::new(AtomicUsize::new(0)),
+        drained: Arc::new(Notify::new()),
+        open: open_rx,
+    };
+    let (close_tx, close_rx) = oneshot::channel::<()>();
+    let writer = spawn_writer(sink, out_rx, &outbound, close_rx);
+
+    let mut routes: Vec<String> = shared.routes.lock().keys().cloned().collect();
+    routes.sort();
+    outbound.control(bridge::attach(&token, &routes));
+
+    let (closed_tx, mut closed_rx) = mpsc::unbounded_channel::<ChannelClosed>();
+    let mut live = Live {
+        shared,
+        ready,
+        outbound,
+        hostname,
+        routes,
+        attached: false,
+        last_received: Instant::now(),
+        heartbeat: None,
+        channels: HashMap::new(),
+        closed_tx,
+    };
+
+    let end = loop {
+        let tick = next_tick(&mut live.heartbeat);
+        let deadline = async {
+            if live.attached {
+                std::future::pending::<()>().await
+            } else {
+                tokio::time::sleep_until(attach_deadline).await
+            }
+        };
+        tokio::select! {
+            end = &mut interrupt_rx => break end.unwrap_or(End::Shutdown),
+            _ = deadline => break End::Retry { error: "bridge attach timed out".into(), attached: false },
+            _ = tick => {
+                if let Some(end) = live.on_tick() {
+                    break end;
+                }
+            }
+            closed = closed_rx.recv() => {
+                let Some(closed) = closed else { continue };
+                live.on_channel_closed(closed);
+            }
+            message = stream.next() => {
+                let message = match message {
+                    Some(Ok(m)) => m,
+                    Some(Err(_)) | None => break End::Retry { error: "bridge closed: 1006".into(), attached: live.attached },
+                };
+                if let Some(end) = live.on_message(message) {
+                    break end;
+                }
+            }
+        }
+    };
+    shared.interrupt.lock().take();
+    // Tear down: channels see the bridge disconnect, then the socket closes with 1000.
+    let _ = open_tx.send(false);
+    for (conn, channel) in live.channels.drain() {
+        channel.task.abort();
+        shared.emit(Event::ConnectionClosed {
+            conn,
+            route: channel.route,
+            error: Some("bridge disconnected".into()),
+        });
+    }
+    let _ = close_tx.send(());
+    if let Ok(Ok(mut sink)) = tokio::time::timeout(Duration::from_secs(2), writer).await {
+        let _ = sink.close().await;
+    }
+    end
+}
+
+/// Opens the bridge WebSocket, or returns the `End` that stops the session (bad proxy, failure, timeout, interrupt).
+async fn connect_bridge(
+    shared: &Arc<Shared>,
+    id: &str,
+    attach_deadline: tokio::time::Instant,
+    interrupt_rx: &mut oneshot::Receiver<End>,
+) -> Result<BridgeSocket, End> {
+    let url = shared.api.connect_url(id);
     let proxy = match shared.api.transport().bridge_proxy(&url) {
         Ok(proxy) => proxy,
         Err(message) => {
             // The environment selects a proxy the bridge cannot use; retrying will not help.
             shared.interrupt.lock().take();
-            return End::Fatal(Fatal::Error(message));
+            return Err(End::Fatal(Fatal::Error(message)));
         }
     };
     let connecting = crate::ws::connect(
@@ -127,35 +224,32 @@ pub(super) async fn session(
         &[("User-Agent", USER_AGENT)],
         proxy.as_ref(),
     );
-    let socket = tokio::select! {
+    tokio::select! {
         result = connecting => match result {
-            Ok(socket) => socket,
+            Ok(socket) => Ok(socket),
             Err(failed) => {
                 shared.interrupt.lock().take();
-                return End::Retry { error: format!("bridge closed: {} {}", failed.code, failed.reason).trim().to_string(), attached: false };
+                Err(End::Retry { error: format!("bridge closed: {} {}", failed.code, failed.reason).trim().to_string(), attached: false })
             }
         },
         _ = tokio::time::sleep_until(attach_deadline) => {
             shared.interrupt.lock().take();
-            return End::Retry { error: "bridge attach timed out".into(), attached: false };
+            Err(End::Retry { error: "bridge attach timed out".into(), attached: false })
         }
-        end = &mut interrupt_rx => return end.unwrap_or(End::Shutdown),
-    };
-    let (mut sink, mut stream) = socket.split();
+        end = interrupt_rx => Err(end.unwrap_or(End::Shutdown)),
+    }
+}
 
-    let (open_tx, open_rx) = watch::channel(true);
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
-    let outbound = Outbound {
-        tx: out_tx,
-        buffered: Arc::new(AtomicUsize::new(0)),
-        drained: Arc::new(Notify::new()),
-        open: open_rx,
-    };
-    // The writer: sends queued frames in order and reports drained bytes.
+/// The writer: sends queued frames in order and reports drained bytes. Resolves to the sink for closing.
+fn spawn_writer(
+    mut sink: BridgeSink,
+    mut out_rx: mpsc::UnboundedReceiver<Message>,
+    outbound: &Outbound,
+    close_rx: oneshot::Receiver<()>,
+) -> tokio::task::JoinHandle<BridgeSink> {
     let writer_buffered = outbound.buffered.clone();
     let writer_drained = outbound.drained.clone();
-    let (close_tx, close_rx) = oneshot::channel::<()>();
-    let writer = tokio::spawn(async move {
+    tokio::spawn(async move {
         let mut close_rx = close_rx;
         loop {
             tokio::select! {
@@ -182,186 +276,268 @@ pub(super) async fn session(
             }
         }
         sink
-    });
+    })
+}
 
-    let mut routes: Vec<String> = shared.routes.lock().keys().cloned().collect();
-    routes.sort();
-    outbound.control(bridge::attach(&token, &routes));
-
-    let mut attached = false;
-    let mut last_received = Instant::now();
-    let mut heartbeat: Option<(tokio::time::Interval, Duration)> = None;
-    let mut channels: HashMap<u32, Channel> = HashMap::new();
-    let (closed_tx, mut closed_rx) = mpsc::unbounded_channel::<ChannelClosed>();
-
-    let set_connections = |count: usize| shared.status.lock().connections = count;
-
-    let end = loop {
-        let tick = async {
-            match heartbeat.as_mut() {
-                Some((interval, _)) => {
-                    interval.tick().await;
-                }
-                None => std::future::pending().await,
-            }
-        };
-        let deadline = async {
-            if attached {
-                std::future::pending::<()>().await
-            } else {
-                tokio::time::sleep_until(attach_deadline).await
-            }
-        };
-        tokio::select! {
-            end = &mut interrupt_rx => break end.unwrap_or(End::Shutdown),
-            _ = deadline => break End::Retry { error: "bridge attach timed out".into(), attached: false },
-            _ = tick => {
-                let idle = heartbeat.as_ref().map(|(_, idle)| *idle).unwrap_or_default();
-                if last_received.elapsed() > idle {
-                    break End::Retry { error: "bridge idle timeout".into(), attached: true };
-                }
-                outbound.control(bridge::ping(now_ms()));
-            }
-            closed = closed_rx.recv() => {
-                let Some(closed) = closed else { continue };
-                if let Some(code) = closed.reset {
-                    outbound.control(bridge::reset(closed.conn, code));
-                }
-                if let Some(channel) = channels.remove(&closed.conn) {
-                    set_connections(channels.len());
-                    shared.emit(Event::ConnectionClosed { conn: closed.conn, route: channel.route, error: closed.error });
-                }
-            }
-            message = stream.next() => {
-                let message = match message {
-                    Some(Ok(m)) => m,
-                    Some(Err(_)) | None => break End::Retry { error: "bridge closed: 1006".into(), attached },
-                };
-                match message {
-                    Message::Text(text) => {
-                        last_received = Instant::now();
-                        let Some(message) = bridge::decode_server_message(text.as_str()) else { continue };
-                        if !attached {
-                            match message {
-                                ServerMessage::Attached { session, routes, heartbeat_ms, idle_timeout_ms } => {
-                                    attached = true;
-                                    let period = Duration::from_millis(heartbeat_ms.max(1000.0) as u64);
-                                    let idle = Duration::from_millis(idle_timeout_ms.max(5000.0) as u64);
-                                    let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
-                                    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-                                    heartbeat = Some((interval, idle));
-                                    {
-                                        let mut status = shared.status.lock();
-                                        status.state = "connected".into();
-                                        status.session = Some(session.clone());
-                                        status.last_error = None;
-                                        status.connected_at = Some(now_ms());
-                                    }
-                                    if let Some(tx) = ready.lock().take() {
-                                        let _ = tx.send(Ok(()));
-                                    }
-                                    shared.emit(Event::Connected { session, routes });
-                                }
-                                ServerMessage::AttachError { code } => {
-                                    let conflict = code == code::ROUTE_CONFLICT;
-                                    if conflict {
-                                        shared.emit(Event::RouteConflict { routes: routes.clone() });
-                                    }
-                                    break if fatal_attach_code(&code) || (conflict && shared.on_route_conflict == OnRouteConflict::Fail) {
-                                        End::Fatal(Fatal::Attach(AttachError { code }))
-                                    } else {
-                                        End::Retry { error: format!("attach failed: {code}"), attached: false }
-                                    };
-                                }
-                                _ => {}
-                            }
-                            continue;
-                        }
-                        match message {
-                            ServerMessage::Open { conn, sni, peer, .. } => {
-                                let route = names::route_for_sni(&sni, &hostname);
-                                let resolved = route.as_ref().and_then(|r| shared.resolved.lock().get(r).cloned());
-                                let (Some(route), Some(resolved)) = (route, resolved) else {
-                                    outbound.control(bridge::reset(conn, code::UNKNOWN_ROUTE));
-                                    continue;
-                                };
-                                if channels.len() >= bridge::MAX_CONNS {
-                                    outbound.control(bridge::reset(conn, code::TOO_MANY_CONNECTIONS));
-                                    continue;
-                                }
-                                let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
-                                let queued = Arc::new(AtomicUsize::new(0));
-                                let tls = shared.tls.lock().clone();
-                                let preamble = resolved.proxy_protocol.as_deref().map(|version| proxy_protocol::header(version, &peer, &sni));
-                                let task = tokio::spawn(channel(conn, resolved.target, preamble, tls, inbound_rx, queued.clone(), outbound.clone(), closed_tx.clone()));
-                                if let Some(old) = channels.insert(conn, Channel { route: route.clone(), inbound: inbound_tx, queued, task: task.abort_handle() }) {
-                                    old.task.abort();
-                                }
-                                set_connections(channels.len());
-                                shared.emit(Event::ConnectionOpened { conn, route, peer });
-                            }
-                            ServerMessage::End { conn } => {
-                                if let Some(channel) = channels.get(&conn) {
-                                    let _ = channel.inbound.send(Inbound::End);
-                                }
-                            }
-                            ServerMessage::Reset { conn, code } => {
-                                if let Some(channel) = channels.remove(&conn) {
-                                    channel.task.abort();
-                                    set_connections(channels.len());
-                                    shared.emit(Event::ConnectionClosed { conn, route: channel.route, error: Some(code) });
-                                }
-                            }
-                            ServerMessage::Ping { time_sent } => outbound.control(bridge::pong(&time_sent)),
-                            ServerMessage::Drain { reason } => {
-                                break End::Retry { error: format!("server draining: {reason}"), attached: true };
-                            }
-                            _ => {}
-                        }
-                    }
-                    Message::Binary(data) => {
-                        last_received = Instant::now();
-                        let Some((conn, payload)) = bridge::parse_data_frame(&data) else { continue };
-                        let Some(channel) = channels.get(&conn) else { continue };
-                        if channel.queued.load(Ordering::SeqCst) > STALLED_CHANNEL_BYTES {
-                            let channel = channels.remove(&conn).expect("channel");
-                            channel.task.abort();
-                            outbound.control(bridge::reset(conn, code::UPSTREAM_IO_ERROR));
-                            set_connections(channels.len());
-                            shared.emit(Event::ConnectionClosed { conn, route: channel.route, error: Some("local connection stalled".into()) });
-                            continue;
-                        }
-                        channel.queued.fetch_add(payload.len(), Ordering::SeqCst);
-                        let _ = channel.inbound.send(Inbound::Data(bytes::Bytes::copy_from_slice(payload)));
-                    }
-                    Message::Close(frame) => {
-                        let (code, reason) = match frame {
-                            Some(f) => (u16::from(f.code), f.reason.to_string()),
-                            None => (1005, String::new()),
-                        };
-                        break End::Retry { error: format!("bridge closed: {code} {reason}").trim().to_string(), attached };
-                    }
-                    _ => {}
-                }
-            }
+/// Waits for the next heartbeat tick, or forever before the bridge has attached.
+async fn next_tick(heartbeat: &mut Option<(tokio::time::Interval, Duration)>) {
+    match heartbeat.as_mut() {
+        Some((interval, _)) => {
+            interval.tick().await;
         }
-    };
-    shared.interrupt.lock().take();
-    // Tear down: channels see the bridge disconnect, then the socket closes with 1000.
-    let _ = open_tx.send(false);
-    for (conn, channel) in channels.drain() {
-        channel.task.abort();
-        shared.emit(Event::ConnectionClosed {
+        None => std::future::pending().await,
+    }
+}
+
+/// Per-session state the event loop's handlers update.
+struct Live<'a> {
+    shared: &'a Arc<Shared>,
+    ready: &'a Arc<Mutex<Option<oneshot::Sender<Closed>>>>,
+    outbound: Outbound,
+    hostname: String,
+    /// The routes sent in the attach message.
+    routes: Vec<String>,
+    attached: bool,
+    last_received: Instant,
+    heartbeat: Option<(tokio::time::Interval, Duration)>,
+    channels: HashMap<u32, Channel>,
+    closed_tx: mpsc::UnboundedSender<ChannelClosed>,
+}
+
+impl Live<'_> {
+    fn set_connections(&self) {
+        self.shared.status.lock().connections = self.channels.len();
+    }
+
+    fn on_tick(&mut self) -> Option<End> {
+        let idle = self
+            .heartbeat
+            .as_ref()
+            .map(|(_, idle)| *idle)
+            .unwrap_or_default();
+        if self.last_received.elapsed() > idle {
+            return Some(End::Retry {
+                error: "bridge idle timeout".into(),
+                attached: true,
+            });
+        }
+        self.outbound.control(bridge::ping(now_ms()));
+        None
+    }
+
+    fn on_channel_closed(&mut self, closed: ChannelClosed) {
+        if let Some(code) = closed.reset {
+            self.outbound.control(bridge::reset(closed.conn, code));
+        }
+        if let Some(channel) = self.channels.remove(&closed.conn) {
+            self.set_connections();
+            self.shared.emit(Event::ConnectionClosed {
+                conn: closed.conn,
+                route: channel.route,
+                error: closed.error,
+            });
+        }
+    }
+
+    fn on_message(&mut self, message: Message) -> Option<End> {
+        match message {
+            Message::Text(text) => {
+                self.last_received = Instant::now();
+                let message = bridge::decode_server_message(text.as_str())?;
+                if !self.attached {
+                    return self.on_unattached_message(message);
+                }
+                self.on_attached_message(message)
+            }
+            Message::Binary(data) => {
+                self.last_received = Instant::now();
+                self.on_data_frame(&data);
+                None
+            }
+            Message::Close(frame) => {
+                let (code, reason) = match frame {
+                    Some(f) => (u16::from(f.code), f.reason.to_string()),
+                    None => (1005, String::new()),
+                };
+                Some(End::Retry {
+                    error: format!("bridge closed: {code} {reason}").trim().to_string(),
+                    attached: self.attached,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Before the bridge attaches only `attached` and `attach error` matter.
+    fn on_unattached_message(&mut self, message: ServerMessage) -> Option<End> {
+        match message {
+            ServerMessage::Attached {
+                session,
+                routes,
+                heartbeat_ms,
+                idle_timeout_ms,
+            } => {
+                self.on_attached(session, routes, heartbeat_ms, idle_timeout_ms);
+                None
+            }
+            ServerMessage::AttachError { code } => {
+                let conflict = code == code::ROUTE_CONFLICT;
+                if conflict {
+                    self.shared.emit(Event::RouteConflict {
+                        routes: self.routes.clone(),
+                    });
+                }
+                Some(
+                    if fatal_attach_code(&code)
+                        || (conflict && self.shared.on_route_conflict == OnRouteConflict::Fail)
+                    {
+                        End::Fatal(Fatal::Attach(AttachError { code }))
+                    } else {
+                        End::Retry {
+                            error: format!("attach failed: {code}"),
+                            attached: false,
+                        }
+                    },
+                )
+            }
+            _ => None,
+        }
+    }
+
+    fn on_attached(
+        &mut self,
+        session: String,
+        routes: Vec<String>,
+        heartbeat_ms: f64,
+        idle_timeout_ms: f64,
+    ) {
+        self.attached = true;
+        let period = Duration::from_millis(heartbeat_ms.max(1000.0) as u64);
+        let idle = Duration::from_millis(idle_timeout_ms.max(5000.0) as u64);
+        let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        self.heartbeat = Some((interval, idle));
+        {
+            let mut status = self.shared.status.lock();
+            status.state = "connected".into();
+            status.session = Some(session.clone());
+            status.last_error = None;
+            status.connected_at = Some(now_ms());
+        }
+        if let Some(tx) = self.ready.lock().take() {
+            let _ = tx.send(Ok(()));
+        }
+        self.shared.emit(Event::Connected { session, routes });
+    }
+
+    fn on_attached_message(&mut self, message: ServerMessage) -> Option<End> {
+        match message {
+            ServerMessage::Open {
+                conn, sni, peer, ..
+            } => self.on_open(conn, sni, peer),
+            ServerMessage::End { conn } => {
+                if let Some(channel) = self.channels.get(&conn) {
+                    let _ = channel.inbound.send(Inbound::End);
+                }
+            }
+            ServerMessage::Reset { conn, code } => {
+                if let Some(channel) = self.channels.remove(&conn) {
+                    channel.task.abort();
+                    self.set_connections();
+                    self.shared.emit(Event::ConnectionClosed {
+                        conn,
+                        route: channel.route,
+                        error: Some(code),
+                    });
+                }
+            }
+            ServerMessage::Ping { time_sent } => self.outbound.control(bridge::pong(&time_sent)),
+            ServerMessage::Drain { reason } => {
+                return Some(End::Retry {
+                    error: format!("server draining: {reason}"),
+                    attached: true,
+                });
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// A new public connection: resolve its route and start a channel task for it.
+    fn on_open(&mut self, conn: u32, sni: String, peer: String) {
+        let shared = self.shared;
+        let route = names::route_for_sni(&sni, &self.hostname);
+        let resolved = route
+            .as_ref()
+            .and_then(|r| shared.resolved.lock().get(r).cloned());
+        let (Some(route), Some(resolved)) = (route, resolved) else {
+            self.outbound
+                .control(bridge::reset(conn, code::UNKNOWN_ROUTE));
+            return;
+        };
+        if self.channels.len() >= bridge::MAX_CONNS {
+            self.outbound
+                .control(bridge::reset(conn, code::TOO_MANY_CONNECTIONS));
+            return;
+        }
+        let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let tls = shared.tls.lock().clone();
+        let preamble = resolved
+            .proxy_protocol
+            .as_deref()
+            .map(|version| proxy_protocol::header(version, &peer, &sni));
+        let task = tokio::spawn(channel(
             conn,
-            route: channel.route,
-            error: Some("bridge disconnected".into()),
-        });
+            resolved.target,
+            preamble,
+            tls,
+            inbound_rx,
+            queued.clone(),
+            self.outbound.clone(),
+            self.closed_tx.clone(),
+        ));
+        if let Some(old) = self.channels.insert(
+            conn,
+            Channel {
+                route: route.clone(),
+                inbound: inbound_tx,
+                queued,
+                task: task.abort_handle(),
+            },
+        ) {
+            old.task.abort();
+        }
+        self.set_connections();
+        shared.emit(Event::ConnectionOpened { conn, route, peer });
     }
-    let _ = close_tx.send(());
-    if let Ok(Ok(mut sink)) = tokio::time::timeout(Duration::from_secs(2), writer).await {
-        let _ = sink.close().await;
+
+    /// Payload bytes for a channel; a channel whose local side stalls is reset.
+    fn on_data_frame(&mut self, data: &[u8]) {
+        let Some((conn, payload)) = bridge::parse_data_frame(data) else {
+            return;
+        };
+        let Some(channel) = self.channels.get(&conn) else {
+            return;
+        };
+        if channel.queued.load(Ordering::SeqCst) > STALLED_CHANNEL_BYTES {
+            let channel = self.channels.remove(&conn).expect("channel");
+            channel.task.abort();
+            self.outbound
+                .control(bridge::reset(conn, code::UPSTREAM_IO_ERROR));
+            self.set_connections();
+            self.shared.emit(Event::ConnectionClosed {
+                conn,
+                route: channel.route,
+                error: Some("local connection stalled".into()),
+            });
+            return;
+        }
+        channel.queued.fetch_add(payload.len(), Ordering::SeqCst);
+        let _ = channel
+            .inbound
+            .send(Inbound::Data(bytes::Bytes::copy_from_slice(payload)));
     }
-    end
 }
 
 /// Terminates TLS for one public connection and forwards it to the target, after writing `preamble` (a PROXY

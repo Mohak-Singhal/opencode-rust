@@ -180,254 +180,69 @@ impl PatchTool {
         ctx: &ToolContext,
         applied: &mut Vec<Applied>,
     ) -> Result<Vec<FileDiff>, ToolError> {
+        let (prepared, updates) = self.prepare_hunks(&hunks, ctx).await?;
+        authorize_patch(ctx, &prepared).await?;
+        apply_changes(&prepared, applied)?;
+        let formatted = self.format_updated(&updates, ctx, applied).await?;
+        let changed: Vec<PathBuf> = applied.iter().map(|a| a.target.clone()).collect();
+        ctx.host.files_changed(&ctx.session_id, &changed).await;
+        Ok(prepared
+            .iter()
+            .map(|change| {
+                if change.op == Op::Delete {
+                    return patch_file(change, None);
+                }
+                let target = change.move_target.as_ref().unwrap_or(&change.target);
+                patch_file(change, formatted.get(&target.absolute).map(String::as_str))
+            })
+            .collect())
+    }
+
+    /// Resolves every hunk against the files as earlier hunks leave them.
+    async fn prepare_hunks(
+        &self,
+        hunks: &[Hunk],
+        ctx: &ToolContext,
+    ) -> Result<(Vec<Prepared>, PatchUpdates), ToolError> {
         let mut prepared: Vec<Prepared> = Vec::new();
         // Each path's content after the hunks so far (`None`: deleted), in first-touched order
         // (a JS `Map`), so later hunks chain onto files an earlier hunk added, moved or deleted.
-        let mut updates: IndexMap<PathBuf, Option<String>> = IndexMap::new();
-        for hunk in &hunks {
+        let mut updates: PatchUpdates = IndexMap::new();
+        for hunk in hunks {
             let target = self.resolve_target(ctx, hunk.path()).await?;
             match hunk {
                 Hunk::Add { contents, .. } => {
-                    let content = if contents.ends_with('\n') || contents.is_empty() {
-                        contents.clone()
-                    } else {
-                        format!("{contents}\n")
-                    };
-                    let after = bom::split(&content).text;
-                    updates.insert(target.absolute.clone(), Some(content.clone()));
-                    prepared.push(Prepared {
-                        op: Op::Add,
-                        target,
-                        content,
-                        before: String::new(),
-                        after,
-                        move_target: None,
-                    });
+                    prepared.push(prepare_add(contents, target, &mut updates));
                 }
                 Hunk::Delete { .. } => {
-                    let before = match updates.get(&target.absolute) {
-                        Some(None) => {
-                            return Err(verification(format!(
-                                "Failed to delete {}: file does not exist",
-                                target.resource
-                            )));
-                        }
-                        Some(Some(previous)) => bom::split(previous).text,
-                        None => {
-                            file_mutation::read_text(&target.absolute)
-                                .map_err(|e| {
-                                    verification(format!(
-                                        "Failed to delete {}: {}",
-                                        target.resource,
-                                        e.patch_message()
-                                    ))
-                                })?
-                                .text
-                        }
-                    };
-                    updates.insert(target.absolute.clone(), None);
-                    prepared.push(Prepared {
-                        op: Op::Delete,
-                        target,
-                        content: String::new(),
-                        before,
-                        after: String::new(),
-                        move_target: None,
-                    });
+                    prepared.push(prepare_delete(target, &mut updates)?);
                 }
                 Hunk::Update {
                     path,
                     move_path,
                     chunks,
                 } => {
-                    let original = match updates.get(&target.absolute) {
-                        Some(None) => {
-                            return Err(verification(format!(
-                                "Failed to read file to update {}: file does not exist",
-                                target.absolute.to_string_lossy()
-                            )));
-                        }
-                        Some(Some(previous)) => previous.clone(),
-                        None => {
-                            let text = file_mutation::read_editable_text(&target.absolute)
-                                .map_err(|e| {
-                                    verification(format!(
-                                        "Failed to read file to update {}: {}",
-                                        target.absolute.to_string_lossy(),
-                                        e.patch_message()
-                                    ))
-                                })?;
-                            bom::join(&text.text, text.bom)
-                        }
-                    };
+                    let original = read_update_source(&target, &updates)?;
                     let before = bom::split(&original).text;
                     let update = grammar::derive(path, chunks, &original).map_err(verification)?;
                     let moved = match move_path {
                         Some(dest) => Some(self.resolve_target(ctx, dest).await?),
                         None => None,
                     };
-                    // A move onto the file itself is a plain update.
-                    let move_target = moved.filter(|dest| dest.absolute != target.absolute);
-                    let content = grammar::join_bom(&update.content, update.bom);
-                    match &move_target {
-                        Some(dest) => {
-                            updates.insert(target.absolute.clone(), None);
-                            updates.insert(dest.absolute.clone(), Some(content.clone()));
-                        }
-                        None => {
-                            updates.insert(target.absolute.clone(), Some(content.clone()));
-                        }
-                    }
-                    prepared.push(Prepared {
-                        op: Op::Update,
-                        target,
-                        content,
-                        before,
-                        after: update.content,
-                        move_target,
-                    });
+                    prepared.push(finish_update(target, moved, before, update, &mut updates));
                 }
             }
         }
+        Ok((prepared, updates))
+    }
 
-        let patch_files: Vec<FileDiff> = prepared.iter().map(|c| patch_file(c, None)).collect();
-        let targets: Vec<&Target> = prepared
-            .iter()
-            .flat_map(|c| std::iter::once(&c.target).chain(c.move_target.iter()))
-            .collect();
-        let mut resources: Vec<String> = Vec::new();
-        for t in &targets {
-            if !resources.contains(&t.resource) {
-                resources.push(t.resource.clone());
-            }
-        }
-        let metadata = meta(vec![
-            (
-                "filepath",
-                json!(
-                    targets
-                        .iter()
-                        .map(|t| t.resource.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            ),
-            (
-                "diff",
-                json!(
-                    patch_files
-                        .iter()
-                        .map(|f| format!("{}\n", f.patch))
-                        .collect::<String>()
-                ),
-            ),
-            (
-                "files",
-                Value::Array(patch_files.iter().map(FileDiff::to_json).collect()),
-            ),
-        ]);
-        super::assert(
-            ctx,
-            "edit",
-            resources,
-            Some(vec!["*".into()]),
-            Some(metadata),
-        )
-        .await
-        .map_err(super::perm("Unable to apply patch"))?;
-
-        let fail = |operation: String, error: FileError, applied: &Vec<Applied>| {
-            let completed = applied
-                .iter()
-                .map(|a| a.resource.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            ToolError::new(format!(
-                "{operation}: {}{}",
-                error.patch_message(),
-                if completed.is_empty() {
-                    String::new()
-                } else {
-                    format!(". Completed before failure: {completed}")
-                }
-            ))
-        };
-        for change in &prepared {
-            match (change.op, &change.move_target) {
-                (Op::Delete, _) => {
-                    file_mutation::remove(&change.target.absolute).map_err(|e| {
-                        fail(
-                            format!("Failed to delete {}", change.target.resource),
-                            e,
-                            applied,
-                        )
-                    })?;
-                    applied.push(Applied {
-                        resource: change.target.resource.clone(),
-                        target: change.target.absolute.clone(),
-                    });
-                }
-                (Op::Update, Some(dest)) => {
-                    // On macOS and Windows a move that only changes case targets the same file, so the new name
-                    // already exists, and writing it then removing the old one would delete the file. Such a move
-                    // writes in place and renames. Symlinks keep the write-and-remove path, which leaves their target
-                    // alone (#63655).
-                    let recased = dest.absolute.to_string_lossy().to_lowercase()
-                        == change.target.absolute.to_string_lossy().to_lowercase()
-                        && std::fs::symlink_metadata(&change.target.absolute)
-                            .is_ok_and(|m| m.is_file())
-                        && std::fs::symlink_metadata(&dest.absolute).is_ok();
-                    let written = if recased {
-                        &change.target.absolute
-                    } else {
-                        &dest.absolute
-                    };
-                    file_mutation::write_bytes(written, change.content.as_bytes()).map_err(
-                        |e| fail(format!("Failed to write {}", dest.resource), e, applied),
-                    )?;
-                    if recased {
-                        file_mutation::rename(&change.target.absolute, &dest.absolute).map_err(
-                            |e| {
-                                fail(
-                                    format!("Failed to rename {}", change.target.resource),
-                                    e,
-                                    applied,
-                                )
-                            },
-                        )?;
-                    } else {
-                        file_mutation::remove(&change.target.absolute).map_err(|e| {
-                            fail(
-                                format!(
-                                    "Wrote {} but failed to remove {}",
-                                    dest.resource, change.target.resource
-                                ),
-                                e,
-                                applied,
-                            )
-                        })?;
-                    }
-                    applied.push(Applied {
-                        resource: dest.resource.clone(),
-                        target: dest.absolute.clone(),
-                    });
-                }
-                _ => {
-                    file_mutation::write_bytes(&change.target.absolute, change.content.as_bytes())
-                        .map_err(|e| {
-                            fail(
-                                format!("Failed to write {}", change.target.resource),
-                                e,
-                                applied,
-                            )
-                        })?;
-                    applied.push(Applied {
-                        resource: change.target.resource.clone(),
-                        target: change.target.absolute.clone(),
-                    });
-                }
-            }
-        }
+    /// Re-reads each written file after formatting, returning its final text.
+    async fn format_updated(
+        &self,
+        updates: &PatchUpdates,
+        ctx: &ToolContext,
+        applied: &[Applied],
+    ) -> Result<HashMap<PathBuf, String>, ToolError> {
         let mut formatted: HashMap<PathBuf, String> = HashMap::new();
         let distinct: Vec<PathBuf> = updates
             .iter()
@@ -446,19 +261,261 @@ impl PatchTool {
             };
             formatted.insert(target, text);
         }
-        let changed: Vec<PathBuf> = applied.iter().map(|a| a.target.clone()).collect();
-        ctx.host.files_changed(&ctx.session_id, &changed).await;
-        Ok(prepared
-            .iter()
-            .map(|change| {
-                if change.op == Op::Delete {
-                    return patch_file(change, None);
-                }
-                let target = change.move_target.as_ref().unwrap_or(&change.target);
-                patch_file(change, formatted.get(&target.absolute).map(String::as_str))
-            })
-            .collect())
+        Ok(formatted)
     }
+}
+
+/// Each path's content after the hunks so far (`None`: deleted).
+type PatchUpdates = IndexMap<PathBuf, Option<String>>;
+
+fn prepare_add(contents: &str, target: Target, updates: &mut PatchUpdates) -> Prepared {
+    let content = if contents.ends_with('\n') || contents.is_empty() {
+        contents.to_string()
+    } else {
+        format!("{contents}\n")
+    };
+    let after = bom::split(&content).text;
+    updates.insert(target.absolute.clone(), Some(content.clone()));
+    Prepared {
+        op: Op::Add,
+        target,
+        content,
+        before: String::new(),
+        after,
+        move_target: None,
+    }
+}
+
+fn prepare_delete(target: Target, updates: &mut PatchUpdates) -> Result<Prepared, ToolError> {
+    let before = match updates.get(&target.absolute) {
+        Some(None) => {
+            return Err(verification(format!(
+                "Failed to delete {}: file does not exist",
+                target.resource
+            )));
+        }
+        Some(Some(previous)) => bom::split(previous).text,
+        None => {
+            file_mutation::read_text(&target.absolute)
+                .map_err(|e| {
+                    verification(format!(
+                        "Failed to delete {}: {}",
+                        target.resource,
+                        e.patch_message()
+                    ))
+                })?
+                .text
+        }
+    };
+    updates.insert(target.absolute.clone(), None);
+    Ok(Prepared {
+        op: Op::Delete,
+        target,
+        content: String::new(),
+        before,
+        after: String::new(),
+        move_target: None,
+    })
+}
+
+/// The file's current content for an update hunk: an earlier hunk's result, or the file on disk.
+fn read_update_source(target: &Target, updates: &PatchUpdates) -> Result<String, ToolError> {
+    match updates.get(&target.absolute) {
+        Some(None) => Err(verification(format!(
+            "Failed to read file to update {}: file does not exist",
+            target.absolute.to_string_lossy()
+        ))),
+        Some(Some(previous)) => Ok(previous.clone()),
+        None => {
+            let text = file_mutation::read_editable_text(&target.absolute).map_err(|e| {
+                verification(format!(
+                    "Failed to read file to update {}: {}",
+                    target.absolute.to_string_lossy(),
+                    e.patch_message()
+                ))
+            })?;
+            Ok(bom::join(&text.text, text.bom))
+        }
+    }
+}
+
+fn finish_update(
+    target: Target,
+    moved: Option<Target>,
+    before: String,
+    update: grammar::FileUpdate,
+    updates: &mut PatchUpdates,
+) -> Prepared {
+    // A move onto the file itself is a plain update.
+    let move_target = moved.filter(|dest| dest.absolute != target.absolute);
+    let content = grammar::join_bom(&update.content, update.bom);
+    match &move_target {
+        Some(dest) => {
+            updates.insert(target.absolute.clone(), None);
+            updates.insert(dest.absolute.clone(), Some(content.clone()));
+        }
+        None => {
+            updates.insert(target.absolute.clone(), Some(content.clone()));
+        }
+    }
+    Prepared {
+        op: Op::Update,
+        target,
+        content,
+        before,
+        after: update.content,
+        move_target,
+    }
+}
+
+/// Asks for `edit` permission over every touched resource, showing the combined diff.
+async fn authorize_patch(ctx: &ToolContext, prepared: &[Prepared]) -> Result<(), ToolError> {
+    let patch_files: Vec<FileDiff> = prepared.iter().map(|c| patch_file(c, None)).collect();
+    let targets: Vec<&Target> = prepared
+        .iter()
+        .flat_map(|c| std::iter::once(&c.target).chain(c.move_target.iter()))
+        .collect();
+    let mut resources: Vec<String> = Vec::new();
+    for t in &targets {
+        if !resources.contains(&t.resource) {
+            resources.push(t.resource.clone());
+        }
+    }
+    let metadata = meta(vec![
+        (
+            "filepath",
+            json!(
+                targets
+                    .iter()
+                    .map(|t| t.resource.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ),
+        (
+            "diff",
+            json!(
+                patch_files
+                    .iter()
+                    .map(|f| format!("{}\n", f.patch))
+                    .collect::<String>()
+            ),
+        ),
+        (
+            "files",
+            Value::Array(patch_files.iter().map(FileDiff::to_json).collect()),
+        ),
+    ]);
+    super::assert(
+        ctx,
+        "edit",
+        resources,
+        Some(vec!["*".into()]),
+        Some(metadata),
+    )
+    .await
+    .map_err(super::perm("Unable to apply patch"))
+}
+
+/// A failed file operation, naming what was already applied.
+fn fail(operation: String, error: FileError, applied: &[Applied]) -> ToolError {
+    let completed = applied
+        .iter()
+        .map(|a| a.resource.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    ToolError::new(format!(
+        "{operation}: {}{}",
+        error.patch_message(),
+        if completed.is_empty() {
+            String::new()
+        } else {
+            format!(". Completed before failure: {completed}")
+        }
+    ))
+}
+
+fn apply_changes(prepared: &[Prepared], applied: &mut Vec<Applied>) -> Result<(), ToolError> {
+    for change in prepared {
+        match (change.op, &change.move_target) {
+            (Op::Delete, _) => {
+                file_mutation::remove(&change.target.absolute).map_err(|e| {
+                    fail(
+                        format!("Failed to delete {}", change.target.resource),
+                        e,
+                        applied,
+                    )
+                })?;
+                applied.push(Applied {
+                    resource: change.target.resource.clone(),
+                    target: change.target.absolute.clone(),
+                });
+            }
+            (Op::Update, Some(dest)) => apply_move(change, dest, applied)?,
+            _ => {
+                file_mutation::write_bytes(&change.target.absolute, change.content.as_bytes())
+                    .map_err(|e| {
+                        fail(
+                            format!("Failed to write {}", change.target.resource),
+                            e,
+                            applied,
+                        )
+                    })?;
+                applied.push(Applied {
+                    resource: change.target.resource.clone(),
+                    target: change.target.absolute.clone(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn apply_move(
+    change: &Prepared,
+    dest: &Target,
+    applied: &mut Vec<Applied>,
+) -> Result<(), ToolError> {
+    // On macOS and Windows a move that only changes case targets the same file, so the new name
+    // already exists, and writing it then removing the old one would delete the file. Such a move
+    // writes in place and renames. Symlinks keep the write-and-remove path, which leaves their target
+    // alone (#63655).
+    let recased = dest.absolute.to_string_lossy().to_lowercase()
+        == change.target.absolute.to_string_lossy().to_lowercase()
+        && std::fs::symlink_metadata(&change.target.absolute).is_ok_and(|m| m.is_file())
+        && std::fs::symlink_metadata(&dest.absolute).is_ok();
+    let written = if recased {
+        &change.target.absolute
+    } else {
+        &dest.absolute
+    };
+    file_mutation::write_bytes(written, change.content.as_bytes())
+        .map_err(|e| fail(format!("Failed to write {}", dest.resource), e, applied))?;
+    if recased {
+        file_mutation::rename(&change.target.absolute, &dest.absolute).map_err(|e| {
+            fail(
+                format!("Failed to rename {}", change.target.resource),
+                e,
+                applied,
+            )
+        })?;
+    } else {
+        file_mutation::remove(&change.target.absolute).map_err(|e| {
+            fail(
+                format!(
+                    "Wrote {} but failed to remove {}",
+                    dest.resource, change.target.resource
+                ),
+                e,
+                applied,
+            )
+        })?;
+    }
+    applied.push(Applied {
+        resource: dest.resource.clone(),
+        target: dest.absolute.clone(),
+    });
+    Ok(())
 }
 
 #[async_trait]

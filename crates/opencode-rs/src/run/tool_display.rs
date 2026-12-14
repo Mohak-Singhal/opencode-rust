@@ -151,6 +151,43 @@ pub struct Inline {
     pub body: Option<String>,
 }
 
+/// Everything the per-tool arms of [`tool_inline_info`] read.
+struct InlineCtx<'a> {
+    name: &'a str,
+    status: &'a str,
+    input: Map<String, Value>,
+    raw_input: Map<String, Value>,
+    meta: Map<String, Value>,
+    output: String,
+    agent: String,
+    directory: &'a str,
+    completed: bool,
+}
+
+impl InlineCtx<'_> {
+    fn str_of(&self, k: &str) -> String {
+        str_of(&self.input, k)
+    }
+}
+
+fn str_of(m: &Map<String, Value>, k: &str) -> String {
+    m.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn simple_inline(icon: &str, title: String) -> Inline {
+    Inline {
+        icon: icon.into(),
+        title,
+        description: None,
+        block: false,
+        body: None,
+    }
+}
+
+fn plural_suffix(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
 /// `toolInlineInfo(part, directory)` for a completed/error tool (`SessionMessageAssistantTool`).
 pub fn tool_inline_info(tool: &Value, directory: &str) -> Inline {
     let raw_name = tool.get("name").and_then(Value::as_str).unwrap_or("tool");
@@ -204,191 +241,44 @@ pub fn tool_inline_info(tool: &Value, directory: &str) -> Inline {
     if name == "subagent" && !agent.is_empty() {
         input.insert("agent".into(), json!(agent));
     }
-    let str_of = |m: &Map<String, Value>, k: &str| {
-        m.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+    let ctx = InlineCtx {
+        name,
+        status,
+        input,
+        raw_input,
+        meta,
+        output,
+        agent,
+        directory,
+        completed: status == "completed",
     };
-    let inline = |icon: &str, title: String| Inline {
-        icon: icon.into(),
-        title,
-        description: None,
-        block: false,
-        body: None,
-    };
-    let completed = status == "completed";
-    let count = |n: i64| format!("{n} match{}", if n == 1 { "" } else { "es" });
     match name {
         "shell" => Inline {
             icon: "$".into(),
-            title: str_of(&input, "command"),
+            title: ctx.str_of("command"),
             description: None,
             block: true,
-            body: completed.then(|| output.trim().to_string()),
+            body: ctx.completed.then(|| ctx.output.trim().to_string()),
         },
         "write" => Inline {
             icon: "←".into(),
-            title: format!("Write {}", tool_path(&str_of(&input, "path"), directory)),
+            title: format!("Write {}", tool_path(&ctx.str_of("path"), directory)),
             description: None,
             block: true,
-            body: completed.then(|| output.clone()),
+            body: ctx.completed.then(|| ctx.output.clone()),
         },
-        "edit" => {
-            let file_patch = meta
-                .get("files")
-                .and_then(Value::as_array)
-                .and_then(|f| f.first())
-                .and_then(|f| f.get("patch"))
-                .and_then(Value::as_str)
-                .map(String::from);
-            Inline {
-                icon: "←".into(),
-                title: format!("Edit {}", tool_path(&str_of(&input, "path"), directory)),
-                description: None,
-                block: true,
-                body: file_patch
-                    .or_else(|| meta.get("diff").and_then(Value::as_str).map(String::from)),
-            }
-        }
-        "patch" => {
-            let n = meta
-                .get("files")
-                .and_then(Value::as_array)
-                .map(|a| a.len())
-                .unwrap_or(0);
-            inline(
-                "%",
-                if n == 0 {
-                    "Patch".into()
-                } else {
-                    format!("Patch {n} file{}", if n == 1 { "" } else { "s" })
-                },
-            )
-        }
-        "batch" => {
-            let n = input
-                .get("tool_calls")
-                .and_then(Value::as_array)
-                .map(|a| a.len())
-                .unwrap_or(0);
-            Inline {
-                icon: "#".into(),
-                title: if n > 0 {
-                    format!("Batch {n} tool{}", if n == 1 { "" } else { "s" })
-                } else {
-                    "Batch".into()
-                },
-                description: None,
-                block: true,
-                body: completed.then(|| output.clone()),
-            }
-        }
-        "subagent" => {
-            let kind = titlecase(if agent.is_empty() { "unknown" } else { &agent });
-            let desc = str_of(&input, "description");
-            let icon = if status == "error" {
-                "✗"
-            } else if status == "running" {
-                "•"
-            } else {
-                "✓"
-            };
-            Inline {
-                icon: icon.into(),
-                title: if desc.is_empty() {
-                    format!("{kind} Subagent")
-                } else {
-                    desc.clone()
-                },
-                description: (!desc.is_empty()).then(|| format!("{kind} Agent")),
-                block: false,
-                body: None,
-            }
-        }
-        "question" => {
-            let n = raw_input
-                .get("questions")
-                .and_then(Value::as_array)
-                .map(|a| a.len())
-                .unwrap_or(0);
-            inline(
-                "→",
-                format!("Asked {n} question{}", if n == 1 { "" } else { "s" }),
-            )
-        }
-        "read" => {
-            let mut i = inline(
-                "→",
-                format!("Read {}", tool_path(&str_of(&input, "path"), directory)),
-            );
-            let d = primitive_summary(&raw_input, &["path"]);
-            i.description = (!d.is_empty()).then_some(d);
-            i
-        }
-        "glob" | "grep" => {
-            let root = str_of(&input, "path");
-            let title = format!(
-                "{} \"{}\"",
-                if name == "glob" { "Glob" } else { "Grep" },
-                str_of(&input, "pattern")
-            );
-            let suffix = if root.is_empty() {
-                String::new()
-            } else {
-                format!("in {}", tool_path(&root, directory))
-            };
-            let matches = meta
-                .get(if name == "glob" { "count" } else { "matches" })
-                .and_then(Value::as_i64);
-            let description = match matches {
-                None => suffix,
-                Some(m) => format!(
-                    "{suffix}{}{}",
-                    if suffix.is_empty() { "" } else { " · " },
-                    count(m)
-                ),
-            };
-            Inline {
-                icon: "✱".into(),
-                title,
-                description: (!description.is_empty()).then_some(description),
-                block: false,
-                body: None,
-            }
-        }
-        "list" => {
-            let dir = str_of(&input, "path");
-            inline(
-                "→",
-                if dir.is_empty() {
-                    "List".into()
-                } else {
-                    format!("List {}", tool_path(&dir, directory))
-                },
-            )
-        }
-        "lsp" => {
-            let op = Some(str_of(&input, "operation"))
-                .filter(|o| !o.is_empty())
-                .unwrap_or_else(|| "request".into());
-            let file = tool_path(&str_of(&input, "path"), directory);
-            let pos = match (
-                input.get("line").and_then(Value::as_i64),
-                input.get("character").and_then(Value::as_i64),
-            ) {
-                (Some(l), Some(c)) => format!(":{l}:{c}"),
-                _ => String::new(),
-            };
-            inline(
-                "→",
-                if file.is_empty() {
-                    format!("LSP {op}")
-                } else {
-                    format!("LSP {op} {file}{pos}")
-                },
-            )
-        }
+        "edit" => inline_edit(&ctx),
+        "patch" => inline_patch(&ctx),
+        "batch" => inline_batch(&ctx),
+        "subagent" => inline_subagent(&ctx),
+        "question" => inline_question(&ctx),
+        "read" => inline_read(&ctx),
+        "glob" | "grep" => inline_search(&ctx),
+        "list" => inline_list(&ctx),
+        "lsp" => inline_lsp(&ctx),
         "webfetch" => {
-            let url = str_of(&input, "url");
-            inline(
+            let url = ctx.str_of("url");
+            simple_inline(
                 "%",
                 if url.is_empty() {
                     "WebFetch".into()
@@ -397,47 +287,233 @@ pub fn tool_inline_info(tool: &Value, directory: &str) -> Inline {
                 },
             )
         }
-        "websearch" => {
-            let provider = meta.get("provider").and_then(Value::as_str).unwrap_or("");
-            let label = match provider {
-                "" => "Web Search".to_string(),
-                "opencode" => "Web Search via OpenCode".into(),
-                p => format!("Web Search via {}{}", p[..1].to_uppercase(), &p[1..]),
-            };
-            let q = str_of(&input, "query");
-            inline(
-                "◈",
-                if q.is_empty() {
-                    label
-                } else {
-                    format!("{label} \"{q}\"")
-                },
-            )
-        }
+        "websearch" => inline_websearch(&ctx),
         "skill" => {
-            let n = meta
+            let n = ctx
+                .meta
                 .get("name")
                 .and_then(Value::as_str)
                 .map(String::from)
-                .unwrap_or_else(|| str_of(&input, "id"));
-            inline("→", format!("Skill \"{n}\""))
+                .unwrap_or_else(|| ctx.str_of("id"));
+            simple_inline("→", format!("Skill \"{n}\""))
         }
         "invalid" => Inline {
             icon: "✗".into(),
             title: "Invalid Tool".into(),
             description: None,
             block: true,
-            body: completed.then(|| output.clone()),
+            body: ctx.completed.then(|| ctx.output.clone()),
         },
         _ => {
-            let title = if input.is_empty() {
+            let title = if ctx.input.is_empty() {
                 "Unknown".to_string()
             } else {
-                Value::Object(input.clone()).to_string()
+                Value::Object(ctx.input.clone()).to_string()
             };
-            inline("⚙", format!("{name} {title}"))
+            simple_inline("⚙", format!("{name} {title}"))
         }
     }
+}
+
+fn inline_edit(ctx: &InlineCtx) -> Inline {
+    let file_patch = ctx
+        .meta
+        .get("files")
+        .and_then(Value::as_array)
+        .and_then(|f| f.first())
+        .and_then(|f| f.get("patch"))
+        .and_then(Value::as_str)
+        .map(String::from);
+    Inline {
+        icon: "←".into(),
+        title: format!("Edit {}", tool_path(&ctx.str_of("path"), ctx.directory)),
+        description: None,
+        block: true,
+        body: file_patch.or_else(|| {
+            ctx.meta
+                .get("diff")
+                .and_then(Value::as_str)
+                .map(String::from)
+        }),
+    }
+}
+
+fn inline_patch(ctx: &InlineCtx) -> Inline {
+    let n = ctx
+        .meta
+        .get("files")
+        .and_then(Value::as_array)
+        .map(|a| a.len())
+        .unwrap_or(0);
+    simple_inline(
+        "%",
+        if n == 0 {
+            "Patch".into()
+        } else {
+            format!("Patch {n} file{}", plural_suffix(n))
+        },
+    )
+}
+
+fn inline_batch(ctx: &InlineCtx) -> Inline {
+    let n = ctx
+        .input
+        .get("tool_calls")
+        .and_then(Value::as_array)
+        .map(|a| a.len())
+        .unwrap_or(0);
+    Inline {
+        icon: "#".into(),
+        title: if n > 0 {
+            format!("Batch {n} tool{}", plural_suffix(n))
+        } else {
+            "Batch".into()
+        },
+        description: None,
+        block: true,
+        body: ctx.completed.then(|| ctx.output.clone()),
+    }
+}
+
+fn inline_subagent(ctx: &InlineCtx) -> Inline {
+    let kind = titlecase(if ctx.agent.is_empty() {
+        "unknown"
+    } else {
+        &ctx.agent
+    });
+    let desc = ctx.str_of("description");
+    let icon = if ctx.status == "error" {
+        "✗"
+    } else if ctx.status == "running" {
+        "•"
+    } else {
+        "✓"
+    };
+    Inline {
+        icon: icon.into(),
+        title: if desc.is_empty() {
+            format!("{kind} Subagent")
+        } else {
+            desc.clone()
+        },
+        description: (!desc.is_empty()).then(|| format!("{kind} Agent")),
+        block: false,
+        body: None,
+    }
+}
+
+fn inline_question(ctx: &InlineCtx) -> Inline {
+    let n = ctx
+        .raw_input
+        .get("questions")
+        .and_then(Value::as_array)
+        .map(|a| a.len())
+        .unwrap_or(0);
+    simple_inline("→", format!("Asked {n} question{}", plural_suffix(n)))
+}
+
+fn inline_read(ctx: &InlineCtx) -> Inline {
+    let mut i = simple_inline(
+        "→",
+        format!("Read {}", tool_path(&ctx.str_of("path"), ctx.directory)),
+    );
+    let d = primitive_summary(&ctx.raw_input, &["path"]);
+    i.description = (!d.is_empty()).then_some(d);
+    i
+}
+
+fn inline_search(ctx: &InlineCtx) -> Inline {
+    let count = |n: i64| format!("{n} match{}", if n == 1 { "" } else { "es" });
+    let root = ctx.str_of("path");
+    let title = format!(
+        "{} \"{}\"",
+        if ctx.name == "glob" { "Glob" } else { "Grep" },
+        ctx.str_of("pattern")
+    );
+    let suffix = if root.is_empty() {
+        String::new()
+    } else {
+        format!("in {}", tool_path(&root, ctx.directory))
+    };
+    let matches = ctx
+        .meta
+        .get(if ctx.name == "glob" {
+            "count"
+        } else {
+            "matches"
+        })
+        .and_then(Value::as_i64);
+    let description = match matches {
+        None => suffix,
+        Some(m) => format!(
+            "{suffix}{}{}",
+            if suffix.is_empty() { "" } else { " · " },
+            count(m)
+        ),
+    };
+    Inline {
+        icon: "✱".into(),
+        title,
+        description: (!description.is_empty()).then_some(description),
+        block: false,
+        body: None,
+    }
+}
+
+fn inline_list(ctx: &InlineCtx) -> Inline {
+    let dir = ctx.str_of("path");
+    simple_inline(
+        "→",
+        if dir.is_empty() {
+            "List".into()
+        } else {
+            format!("List {}", tool_path(&dir, ctx.directory))
+        },
+    )
+}
+
+fn inline_lsp(ctx: &InlineCtx) -> Inline {
+    let op = Some(ctx.str_of("operation"))
+        .filter(|o| !o.is_empty())
+        .unwrap_or_else(|| "request".into());
+    let file = tool_path(&ctx.str_of("path"), ctx.directory);
+    let pos = match (
+        ctx.input.get("line").and_then(Value::as_i64),
+        ctx.input.get("character").and_then(Value::as_i64),
+    ) {
+        (Some(l), Some(c)) => format!(":{l}:{c}"),
+        _ => String::new(),
+    };
+    simple_inline(
+        "→",
+        if file.is_empty() {
+            format!("LSP {op}")
+        } else {
+            format!("LSP {op} {file}{pos}")
+        },
+    )
+}
+
+fn inline_websearch(ctx: &InlineCtx) -> Inline {
+    let provider = ctx
+        .meta
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let label = match provider {
+        "" => "Web Search".to_string(),
+        "opencode" => "Web Search via OpenCode".into(),
+        p => format!("Web Search via {}{}", p[..1].to_uppercase(), &p[1..]),
+    };
+    let q = ctx.str_of("query");
+    simple_inline(
+        "◈",
+        if q.is_empty() {
+            label
+        } else {
+            format!("{label} \"{q}\"")
+        },
+    )
 }
 
 pub(super) fn render_tool(tool: &Value, directory: &str) {

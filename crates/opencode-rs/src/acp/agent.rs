@@ -366,242 +366,16 @@ impl Agent {
         request_id: &Value,
     ) -> R<Value> {
         match method {
-            "initialize" => {
-                let caps = params.get("clientCapabilities");
-                *self.caps.lock() = parse_caps(caps);
-                let mut auth = json!({"description": "Run `opencode-rs auth login` in the terminal", "name": "Login with opencode-rs", "id": AUTH_METHOD_ID});
-                if caps
-                    .and_then(|c| c.pointer("/auth/terminal"))
-                    .is_some_and(|t| t.as_bool().unwrap_or(!t.is_null()))
-                {
-                    auth["type"] = json!("terminal");
-                    auth["args"] = json!(["--login"]);
-                }
-                if caps.and_then(|c| c.pointer("/_meta/terminal-auth")) == Some(&Value::Bool(true))
-                {
-                    auth["_meta"] = json!({"terminal-auth": {"command": crate::cli::spec::CLI_NAME, "args": ["auth", "login"], "label": "OpenCode Login"}});
-                }
-                Ok(json!({
-                    "protocolVersion": 1,
-                    "agentCapabilities": {
-                        "loadSession": true,
-                        "mcpCapabilities": {"http": true, "sse": false},
-                        "promptCapabilities": {"embeddedContext": true, "image": true},
-                        "sessionCapabilities": {"additionalDirectories": {}, "close": {}, "delete": {}, "fork": {}, "list": {}, "resume": {}},
-                        "_meta": {"opencode/child-session-updates": true},
-                    },
-                    "authMethods": [auth],
-                    "_meta": {"steering": {"supported": true}},
-                    "agentInfo": {"name": "OpenCode", "version": oc_util::version::VERSION},
-                }))
-            }
-            "authenticate" => {
-                let m = s(&params, "methodId");
-                if m != AUTH_METHOD_ID {
-                    return Err(AcpError::invalid_params(
-                        format!("unknown auth method: {m}"),
-                        json!({"methodId": m}),
-                    ));
-                }
-                Ok(json!({}))
-            }
-            "session/new" => {
-                let (cwd, dirs) = parse_directories(
-                    params.get("cwd").unwrap_or(&Value::Null),
-                    params.get("additionalDirectories"),
-                )?;
-                let servers = Self::check_mcp(params.get("mcpServers"))?;
-                self.catalog(&cwd).await?;
-                let mut body = json!({"location": {"directory": cwd}});
-                if !dirs.is_empty() {
-                    body["permissions"] = Value::Array(directory_rules(&dirs));
-                    body["metadata"] = json!({DIRECTORIES_KEY: dirs});
-                }
-                let created = self
-                    .client
-                    .call("session.create", Req::new().body(body))
-                    .await
-                    .map_err(classify)?
-                    .get("data")
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                let (id, options, catalog) = self.attach(&created, &cwd, &servers).await?;
-                self.unprompted.lock().insert(id.clone());
-                self.pending_after(request_id, id.clone(), catalog);
-                Ok(json!({"sessionId": id, "configOptions": options}))
-            }
+            "initialize" => self.initialize(&params),
+            "authenticate" => Self::authenticate(&params),
+            "session/new" => self.session_new(&params, request_id).await,
             "session/load" | "session/resume" => {
-                let (cwd, dirs) = parse_directories(
-                    params.get("cwd").unwrap_or(&Value::Null),
-                    params.get("additionalDirectories"),
-                )?;
-                let servers = Self::check_mcp(params.get("mcpServers"))?;
-                let session = self.get_session(s(&params, "sessionId"), &cwd).await?;
-                self.activate(&session, &dirs).await?;
-                let dir =
-                    s(session.get("location").unwrap_or(&Value::Null), "directory").to_string();
-                let (id, options, catalog) = self.attach(&session, &dir, &servers).await?;
-                if method == "session/load" {
-                    if let Err(e) = self.replay(&id, &dir).await {
-                        self.detach(&id);
-                        return Err(e);
-                    }
-                    self.pending_after(request_id, id.clone(), catalog);
-                    return Ok(
-                        json!({"configOptions": self.current_options(&id).await.unwrap_or(options)}),
-                    );
-                }
-                self.pending_after(request_id, id, catalog);
-                Ok(json!({"configOptions": options}))
+                self.session_load(method, &params, request_id).await
             }
-            "session/fork" => {
-                let (cwd, dirs) = parse_directories(
-                    params.get("cwd").unwrap_or(&Value::Null),
-                    params.get("additionalDirectories"),
-                )?;
-                let servers = Self::check_mcp(params.get("mcpServers"))?;
-                let session = self.get_session(s(&params, "sessionId"), &cwd).await?;
-                let forked = self
-                    .client
-                    .call(
-                        "session.fork",
-                        Req::new()
-                            .path("sessionID", s(&session, "id"))
-                            .body(json!({})),
-                    )
-                    .await
-                    .map_err(classify)?
-                    .get("data")
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                self.activate(&forked, &dirs).await?;
-                let dir =
-                    s(forked.get("location").unwrap_or(&Value::Null), "directory").to_string();
-                let (id, options, catalog) = self.attach(&forked, &dir, &servers).await?;
-                self.pending_after(request_id, id.clone(), catalog);
-                Ok(json!({"sessionId": id, "configOptions": options}))
-            }
-            "session/list" => {
-                let mut req = Req::new();
-                if let Some(cwd) = params.get("cwd").filter(|c| !c.is_null()) {
-                    req = req.query("directory", json!(parse_cwd(cwd)?));
-                }
-                req = req.query("order", json!("desc")).query("limit", json!(100));
-                if let Some(c) = params
-                    .get("cursor")
-                    .and_then(Value::as_str)
-                    .filter(|c| !c.is_empty())
-                {
-                    req = req.query("cursor", json!(c));
-                }
-                let page = self
-                    .client
-                    .call("session.list", req)
-                    .await
-                    .map_err(classify)?;
-                let iso = |ms: i64| {
-                    chrono::DateTime::from_timestamp_millis(ms)
-                        .map(|d| d.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
-                        .unwrap_or_default()
-                };
-                let sessions: Vec<Value> = page
-                    .get("data")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|session| {
-                        let mut o = Map::new();
-                        o.insert("sessionId".into(), session["id"].clone());
-                        o.insert(
-                            "cwd".into(),
-                            session
-                                .pointer("/location/directory")
-                                .cloned()
-                                .unwrap_or(Value::Null),
-                        );
-                        let dirs = listed_directories(session);
-                        if !dirs.is_empty() {
-                            o.insert("additionalDirectories".into(), json!(dirs));
-                        }
-                        let title = session
-                            .get("title")
-                            .and_then(Value::as_str)
-                            .map(String::from)
-                            .unwrap_or_else(|| {
-                                format!(
-                                    "{} session - {}",
-                                    if session.get("parentID").is_some_and(|p| !p.is_null()) {
-                                        "Child"
-                                    } else {
-                                        "New"
-                                    },
-                                    iso(session
-                                        .pointer("/time/created")
-                                        .and_then(Value::as_i64)
-                                        .unwrap_or(0))
-                                )
-                            });
-                        o.insert("title".into(), json!(title));
-                        o.insert(
-                            "updatedAt".into(),
-                            json!(iso(session
-                                .pointer("/time/updated")
-                                .and_then(Value::as_i64)
-                                .unwrap_or(0))),
-                        );
-                        Value::Object(o)
-                    })
-                    .collect();
-                let mut out = json!({"sessions": sessions});
-                if let Some(n) = page.pointer("/cursor/next").and_then(Value::as_str) {
-                    out["nextCursor"] = json!(n);
-                }
-                Ok(out)
-            }
-            "session/delete" => {
-                let id = s(&params, "sessionId").to_string();
-                self.unprompted.lock().remove(&id);
-                self.cancel_turn(&id, true).await;
-                if id.starts_with("ses") {
-                    match self
-                        .client
-                        .call("session.remove", Req::new().path("sessionID", &id))
-                        .await
-                    {
-                        Ok(_) => {}
-                        Err(e)
-                            if matches!(
-                                e.tag(),
-                                Some("SessionNotFoundError") | Some("InvalidRequestError")
-                            ) => {}
-                        Err(e) => return Err(classify(e)),
-                    }
-                }
-                self.detach(&id);
-                Ok(json!({}))
-            }
-            "session/close" => {
-                let id = s(&params, "sessionId").to_string();
-                if !self.cancel_turn(&id, true).await && id.starts_with("ses") {
-                    match self
-                        .client
-                        .call("session.interrupt", Req::new().path("sessionID", &id))
-                        .await
-                    {
-                        Ok(_) => {}
-                        Err(e)
-                            if matches!(
-                                e.tag(),
-                                Some("SessionNotFoundError") | Some("InvalidRequestError")
-                            ) => {}
-                        Err(e) => return Err(classify(e)),
-                    }
-                }
-                self.detach(&id);
-                self.discard_unprompted(&id).await;
-                Ok(json!({}))
-            }
+            "session/fork" => self.session_fork(&params, request_id).await,
+            "session/list" => self.session_list(&params).await,
+            "session/delete" => self.session_delete(&params).await,
+            "session/close" => self.session_close(&params).await,
             "session/set_config_option" => {
                 let id = s(&params, "sessionId").to_string();
                 self.selection(&id)?;
@@ -618,31 +392,7 @@ impl Agent {
                 self.select(&id, "mode", s(&params, "modeId")).await?;
                 Ok(json!({}))
             }
-            "session/prompt" => {
-                let id = s(&params, "sessionId").to_string();
-                self.unprompted.lock().remove(&id);
-                self.prompt_requests
-                    .lock()
-                    .insert(request_id.to_string(), id.clone());
-                let (responded_tx, responded) = watch::channel(false);
-                self.responded
-                    .lock()
-                    .insert(request_id.to_string(), responded_tx);
-                let r = self
-                    .clone()
-                    .prompt(
-                        &id,
-                        params
-                            .get("prompt")
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default(),
-                        responded,
-                    )
-                    .await;
-                self.prompt_requests.lock().remove(&request_id.to_string());
-                r
-            }
+            "session/prompt" => self.session_prompt(&params, request_id).await,
             // Interim extension until ACP has native mid-turn steering.
             "_session/steering" => {
                 let (id, blocks) = parse_steering(&params)?;
@@ -650,6 +400,273 @@ impl Agent {
             }
             other => Err(AcpError::method_not_found(other)),
         }
+    }
+
+    fn initialize(&self, params: &Value) -> R<Value> {
+        let caps = params.get("clientCapabilities");
+        *self.caps.lock() = parse_caps(caps);
+        let mut auth = json!({"description": "Run `opencode-rs auth login` in the terminal", "name": "Login with opencode-rs", "id": AUTH_METHOD_ID});
+        if caps
+            .and_then(|c| c.pointer("/auth/terminal"))
+            .is_some_and(|t| t.as_bool().unwrap_or(!t.is_null()))
+        {
+            auth["type"] = json!("terminal");
+            auth["args"] = json!(["--login"]);
+        }
+        if caps.and_then(|c| c.pointer("/_meta/terminal-auth")) == Some(&Value::Bool(true)) {
+            auth["_meta"] = json!({"terminal-auth": {"command": crate::cli::spec::CLI_NAME, "args": ["auth", "login"], "label": "OpenCode Login"}});
+        }
+        Ok(json!({
+            "protocolVersion": 1,
+            "agentCapabilities": {
+                "loadSession": true,
+                "mcpCapabilities": {"http": true, "sse": false},
+                "promptCapabilities": {"embeddedContext": true, "image": true},
+                "sessionCapabilities": {"additionalDirectories": {}, "close": {}, "delete": {}, "fork": {}, "list": {}, "resume": {}},
+                "_meta": {"opencode/child-session-updates": true},
+            },
+            "authMethods": [auth],
+            "_meta": {"steering": {"supported": true}},
+            "agentInfo": {"name": "OpenCode", "version": oc_util::version::VERSION},
+        }))
+    }
+
+    fn authenticate(params: &Value) -> R<Value> {
+        let m = s(&params, "methodId");
+        if m != AUTH_METHOD_ID {
+            return Err(AcpError::invalid_params(
+                format!("unknown auth method: {m}"),
+                json!({"methodId": m}),
+            ));
+        }
+        Ok(json!({}))
+    }
+
+    async fn session_new(&self, params: &Value, request_id: &Value) -> R<Value> {
+        let (cwd, dirs) = parse_directories(
+            params.get("cwd").unwrap_or(&Value::Null),
+            params.get("additionalDirectories"),
+        )?;
+        let servers = Self::check_mcp(params.get("mcpServers"))?;
+        self.catalog(&cwd).await?;
+        let mut body = json!({"location": {"directory": cwd}});
+        if !dirs.is_empty() {
+            body["permissions"] = Value::Array(directory_rules(&dirs));
+            body["metadata"] = json!({DIRECTORIES_KEY: dirs});
+        }
+        let created = self
+            .client
+            .call("session.create", Req::new().body(body))
+            .await
+            .map_err(classify)?
+            .get("data")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let (id, options, catalog) = self.attach(&created, &cwd, &servers).await?;
+        self.unprompted.lock().insert(id.clone());
+        self.pending_after(request_id, id.clone(), catalog);
+        Ok(json!({"sessionId": id, "configOptions": options}))
+    }
+
+    async fn session_load(&self, method: &str, params: &Value, request_id: &Value) -> R<Value> {
+        let (cwd, dirs) = parse_directories(
+            params.get("cwd").unwrap_or(&Value::Null),
+            params.get("additionalDirectories"),
+        )?;
+        let servers = Self::check_mcp(params.get("mcpServers"))?;
+        let session = self.get_session(s(&params, "sessionId"), &cwd).await?;
+        self.activate(&session, &dirs).await?;
+        let dir = s(session.get("location").unwrap_or(&Value::Null), "directory").to_string();
+        let (id, options, catalog) = self.attach(&session, &dir, &servers).await?;
+        if method == "session/load" {
+            if let Err(e) = self.replay(&id, &dir).await {
+                self.detach(&id);
+                return Err(e);
+            }
+            self.pending_after(request_id, id.clone(), catalog);
+            return Ok(
+                json!({"configOptions": self.current_options(&id).await.unwrap_or(options)}),
+            );
+        }
+        self.pending_after(request_id, id, catalog);
+        Ok(json!({"configOptions": options}))
+    }
+
+    async fn session_fork(&self, params: &Value, request_id: &Value) -> R<Value> {
+        let (cwd, dirs) = parse_directories(
+            params.get("cwd").unwrap_or(&Value::Null),
+            params.get("additionalDirectories"),
+        )?;
+        let servers = Self::check_mcp(params.get("mcpServers"))?;
+        let session = self.get_session(s(&params, "sessionId"), &cwd).await?;
+        let forked = self
+            .client
+            .call(
+                "session.fork",
+                Req::new()
+                    .path("sessionID", s(&session, "id"))
+                    .body(json!({})),
+            )
+            .await
+            .map_err(classify)?
+            .get("data")
+            .cloned()
+            .unwrap_or(Value::Null);
+        self.activate(&forked, &dirs).await?;
+        let dir = s(forked.get("location").unwrap_or(&Value::Null), "directory").to_string();
+        let (id, options, catalog) = self.attach(&forked, &dir, &servers).await?;
+        self.pending_after(request_id, id.clone(), catalog);
+        Ok(json!({"sessionId": id, "configOptions": options}))
+    }
+
+    async fn session_list(&self, params: &Value) -> R<Value> {
+        let mut req = Req::new();
+        if let Some(cwd) = params.get("cwd").filter(|c| !c.is_null()) {
+            req = req.query("directory", json!(parse_cwd(cwd)?));
+        }
+        req = req.query("order", json!("desc")).query("limit", json!(100));
+        if let Some(c) = params
+            .get("cursor")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+        {
+            req = req.query("cursor", json!(c));
+        }
+        let page = self
+            .client
+            .call("session.list", req)
+            .await
+            .map_err(classify)?;
+        let iso = |ms: i64| {
+            chrono::DateTime::from_timestamp_millis(ms)
+                .map(|d| d.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+                .unwrap_or_default()
+        };
+        let sessions: Vec<Value> = page
+            .get("data")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .map(|session| {
+                let mut o = Map::new();
+                o.insert("sessionId".into(), session["id"].clone());
+                o.insert(
+                    "cwd".into(),
+                    session
+                        .pointer("/location/directory")
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                );
+                let dirs = listed_directories(session);
+                if !dirs.is_empty() {
+                    o.insert("additionalDirectories".into(), json!(dirs));
+                }
+                let title = session
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+                    .unwrap_or_else(|| {
+                        format!(
+                            "{} session - {}",
+                            if session.get("parentID").is_some_and(|p| !p.is_null()) {
+                                "Child"
+                            } else {
+                                "New"
+                            },
+                            iso(session
+                                .pointer("/time/created")
+                                .and_then(Value::as_i64)
+                                .unwrap_or(0))
+                        )
+                    });
+                o.insert("title".into(), json!(title));
+                o.insert(
+                    "updatedAt".into(),
+                    json!(iso(session
+                        .pointer("/time/updated")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0))),
+                );
+                Value::Object(o)
+            })
+            .collect();
+        let mut out = json!({"sessions": sessions});
+        if let Some(n) = page.pointer("/cursor/next").and_then(Value::as_str) {
+            out["nextCursor"] = json!(n);
+        }
+        Ok(out)
+    }
+
+    async fn session_delete(&self, params: &Value) -> R<Value> {
+        let id = s(&params, "sessionId").to_string();
+        self.unprompted.lock().remove(&id);
+        self.cancel_turn(&id, true).await;
+        if id.starts_with("ses") {
+            match self
+                .client
+                .call("session.remove", Req::new().path("sessionID", &id))
+                .await
+            {
+                Ok(_) => {}
+                Err(e)
+                    if matches!(
+                        e.tag(),
+                        Some("SessionNotFoundError") | Some("InvalidRequestError")
+                    ) => {}
+                Err(e) => return Err(classify(e)),
+            }
+        }
+        self.detach(&id);
+        Ok(json!({}))
+    }
+
+    async fn session_close(&self, params: &Value) -> R<Value> {
+        let id = s(&params, "sessionId").to_string();
+        if !self.cancel_turn(&id, true).await && id.starts_with("ses") {
+            match self
+                .client
+                .call("session.interrupt", Req::new().path("sessionID", &id))
+                .await
+            {
+                Ok(_) => {}
+                Err(e)
+                    if matches!(
+                        e.tag(),
+                        Some("SessionNotFoundError") | Some("InvalidRequestError")
+                    ) => {}
+                Err(e) => return Err(classify(e)),
+            }
+        }
+        self.detach(&id);
+        self.discard_unprompted(&id).await;
+        Ok(json!({}))
+    }
+
+    async fn session_prompt(self: &Arc<Self>, params: &Value, request_id: &Value) -> R<Value> {
+        let id = s(&params, "sessionId").to_string();
+        self.unprompted.lock().remove(&id);
+        self.prompt_requests
+            .lock()
+            .insert(request_id.to_string(), id.clone());
+        let (responded_tx, responded) = watch::channel(false);
+        self.responded
+            .lock()
+            .insert(request_id.to_string(), responded_tx);
+        let r = self
+            .clone()
+            .prompt(
+                &id,
+                params
+                    .get("prompt")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default(),
+                responded,
+            )
+            .await;
+        self.prompt_requests.lock().remove(&request_id.to_string());
+        r
     }
 
     /// `discardUnprompted`: a session `session/new` created and nobody prompted is removed on close, unless another

@@ -37,7 +37,11 @@ pub(super) fn scan_bash(
     if depth > MAX_SUBSTITUTION_DEPTH || ctx.remaining < 0 {
         return Err(O::InvalidStructure);
     }
-    let shared = heredocs.is_some();
+    let scope = ListScope {
+        depth,
+        close,
+        shared: heredocs.is_some(),
+    };
     let mut state = new_state(start, heredocs, outer);
     let len = input.len();
     let mut index = start as isize - 1;
@@ -46,231 +50,15 @@ pub(super) fn scan_bash(
         if index as usize >= len {
             break;
         }
-        let i = index as usize;
         ctx.remaining -= 1;
         if ctx.remaining < 0 {
             return Err(O::InvalidStructure);
         }
-        let c = input.chars[i];
-        // Line continuations are removed before tokens are read.
-        if c == '\\' && input.is(i + 1, '\n') {
-            index += 1;
-            continue;
+        match scan_bash_char(input, &mut state, ctx, &scope, index)? {
+            Step::Next(next) => index = next,
+            Step::Stop => break,
+            Step::CloseAt(at) => return close_bash_list(input, state, ctx, at),
         }
-        if !state.word_started {
-            state.word_start = i;
-            if c == ' ' || c == '\t' {
-                continue;
-            }
-            if c == '}'
-                && state.words.is_empty()
-                && !state.redirect_target
-                && matches!(close, Some(Close::Brace | Close::Nofork))
-                && state.structures.is_empty()
-                && (shared || state.heredocs.borrow().is_empty())
-                && (close == Some(Close::Nofork)
-                    || input.sticky(&BRACE_CLOSE_AHEAD_RE, i + 1).is_some())
-            {
-                return close_bash_list(input, state, ctx, i);
-            }
-            if c == '}' {
-                return Err(if state.structures.is_empty() {
-                    O::InvalidStructure
-                } else {
-                    O::CompoundCommand
-                });
-            }
-            if let Some(step) = scan_bash_command_start(input, &mut state, i, depth, ctx)? {
-                index = step;
-                continue;
-            }
-        }
-        if c == '\\' && i + 1 >= len {
-            return Err(O::UnterminatedEscape);
-        }
-        if !state.assignment_word
-            && ("'\"\\".contains(c)
-                || (c == '$' && (input.is(i + 1, '\'') || input.is(i + 1, '"'))))
-        {
-            state.assignment_head_unsafe = true;
-        }
-        let in_case_pattern = state.structure_ref().map(|s| s.phase) == Some(Phase::Pattern);
-        // Elsewhere a parenthesized group inside a word is a Zsh glob qualifier, which can run code.
-        let array = (c == '=' || c == '(')
-            && state.assignment_word
-            && state.text.word.len() > 1
-            && state.text.word.ends_with('=')
-            && !state.text.word.ends_with("==")
-            && (state.command_word_index < 0
-                || state
-                    .raw_words
-                    .get(state.command_word_index as usize)
-                    .is_some_and(|w| has(BASH_ASSIGNMENT_DECLARATIONS, w)));
-        if c == '=' && (!state.word_started || array) && input.is(i + 1, '(') {
-            let end = scan_bash_nested(
-                input,
-                i + 2,
-                depth,
-                ctx,
-                &mut state.nested_commands,
-                Close::Paren,
-                None,
-            )?;
-            state.word_started = true;
-            state.text.word.push_str(input.slice(i, end + 1));
-            index = end as isize;
-            state.word_end = end + 1;
-            continue;
-        }
-        let unit = if BASH_UNIT_STARTS.contains(c) {
-            let allow = !state.assignment_word
-                && state.command_word_index >= 0
-                && !state
-                    .raw_words
-                    .first()
-                    .is_some_and(|w| has(BASH_DECLARATIONS, w));
-            scan_bash_unit(
-                input,
-                i,
-                depth,
-                ctx,
-                &mut state.nested_commands,
-                Mode::Word,
-                allow,
-                Some(&mut state.text),
-            )?
-        } else {
-            None
-        };
-        if let Some(unit) = unit {
-            state.word_started = true;
-            index = unit as isize;
-            state.word_end = unit + 1;
-            continue;
-        }
-        if c == '['
-            && !in_case_pattern
-            && !state.assignment_word
-            && !state.assignment_head_unsafe
-            && state.command_word_index < 0
-            && test(&RE_NAME, &state.text.word)
-        {
-            let mut subscript: Vec<CmdRef> = vec![];
-            let end = scan_bash_subscript(
-                input,
-                i + 1,
-                depth,
-                ctx,
-                &mut subscript,
-                &SPAN_ASSIGNMENT_SUBSCRIPT,
-            )?;
-            let assign = bash_operator(input, end + 1, &["+=", "="])?;
-            if assign.is_some() {
-                // Dash has no arrays and word-splits unquoted expansions inside `name[subscript]=value`.
-                if ctx.dialect == Dialect::Posix
-                    && test(&RE_DOLLAR_BACKTICK, input.slice(i + 1, end))
-                {
-                    return Err(O::InvalidStructure);
-                }
-                state.nested_commands.extend(subscript);
-                state.assignment_word = true;
-                state.text.word.push_str(input.slice(i, end + 1));
-                index = end as isize;
-                state.word_end = end + 1;
-                continue;
-            }
-        }
-        if c == '('
-            && (array
-                || ((in_case_pattern || ctx.dialect == Dialect::Bash)
-                    && test(&RE_PATTERN_TAIL, &state.text.word)))
-        {
-            let mode = if array {
-                ListMode::Array
-            } else {
-                ListMode::Pattern
-            };
-            let end = scan_bash_array_or_pattern(
-                input,
-                i,
-                depth + 1,
-                ctx,
-                &mut state.nested_commands,
-                mode,
-            )?;
-            if bash_crosses_heredoc(&state, input, i, end) {
-                return Err(O::Heredoc);
-            }
-            // Zsh ends an array assignment at its closing parenthesis, so text right after it starts a command.
-            if array && end + 1 < len && !" \t\n;&|<>)".contains(input.chars[end + 1]) {
-                return Err(O::InvalidStructure);
-            }
-            state.word_started = true;
-            state.text.word.push_str(input.slice(i, end + 1));
-            index = end as isize;
-            state.word_end = end + 1;
-            continue;
-        }
-        if c == '#' && !state.word_started {
-            match input.index_of_char('\n', i) {
-                None => break,
-                Some(newline) => {
-                    index = newline as isize - 1;
-                    continue;
-                }
-            }
-        }
-        if "<>&|;\n".contains(c) {
-            index = scan_bash_operator_or_separator(input, &mut state, i, depth, ctx)?;
-            continue;
-        }
-        if in_case_pattern && c == ')' {
-            finish_bash_word(input, &mut state, ctx);
-            index -= 1;
-            continue;
-        }
-        if c == ')' {
-            if close != Some(Close::Paren)
-                || !state.structures.is_empty()
-                || (!shared && !state.heredocs.borrow().is_empty())
-            {
-                return Err(O::CompoundCommand);
-            }
-            return close_bash_list(input, state, ctx, i);
-        }
-        if c == '(' && ctx.dialect == Dialect::Zsh && state.word_started && !in_case_pattern {
-            if let Some(length) = input.sticky(&ZSH_GLOB_QUALIFIER_RE, i) {
-                let end = i + length - 1;
-                bash_append(&mut state.text, input.slice(i, end + 1));
-                index = end as isize;
-                state.word_end = end + 1;
-                continue;
-            }
-        }
-        if c == '(' {
-            return Err(if state.word_started {
-                O::DynamicExecution
-            } else {
-                O::CompoundCommand
-            });
-        }
-        if js_space(c) && !" \t\n".contains(c) {
-            return Err(O::InvalidStructure);
-        }
-        if c == ' ' || c == '\t' {
-            finish_bash_word(input, &mut state, ctx);
-            continue;
-        }
-        state.word_started = true;
-        if c == '='
-            && !state.assignment_word
-            && !state.assignment_head_unsafe
-            && test(&RE_NAME_PLUS, &state.text.word)
-        {
-            state.assignment_word = true;
-        }
-        bash_append_char(&mut state.text, c);
-        state.word_end = i + 1;
     }
 
     if let Some(close) = close {
@@ -284,6 +72,284 @@ pub(super) fn scan_bash(
         return Err(O::Heredoc);
     }
     close_bash_list(input, state, ctx, len)
+}
+
+/// The parts of a `scan_bash` call that stay fixed while its loop runs.
+struct ListScope {
+    depth: usize,
+    close: Option<Close>,
+    shared: bool,
+}
+
+/// What the `scan_bash` loop does after one character.
+enum Step {
+    /// Continue after setting the index to the last consumed one.
+    Next(isize),
+    /// Leave the loop (a comment ran to the end of input).
+    Stop,
+    /// Close the list at this index.
+    CloseAt(usize),
+}
+
+fn scan_bash_char(
+    input: &Input,
+    state: &mut BashState,
+    ctx: &mut BashContext,
+    scope: &ListScope,
+    index: isize,
+) -> R<Step> {
+    let i = index as usize;
+    let len = input.len();
+    let c = input.chars[i];
+    // Line continuations are removed before tokens are read.
+    if c == '\\' && input.is(i + 1, '\n') {
+        return Ok(Step::Next(index + 1));
+    }
+    if !state.word_started
+        && let Some(step) = scan_bash_word_start(input, state, ctx, scope, index)?
+    {
+        return Ok(step);
+    }
+    if c == '\\' && i + 1 >= len {
+        return Err(O::UnterminatedEscape);
+    }
+    if !state.assignment_word
+        && ("'\"\\".contains(c) || (c == '$' && (input.is(i + 1, '\'') || input.is(i + 1, '"'))))
+    {
+        state.assignment_head_unsafe = true;
+    }
+    let in_case_pattern = state.structure_ref().map(|s| s.phase) == Some(Phase::Pattern);
+    // Elsewhere a parenthesized group inside a word is a Zsh glob qualifier, which can run code.
+    let array = (c == '=' || c == '(')
+        && state.assignment_word
+        && state.text.word.len() > 1
+        && state.text.word.ends_with('=')
+        && !state.text.word.ends_with("==")
+        && (state.command_word_index < 0
+            || state
+                .raw_words
+                .get(state.command_word_index as usize)
+                .is_some_and(|w| has(BASH_ASSIGNMENT_DECLARATIONS, w)));
+    if let Some(step) = scan_bash_word_part(input, state, ctx, scope, i, in_case_pattern, array)? {
+        return Ok(step);
+    }
+    scan_bash_punctuation(input, state, ctx, scope, index, in_case_pattern)
+}
+
+/// The start of a word: skips blanks, closes a `}` list, or reads a command start.
+fn scan_bash_word_start(
+    input: &Input,
+    state: &mut BashState,
+    ctx: &mut BashContext,
+    scope: &ListScope,
+    index: isize,
+) -> R<Option<Step>> {
+    let i = index as usize;
+    let c = input.chars[i];
+    state.word_start = i;
+    if c == ' ' || c == '\t' {
+        return Ok(Some(Step::Next(index)));
+    }
+    if c == '}'
+        && state.words.is_empty()
+        && !state.redirect_target
+        && matches!(scope.close, Some(Close::Brace | Close::Nofork))
+        && state.structures.is_empty()
+        && (scope.shared || state.heredocs.borrow().is_empty())
+        && (scope.close == Some(Close::Nofork)
+            || input.sticky(&BRACE_CLOSE_AHEAD_RE, i + 1).is_some())
+    {
+        return Ok(Some(Step::CloseAt(i)));
+    }
+    if c == '}' {
+        return Err(if state.structures.is_empty() {
+            O::InvalidStructure
+        } else {
+            O::CompoundCommand
+        });
+    }
+    if let Some(step) = scan_bash_command_start(input, state, i, scope.depth, ctx)? {
+        return Ok(Some(Step::Next(step)));
+    }
+    Ok(None)
+}
+
+/// Nested constructs inside a word: `=(...)`, expansions, `name[subscript]=` and array or pattern groups.
+fn scan_bash_word_part(
+    input: &Input,
+    state: &mut BashState,
+    ctx: &mut BashContext,
+    scope: &ListScope,
+    i: usize,
+    in_case_pattern: bool,
+    array: bool,
+) -> R<Option<Step>> {
+    let depth = scope.depth;
+    let len = input.len();
+    let c = input.chars[i];
+    if c == '=' && (!state.word_started || array) && input.is(i + 1, '(') {
+        let end = scan_bash_nested(
+            input,
+            i + 2,
+            depth,
+            ctx,
+            &mut state.nested_commands,
+            Close::Paren,
+            None,
+        )?;
+        state.word_started = true;
+        state.text.word.push_str(input.slice(i, end + 1));
+        state.word_end = end + 1;
+        return Ok(Some(Step::Next(end as isize)));
+    }
+    let unit = if BASH_UNIT_STARTS.contains(c) {
+        let allow = !state.assignment_word
+            && state.command_word_index >= 0
+            && !state
+                .raw_words
+                .first()
+                .is_some_and(|w| has(BASH_DECLARATIONS, w));
+        scan_bash_unit(
+            input,
+            i,
+            depth,
+            ctx,
+            &mut state.nested_commands,
+            Mode::Word,
+            allow,
+            Some(&mut state.text),
+        )?
+    } else {
+        None
+    };
+    if let Some(unit) = unit {
+        state.word_started = true;
+        state.word_end = unit + 1;
+        return Ok(Some(Step::Next(unit as isize)));
+    }
+    if c == '['
+        && !in_case_pattern
+        && !state.assignment_word
+        && !state.assignment_head_unsafe
+        && state.command_word_index < 0
+        && test(&RE_NAME, &state.text.word)
+    {
+        let mut subscript: Vec<CmdRef> = vec![];
+        let end = scan_bash_subscript(
+            input,
+            i + 1,
+            depth,
+            ctx,
+            &mut subscript,
+            &SPAN_ASSIGNMENT_SUBSCRIPT,
+        )?;
+        let assign = bash_operator(input, end + 1, &["+=", "="])?;
+        if assign.is_some() {
+            // Dash has no arrays and word-splits unquoted expansions inside `name[subscript]=value`.
+            if ctx.dialect == Dialect::Posix && test(&RE_DOLLAR_BACKTICK, input.slice(i + 1, end)) {
+                return Err(O::InvalidStructure);
+            }
+            state.nested_commands.extend(subscript);
+            state.assignment_word = true;
+            state.text.word.push_str(input.slice(i, end + 1));
+            state.word_end = end + 1;
+            return Ok(Some(Step::Next(end as isize)));
+        }
+    }
+    if c == '('
+        && (array
+            || ((in_case_pattern || ctx.dialect == Dialect::Bash)
+                && test(&RE_PATTERN_TAIL, &state.text.word)))
+    {
+        let mode = if array {
+            ListMode::Array
+        } else {
+            ListMode::Pattern
+        };
+        let end =
+            scan_bash_array_or_pattern(input, i, depth + 1, ctx, &mut state.nested_commands, mode)?;
+        if bash_crosses_heredoc(state, input, i, end) {
+            return Err(O::Heredoc);
+        }
+        // Zsh ends an array assignment at its closing parenthesis, so text right after it starts a command.
+        if array && end + 1 < len && !" \t\n;&|<>)".contains(input.chars[end + 1]) {
+            return Err(O::InvalidStructure);
+        }
+        state.word_started = true;
+        state.text.word.push_str(input.slice(i, end + 1));
+        state.word_end = end + 1;
+        return Ok(Some(Step::Next(end as isize)));
+    }
+    Ok(None)
+}
+
+/// Comments, operators, parentheses, blanks and ordinary word characters.
+fn scan_bash_punctuation(
+    input: &Input,
+    state: &mut BashState,
+    ctx: &mut BashContext,
+    scope: &ListScope,
+    index: isize,
+    in_case_pattern: bool,
+) -> R<Step> {
+    let i = index as usize;
+    let c = input.chars[i];
+    if c == '#' && !state.word_started {
+        return Ok(match input.index_of_char('\n', i) {
+            None => Step::Stop,
+            Some(newline) => Step::Next(newline as isize - 1),
+        });
+    }
+    if "<>&|;\n".contains(c) {
+        let last = scan_bash_operator_or_separator(input, state, i, scope.depth, ctx)?;
+        return Ok(Step::Next(last));
+    }
+    if in_case_pattern && c == ')' {
+        finish_bash_word(input, state, ctx);
+        return Ok(Step::Next(index - 1));
+    }
+    if c == ')' {
+        if scope.close != Some(Close::Paren)
+            || !state.structures.is_empty()
+            || (!scope.shared && !state.heredocs.borrow().is_empty())
+        {
+            return Err(O::CompoundCommand);
+        }
+        return Ok(Step::CloseAt(i));
+    }
+    if c == '(' && ctx.dialect == Dialect::Zsh && state.word_started && !in_case_pattern {
+        if let Some(length) = input.sticky(&ZSH_GLOB_QUALIFIER_RE, i) {
+            let end = i + length - 1;
+            bash_append(&mut state.text, input.slice(i, end + 1));
+            state.word_end = end + 1;
+            return Ok(Step::Next(end as isize));
+        }
+    }
+    if c == '(' {
+        return Err(if state.word_started {
+            O::DynamicExecution
+        } else {
+            O::CompoundCommand
+        });
+    }
+    if js_space(c) && !" \t\n".contains(c) {
+        return Err(O::InvalidStructure);
+    }
+    if c == ' ' || c == '\t' {
+        finish_bash_word(input, state, ctx);
+        return Ok(Step::Next(index));
+    }
+    state.word_started = true;
+    if c == '='
+        && !state.assignment_word
+        && !state.assignment_head_unsafe
+        && test(&RE_NAME_PLUS, &state.text.word)
+    {
+        state.assignment_word = true;
+    }
+    bash_append_char(&mut state.text, c);
+    state.word_end = i + 1;
+    Ok(Step::Next(index))
 }
 
 // Steps return the last consumed index.
@@ -455,53 +521,16 @@ fn scan_bash_command_start(
     let snapshot = state
         .structure_ref()
         .map(|s| (s.kind, s.phase, s.pattern_started));
-    if let Some((_, Phase::Pattern, pattern_started)) = snapshot {
-        if !pattern_started && state.words.is_empty() && c == '(' {
-            state.structure().unwrap().pattern_started = true;
-            return Ok(Some(index as isize));
-        }
-        if c == '|' {
-            if state.words.is_empty() {
-                return Err(O::CompoundCommand);
-            }
-            finish_bash_word(input, state, ctx);
-            state.structure().unwrap().pattern_started = true;
-            return Ok(Some(index as isize));
-        }
-        if c == ')' {
-            if state.words.is_empty() {
-                return Err(O::CompoundCommand);
-            }
-            finish_bash_command(input, state, ctx, false, false);
-            let s = state.structure().unwrap();
-            s.phase = Phase::Body;
-            s.count = 0;
-            return Ok(Some(index as isize));
-        }
+    if let Some((_, Phase::Pattern, pattern_started)) = snapshot
+        && let Some(step) = scan_pattern_phase(input, state, ctx, index, pattern_started)?
+    {
+        return Ok(Some(step));
     }
-    if let Some((Kind::For, Phase::Header, _)) = snapshot {
-        if c == '(' && !input.is(index + 1, '(') {
-            let end = scan_bash_array_or_pattern(
-                input,
-                index,
-                depth + 1,
-                ctx,
-                &mut state.nested_commands,
-                ListMode::Array,
-            )?;
-            if bash_crosses_heredoc(state, input, index, end) {
-                return Err(O::Heredoc);
-            }
-            finish_bash_command(input, state, ctx, false, false);
-            // Zsh permits a sublist or brace group directly after the value list, without do/done.
-            let s = state.structure().unwrap();
-            s.phase = Phase::Do;
-            s.parenthesized = true;
-            if input.sticky(&DO_AHEAD_RE, end + 1).is_none() {
-                state.structures.pop();
-            }
-            return Ok(Some(end as isize));
-        }
+    if let Some((Kind::For, Phase::Header, _)) = snapshot
+        && c == '('
+        && !input.is(index + 1, '(')
+    {
+        return scan_for_value_list(input, state, ctx, index, depth).map(Some);
     }
     // `structure` in upstream is captured before this pop and stays the popped value afterwards.
     let mut stale: Option<(Kind, Phase)> = None;
@@ -548,58 +577,10 @@ fn scan_bash_command_start(
     } else {
         None
     };
-    if compound_open == Some("((") {
-        if for_header && !state.words.is_empty() {
-            return Err(O::CompoundCommand);
-        }
-        let span = if for_header {
-            &SPAN_FOR_ARITHMETIC
-        } else {
-            &SPAN_ARITHMETIC
-        };
-        match scan_bash_arithmetic(input, index + 2, depth, ctx, &mut state.commands, span)? {
-            Some(end) => {
-                if bash_crosses_heredoc(state, input, index, end) {
-                    return Err(O::Heredoc);
-                }
-                if !for_header && ctx.dialect == Dialect::Posix {
-                    // Dash reads `((` as two nested subshells, so posix reports both readings.
-                    let (commands, sub_end) = scan_bash(
-                        input,
-                        index + 1,
-                        depth + 1,
-                        ctx,
-                        Some(Close::Paren),
-                        None,
-                        None,
-                    )?;
-                    if sub_end != end {
-                        return Err(O::CompoundCommand);
-                    }
-                    let seen: HashSet<(String, Vec<String>)> =
-                        state.commands.iter().map(bash_command_key).collect();
-                    state.commands.extend(
-                        commands
-                            .into_iter()
-                            .filter(|c| !seen.contains(&bash_command_key(c))),
-                    );
-                }
-                if for_header {
-                    let s = state.structure().unwrap();
-                    s.phase = Phase::Do;
-                    s.saw_in = true;
-                } else {
-                    bash_statement(state);
-                    state.compound_end = true;
-                }
-                return Ok(Some(end as isize));
-            }
-            None => {
-                if for_header {
-                    return Err(O::InvalidStructure);
-                }
-            }
-        }
+    if compound_open == Some("((")
+        && let Some(end) = scan_arithmetic_command(input, state, ctx, index, depth, for_header)?
+    {
+        return Ok(Some(end));
     }
     if at_start
         && (c == '('
@@ -641,6 +622,133 @@ fn scan_bash_command_start(
         return Ok(Some(end as isize));
     }
     Ok(None)
+}
+
+/// Inside a `case` pattern list: `(`, `|` and `)` separate patterns.
+fn scan_pattern_phase(
+    input: &Input,
+    state: &mut BashState,
+    ctx: &mut BashContext,
+    index: usize,
+    pattern_started: bool,
+) -> R<Option<isize>> {
+    let c = input.chars[index];
+    if !pattern_started && state.words.is_empty() && c == '(' {
+        state.structure().unwrap().pattern_started = true;
+        return Ok(Some(index as isize));
+    }
+    if c == '|' {
+        if state.words.is_empty() {
+            return Err(O::CompoundCommand);
+        }
+        finish_bash_word(input, state, ctx);
+        state.structure().unwrap().pattern_started = true;
+        return Ok(Some(index as isize));
+    }
+    if c == ')' {
+        if state.words.is_empty() {
+            return Err(O::CompoundCommand);
+        }
+        finish_bash_command(input, state, ctx, false, false);
+        let s = state.structure().unwrap();
+        s.phase = Phase::Body;
+        s.count = 0;
+        return Ok(Some(index as isize));
+    }
+    Ok(None)
+}
+
+/// The parenthesized value list of a Zsh `for (...)` header.
+fn scan_for_value_list(
+    input: &Input,
+    state: &mut BashState,
+    ctx: &mut BashContext,
+    index: usize,
+    depth: usize,
+) -> R<isize> {
+    let end = scan_bash_array_or_pattern(
+        input,
+        index,
+        depth + 1,
+        ctx,
+        &mut state.nested_commands,
+        ListMode::Array,
+    )?;
+    if bash_crosses_heredoc(state, input, index, end) {
+        return Err(O::Heredoc);
+    }
+    finish_bash_command(input, state, ctx, false, false);
+    // Zsh permits a sublist or brace group directly after the value list, without do/done.
+    let s = state.structure().unwrap();
+    s.phase = Phase::Do;
+    s.parenthesized = true;
+    if input.sticky(&DO_AHEAD_RE, end + 1).is_none() {
+        state.structures.pop();
+    }
+    Ok(end as isize)
+}
+
+/// An `((` arithmetic command or `for ((` header. `None` when `((` does not close as arithmetic.
+fn scan_arithmetic_command(
+    input: &Input,
+    state: &mut BashState,
+    ctx: &mut BashContext,
+    index: usize,
+    depth: usize,
+    for_header: bool,
+) -> R<Option<isize>> {
+    if for_header && !state.words.is_empty() {
+        return Err(O::CompoundCommand);
+    }
+    let span = if for_header {
+        &SPAN_FOR_ARITHMETIC
+    } else {
+        &SPAN_ARITHMETIC
+    };
+    match scan_bash_arithmetic(input, index + 2, depth, ctx, &mut state.commands, span)? {
+        Some(end) => {
+            if bash_crosses_heredoc(state, input, index, end) {
+                return Err(O::Heredoc);
+            }
+            if !for_header && ctx.dialect == Dialect::Posix {
+                // Dash reads `((` as two nested subshells, so posix reports both readings.
+                let (commands, sub_end) = scan_bash(
+                    input,
+                    index + 1,
+                    depth + 1,
+                    ctx,
+                    Some(Close::Paren),
+                    None,
+                    None,
+                )?;
+                if sub_end != end {
+                    return Err(O::CompoundCommand);
+                }
+                let seen: HashSet<(String, Vec<String>)> =
+                    state.commands.iter().map(bash_command_key).collect();
+                state.commands.extend(
+                    commands
+                        .into_iter()
+                        .filter(|c| !seen.contains(&bash_command_key(c))),
+                );
+            }
+            if for_header {
+                let s = state.structure().unwrap();
+                s.phase = Phase::Do;
+                s.saw_in = true;
+            } else {
+                bash_statement(state);
+                state.compound_end = true;
+            }
+            Ok(Some(end as isize))
+        }
+        None => {
+            if for_header {
+                return Err(O::InvalidStructure);
+            }
+            Ok(None)
+        }
+    }
 }
 
 fn scan_bash_keyword(

@@ -144,36 +144,12 @@ pub(super) fn scan_bash_unit(
     if c == '$' && ctx.dialect != Dialect::Bash && zsh_evaluates(input, index) {
         return Err(O::DynamicExecution);
     }
-    if c == '$' && ctx.dialect != Dialect::Bash && (mode == Mode::Word || mode == Mode::Quoted) {
-        if let Some(n) = input.sticky(&ZSH_SUBSCRIPT_RE, index) {
-            let bracket = index + n;
-            let mut subscript = BashText::default();
-            let span = if mode == Mode::Quoted {
-                &SPAN_QUOTED_SUBSCRIPT
-            } else {
-                &SPAN_SUBSCRIPT
-            };
-            let end = scan_bash_span(
-                input,
-                bracket,
-                depth,
-                ctx,
-                commands,
-                span,
-                false,
-                Some(&mut subscript),
-            )?;
-            ctx.sink_bracket = true;
-            if bash_evaluates_expansion(&subscript, Evaluation::Arithmetic, ctx) {
-                return Err(O::DynamicExecution);
-            }
-            if let Some(text) = text.as_deref_mut() {
-                text.word.push_str(input.slice(index, bracket));
-                text.word.push_str(&subscript.word);
-                text.word.push(']');
-            }
-            return Ok(Some(end));
-        }
+    if c == '$'
+        && ctx.dialect != Dialect::Bash
+        && (mode == Mode::Word || mode == Mode::Quoted)
+        && let Some(n) = input.sticky(&ZSH_SUBSCRIPT_RE, index)
+    {
+        return scan_zsh_subscript(input, index, n, depth, ctx, commands, mode, text).map(Some);
     }
     let opener: Option<&str> = if c == '$' {
         bash_operator(input, index, &["$$", "$((", "$(", "${", "$[", "$'", "$\""])?
@@ -183,70 +159,14 @@ pub(super) fn scan_bash_unit(
         None
     };
     if opener == Some("$$") {
-        let quote_start = index + 2 + input.sticky(&LINE_CONTINUATION_RE, index + 2).unwrap_or(0);
-        if input.is(quote_start, '\'') {
-            let Some(next_quote) = input.index_of_char('\'', quote_start + 1) else {
-                return Err(O::UnterminatedQuote);
-            };
-            // Zsh and Bash 3.2 inside ${...} can parse $$'...' with ANSI-C escapes while Bash 5/Dash treat $$ as PID.
-            if input.slice(quote_start + 1, next_quote).contains('\\')
-                && input.includes("'", next_quote + 1)
-            {
-                return Err(O::UnterminatedQuote);
-            }
-        }
-        if let Some(text) = text.as_deref_mut() {
-            text.word.push_str("$$");
-        }
-        return Ok(Some(index + 1));
+        return scan_double_dollar(input, index, text).map(Some);
     }
     if mode == Mode::Word && opener == Some("$'") {
-        let (value, quote_end) = bash_ansi_quote(input, index + 1, ctx.dialect, true)?;
-        let first_quote = input
-            .index_of_char('\'', index + 2)
-            .map_or(-1, |v| v as isize);
-        // Dash does not support $'...' and closes the single-quoted span at the first `'`, even after `\`.
-        if quote_end as isize != first_quote
-            && ((ctx.dialect != Dialect::Bash && index >= 2 && input.is(index - 2, '$'))
-                || (ctx.dialect == Dialect::Posix
-                    && (input
-                        .index_of_char('\'', (first_quote + 1) as usize)
-                        .map_or(-1, |v| v as isize)
-                        < quote_end as isize
-                        || test(
-                            &RE_DOLLAR_QUOTE_POSIX,
-                            input.slice_from((first_quote + 1) as usize),
-                        ))))
-        {
-            return Err(O::UnterminatedQuote);
-        }
-        if let Some(text) = text.as_deref_mut() {
-            bash_append(text, &value);
-        }
-        return Ok(Some(quote_end));
+        return scan_ansi_quote_word(input, index, ctx, text).map(Some);
     }
     if mode == Mode::Arithmetic && opener == Some("$'") {
-        let quote = bash_ansi_quote(input, index + 1, ctx.dialect, true);
-        let first = input.index_of_char('\'', index + 2);
-        match quote {
-            Ok((value, end)) if Some(end) == first && !test(&RE_ARITH_QUOTE_REJECT, &value) => {
-                if let Some(text) = text.as_deref_mut() {
-                    bash_append(text, &value);
-                }
-            }
-            _ => return Err(O::InvalidStructure),
-        }
-        return scan_bash_span(
-            input,
-            index + 2,
-            depth,
-            ctx,
-            commands,
-            &SPAN_ARITHMETIC_QUOTE,
-            allow_bracket,
-            text,
-        )
-        .map(Some);
+        return scan_ansi_quote_arithmetic(input, index, depth, ctx, commands, allow_bracket, text)
+            .map(Some);
     }
     if mode == Mode::Word && c == '\'' {
         let Some(end) = input.index_of_char('\'', index + 1) else {
@@ -335,6 +255,131 @@ pub(super) fn scan_bash_unit(
         text.word.push_str(input.slice(index, end + 1));
     }
     Ok(end)
+}
+
+/// `$$` followed by a quote: rejects spans that Zsh and Bash 3.2 would parse as ANSI-C quotes.
+fn scan_double_dollar(input: &Input, index: usize, text: Option<&mut BashText>) -> R<usize> {
+    let quote_start = index + 2 + input.sticky(&LINE_CONTINUATION_RE, index + 2).unwrap_or(0);
+    if input.is(quote_start, '\'') {
+        let Some(next_quote) = input.index_of_char('\'', quote_start + 1) else {
+            return Err(O::UnterminatedQuote);
+        };
+        // Zsh and Bash 3.2 inside ${...} can parse $$'...' with ANSI-C escapes while Bash 5/Dash treat $$ as PID.
+        if input.slice(quote_start + 1, next_quote).contains('\\')
+            && input.includes("'", next_quote + 1)
+        {
+            return Err(O::UnterminatedQuote);
+        }
+    }
+    if let Some(text) = text {
+        text.word.push_str("$$");
+    }
+    Ok(index + 1)
+}
+
+/// A `$'...'` ANSI-C quote in a word.
+fn scan_ansi_quote_word(
+    input: &Input,
+    index: usize,
+    ctx: &mut BashContext,
+    text: Option<&mut BashText>,
+) -> R<usize> {
+    let (value, quote_end) = bash_ansi_quote(input, index + 1, ctx.dialect, true)?;
+    let first_quote = input
+        .index_of_char('\'', index + 2)
+        .map_or(-1, |v| v as isize);
+    // Dash does not support $'...' and closes the single-quoted span at the first `'`, even after `\`.
+    if quote_end as isize != first_quote
+        && ((ctx.dialect != Dialect::Bash && index >= 2 && input.is(index - 2, '$'))
+            || (ctx.dialect == Dialect::Posix
+                && (input
+                    .index_of_char('\'', (first_quote + 1) as usize)
+                    .map_or(-1, |v| v as isize)
+                    < quote_end as isize
+                    || test(
+                        &RE_DOLLAR_QUOTE_POSIX,
+                        input.slice_from((first_quote + 1) as usize),
+                    ))))
+    {
+        return Err(O::UnterminatedQuote);
+    }
+    if let Some(text) = text {
+        bash_append(text, &value);
+    }
+    Ok(quote_end)
+}
+
+/// A Zsh `$name[subscript]` reference; `n` is the length of the `$name` prefix.
+#[allow(clippy::too_many_arguments)]
+fn scan_zsh_subscript(
+    input: &Input,
+    index: usize,
+    n: usize,
+    depth: usize,
+    ctx: &mut BashContext,
+    commands: &mut Vec<CmdRef>,
+    mode: Mode,
+    mut text: Option<&mut BashText>,
+) -> R<usize> {
+    let bracket = index + n;
+    let mut subscript = BashText::default();
+    let span = if mode == Mode::Quoted {
+        &SPAN_QUOTED_SUBSCRIPT
+    } else {
+        &SPAN_SUBSCRIPT
+    };
+    let end = scan_bash_span(
+        input,
+        bracket,
+        depth,
+        ctx,
+        commands,
+        span,
+        false,
+        Some(&mut subscript),
+    )?;
+    ctx.sink_bracket = true;
+    if bash_evaluates_expansion(&subscript, Evaluation::Arithmetic, ctx) {
+        return Err(O::DynamicExecution);
+    }
+    if let Some(text) = text.as_deref_mut() {
+        text.word.push_str(input.slice(index, bracket));
+        text.word.push_str(&subscript.word);
+        text.word.push(']');
+    }
+    Ok(end)
+}
+
+/// A `$'...'` ANSI-C quote inside arithmetic, then the rest of the arithmetic quote span.
+fn scan_ansi_quote_arithmetic(
+    input: &Input,
+    index: usize,
+    depth: usize,
+    ctx: &mut BashContext,
+    commands: &mut Vec<CmdRef>,
+    allow_bracket: bool,
+    mut text: Option<&mut BashText>,
+) -> R<usize> {
+    let quote = bash_ansi_quote(input, index + 1, ctx.dialect, true);
+    let first = input.index_of_char('\'', index + 2);
+    match quote {
+        Ok((value, end)) if Some(end) == first && !test(&RE_ARITH_QUOTE_REJECT, &value) => {
+            if let Some(text) = text.as_deref_mut() {
+                bash_append(text, &value);
+            }
+        }
+        _ => return Err(O::InvalidStructure),
+    }
+    scan_bash_span(
+        input,
+        index + 2,
+        depth,
+        ctx,
+        commands,
+        &SPAN_ARITHMETIC_QUOTE,
+        allow_bracket,
+        text,
+    )
 }
 
 // Zsh flag groups such as ${(e)name} evaluate a value, and a modifier run with ~, such as $^~name or

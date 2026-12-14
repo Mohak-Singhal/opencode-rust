@@ -8,6 +8,16 @@ use super::tool_display::{render_tool, render_tool_error, tool_output_text};
 use super::{Render, Shared, key, part_id, projected_part_id, put, to_millis, truthy, ui};
 use crate::term::{EOL, write_stdout};
 
+/// The fields of a live event the per-type handlers of [`Shared::event`] read.
+#[derive(Clone, Copy)]
+struct EventCtx<'a> {
+    ty: &'a str,
+    data: &'a Value,
+    time: i64,
+    event_id: &'a str,
+    amid: &'a str,
+}
+
 impl Shared {
     pub(super) fn error(&self, error: &Value) {
         if !self.emit(
@@ -219,34 +229,16 @@ impl Shared {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        let ev = EventCtx {
+            ty,
+            data: &data,
+            time,
+            event_id,
+            amid: &amid,
+        };
         match ty {
-            "session.retry.scheduled" => {
-                let mut retry = Map::new();
-                put(&mut retry, "messageID", data.get("assistantMessageID"));
-                put(&mut retry, "attempt", data.get("attempt"));
-                put(&mut retry, "nextRetryAt", data.get("at"));
-                put(&mut retry, "error", data.get("error"));
-                let fields: Vec<(&str, Value)> =
-                    retry.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                if self.emit("retry", time, fields) {
-                    return;
-                }
-                let attempt = match data.get("attempt") {
-                    Some(Value::Number(n)) => n.to_string(),
-                    Some(v) => v.to_string(),
-                    None => "undefined".into(),
-                };
-                ui::println(&[
-                    &format!("{}!", ui::TEXT_WARNING_BOLD),
-                    &format!(
-                        "{}retrying (attempt {attempt}): {}",
-                        ui::TEXT_NORMAL,
-                        data.pointer("/error/message")
-                            .and_then(Value::as_str)
-                            .unwrap_or("undefined")
-                    ),
-                ]);
-            }
+            "session.retry.scheduled" => self.event_retry_scheduled(&ev),
+
             // Each retried attempt of a step starts it again.
             "session.step.started" if !r.steps.contains_key(&amid) => {
                 if !self.step(
@@ -291,74 +283,10 @@ impl Shared {
                 r.starts
                     .insert(key(kind, key(&amid, ordinal)), (part_id(event_id), time));
             }
-            "session.text.ended" | "session.reasoning.ended" => {
-                let kind = if ty == "session.text.ended" {
-                    "text"
-                } else {
-                    "reasoning"
-                };
-                let ordinal = data.get("ordinal").cloned().unwrap_or(Value::Null);
-                let started = r.starts.get(&key(kind, key(&amid, &ordinal))).cloned();
-                let metadata = if kind == "reasoning" {
-                    data.get("native").cloned()
-                } else {
-                    None
-                };
-                let text = data
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let (id, start) = started.unwrap_or_else(|| (part_id(event_id), time));
-                self.text(
-                    r,
-                    kind,
-                    id,
-                    &amid,
-                    ordinal.as_i64().unwrap_or(0),
-                    &text,
-                    metadata.as_ref(),
-                    start,
-                    time,
-                );
-            }
-            "session.tool.input.started" | "session.tool.called" => {
-                let k = key(&amid, data.get("id").and_then(Value::as_str).unwrap_or(""));
-                let current = r.tools.get(&k).cloned();
-                let called = ty == "session.tool.called";
-                let mut call = Map::new();
-                put(&mut call, "executed", data.get("executed"));
-                put(&mut call, "state", data.get("native"));
-                r.tools.insert(
-                    k,
-                    ToolState {
-                        id: current
-                            .as_ref()
-                            .map(|c| c.id.clone())
-                            .unwrap_or_else(|| part_id(event_id)),
-                        timestamp: current.as_ref().map(|c| c.timestamp).unwrap_or(time),
-                        name: if called {
-                            current
-                                .as_ref()
-                                .map(|c| c.name.clone())
-                                .unwrap_or_else(|| "tool".into())
-                        } else {
-                            data.get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string()
-                        },
-                        input: if called {
-                            data.get("input").cloned().unwrap_or(json!({}))
-                        } else {
-                            json!({})
-                        },
-                        raw: current.and_then(|c| c.raw),
-                        call: called.then_some(Value::Object(call)),
-                        metadata: json!({}),
-                    },
-                );
-            }
+            "session.text.ended" | "session.reasoning.ended" => self.event_text_ended(r, &ev),
+
+            "session.tool.input.started" | "session.tool.called" => self.event_tool_called(r, &ev),
+
             "session.tool.input.delta" | "session.tool.input.ended" | "session.tool.progress" => {
                 let k = key(&amid, data.get("id").and_then(Value::as_str).unwrap_or(""));
                 if let Some(t) = r.tools.get_mut(&k) {
@@ -377,96 +305,225 @@ impl Shared {
                     }
                 }
             }
-            "session.tool.success" | "session.tool.failed" => {
-                let success = ty == "session.tool.success";
-                let tid = data
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let current =
-                    r.tools
-                        .get(&key(&amid, &tid))
-                        .cloned()
-                        .unwrap_or_else(|| ToolState {
-                            id: part_id(event_id),
-                            timestamp: time,
-                            name: "tool".into(),
-                            input: json!({}),
-                            metadata: json!({}),
-                            ..Default::default()
-                        });
-                let mut result = Map::new();
-                put(&mut result, "executed", data.get("executed"));
-                put(&mut result, "state", data.get("native"));
-                let native = match (
-                    data.get("native").filter(|n| truthy(n)),
-                    current.call.as_ref().and_then(|c| c.get("state")),
-                ) {
-                    (Some(n), Some(Value::Object(prev))) => {
-                        let mut merged = prev.clone();
-                        if let Some(o) = n.as_object() {
-                            merged.extend(o.clone());
-                        }
-                        Some(Value::Object(merged))
-                    }
-                    (Some(n), _) => Some(
-                        n.as_object()
-                            .map(|o| Value::Object(o.clone()))
-                            .unwrap_or(json!({})),
-                    ),
-                    (None, prev) => prev.cloned(),
-                };
-                let mut item = Map::new();
-                item.insert("type".into(), json!("tool"));
-                item.insert("id".into(), json!(tid));
-                item.insert("name".into(), json!(current.name));
-                put(&mut item, "executed", data.get("executed"));
-                put(&mut item, "native", native.as_ref());
-                item.insert("time".into(), json!({"created": current.timestamp, "ran": current.timestamp, "completed": time}));
-                let mut metadata = Map::new();
-                if success {
-                    put(&mut metadata, "metadata", data.get("metadata"));
-                    put(&mut metadata, "content", data.get("content"));
-                }
-                put(&mut metadata, "providerCall", current.call.as_ref());
-                metadata.insert("providerResult".into(), Value::Object(result));
-                put(
-                    &mut metadata,
-                    "rawInput",
-                    current.raw.as_ref().map(|r| json!(r)).as_ref(),
-                );
-                let mut state = Map::new();
-                state.insert(
-                    "status".into(),
-                    json!(if success { "completed" } else { "error" }),
-                );
-                state.insert("input".into(), current.input.clone());
-                if success {
-                    put(&mut state, "metadata", data.get("metadata"));
-                    put(&mut state, "content", data.get("content"));
-                } else {
-                    let meta = data
-                        .get("metadata")
-                        .filter(|m| !m.is_null())
-                        .cloned()
-                        .unwrap_or(current.metadata.clone());
-                    state.insert("metadata".into(), meta);
-                    put(&mut state, "content", data.get("content"));
-                    put(&mut state, "error", data.get("error"));
-                }
-                item.insert("state".into(), Value::Object(state));
-                self.tool(
-                    r,
-                    current.id.clone(),
-                    &amid,
-                    &Value::Object(item),
-                    Value::Object(metadata),
-                    time,
-                );
-            }
+            "session.tool.success" | "session.tool.failed" => self.event_tool_finished(r, &ev),
+
             _ => {}
         }
+    }
+
+    fn event_retry_scheduled(&self, ev: &EventCtx) {
+        let EventCtx { data, time, .. } = *ev;
+        let mut retry = Map::new();
+        put(&mut retry, "messageID", data.get("assistantMessageID"));
+        put(&mut retry, "attempt", data.get("attempt"));
+        put(&mut retry, "nextRetryAt", data.get("at"));
+        put(&mut retry, "error", data.get("error"));
+        let fields: Vec<(&str, Value)> =
+            retry.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        if self.emit("retry", time, fields) {
+            return;
+        }
+        let attempt = match data.get("attempt") {
+            Some(Value::Number(n)) => n.to_string(),
+            Some(v) => v.to_string(),
+            None => "undefined".into(),
+        };
+        ui::println(&[
+            &format!("{}!", ui::TEXT_WARNING_BOLD),
+            &format!(
+                "{}retrying (attempt {attempt}): {}",
+                ui::TEXT_NORMAL,
+                data.pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("undefined")
+            ),
+        ]);
+    }
+
+    fn event_text_ended(&self, r: &mut Render, ev: &EventCtx) {
+        let EventCtx {
+            ty,
+            data,
+            time,
+            event_id,
+            amid,
+            ..
+        } = *ev;
+        let kind = if ty == "session.text.ended" {
+            "text"
+        } else {
+            "reasoning"
+        };
+        let ordinal = data.get("ordinal").cloned().unwrap_or(Value::Null);
+        let started = r.starts.get(&key(kind, key(&amid, &ordinal))).cloned();
+        let metadata = if kind == "reasoning" {
+            data.get("native").cloned()
+        } else {
+            None
+        };
+        let text = data
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let (id, start) = started.unwrap_or_else(|| (part_id(event_id), time));
+        self.text(
+            r,
+            kind,
+            id,
+            &amid,
+            ordinal.as_i64().unwrap_or(0),
+            &text,
+            metadata.as_ref(),
+            start,
+            time,
+        );
+    }
+
+    fn event_tool_called(&self, r: &mut Render, ev: &EventCtx) {
+        let EventCtx {
+            ty,
+            data,
+            time,
+            event_id,
+            amid,
+            ..
+        } = *ev;
+        let k = key(&amid, data.get("id").and_then(Value::as_str).unwrap_or(""));
+        let current = r.tools.get(&k).cloned();
+        let called = ty == "session.tool.called";
+        let mut call = Map::new();
+        put(&mut call, "executed", data.get("executed"));
+        put(&mut call, "state", data.get("native"));
+        r.tools.insert(
+            k,
+            ToolState {
+                id: current
+                    .as_ref()
+                    .map(|c| c.id.clone())
+                    .unwrap_or_else(|| part_id(event_id)),
+                timestamp: current.as_ref().map(|c| c.timestamp).unwrap_or(time),
+                name: if called {
+                    current
+                        .as_ref()
+                        .map(|c| c.name.clone())
+                        .unwrap_or_else(|| "tool".into())
+                } else {
+                    data.get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string()
+                },
+                input: if called {
+                    data.get("input").cloned().unwrap_or(json!({}))
+                } else {
+                    json!({})
+                },
+                raw: current.and_then(|c| c.raw),
+                call: called.then_some(Value::Object(call)),
+                metadata: json!({}),
+            },
+        );
+    }
+
+    fn event_tool_finished(&self, r: &mut Render, ev: &EventCtx) {
+        let EventCtx {
+            ty,
+            data,
+            time,
+            event_id,
+            amid,
+            ..
+        } = *ev;
+        let success = ty == "session.tool.success";
+        let tid = data
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let current = r
+            .tools
+            .get(&key(&amid, &tid))
+            .cloned()
+            .unwrap_or_else(|| ToolState {
+                id: part_id(event_id),
+                timestamp: time,
+                name: "tool".into(),
+                input: json!({}),
+                metadata: json!({}),
+                ..Default::default()
+            });
+        let mut result = Map::new();
+        put(&mut result, "executed", data.get("executed"));
+        put(&mut result, "state", data.get("native"));
+        let native = match (
+            data.get("native").filter(|n| truthy(n)),
+            current.call.as_ref().and_then(|c| c.get("state")),
+        ) {
+            (Some(n), Some(Value::Object(prev))) => {
+                let mut merged = prev.clone();
+                if let Some(o) = n.as_object() {
+                    merged.extend(o.clone());
+                }
+                Some(Value::Object(merged))
+            }
+            (Some(n), _) => Some(
+                n.as_object()
+                    .map(|o| Value::Object(o.clone()))
+                    .unwrap_or(json!({})),
+            ),
+            (None, prev) => prev.cloned(),
+        };
+        let mut item = Map::new();
+        item.insert("type".into(), json!("tool"));
+        item.insert("id".into(), json!(tid));
+        item.insert("name".into(), json!(current.name));
+        put(&mut item, "executed", data.get("executed"));
+        put(&mut item, "native", native.as_ref());
+        item.insert(
+            "time".into(),
+            json!({"created": current.timestamp, "ran": current.timestamp, "completed": time}),
+        );
+        let mut metadata = Map::new();
+        if success {
+            put(&mut metadata, "metadata", data.get("metadata"));
+            put(&mut metadata, "content", data.get("content"));
+        }
+        put(&mut metadata, "providerCall", current.call.as_ref());
+        metadata.insert("providerResult".into(), Value::Object(result));
+        put(
+            &mut metadata,
+            "rawInput",
+            current.raw.as_ref().map(|r| json!(r)).as_ref(),
+        );
+        let mut state = Map::new();
+        state.insert(
+            "status".into(),
+            json!(if success { "completed" } else { "error" }),
+        );
+        state.insert("input".into(), current.input.clone());
+        if success {
+            put(&mut state, "metadata", data.get("metadata"));
+            put(&mut state, "content", data.get("content"));
+        } else {
+            let meta = data
+                .get("metadata")
+                .filter(|m| !m.is_null())
+                .cloned()
+                .unwrap_or(current.metadata.clone());
+            state.insert("metadata".into(), meta);
+            put(&mut state, "content", data.get("content"));
+            put(&mut state, "error", data.get("error"));
+        }
+        item.insert("state".into(), Value::Object(state));
+        self.tool(
+            r,
+            current.id.clone(),
+            &amid,
+            &Value::Object(item),
+            Value::Object(metadata),
+            time,
+        );
     }
 
     /// `render.reconcile(messages)`: what the live events missed, from the projected messages.

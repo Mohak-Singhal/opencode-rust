@@ -150,6 +150,14 @@ pub(super) fn parse_url(value: &str) -> Result<Url, McpError> {
     })
 }
 
+/// What discovery found for this server, plus the state to persist once the issuer checks pass.
+struct Discovered {
+    authorization_server_url: String,
+    metadata: Option<AuthServerMetadata>,
+    resource_metadata: Option<ResourceMetadata>,
+    fresh: Option<DiscoveryState>,
+}
+
 async fn auth_internal(
     provider: &Provider,
     options: &AuthOptions,
@@ -168,14 +176,96 @@ async fn auth_internal(
             .and_then(|c| c.resource_metadata_url.as_deref())
             .and_then(|u| Url::parse(u).ok());
     }
+    let Discovered {
+        authorization_server_url,
+        metadata,
+        resource_metadata,
+        fresh,
+    } = discover(
+        provider,
+        fetch,
+        &server_url,
+        resource_metadata_url.as_ref(),
+        cached.as_ref(),
+    )
+    .await?;
+    let issuer = metadata
+        .as_ref()
+        .map(|m| m.issuer().to_string())
+        .unwrap_or_else(|| authorization_server_url.clone());
+    if options.authorization_code.is_some() {
+        check_callback_issuer(cached.as_ref(), &issuer)?;
+    }
+    if let Some(state) = fresh {
+        provider.save_discovery_state(state).await;
+    }
+    let resource =
+        provider.validate_resource_url(resource_metadata.as_ref().map(|r| r.resource()))?;
+    let scope = determine_scope(
+        options.scope.as_deref(),
+        resource_metadata.as_ref(),
+        metadata.as_ref(),
+        &provider.client_metadata(),
+    );
+
+    let client = resolve_client(
+        provider,
+        options,
+        fetch,
+        &ClientLookup {
+            authorization_server_url: &authorization_server_url,
+            metadata: metadata.as_ref(),
+            issuer: &issuer,
+            client_metadata: &client_metadata,
+            scope: scope.as_deref(),
+        },
+    )
+    .await?;
+
+    let exchange = TokenExchange {
+        fetch,
+        authorization_server_url: &authorization_server_url,
+        metadata: metadata.as_ref(),
+        resource: &resource,
+        issuer: &issuer,
+    };
+    if let Some(code) = &options.authorization_code {
+        validate_iss(options.iss.as_deref(), metadata.as_ref())?;
+        exchange_authorization_code(provider, &exchange, code, &client).await?;
+        return Ok(AuthResult::Authorized);
+    }
+
+    if try_refresh(provider, options, &exchange, &client).await? {
+        return Ok(AuthResult::Authorized);
+    }
+
+    let (authorization_url, verifier) = start_authorization(
+        &authorization_server_url,
+        metadata.as_ref(),
+        &client,
+        &provider.redirect_url(),
+        scope.as_deref(),
+        provider.state().as_deref(),
+        &resource,
+    )?;
+    provider.store.save_code_verifier(verifier).await?;
+    provider.redirect_to_authorization(authorization_url)?;
+    Ok(AuthResult::Redirect)
+}
+
+/// Uses the cached discovery state, filling in missing parts, or discovers from scratch.
+async fn discover(
+    provider: &Provider,
+    fetch: &Fetcher,
+    server_url: &Url,
+    resource_metadata_url: Option<&Url>,
+    cached: Option<&DiscoveryState>,
+) -> Result<Discovered, McpError> {
     let authorization_server_url: String;
     let metadata: Option<AuthServerMetadata>;
     let resource_metadata: Option<ResourceMetadata>;
     let mut fresh = None;
-    match cached
-        .as_ref()
-        .filter(|c| !c.authorization_server_url.is_empty())
-    {
+    match cached.filter(|c| !c.authorization_server_url.is_empty()) {
         Some(state) => {
             authorization_server_url = state.authorization_server_url.clone();
             metadata = match &state.authorization_server_metadata {
@@ -189,8 +279,8 @@ async fn auth_internal(
                 Some(r) => Some(r.clone()),
                 None => match discovery::discover_protected_resource(
                     fetch,
-                    &server_url,
-                    resource_metadata_url.as_ref(),
+                    server_url,
+                    resource_metadata_url,
                 )
                 .await
                 {
@@ -205,7 +295,7 @@ async fn auth_internal(
                 provider
                     .save_discovery_state(DiscoveryState {
                         authorization_server_url: authorization_server_url.clone(),
-                        resource_metadata_url: resource_metadata_url.as_ref().map(Url::to_string),
+                        resource_metadata_url: resource_metadata_url.map(Url::to_string),
                         resource_metadata: resource_metadata.clone(),
                         authorization_server_metadata: metadata.clone(),
                     })
@@ -214,66 +304,77 @@ async fn auth_internal(
         }
         None => {
             let info =
-                discovery::discover_server_info(fetch, &server_url, resource_metadata_url.as_ref())
-                    .await?;
+                discovery::discover_server_info(fetch, server_url, resource_metadata_url).await?;
             authorization_server_url = info.authorization_server_url;
             metadata = info.authorization_server_metadata;
             resource_metadata = info.resource_metadata;
             fresh = Some(DiscoveryState {
                 authorization_server_url: authorization_server_url.clone(),
-                resource_metadata_url: resource_metadata_url.as_ref().map(Url::to_string),
+                resource_metadata_url: resource_metadata_url.map(Url::to_string),
                 resource_metadata: resource_metadata.clone(),
                 authorization_server_metadata: metadata.clone(),
             });
         }
     }
-    let issuer = metadata
-        .as_ref()
-        .map(|m| m.issuer().to_string())
-        .unwrap_or_else(|| authorization_server_url.clone());
-    if options.authorization_code.is_some() {
-        let recorded = cached.as_ref().map(|c| {
-            c.authorization_server_metadata
-                .as_ref()
-                .map(|m| m.issuer().to_string())
-                .unwrap_or_else(|| c.authorization_server_url.clone())
-        });
-        match recorded {
-            None => {
-                return Err(McpError::other(format!(
-                    "Authorization server changed between redirect and callback (redirected to {}, callback resolved {}); refusing to send authorization_code/code_verifier to a different token endpoint",
-                    serde_json::to_string("discoveryState was not available on the callback leg; ensure your provider persists discoveryState alongside codeVerifier").unwrap(),
-                    serde_json::to_string(&issuer).unwrap()
-                )));
-            }
-            Some(recorded) if !discovery::issuers_match(&recorded, &issuer) => {
-                return Err(McpError::other(format!(
-                    "Authorization server changed between redirect and callback (redirected to {}, callback resolved {}); refusing to send authorization_code/code_verifier to a different token endpoint",
-                    serde_json::to_string(&recorded).unwrap(),
-                    serde_json::to_string(&issuer).unwrap()
-                )));
-            }
-            _ => {}
-        }
-    }
-    if let Some(state) = fresh {
-        provider.save_discovery_state(state).await;
-    }
-    let resource =
-        provider.validate_resource_url(resource_metadata.as_ref().map(|r| r.resource()))?;
-    let scope = determine_scope(
-        options.scope.as_deref(),
-        resource_metadata.as_ref(),
-        metadata.as_ref(),
-        &provider.client_metadata(),
-    );
+    Ok(Discovered {
+        authorization_server_url,
+        metadata,
+        resource_metadata,
+        fresh,
+    })
+}
 
+/// On the callback leg, refuses to send the code to an authorization server other than the one redirected to.
+fn check_callback_issuer(cached: Option<&DiscoveryState>, issuer: &str) -> Result<(), McpError> {
+    let recorded = cached.map(|c| {
+        c.authorization_server_metadata
+            .as_ref()
+            .map(|m| m.issuer().to_string())
+            .unwrap_or_else(|| c.authorization_server_url.clone())
+    });
+    match recorded {
+        None => {
+            return Err(McpError::other(format!(
+                "Authorization server changed between redirect and callback (redirected to {}, callback resolved {}); refusing to send authorization_code/code_verifier to a different token endpoint",
+                serde_json::to_string("discoveryState was not available on the callback leg; ensure your provider persists discoveryState alongside codeVerifier").unwrap(),
+                serde_json::to_string(issuer).unwrap()
+            )));
+        }
+        Some(recorded) if !discovery::issuers_match(&recorded, issuer) => {
+            return Err(McpError::other(format!(
+                "Authorization server changed between redirect and callback (redirected to {}, callback resolved {}); refusing to send authorization_code/code_verifier to a different token endpoint",
+                serde_json::to_string(&recorded).unwrap(),
+                serde_json::to_string(issuer).unwrap()
+            )));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Inputs for finding or registering the OAuth client.
+struct ClientLookup<'a> {
+    authorization_server_url: &'a str,
+    metadata: Option<&'a AuthServerMetadata>,
+    issuer: &'a str,
+    client_metadata: &'a Map<String, Value>,
+    scope: Option<&'a str>,
+}
+
+/// The stored client for this issuer, or a new one (client metadata document or dynamic registration).
+async fn resolve_client(
+    provider: &Provider,
+    options: &AuthOptions,
+    fetch: &Fetcher,
+    lookup: &ClientLookup<'_>,
+) -> Result<Map<String, Value>, McpError> {
+    let issuer = lookup.issuer;
     let raw_client = provider.client_information().await?;
-    let mut client = discard_if_issuer_mismatch(raw_client, &issuer);
+    let mut client = discard_if_issuer_mismatch(raw_client, issuer);
     if let Some(c) = &client
         && !c.contains_key("issuer")
     {
-        let stamped = stamp_issuer(c.clone(), &issuer);
+        let stamped = stamp_issuer(c.clone(), issuer);
         provider
             .store
             .save_client_information(stamped.clone())
@@ -288,8 +389,8 @@ async fn auth_internal(
                     "Existing OAuth client information is required when exchanging an authorization code",
                 ));
             }
-            let supports_cimd = metadata
-                .as_ref()
+            let supports_cimd = lookup
+                .metadata
                 .is_some_and(|m| m.client_id_metadata_document_supported());
             if let Some(url) = &provider.client_metadata_url
                 && !is_https_url(url)
@@ -311,55 +412,78 @@ async fn auth_internal(
                 _ => {
                     let registered = register_client(
                         fetch,
-                        &authorization_server_url,
-                        metadata.as_ref(),
-                        &client_metadata,
-                        scope.as_deref(),
+                        lookup.authorization_server_url,
+                        lookup.metadata,
+                        lookup.client_metadata,
+                        lookup.scope,
                     )
                     .await?;
-                    stamp_issuer(registered, &issuer)
+                    stamp_issuer(registered, issuer)
                 }
             };
             provider.store.save_client_information(info.clone()).await?;
             info
         }
     };
+    Ok(client)
+}
 
-    if let Some(code) = &options.authorization_code {
-        validate_iss(options.iss.as_deref(), metadata.as_ref())?;
-        let verifier = provider.code_verifier().await?;
-        let client_info = provider
-            .client_information()
-            .await?
-            .unwrap_or(client.clone());
-        let params = vec![
-            ("grant_type".to_string(), "authorization_code".to_string()),
-            ("code".to_string(), code.clone()),
-            ("code_verifier".to_string(), verifier),
-            ("redirect_uri".to_string(), provider.redirect_url()),
-        ];
-        let mut tokens = token_request(
-            fetch,
-            &authorization_server_url,
-            metadata.as_ref(),
-            params,
-            &client_info,
-            &resource,
-        )
-        .await?;
-        tokens.issuer = Some(issuer.clone());
-        provider.store.save_tokens(tokens).await?;
-        return Ok(AuthResult::Authorized);
-    }
+/// What a token request needs besides its grant parameters.
+struct TokenExchange<'a> {
+    fetch: &'a Fetcher,
+    authorization_server_url: &'a str,
+    metadata: Option<&'a AuthServerMetadata>,
+    resource: &'a Url,
+    issuer: &'a str,
+}
 
+async fn exchange_authorization_code(
+    provider: &Provider,
+    exchange: &TokenExchange<'_>,
+    code: &str,
+    client: &Map<String, Value>,
+) -> Result<(), McpError> {
+    let verifier = provider.code_verifier().await?;
+    let client_info = provider
+        .client_information()
+        .await?
+        .unwrap_or(client.clone());
+    let params = vec![
+        ("grant_type".to_string(), "authorization_code".to_string()),
+        ("code".to_string(), code.to_string()),
+        ("code_verifier".to_string(), verifier),
+        ("redirect_uri".to_string(), provider.redirect_url()),
+    ];
+    let mut tokens = token_request(
+        exchange.fetch,
+        exchange.authorization_server_url,
+        exchange.metadata,
+        params,
+        &client_info,
+        exchange.resource,
+    )
+    .await?;
+    tokens.issuer = Some(exchange.issuer.to_string());
+    provider.store.save_tokens(tokens).await?;
+    Ok(())
+}
+
+/// Refreshes stored tokens when possible. Returns true when new tokens were saved.
+async fn try_refresh(
+    provider: &Provider,
+    options: &AuthOptions,
+    exchange: &TokenExchange<'_>,
+    client: &Map<String, Value>,
+) -> Result<bool, McpError> {
+    let issuer = exchange.issuer;
     let mut tokens = provider.store.tokens().await?;
     if let Some(t) = &tokens {
         match &t.issuer {
-            Some(stored) if !discovery::issuers_match(stored, &issuer) => tokens = None,
+            Some(stored) if !discovery::issuers_match(stored, issuer) => tokens = None,
             Some(_) => {}
             None => {
                 let mut stamped = t.clone();
-                stamped.issuer = Some(issuer.clone());
+                stamped.issuer = Some(issuer.to_string());
                 provider.store.save_tokens(stamped.clone()).await?;
                 tokens = Some(stamped);
             }
@@ -373,12 +497,12 @@ async fn auth_internal(
             ("refresh_token".to_string(), refresh.clone()),
         ];
         match token_request(
-            fetch,
-            &authorization_server_url,
-            metadata.as_ref(),
+            exchange.fetch,
+            exchange.authorization_server_url,
+            exchange.metadata,
             params,
-            &client,
-            &resource,
+            client,
+            exchange.resource,
         )
         .await
         {
@@ -386,9 +510,9 @@ async fn auth_internal(
                 if new_tokens.refresh_token.is_none() {
                     new_tokens.refresh_token = Some(refresh);
                 }
-                new_tokens.issuer = Some(issuer.clone());
+                new_tokens.issuer = Some(issuer.to_string());
                 provider.store.save_tokens(new_tokens).await?;
-                return Ok(AuthResult::Authorized);
+                return Ok(true);
             }
             Err(error @ McpError::Other(_))
                 if error
@@ -403,19 +527,7 @@ async fn auth_internal(
             Err(_) => {}
         }
     }
-
-    let (authorization_url, verifier) = start_authorization(
-        &authorization_server_url,
-        metadata.as_ref(),
-        &client,
-        &provider.redirect_url(),
-        scope.as_deref(),
-        provider.state().as_deref(),
-        &resource,
-    )?;
-    provider.store.save_code_verifier(verifier).await?;
-    provider.redirect_to_authorization(authorization_url)?;
-    Ok(AuthResult::Redirect)
+    Ok(false)
 }
 
 fn is_https_url(value: &str) -> bool {

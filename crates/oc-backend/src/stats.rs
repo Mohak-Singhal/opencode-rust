@@ -133,49 +133,117 @@ fn median(values: &mut [f64]) -> Option<f64> {
 const FORK_FILTER: &str =
     "(session.fork_session_id IS NULL OR message.time_created >= session.time_created)";
 
+/// Running totals filled in by the per-section collectors of [`get`].
+#[derive(Default)]
+struct Acc {
+    sessions: HashSet<String>,
+    subagents: HashSet<String>,
+    activity: BTreeMap<String, i64>,
+    models: IndexMap<String, (Value, i64, Tokens, f64)>,
+    tools: IndexMap<String, (ToolTotals, Vec<f64>)>,
+    prompts: i64,
+    steps: i64,
+    tokens: Tokens,
+    cost: f64,
+    tool_totals: ToolTotals,
+}
+
+type MessageRow = (
+    String,
+    Option<String>,
+    String,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    [Option<f64>; 5],
+    Option<f64>,
+);
+
+fn project_filter_sql(input: &Input) -> &'static str {
+    if input.project.is_some() {
+        " AND session.project_id = ?"
+    } else {
+        ""
+    }
+}
+
+fn with_project(input: &Input, mut args: Vec<Sql>) -> Vec<Sql> {
+    if let Some(p) = &input.project {
+        args.push(Sql::Text(p.clone()));
+    }
+    args
+}
+
 /// `SessionStats.get`.
 pub fn get(db: &Database, input: Input) -> anyhow::Result<Result<Value, InvalidRange>> {
     let to = input.to.unwrap_or_else(crate::util::now_ms);
     if input.from.is_some_and(|f| f >= to) {
         return Ok(Err(InvalidRange));
     }
-    let project_sql = if input.project.is_some() {
-        " AND session.project_id = ?"
-    } else {
-        ""
-    };
-    let with_project = |mut args: Vec<Sql>| {
-        if let Some(p) = &input.project {
-            args.push(Sql::Text(p.clone()));
-        }
-        args
-    };
+    let project_sql = project_filter_sql(&input);
     let from = match input.from {
         Some(f) => f,
-        None => db
-            .with(|c| {
-                c.query_row(
-                    &format!(
-                        "SELECT min(message.time_created) FROM session_message AS message JOIN session_v2 AS session ON session.id = message.session_id WHERE message.type IN ('user', 'assistant') AND message.time_created < ? AND {FORK_FILTER}{project_sql}"
-                    ),
-                    rusqlite::params_from_iter(with_project(vec![Sql::Integer(to)]).iter()),
-                    |r| r.get::<_, Option<i64>>(0),
-                )
-            })?
-            .unwrap_or(to),
+        None => earliest_message_time(db, &input, project_sql, to)?,
     };
     let ranges = windows(from, to);
-    let mut sessions = HashSet::new();
-    let mut subagents = HashSet::new();
-    let mut activity: BTreeMap<String, i64> = BTreeMap::new();
-    let mut models: IndexMap<String, (Value, i64, Tokens, f64)> = IndexMap::new();
-    let mut tools: IndexMap<String, (ToolTotals, Vec<f64>)> = IndexMap::new();
-    let (mut prompts, mut steps, mut tokens, mut cost) = (0i64, 0i64, Tokens::default(), 0f64);
-    let mut tool_totals = ToolTotals::default();
+    let mut acc = Acc::default();
 
-    for (rf, rt) in &ranges {
-        let sql = format!(
-            "SELECT message.session_id, session.parent_id, message.type, message.time_created,
+    collect_message_stats(db, &input, project_sql, &ranges, &mut acc)?;
+    if input.tools != ToolMode::None {
+        for (rf, rt) in &ranges {
+            collect_tool_stats(db, &input, project_sql, (*rf, *rt), &mut acc)?;
+        }
+    }
+    collect_compaction_usage(db, &input, from, to, &mut acc)?;
+
+    Ok(Ok(build_stats_json(&input, from, to, acc)))
+}
+
+fn earliest_message_time(
+    db: &Database,
+    input: &Input,
+    project_sql: &str,
+    to: i64,
+) -> anyhow::Result<i64> {
+    Ok(db
+        .with(|c| {
+            c.query_row(
+                &format!(
+                    "SELECT min(message.time_created) FROM session_message AS message JOIN session_v2 AS session ON session.id = message.session_id WHERE message.type IN ('user', 'assistant') AND message.time_created < ? AND {FORK_FILTER}{project_sql}"
+                ),
+                rusqlite::params_from_iter(with_project(input, vec![Sql::Integer(to)]).iter()),
+                |r| r.get::<_, Option<i64>>(0),
+            )
+        })?
+        .unwrap_or(to))
+}
+
+fn collect_message_stats(
+    db: &Database,
+    input: &Input,
+    project_sql: &str,
+    ranges: &[(i64, i64)],
+    acc: &mut Acc,
+) -> anyhow::Result<()> {
+    for (rf, rt) in ranges {
+        let rows = query_message_rows(db, input, project_sql, *rf, *rt)?;
+        for row in rows {
+            record_message_row(input, acc, row);
+        }
+    }
+    Ok(())
+}
+
+fn query_message_rows(
+    db: &Database,
+    input: &Input,
+    project_sql: &str,
+    rf: i64,
+    rt: i64,
+) -> anyhow::Result<Vec<MessageRow>> {
+    let sql = format!(
+        "SELECT message.session_id, session.parent_id, message.type, message.time_created,
                 json_extract(message.data, '$.model.providerID'), json_extract(message.data, '$.model.id'),
                 json_extract(message.data, '$.model.variant'), json_extract(message.data, '$.tokens.input'),
                 json_extract(message.data, '$.tokens.output'), json_extract(message.data, '$.tokens.reasoning'),
@@ -183,121 +251,142 @@ pub fn get(db: &Database, input: Input) -> anyhow::Result<Result<Value, InvalidR
                 json_extract(message.data, '$.cost')
              FROM session_message AS message JOIN session_v2 AS session ON session.id = message.session_id
              WHERE message.type IN ('user', 'assistant') AND message.time_created >= ? AND message.time_created < ? AND {FORK_FILTER}{project_sql}"
-        );
-        type Row = (
-            String,
-            Option<String>,
-            String,
-            i64,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            [Option<f64>; 5],
-            Option<f64>,
-        );
-        let rows: Vec<Row> = db.with(|c| {
-            let mut s = c.prepare(&sql)?;
+    );
+    let rows: Vec<MessageRow> = db.with(|c| {
+        let mut s = c.prepare(&sql)?;
 
-            s.query_map(
-                rusqlite::params_from_iter(
-                    with_project(vec![Sql::Integer(*rf), Sql::Integer(*rt)]).iter(),
-                ),
-                |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                        [r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?],
-                        r.get(12)?,
-                    ))
-                },
-            )?
-            .collect()
-        })?;
-        for (sid, parent, kind, created, provider, model, variant, t, c) in rows {
-            if parent.is_none() {
-                sessions.insert(sid);
-            } else {
-                subagents.insert(sid);
-            }
-            if kind == "user" {
-                if parent.is_none() {
-                    prompts += 1;
-                }
-                continue;
-            }
-            steps += 1;
-            let row_tokens = Tokens {
-                input: t[0].unwrap_or(0.0),
-                output: t[1].unwrap_or(0.0),
-                reasoning: t[2].unwrap_or(0.0),
-                read: t[3].unwrap_or(0.0),
-                write: t[4].unwrap_or(0.0),
-            };
-            tokens.add(&row_tokens);
-            cost += c.unwrap_or(0.0);
-            *activity
-                .entry(date_key(&input.timezone, created))
-                .or_default() += 1;
-            let (Some(provider), Some(model)) = (
-                provider.filter(|p| !p.is_empty()),
-                model.filter(|m| !m.is_empty()),
-            ) else {
-                continue;
-            };
-            let key = format!("{provider}/{model}#{}", variant.clone().unwrap_or_default());
-            let entry = models.entry(key).or_insert_with(|| {
-                let mut r = json!({"id": model, "providerID": provider});
-                if let Some(v) = variant.filter(|v| !v.is_empty()) {
-                    r["variant"] = json!(v);
-                }
-                (r, 0, Tokens::default(), 0.0)
-            });
-            entry.1 += 1;
-            entry.3 += c.unwrap_or(0.0);
-            entry.2.add(&row_tokens);
-        }
+        s.query_map(
+            rusqlite::params_from_iter(
+                with_project(input, vec![Sql::Integer(rf), Sql::Integer(rt)]).iter(),
+            ),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    [r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?],
+                    r.get(12)?,
+                ))
+            },
+        )?
+        .collect()
+    })?;
+    Ok(rows)
+}
+
+fn record_message_row(input: &Input, acc: &mut Acc, row: MessageRow) {
+    let (sid, parent, kind, created, provider, model, variant, t, c) = row;
+    if parent.is_none() {
+        acc.sessions.insert(sid);
+    } else {
+        acc.subagents.insert(sid);
     }
+    if kind == "user" {
+        if parent.is_none() {
+            acc.prompts += 1;
+        }
+        return;
+    }
+    acc.steps += 1;
+    let row_tokens = Tokens {
+        input: t[0].unwrap_or(0.0),
+        output: t[1].unwrap_or(0.0),
+        reasoning: t[2].unwrap_or(0.0),
+        read: t[3].unwrap_or(0.0),
+        write: t[4].unwrap_or(0.0),
+    };
+    acc.tokens.add(&row_tokens);
+    acc.cost += c.unwrap_or(0.0);
+    *acc.activity
+        .entry(date_key(&input.timezone, created))
+        .or_default() += 1;
+    let (Some(provider), Some(model)) = (
+        provider.filter(|p| !p.is_empty()),
+        model.filter(|m| !m.is_empty()),
+    ) else {
+        return;
+    };
+    let key = format!("{provider}/{model}#{}", variant.clone().unwrap_or_default());
+    let entry = acc.models.entry(key).or_insert_with(|| {
+        let mut r = json!({"id": model, "providerID": provider});
+        if let Some(v) = variant.filter(|v| !v.is_empty()) {
+            r["variant"] = json!(v);
+        }
+        (r, 0, Tokens::default(), 0.0)
+    });
+    entry.1 += 1;
+    entry.3 += c.unwrap_or(0.0);
+    entry.2.add(&row_tokens);
+}
 
-    if input.tools != ToolMode::None {
-        for (rf, rt) in &ranges {
-            // Tool parts in `session_part`, then the inline content of messages that still have some (2.2.7).
-            let parts = format!(
-                "FROM session_part AS part JOIN session_message AS message ON message.id = part.message_id JOIN session_v2 AS session ON session.id = message.session_id
+/// Tool usage for one time window: totals only in summary mode, per-tool detail otherwise.
+fn collect_tool_stats(
+    db: &Database,
+    input: &Input,
+    project_sql: &str,
+    (rf, rt): (i64, i64),
+    acc: &mut Acc,
+) -> anyhow::Result<()> {
+    // Tool parts in `session_part`, then the inline content of messages that still have some (2.2.7).
+    let parts = format!(
+        "FROM session_part AS part JOIN session_message AS message ON message.id = part.message_id JOIN session_v2 AS session ON session.id = message.session_id
                  WHERE message.type = 'assistant' AND message.time_created >= ? AND message.time_created < ? AND {FORK_FILTER} AND part.type = 'tool'{project_sql}"
-            );
-            let base = format!(
-                "FROM session_message AS message JOIN session_v2 AS session ON session.id = message.session_id, json_each(message.data, '$.content') AS content
+    );
+    let base = format!(
+        "FROM session_message AS message JOIN session_v2 AS session ON session.id = message.session_id, json_each(message.data, '$.content') AS content
                  WHERE message.type = 'assistant' AND message.time_created >= ? AND message.time_created < ? AND {FORK_FILTER}
                    AND json_array_length(message.data, '$.content') > 0
                    AND json_extract(content.value, '$.type') = 'tool'{project_sql}"
-            );
-            let mut args = with_project(vec![Sql::Integer(*rf), Sql::Integer(*rt)]);
-            args.extend(with_project(vec![Sql::Integer(*rf), Sql::Integer(*rt)]));
-            if input.tools == ToolMode::Summary {
-                let sql = format!(
-                    "WITH calls AS MATERIALIZED (SELECT json_extract(part.data, '$.state.status') AS status {parts}
+    );
+    let mut args = with_project(input, vec![Sql::Integer(rf), Sql::Integer(rt)]);
+    args.extend(with_project(
+        input,
+        vec![Sql::Integer(rf), Sql::Integer(rt)],
+    ));
+    if input.tools == ToolMode::Summary {
+        return collect_tool_summary(db, &parts, &base, &args, acc);
+    }
+    collect_tool_detail(db, &parts, &base, &args, acc)
+}
+
+fn collect_tool_summary(
+    db: &Database,
+    parts: &str,
+    base: &str,
+    args: &[Sql],
+    acc: &mut Acc,
+) -> anyhow::Result<()> {
+    let sql = format!(
+        "WITH calls AS MATERIALIZED (SELECT json_extract(part.data, '$.state.status') AS status {parts}
                      UNION ALL SELECT json_extract(content.value, '$.state.status') AS status {base})
                      SELECT count(*), count(*) FILTER (WHERE status = 'completed'), count(*) FILTER (WHERE status = 'error'),
                             count(*) FILTER (WHERE status IS NULL OR status NOT IN ('completed', 'error')) FROM calls"
-                );
-                let row: (i64, i64, i64, i64) = db.with(|c| {
-                    c.query_row(&sql, rusqlite::params_from_iter(args.iter()), |r| {
-                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                    })
-                })?;
-                tool_totals.calls += row.0;
-                tool_totals.succeeded += row.1;
-                tool_totals.failed += row.2;
-                tool_totals.unfinished += row.3;
-                continue;
-            }
-            let sql = format!(
-                "SELECT json_extract(part.data, '$.name'), json_extract(part.data, '$.state.status'),
+    );
+    let row: (i64, i64, i64, i64) = db.with(|c| {
+        c.query_row(&sql, rusqlite::params_from_iter(args.iter()), |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+    })?;
+    acc.tool_totals.calls += row.0;
+    acc.tool_totals.succeeded += row.1;
+    acc.tool_totals.failed += row.2;
+    acc.tool_totals.unfinished += row.3;
+    Ok(())
+}
+
+fn collect_tool_detail(
+    db: &Database,
+    parts: &str,
+    base: &str,
+    args: &[Sql],
+    acc: &mut Acc,
+) -> anyhow::Result<()> {
+    let sql = format!(
+        "SELECT json_extract(part.data, '$.name'), json_extract(part.data, '$.state.status'),
                     CASE WHEN json_extract(part.data, '$.time.completed') IS NULL THEN NULL
                          ELSE json_extract(part.data, '$.time.completed') - coalesce(json_extract(part.data, '$.time.ran'), json_extract(part.data, '$.time.created')) END
                  {parts}
@@ -306,30 +395,37 @@ pub fn get(db: &Database, input: Input) -> anyhow::Result<Result<Value, InvalidR
                     CASE WHEN json_extract(content.value, '$.time.completed') IS NULL THEN NULL
                          ELSE json_extract(content.value, '$.time.completed') - coalesce(json_extract(content.value, '$.time.ran'), json_extract(content.value, '$.time.created')) END
                  {base}"
-            );
-            let rows: Vec<(Option<String>, Option<String>, Option<f64>)> = db.with(|c| {
-                let mut s = c.prepare(&sql)?;
+    );
+    let rows: Vec<(Option<String>, Option<String>, Option<f64>)> = db.with(|c| {
+        let mut s = c.prepare(&sql)?;
 
-                s.query_map(rusqlite::params_from_iter(args.iter()), |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })?
-                .collect()
-            })?;
-            for (name, status, duration) in rows {
-                tool_totals.add_status(status.as_deref());
-                let Some(name) = name.filter(|n| !n.is_empty()) else {
-                    continue;
-                };
-                let entry = tools.entry(name).or_default();
-                entry.0.add_status(status.as_deref());
-                if let Some(d) = duration {
-                    entry.1.push(d);
-                }
-            }
+        s.query_map(rusqlite::params_from_iter(args.iter()), |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect()
+    })?;
+    for (name, status, duration) in rows {
+        acc.tool_totals.add_status(status.as_deref());
+        let Some(name) = name.filter(|n| !n.is_empty()) else {
+            continue;
+        };
+        let entry = acc.tools.entry(name).or_default();
+        entry.0.add_status(status.as_deref());
+        if let Some(d) = duration {
+            entry.1.push(d);
         }
     }
+    Ok(())
+}
 
-    // Compaction usage recorded on the event log.
+/// Compaction usage recorded on the event log.
+fn collect_compaction_usage(
+    db: &Database,
+    input: &Input,
+    from: i64,
+    to: i64,
+    acc: &mut Acc,
+) -> anyhow::Result<()> {
     let ids: Vec<String> = db.with(|c| {
         let mut s = c.prepare(if input.project.is_some() {
             "SELECT id FROM session_v2 WHERE project_id = ?"
@@ -357,37 +453,45 @@ pub fn get(db: &Database, input: Input) -> anyhow::Result<Result<Value, InvalidR
                 .collect()
         })?;
         for data in rows {
-            let Ok(v) = serde_json::from_str::<Value>(&data) else {
-                continue;
-            };
-            let (Some(t), Some(c)) = (v.get("tokens"), v.get("cost").and_then(Value::as_f64))
-            else {
-                continue;
-            };
-            let n = |p: &str| t.pointer(p).and_then(Value::as_f64);
-            let (Some(i), Some(o), Some(r), Some(cr), Some(cw)) = (
-                n("/input"),
-                n("/output"),
-                n("/reasoning"),
-                n("/cache/read"),
-                n("/cache/write"),
-            ) else {
-                continue;
-            };
-            tokens.add(&Tokens {
-                input: i,
-                output: o,
-                reasoning: r,
-                read: cr,
-                write: cw,
-            });
-            cost += c;
+            record_compaction_usage(&data, acc);
         }
     }
+    Ok(())
+}
 
-    let days: Vec<(String, i64)> = activity.into_iter().collect();
-    let day_keys: Vec<String> = days.iter().map(|d| d.0.clone()).collect();
-    let tools_json = match input.tools {
+fn record_compaction_usage(data: &str, acc: &mut Acc) {
+    let Ok(v) = serde_json::from_str::<Value>(data) else {
+        return;
+    };
+    let (Some(t), Some(c)) = (v.get("tokens"), v.get("cost").and_then(Value::as_f64)) else {
+        return;
+    };
+    let n = |p: &str| t.pointer(p).and_then(Value::as_f64);
+    let (Some(i), Some(o), Some(r), Some(cr), Some(cw)) = (
+        n("/input"),
+        n("/output"),
+        n("/reasoning"),
+        n("/cache/read"),
+        n("/cache/write"),
+    ) else {
+        return;
+    };
+    acc.tokens.add(&Tokens {
+        input: i,
+        output: o,
+        reasoning: r,
+        read: cr,
+        write: cw,
+    });
+    acc.cost += c;
+}
+
+fn tools_json(
+    input: &Input,
+    tool_totals: &ToolTotals,
+    tools: IndexMap<String, (ToolTotals, Vec<f64>)>,
+) -> Value {
+    match input.tools {
         ToolMode::None => json!({"mode": "none"}),
         ToolMode::Summary => json!({"mode": "summary", "totals": tool_totals.json()}),
         ToolMode::Detail => {
@@ -406,14 +510,32 @@ pub fn get(db: &Database, input: Input) -> anyhow::Result<Result<Value, InvalidR
                 .collect();
             json!({"mode": "detail", "totals": tool_totals.json(), "usage": usage})
         }
-    };
+    }
+}
+
+fn build_stats_json(input: &Input, from: i64, to: i64, acc: Acc) -> Value {
+    let Acc {
+        sessions,
+        subagents,
+        activity,
+        models,
+        tools,
+        prompts,
+        steps,
+        tokens,
+        cost,
+        tool_totals,
+    } = acc;
+    let days: Vec<(String, i64)> = activity.into_iter().collect();
+    let day_keys: Vec<String> = days.iter().map(|d| d.0.clone()).collect();
+    let tools_json = tools_json(input, &tool_totals, tools);
     let mut model_list: Vec<(Value, i64, Tokens, f64)> = models.into_values().collect();
     model_list.sort_by(|a, b| {
         b.2.total()
             .partial_cmp(&a.2.total())
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    Ok(Ok(json!({
+    json!({
         "range": {"from": from, "to": to},
         "sessions": sessions.len(),
         "subagents": subagents.len(),
@@ -426,7 +548,7 @@ pub fn get(db: &Database, input: Input) -> anyhow::Result<Result<Value, InvalidR
         "streak": longest_streak(&day_keys),
         "activity": days.iter().map(|(date, steps)| json!({"date": date, "steps": steps})).collect::<Vec<_>>(),
         "models": model_list.into_iter().map(|(model, steps, t, c)| json!({"model": model, "steps": steps, "tokens": t.json(), "cost": c})).collect::<Vec<_>>(),
-    })))
+    })
 }
 
 #[cfg(test)]

@@ -149,9 +149,36 @@ pub fn normalize(input: &Value) -> NormalizeResult {
         unsupported_if_present(input, key, p(&[key]), &mut d);
     }
 
+    normalize_legacy_scalars(input, &mut encoded, &mut d);
+    normalize_references(input, &mut encoded, &mut d);
+    normalize_commands(input, &mut encoded, &mut d);
+    normalize_agents(input, &mut encoded, &mut d);
+    normalize_providers(input, &mut encoded, &mut d);
+    normalize_permissions(input, &mut encoded, &mut d);
+    normalize_plugins(input, &mut encoded, &mut d);
+    normalize_skills(input, &mut encoded, &mut d);
+    normalize_mcp(input, &mut encoded, &mut d);
+    normalize_compaction(input, &mut encoded, &mut d);
+    normalize_policies(input, &mut encoded, &mut d);
+    normalize_experimental(input, &mut encoded, &mut d);
+    normalize_watcher(input, &mut encoded, &mut d);
+    normalize_formatter(input, &mut encoded, &mut d);
+    normalize_lsp(input, &mut encoded, &mut d);
+    normalize_model(input, &mut encoded, &mut d);
+    normalize_native_atomic(input, &mut encoded, &mut d);
+    normalize_instructions(input, &mut encoded, &mut d);
+
+    NormalizeResult::Normalized {
+        encoded: Value::Object(encoded),
+        diagnostics: d,
+    }
+}
+
+/// Legacy `snapshot`, `autoupdate`, `update`, `autoshare` and `attachment` settings.
+fn normalize_legacy_scalars(input: &Obj, encoded: &mut Obj, d: &mut Diags) {
     let legacy_snapshots = input
         .get("snapshot")
-        .and_then(|v| decode_encoded::<bool>(v, p(&["snapshot"]), &mut d));
+        .and_then(|v| decode_encoded::<bool>(v, p(&["snapshot"]), d));
     let legacy_update = input.get("autoupdate").and_then(|v| {
         decode_value(
             |v| match v {
@@ -161,19 +188,19 @@ pub fn normalize(input: &Value) -> NormalizeResult {
             },
             v,
             p(&["autoupdate"]),
-            &mut d,
+            d,
         )
     });
     let native_update = input
         .get("update")
-        .and_then(|v| decode_encoded::<UpdatePolicy>(v, p(&["update"]), &mut d));
+        .and_then(|v| decode_encoded::<UpdatePolicy>(v, p(&["update"]), d));
     let legacy_share = input
         .get("autoshare")
-        .and_then(|v| decode_value(Value::as_bool, v, p(&["autoshare"]), &mut d))
+        .and_then(|v| decode_value(Value::as_bool, v, p(&["autoshare"]), d))
         .and_then(|b| b.then(|| json!("auto")));
     let legacy_media = input
         .get("attachment")
-        .and_then(|v| decode_encoded::<Media>(v, p(&["attachment"]), &mut d));
+        .and_then(|v| decode_encoded::<Media>(v, p(&["attachment"]), d));
     if let Some(m) = legacy_media {
         encoded.insert("media".into(), m);
     }
@@ -186,44 +213,43 @@ pub fn normalize(input: &Value) -> NormalizeResult {
         Some(Value::Bool(true)) => Some(json!("auto")),
         _ => None,
     };
-    if let Some(update) = prefer(migrated_update, native_update, p(&["update"]), &mut d) {
+    if let Some(update) = prefer(migrated_update, native_update, p(&["update"]), d) {
         encoded.insert("update".into(), update);
     }
     if let Some(share) = legacy_share {
         encoded.insert("share".into(), share);
     }
+}
 
-    // references
+fn normalize_references(input: &Obj, encoded: &mut Obj, d: &mut Diags) {
     let legacy_refs = decode_map(
         input.get("reference"),
         &p(&["reference"]),
-        &mut d,
+        d,
         decode_encoded::<Reference>,
     );
     let native_refs = decode_map(
         input.get("references"),
         &p(&["references"]),
-        &mut d,
+        d,
         decode_encoded::<Reference>,
     );
     let present = is_record(input.get("reference")) || is_record(input.get("references"));
     merge_map(
-        &mut encoded,
+        encoded,
         "references",
         to_obj(legacy_refs),
         to_obj(native_refs),
         present,
-        &mut d,
+        d,
     );
+}
 
-    // commands
-    let legacy_commands = decode_map(
-        input.get("command"),
-        &p(&["command"]),
-        &mut d,
-        |v, path, d| decode_value(legacy::decode_command, v, path, d),
-    );
-    diagnose_selection_map(input.get("command"), &p(&["command"]), &mut d);
+fn normalize_commands(input: &Obj, encoded: &mut Obj, d: &mut Diags) {
+    let legacy_commands = decode_map(input.get("command"), &p(&["command"]), d, |v, path, d| {
+        decode_value(legacy::decode_command, v, path, d)
+    });
+    diagnose_selection_map(input.get("command"), &p(&["command"]), d);
     let migrated_commands: Vec<(String, Value)> = legacy_commands
         .into_iter()
         .map(|(k, c)| (k, canonical::<Command>(legacy::migrate_command(&c))))
@@ -231,22 +257,24 @@ pub fn normalize(input: &Value) -> NormalizeResult {
     let native_commands = decode_map(
         input.get("commands"),
         &p(&["commands"]),
-        &mut d,
+        d,
         decode_encoded::<Command>,
     );
     let present = is_record(input.get("command")) || is_record(input.get("commands"));
     merge_map(
-        &mut encoded,
+        encoded,
         "commands",
         to_obj(migrated_commands),
         to_obj(native_commands),
         present,
-        &mut d,
+        d,
     );
+}
 
-    // agents
+/// Legacy `agent`/`mode`/`small_model` merged with native `agents`.
+fn normalize_agents(input: &Obj, encoded: &mut Obj, d: &mut Diags) {
     let mut legacy_agents = to_obj(
-        decode_map(input.get("agent"), &p(&["agent"]), &mut d, |v, path, d| {
+        decode_map(input.get("agent"), &p(&["agent"]), d, |v, path, d| {
             decode_value(legacy::decode_agent, v, path, d)
         })
         .into_iter()
@@ -258,7 +286,7 @@ pub fn normalize(input: &Value) -> NormalizeResult {
             |v| v.as_str().map(str::to_string),
             v,
             p(&["small_model"]),
-            &mut d,
+            d,
         )
     });
     let migrated_small_model = legacy::model_selection(legacy_small_model.as_deref(), None);
@@ -282,7 +310,7 @@ pub fn normalize(input: &Value) -> NormalizeResult {
         legacy_agents.insert("title".into(), Value::Object(title));
     }
     let mode_agents = to_obj(
-        decode_map(input.get("mode"), &p(&["mode"]), &mut d, |v, path, d| {
+        decode_map(input.get("mode"), &p(&["mode"]), d, |v, path, d| {
             decode_value(legacy::decode_agent, v, path, d)
         })
         .into_iter()
@@ -292,53 +320,55 @@ pub fn normalize(input: &Value) -> NormalizeResult {
         })
         .collect(),
     );
-    let migrated_agents = merge_maps(legacy_agents, mode_agents, &p(&["agents"]), &mut d);
+    let migrated_agents = merge_maps(legacy_agents, mode_agents, &p(&["agents"]), d);
     let native_agents = decode_map(
         input.get("agents"),
         &p(&["agents"]),
-        &mut d,
+        d,
         decode_encoded::<Agent>,
     );
-    diagnose_agent_unsupported(input.get("agent"), &p(&["agent"]), &mut d);
-    diagnose_agent_unsupported(input.get("mode"), &p(&["mode"]), &mut d);
+    diagnose_agent_unsupported(input.get("agent"), &p(&["agent"]), d);
+    diagnose_agent_unsupported(input.get("mode"), &p(&["mode"]), d);
     let present = migrated_small_model.is_some()
         || is_record(input.get("agent"))
         || is_record(input.get("mode"))
         || is_record(input.get("agents"));
     merge_map(
-        &mut encoded,
+        encoded,
         "agents",
         migrated_agents,
         to_obj(native_agents),
         present,
-        &mut d,
+        d,
     );
+}
 
-    // providers
-    let legacy_providers = migrate_providers(input.get("provider"), &mut d);
+fn normalize_providers(input: &Obj, encoded: &mut Obj, d: &mut Diags) {
+    let legacy_providers = migrate_providers(input.get("provider"), d);
     let native_providers = decode_map(
         input.get("providers"),
         &p(&["providers"]),
-        &mut d,
+        d,
         decode_encoded::<Provider>,
     );
     let present = is_record(input.get("provider")) || is_record(input.get("providers"));
     merge_map(
-        &mut encoded,
+        encoded,
         "providers",
         legacy_providers,
         to_obj(native_providers),
         present,
-        &mut d,
+        d,
     );
+}
 
-    // permissions
-    let tool_rules = migrate_tools(input.get("tools"), &mut d);
-    let permission_rules = migrate_permissions(input.get("permission"), &mut d);
+fn normalize_permissions(input: &Obj, encoded: &mut Obj, d: &mut Diags) {
+    let tool_rules = migrate_tools(input.get("tools"), d);
+    let permission_rules = migrate_permissions(input.get("permission"), d);
     let native_permissions = decode_list(
         input.get("permissions"),
         &p(&["permissions"]),
-        &mut d,
+        d,
         decode_encoded::<PermissionRule>,
     );
     let mut permissions = tool_rules;
@@ -347,18 +377,16 @@ pub fn normalize(input: &Value) -> NormalizeResult {
     if !permissions.is_empty() || is_array(input.get("permissions")) {
         encoded.insert("permissions".into(), Value::Array(permissions));
     }
+}
 
-    // plugins
-    let legacy_plugins = decode_list(
-        input.get("plugin"),
-        &p(&["plugin"]),
-        &mut d,
-        |v, path, d| decode_value(legacy::decode_plugin_spec, v, path, d),
-    );
+fn normalize_plugins(input: &Obj, encoded: &mut Obj, d: &mut Diags) {
+    let legacy_plugins = decode_list(input.get("plugin"), &p(&["plugin"]), d, |v, path, d| {
+        decode_value(legacy::decode_plugin_spec, v, path, d)
+    });
     let native_plugins = decode_list(
         input.get("plugins"),
         &p(&["plugins"]),
-        &mut d,
+        d,
         decode_encoded::<Plugin>,
     );
     if !legacy_plugins.is_empty()
@@ -370,19 +398,12 @@ pub fn normalize(input: &Value) -> NormalizeResult {
         plugins.extend(native_plugins);
         encoded.insert("plugins".into(), Value::Array(plugins));
     }
+}
 
-    normalize_skills(input, &mut encoded, &mut d);
-    normalize_mcp(input, &mut encoded, &mut d);
-    normalize_compaction(input, &mut encoded, &mut d);
-    normalize_policies(input, &mut encoded, &mut d);
-    normalize_experimental(input, &mut encoded, &mut d);
-    normalize_watcher(input, &mut encoded, &mut d);
-    normalize_formatter(input, &mut encoded, &mut d);
-    normalize_lsp(input, &mut encoded, &mut d);
-
+fn normalize_model(input: &Obj, encoded: &mut Obj, d: &mut Diags) {
     if let Some(model) = input
         .get("model")
-        .and_then(|v| decode_value(ModelSelection::decode, v, p(&["model"]), &mut d))
+        .and_then(|v| decode_value(ModelSelection::decode, v, p(&["model"]), d))
     {
         let model = ModelSelection {
             provider_id: legacy::provider_id(&model.provider_id),
@@ -397,7 +418,10 @@ pub fn normalize(input: &Value) -> NormalizeResult {
         }
         encoded.insert("model".into(), Value::Object(out));
     }
+}
 
+/// Native single-value settings, each overlaid onto the migrated result.
+fn normalize_native_atomic(input: &Obj, encoded: &mut Obj, d: &mut Diags) {
     type Atomic = fn(&Value, Vec<String>, &mut Diags) -> Option<Value>;
     let native_atomic: [(&str, Atomic); 14] = [
         ("$schema", |v, p, d| decode_encoded::<String>(v, p, d)),
@@ -421,24 +445,21 @@ pub fn normalize(input: &Value) -> NormalizeResult {
     ];
     for (key, f) in native_atomic {
         let Some(raw) = input.get(key) else { continue };
-        let Some(value) = f(raw, p(&[key]), &mut d) else {
+        let Some(value) = f(raw, p(&[key]), d) else {
             continue;
         };
-        overlay(&mut encoded, key, value, p(&[key]), &mut d);
+        overlay(encoded, key, value, p(&[key]), d);
     }
+}
 
+fn normalize_instructions(input: &Obj, encoded: &mut Obj, d: &mut Diags) {
     let instructions = decode_list(
         input.get("instructions"),
         &p(&["instructions"]),
-        &mut d,
+        d,
         decode_encoded::<String>,
     );
     if !instructions.is_empty() || is_array(input.get("instructions")) {
         encoded.insert("instructions".into(), Value::Array(instructions));
-    }
-
-    NormalizeResult::Normalized {
-        encoded: Value::Object(encoded),
-        diagnostics: d,
     }
 }
