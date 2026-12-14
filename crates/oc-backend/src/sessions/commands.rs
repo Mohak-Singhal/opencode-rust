@@ -15,6 +15,21 @@ use crate::util::{defect_chain, from_json};
 
 use super::{delivery, session_error};
 
+/// What a config command resolved to: a subagent run, or prompt text with optional agent/model switches.
+enum ConfigCommand {
+    Subagent {
+        agent: Option<String>,
+        model: Option<ModelRef>,
+        description: String,
+        text: String,
+    },
+    Prompt {
+        text: String,
+        agent: Option<String>,
+        model: Option<ModelRef>,
+    },
+}
+
 impl Engine {
     pub async fn activate_skill(
         &self,
@@ -175,97 +190,33 @@ impl Engine {
                 &body.text,
             ),
             crate::catalog::CommandDef::Mcp(prompt) => {
-                let args = oc_config::template::parse_arguments(&body.text);
-                let map: indexmap::IndexMap<String, String> = prompt
-                    .arguments
-                    .iter()
-                    .enumerate()
-                    .map(|(i, a)| (a.name.clone(), args.get(i).cloned().unwrap_or_default()))
-                    .collect();
-                let manager = self
-                    .mcp(&loc)
-                    .await
-                    .ok_or_else(|| failed("MCP is not available".into()))?;
-                let result = manager
-                    .prompt(&prompt.server, &prompt.name, Some(map))
-                    .await
-                    .map_err(|e| failed(e.to_string()))?;
-                let Some(result) = result else {
-                    return Err(failed(format!(
-                        "MCP prompt not found: {}:{}",
-                        prompt.server, prompt.name
-                    )));
-                };
-                result
-                    .messages
-                    .iter()
-                    .map(|m| {
-                        crate::catalog::prompt_message_text(
-                            m.get("content").unwrap_or(&Value::Null),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    .trim()
-                    .to_string()
+                self.mcp_prompt_text(&loc, prompt, &body, &failed).await?
             }
             crate::catalog::CommandDef::Config(command) => {
-                let agent = command.agent.clone();
-                let agents = self.agents(&loc).await;
-                let agent_info = agent.as_ref().and_then(|a| agents.items.get(a)).cloned();
-                if let Some(a) = &agent
-                    && agent_info.is_none()
+                match self
+                    .config_command_text(&loc, &session, command, &name, &body, &failed)
+                    .await?
                 {
-                    return Err(failed(format!("Agent not found: {a}")));
-                }
-                let model = match &command.model {
-                    Some(m) => Some(ModelRef {
-                        id: m.model.clone(),
-                        provider_id: m.provider_id.clone(),
-                        variant: m.variant.clone(),
-                    }),
-                    None => agent_info.as_ref().and_then(|a| a.model.clone()),
-                };
-                let subagent = command.subagent.or(command.subtask).unwrap_or(false)
-                    || agent_info
-                        .as_ref()
-                        .is_some_and(|a| a.mode == oc_core::agent::Mode::Subagent);
-                let shell = crate::catalog::template_shell(&loc);
-                let cwd = loc.directory().to_path_buf();
-                let text = oc_config::template::evaluate(&command.template, &body.text, |source| {
-                    let shell = shell.clone();
-                    let cwd = cwd.clone();
-                    async move {
-                        let out = tokio::process::Command::new(&shell)
-                            .arg("-c")
-                            .arg(&source)
-                            .current_dir(&cwd)
-                            .stdin(std::process::Stdio::null())
-                            .output()
+                    ConfigCommand::Subagent {
+                        agent,
+                        model,
+                        description,
+                        text,
+                    } => {
+                        return self
+                            .subagent_command(&loc, &session, agent, model, description, text, body)
                             .await
-                            .map_err(|e| e.to_string())?;
-                        let mut bytes = out.stdout;
-                        bytes.extend(out.stderr);
-                        Ok(String::from_utf8_lossy(&bytes).into_owned())
+                            .map_err(|e| match e {
+                                e @ ApiError::Typed { .. } => e,
+                                other => failed(other.to_string()),
+                            });
                     }
-                })
-                .await
-                .map_err(failed)?;
-                if subagent {
-                    let description = command.description.clone().unwrap_or_else(|| name.clone());
-                    return self
-                        .subagent_command(&loc, &session, agent, model, description, text, body)
-                        .await
-                        .map_err(|e| match e {
-                            e @ ApiError::Typed { .. } => e,
-                            other => failed(other.to_string()),
-                        });
+                    ConfigCommand::Prompt { text, agent, model } => {
+                        agent_switch = agent;
+                        model_switch = model;
+                        text
+                    }
                 }
-                if let Some(a) = agent.filter(|a| session.agent.as_deref() != Some(a)) {
-                    agent_switch = Some(a);
-                }
-                model_switch = model;
-                text
             }
         };
         if let Some(a) = agent_switch {
@@ -297,6 +248,112 @@ impl Engine {
                 e @ ApiError::Typed { .. } => e,
                 other => failed(other.to_string()),
             })
+    }
+
+    /// Renders an MCP prompt command into the prompt text.
+    async fn mcp_prompt_text(
+        &self,
+        loc: &Arc<crate::locations::Loc>,
+        prompt: &oc_mcp::Prompt,
+        body: &api::SessionCommandBody,
+        failed: &dyn Fn(String) -> ApiError,
+    ) -> Result<String, ApiError> {
+        let args = oc_config::template::parse_arguments(&body.text);
+        let map: indexmap::IndexMap<String, String> = prompt
+            .arguments
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.name.clone(), args.get(i).cloned().unwrap_or_default()))
+            .collect();
+        let manager = self
+            .mcp(loc)
+            .await
+            .ok_or_else(|| failed("MCP is not available".into()))?;
+        let result = manager
+            .prompt(&prompt.server, &prompt.name, Some(map))
+            .await
+            .map_err(|e| failed(e.to_string()))?;
+        let Some(result) = result else {
+            return Err(failed(format!(
+                "MCP prompt not found: {}:{}",
+                prompt.server, prompt.name
+            )));
+        };
+        Ok(result
+            .messages
+            .iter()
+            .map(|m| crate::catalog::prompt_message_text(m.get("content").unwrap_or(&Value::Null)))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_string())
+    }
+
+    /// Evaluates a config command's template and resolves its agent and model.
+    async fn config_command_text(
+        &self,
+        loc: &Arc<crate::locations::Loc>,
+        session: &SessionInfo,
+        command: &oc_config::schema::Command,
+        name: &str,
+        body: &api::SessionCommandBody,
+        failed: &dyn Fn(String) -> ApiError,
+    ) -> Result<ConfigCommand, ApiError> {
+        let agent = command.agent.clone();
+        let agents = self.agents(loc).await;
+        let agent_info = agent.as_ref().and_then(|a| agents.items.get(a)).cloned();
+        if let Some(a) = &agent
+            && agent_info.is_none()
+        {
+            return Err(failed(format!("Agent not found: {a}")));
+        }
+        let model = match &command.model {
+            Some(m) => Some(ModelRef {
+                id: m.model.clone(),
+                provider_id: m.provider_id.clone(),
+                variant: m.variant.clone(),
+            }),
+            None => agent_info.as_ref().and_then(|a| a.model.clone()),
+        };
+        let subagent = command.subagent.or(command.subtask).unwrap_or(false)
+            || agent_info
+                .as_ref()
+                .is_some_and(|a| a.mode == oc_core::agent::Mode::Subagent);
+        let shell = crate::catalog::template_shell(loc);
+        let cwd = loc.directory().to_path_buf();
+        let text = oc_config::template::evaluate(&command.template, &body.text, |source| {
+            let shell = shell.clone();
+            let cwd = cwd.clone();
+            async move {
+                let out = tokio::process::Command::new(&shell)
+                    .arg("-c")
+                    .arg(&source)
+                    .current_dir(&cwd)
+                    .stdin(std::process::Stdio::null())
+                    .output()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let mut bytes = out.stdout;
+                bytes.extend(out.stderr);
+                Ok(String::from_utf8_lossy(&bytes).into_owned())
+            }
+        })
+        .await
+        .map_err(failed)?;
+        if subagent {
+            let description = command
+                .description
+                .clone()
+                .unwrap_or_else(|| name.to_string());
+            return Ok(ConfigCommand::Subagent {
+                agent,
+                model,
+                description,
+                text,
+            });
+        }
+        let agent = agent.filter(|a| session.agent.as_deref() != Some(a));
+        Ok(ConfigCommand::Prompt { text, agent, model })
     }
 
     /// `Session.background`: moves backgroundable jobs; without a job service nothing is running.
