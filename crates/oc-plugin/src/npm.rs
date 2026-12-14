@@ -337,20 +337,27 @@ impl Npm {
                 target,
             ));
         }
-        std::fs::create_dir_all(dir).map_err(|e| failed(e.to_string()))?;
-        let root = oc_util::fs::canonicalize(dir).map_err(|e| failed(e.to_string()))?;
+        tokio::fs::create_dir_all(dir)
+            .await
+            .map_err(|e| failed(e.to_string()))?;
+        let root = oc_util::fs::canonicalize_async(dir)
+            .await
+            .map_err(|e| failed(e.to_string()))?;
         let staging = root.join(format!(
             ".staging-{}-{:032x}",
             now_ms(),
             rand::random::<u128>()
         ));
         let staged = async {
-            std::fs::create_dir_all(&staging).map_err(|e| failed(e.to_string()))?;
-            std::fs::write(staging.join("package.json"), "{}\n")
+            tokio::fs::create_dir_all(&staging)
+                .await
+                .map_err(|e| failed(e.to_string()))?;
+            tokio::fs::write(staging.join("package.json"), "{}\n")
+                .await
                 .map_err(|e| failed(e.to_string()))?;
             // Keep the user's registry configuration (`.npmrc` next to the cache dir, as upstream's NpmConfig).
-            if let Ok(npmrc) = std::fs::read(dir.join(".npmrc")) {
-                let _ = std::fs::write(staging.join(".npmrc"), npmrc);
+            if let Ok(npmrc) = tokio::fs::read(dir.join(".npmrc")).await {
+                let _ = tokio::fs::write(staging.join(".npmrc"), npmrc).await;
             }
             let mut command = tokio::process::Command::new(bun);
             command
@@ -395,7 +402,7 @@ impl Npm {
         let staged = match staged {
             Ok(staged) => staged,
             Err(error) => {
-                let _ = std::fs::remove_dir_all(&staging);
+                let _ = tokio::fs::remove_dir_all(&staging).await;
                 return Err(error);
             }
         };
@@ -407,13 +414,15 @@ impl Npm {
                 target,
             );
             if current.revision.is_some() && current.revision == staged.revision {
-                let _ = std::fs::remove_dir_all(&staging);
+                let _ = tokio::fs::remove_dir_all(&staging).await;
                 return Ok(current);
             }
         }
         let newest = Self::generations(dir).last().copied().unwrap_or(0);
         let generation = dir.join(now_ms().max(newest + 1).to_string());
-        std::fs::rename(&staging, &generation).map_err(|e| failed(e.to_string()))?;
+        tokio::fs::rename(&staging, &generation)
+            .await
+            .map_err(|e| failed(e.to_string()))?;
         let package = generation.join("node_modules").join(&staged.name);
         Ok(Installed {
             directory: package.to_string_lossy().into_owned(),

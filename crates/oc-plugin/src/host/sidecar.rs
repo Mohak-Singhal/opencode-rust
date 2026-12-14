@@ -144,7 +144,7 @@ impl Inner {
         let incoming: Arc<dyn Incoming> = Arc::new(Handler {
             inner: Arc::downgrade(self),
         });
-        std::fs::create_dir_all(&self.options.cwd).ok();
+        tokio::fs::create_dir_all(&self.options.cwd).await.ok();
         let sidecar = Sidecar::spawn(&bun, &script, &self.options.cwd, incoming)
             .map_err(|e| format!("Failed to start plugin host ({}): {e}", bun.display()))?;
         let init = sidecar

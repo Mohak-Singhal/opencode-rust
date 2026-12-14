@@ -94,7 +94,7 @@ impl PluginHost {
                         error.kind.as_ref().map(|s| s.as_str()),
                         error.data.as_deref(),
                     )
-                    .unwrap(),
+                    .expect("the match guard checked from_wire returned Some"),
                 ))
             }
             // The sidecar died while the hook ran: like a sidecar that is not running (above), no plugin hook
