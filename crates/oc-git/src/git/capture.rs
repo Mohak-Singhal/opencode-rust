@@ -276,9 +276,9 @@ impl Git {
         };
         let index = repository.git_directory.join("index");
         if copied {
-            let _ = std::fs::rename(&temporary, &index);
+            let _ = tokio::fs::rename(&temporary, &index).await;
         } else {
-            let _ = std::fs::remove_file(&index);
+            let _ = tokio::fs::remove_file(&index).await;
         }
     }
 
@@ -302,10 +302,10 @@ impl Git {
     /// Temporary indexes left by killed processes; age comes from the creation time in the name.
     async fn sweep_temporary_indexes(&self, repository: &Repository) {
         let cutoff = now_ms().saturating_sub(HOUR_MS);
-        let Ok(entries) = std::fs::read_dir(&repository.git_directory) else {
+        let Ok(mut entries) = tokio::fs::read_dir(&repository.git_directory).await else {
             return;
         };
-        for entry in entries.flatten() {
+        while let Ok(Some(entry)) = entries.next_entry().await {
             let name = entry.file_name().to_string_lossy().into_owned();
             let Some(rest) = name.strip_prefix(TEMPORARY_INDEX_PREFIX) else {
                 continue;

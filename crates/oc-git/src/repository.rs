@@ -54,10 +54,12 @@ pub const LOCAL_REPOSITORY_MESSAGE: &str = "Local file repositories are not supp
 pub const INVALID_BRANCH_MESSAGE: &str = "Branch must contain only alphanumeric characters, /, _, ., and -, and cannot start with - or contain ..";
 
 static GITHUB_PREFIXED: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^github:([^/\s]+)/([^/\s]+)$").unwrap());
-static SCP: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?:[^@/\s]+@)?([^:/\s]+):(.+)$").unwrap());
-static BRANCH: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[A-Za-z0-9/_.-]+$").unwrap());
-static UNSAFE_SEGMENT: Lazy<Regex> = Lazy::new(|| Regex::new(r"[\s/\\]").unwrap());
+    Lazy::new(|| Regex::new(r"^github:([^/\s]+)/([^/\s]+)$").expect("constant regex"));
+static SCP: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^(?:[^@/\s]+@)?([^:/\s]+):(.+)$").expect("constant regex"));
+static BRANCH: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^[A-Za-z0-9/_.-]+$").expect("constant regex"));
+static UNSAFE_SEGMENT: Lazy<Regex> = Lazy::new(|| Regex::new(r"[\s/\\]").expect("constant regex"));
 
 pub fn parse(input: &str) -> Option<Reference> {
     let cleaned = normalize_input(input);

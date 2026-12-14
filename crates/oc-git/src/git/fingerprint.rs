@@ -32,7 +32,8 @@ fn read_text(target: &Path) -> Option<String> {
     std::fs::read_to_string(target).ok()
 }
 
-static GITDIR_LINE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?m)^gitdir:\s*(.+)$").unwrap());
+static GITDIR_LINE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?m)^gitdir:\s*(.+)$").expect("constant regex"));
 
 /// `repo.fingerprint`. Covers linked worktrees (gitdir file + commondir), HEAD and the ref it
 /// points at, loose/packed/reftable refs, repository/worktree/global/XDG/system config, and the

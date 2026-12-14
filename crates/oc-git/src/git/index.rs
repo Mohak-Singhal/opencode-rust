@@ -11,7 +11,7 @@ use futures::StreamExt;
 use crate::process::{self, RunOptions};
 
 use super::support::{
-    TREE_ID, TempGuard, copy_index, embedded_repository, exists, index_fingerprint,
+    TREE_ID, TempGuard, copy_index_async, embedded_repository, exists, index_fingerprint,
     literal_pathspec, now_ms, nuls, oversized, p, repository_args, retry_concurrent_object_write,
     s, unique_suffix,
 };
@@ -330,8 +330,8 @@ impl Git {
         let current = repository.git_directory.join("index");
         let index = Self::temporary_index(repository);
         let _guard = TempGuard(index.clone());
-        if exists(&current).await && std::fs::hard_link(&current, &index).is_err() {
-            copy_index(&current, &index).map_err(|cause| {
+        if exists(&current).await && tokio::fs::hard_link(&current, &index).await.is_err() {
+            copy_index_async(&current, &index).await.map_err(|cause| {
                 OperationError::caused(
                     Operation::Refresh,
                     &repository.git_directory,
@@ -348,7 +348,7 @@ impl Git {
             if attempt > 0 {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            if std::fs::rename(&index, &current).is_ok() {
+            if tokio::fs::rename(&index, &current).await.is_ok() {
                 renamed = true;
                 break;
             }

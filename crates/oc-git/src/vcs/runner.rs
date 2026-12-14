@@ -27,14 +27,16 @@ const CFG: &[&str] = &[
     "core.quotepath=false",
 ];
 
-pub(super) static NAMED_REF_REJECT: Lazy<Regex> = Lazy::new(|| Regex::new(r"[~^:@{}\s]").unwrap());
-pub(super) static HEX_COMMIT: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[a-f0-9]{40,64}$").unwrap());
+pub(super) static NAMED_REF_REJECT: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"[~^:@{}\s]").expect("constant regex"));
+pub(super) static HEX_COMMIT: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^[a-f0-9]{40,64}$").expect("constant regex"));
 pub(super) static FULL_REF: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^refs/(heads|remotes)/.+").unwrap());
+    Lazy::new(|| Regex::new(r"^refs/(heads|remotes)/.+").expect("constant regex"));
 pub(super) static REMOTE_PREFIX: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^refs/remotes/[^/]+/").unwrap());
+    Lazy::new(|| Regex::new(r"^refs/remotes/[^/]+/").expect("constant regex"));
 pub(super) static REFLOG: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^([a-f0-9]+)\x00([^\n\r]+)$").unwrap());
+    Lazy::new(|| Regex::new(r"^([a-f0-9]+)\x00([^\n\r]+)$").expect("constant regex"));
 
 pub(super) struct Out {
     pub(super) exit_code: i32,

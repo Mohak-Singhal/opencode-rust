@@ -23,21 +23,24 @@ impl Git {
             return Ok(());
         }
         let lock = repository.git_directory.join("opencode-pack.lock");
-        let stale = std::fs::metadata(&lock)
+        let stale = tokio::fs::metadata(&lock)
+            .await
             .map(|m| mtime_ms(&m) < now_ms().saturating_sub(HOUR_MS))
             .unwrap_or(false);
         if stale {
-            let _ = std::fs::remove_file(&lock);
+            let _ = tokio::fs::remove_file(&lock).await;
         }
-        let acquired = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&lock)
-            .and_then(|mut f| {
-                use std::io::Write;
-                f.write_all(std::process::id().to_string().as_bytes())
-            })
-            .is_ok();
+        let acquired = async {
+            use tokio::io::AsyncWriteExt;
+            let mut f = tokio::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock)
+                .await?;
+            f.write_all(std::process::id().to_string().as_bytes()).await
+        }
+        .await
+        .is_ok();
         if !acquired {
             return Ok(());
         }
@@ -112,7 +115,7 @@ impl Git {
         }
         // Deletion is quick and must not stop halfway.
         for (_, file) in &loose {
-            let _ = std::fs::remove_file(file);
+            let _ = tokio::fs::remove_file(file).await;
         }
         let new_names: HashSet<String> = new_packs
             .iter()
@@ -124,7 +127,8 @@ impl Git {
         {
             // The index goes first so readers never see an index without its pack.
             for extension in [".idx", ".pack", ".rev", ".bitmap", ".mtimes"] {
-                let _ = std::fs::remove_file(pack_directory.join(format!("{pack}{extension}")));
+                let _ =
+                    tokio::fs::remove_file(pack_directory.join(format!("{pack}{extension}"))).await;
             }
         }
         Ok(())
