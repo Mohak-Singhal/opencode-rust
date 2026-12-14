@@ -34,7 +34,7 @@ fn valid_name(name: &str) -> bool {
     }
 }
 
-fn is_hex_commit(value: &str) -> bool {
+pub(super) fn is_hex_commit(value: &str) -> bool {
     (value.len() == 40 || value.len() == 64) && value.chars().all(|c| c.is_ascii_hexdigit())
 }
 

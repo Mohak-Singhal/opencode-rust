@@ -258,8 +258,8 @@ mod attached;
 mod revoke;
 mod select;
 
-use self::attach::{attach, closing, transition_attaching};
-use self::attached::{fail_pending, revoke_attached, settle_request, transition_attached};
+use self::attach::{attach, transition_attaching};
+use self::attached::{fail_pending, revoke_attached, transition_attached};
 use self::revoke::{dispose, sync_warning, transition_revoking};
 pub use self::select::{
     disconnected_after_dispatch, is_attached_connection, reconcile, select_attachment,

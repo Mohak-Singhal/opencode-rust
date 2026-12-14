@@ -214,7 +214,6 @@ mod format;
 mod render;
 
 use self::activity::render_activity;
-pub use self::activity::{Calendar, activity_calendar};
 use self::format::{
     Palette, format_duration, metric, n, palette, style, table_row, total_tokens, truncate,
 };

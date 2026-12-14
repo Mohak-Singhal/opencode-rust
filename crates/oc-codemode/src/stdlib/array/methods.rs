@@ -1,8 +1,8 @@
 //! The `Array.prototype` method implementations (join, search, slice/splice, sort, fill, flatMap, ...).
 
 use super::{
-    array_element, dense_of, items_of, mutable, opt_number, read_items, relative, splice_list,
-    this_array, with_items, wrap, wrap_dense,
+    array_element, dense_of, items_of, mutable, opt_number, read_items, relative, sort_array,
+    splice_list, this_array, with_items, wrap, wrap_dense,
 };
 use crate::interp::callback::{apply_collection_callback, invoke};
 use crate::interp::coerce::{Hint, coerce_to_string, with_primitives};
@@ -11,7 +11,6 @@ use crate::interp::function::{NResult, arg};
 use crate::interp::limits::{MAX_STRING_LENGTH, check_array_length, check_string_length};
 use crate::interp::references::reject_circular_insertion;
 use crate::interp::{Rt, Site};
-use crate::object::get;
 use crate::value::{JsStr, Value};
 
 pub(super) fn array_join(rt: &Rt, site: Site, this: Value, args: Vec<Value>) -> NResult {

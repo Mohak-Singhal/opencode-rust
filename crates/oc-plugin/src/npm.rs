@@ -469,6 +469,7 @@ impl Npm {
 
 mod spec;
 
+use self::spec::is_hex_commit;
 pub use self::spec::{Target, cache_key, is_installable, parse, sanitize};
 
 #[cfg(test)]

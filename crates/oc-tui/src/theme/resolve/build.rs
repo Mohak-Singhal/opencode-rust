@@ -1,6 +1,9 @@
 //! Resolution of an expanded theme definition: hue scales, token lookup, contextual overrides and the final view.
 
-use super::tokens::{Stateful, Theme};
+use super::tokens::{
+    Actions, BackgroundTokens, BgFeedback, DiffTokens, Feedback, FeedbackSet, MarkdownTokens,
+    Raised, Stateful, SyntaxTokens, TextTokens, Theme,
+};
 use super::{ACTION_STATES, ACTION_VARIANTS, FEEDBACK, merge};
 use crate::theme::color::Rgba;
 use crate::theme::v1::STEPS;

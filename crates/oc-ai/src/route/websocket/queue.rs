@@ -50,7 +50,7 @@ impl ByteBudget {
         }
     }
 
-    fn release(&self, bytes: usize) {
+    pub(super) fn release(&self, bytes: usize) {
         let bytes = budget_bytes(bytes);
         self.used
             .fetch_sub(bytes, std::sync::atomic::Ordering::AcqRel);

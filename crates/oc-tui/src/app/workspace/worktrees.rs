@@ -3,7 +3,6 @@
 use super::content_width;
 use crate::app::{App, Toast};
 use crate::ui::dialog::{Action, Body, Dialog, Opt, PromptDialog, Select, Size};
-use crate::ui::text::*;
 use crate::util::locale::abbreviate_home;
 use serde_json::{Value, json};
 

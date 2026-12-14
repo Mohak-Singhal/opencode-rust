@@ -5,20 +5,16 @@ mod headers;
 mod range;
 mod serve;
 
-pub(crate) use headers::is_not_modified;
-
 pub use headers::{CONTENT_SECURITY_POLICY, disposition, download_type, etag, http_date};
 pub use range::{Range, parse_range};
 pub use serve::{serve, serve_blob_content, serve_machine_file};
 
 #[cfg(test)]
 mod tests {
-    use super::headers::{basename, matches_if_range};
-    use super::serve::body;
+    use super::headers::{basename, is_not_modified, matches_if_range};
     use super::*;
     use crate::backend::{FsFile, FsSource};
-    use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
-    use axum::response::Response;
+    use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 
     /// `fs.test.ts` "serves file reads as downloads with explicit content headers" (2.2.7).
     #[test]

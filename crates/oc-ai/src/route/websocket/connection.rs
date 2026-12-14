@@ -3,7 +3,7 @@
 use super::error::{WsError, transport_error};
 use super::queue::MessageStream;
 use super::{client, open};
-use crate::error::{AIError, ErrorKind, TransportOperation};
+use crate::error::{AIError, TransportOperation};
 use crate::route::Headers;
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
