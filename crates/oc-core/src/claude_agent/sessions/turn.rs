@@ -1,6 +1,5 @@
 //! Running one turn: observing `claude` messages and settling the reply.
 
-use super::super::convert::ToolResult;
 use super::super::process::PendingTools;
 use super::super::session::Step;
 use super::super::sync::Record;

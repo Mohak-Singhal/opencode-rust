@@ -20,7 +20,7 @@ pub(crate) struct Target {
 }
 
 /// The browser tools and their skill, which an attachment allows together.
-fn access(effect: Effect) -> [PermissionRule; 2] {
+pub(crate) fn access(effect: Effect) -> [PermissionRule; 2] {
     let rule = |action: &str, resource: &str| PermissionRule {
         action: action.into(),
         resource: resource.into(),

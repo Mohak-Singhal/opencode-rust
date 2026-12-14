@@ -1,7 +1,7 @@
 //! Browsers registry: instance lookup, session watching, connection state steps and permission sync.
 
 use super::codec::control_for_features;
-use super::handle::{Handle, Instance};
+use super::handle::Instance;
 use super::machine::{ConnectionState, Effect as MachineEffect, Event, SyncResult};
 use super::{Browsers, CONTROL, machine};
 use oc_schema::types::LocationRef;

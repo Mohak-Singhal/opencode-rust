@@ -3,7 +3,6 @@
 use super::failure::BrowserResult;
 use super::{MAX_FILE_BYTES, files, tools};
 use base64::Engine;
-use oc_schema::types::Effect;
 use serde_json::{Map, Value, json};
 
 /// The `Browser.Command` the desktop retrieves: the action (`type` first, like its schema), the tab's

@@ -9,7 +9,7 @@ use crate::retry::Decision;
 use crate::usage::{Cost, calculate_cost};
 use oc_ai::AIError;
 use oc_schema::event::SessionEvent;
-use oc_schema::types::{FinishReason, SessionError};
+use oc_schema::types::SessionError;
 use std::sync::Arc;
 
 /// What the end of `attempt_inner` needs to pick the step's result.

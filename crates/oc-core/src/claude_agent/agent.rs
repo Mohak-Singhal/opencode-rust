@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use super::catalog::{CATALOG_KEY, Catalog, ProviderPlugin};
 use super::connection::{config_dirs, connection_env};
 use super::location::{Kv, Location};
-use super::{PROVIDER_ID, State, accounts, sessions, transcripts, websearch};
+use super::{PROVIDER_ID, State, accounts, register_integration, sessions, transcripts, websearch};
 use crate::bus::Bus;
 
 /// The plugin across locations, with the process-wide session registry.

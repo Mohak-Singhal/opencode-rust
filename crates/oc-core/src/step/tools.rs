@@ -278,9 +278,9 @@ pub(super) async fn fail_unsettled_calls(
 }
 
 /// What the join section decided (extracted from `attempt_inner`).
-struct JoinOutcome {
-    results: Vec<ToolRun>,
-    interrupted_while_waiting: bool,
+pub(super) struct JoinOutcome {
+    pub(super) results: Vec<ToolRun>,
+    pub(super) interrupted_while_waiting: bool,
 }
 
 /// Await every call, but watch for the first failure (upstream step.ts:206-227):
@@ -297,7 +297,7 @@ struct JoinOutcome {
 /// are directly testable: await every call, but the first Declined/Defect (or a
 /// non-handoff Interrupted) stops the siblings via `stop_tools`; a user stop gives
 /// listening tools `COOPERATIVE_STOP` to settle before interrupting the rest.
-async fn join_tool_runs(
+pub(super) async fn join_tool_runs(
     runs: &mut [Run],
     cancel: &CancellationToken,
     stream_interrupted: bool,

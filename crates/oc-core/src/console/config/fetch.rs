@@ -2,7 +2,7 @@
 
 use super::REQUEST_TIMEOUT;
 use super::error::{LoadError, shared, sso_required, status_failure};
-use super::snapshot::{Instruction, SkillRef, skills};
+use super::snapshot::{Instruction, SkillRef};
 use super::sso::sso_url;
 use crate::console::usage_limits::Http;
 use crate::shared_cache::SharedCache;

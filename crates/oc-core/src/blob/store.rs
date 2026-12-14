@@ -15,7 +15,7 @@ use crate::blob::{BlobAudio, BlobFile, BlobImage, BlobInfo, BlobVideo, Size};
 
 mod cursor;
 
-use cursor::{Anchor, CursorAnchor, make_cursor, parse_cursor};
+use cursor::{CursorAnchor, make_cursor, parse_cursor};
 
 /// blob_ + 12 lowercase hex + 14 base62; strict because the server names files after it.
 pub const ID_PATTERN: &str = "^blob_[0-9a-f]{12}[0-9A-Za-z]{14}$";

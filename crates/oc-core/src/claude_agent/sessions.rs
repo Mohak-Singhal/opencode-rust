@@ -9,7 +9,6 @@ mod prepare;
 mod request;
 mod turn;
 
-use super::sync;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,7 +20,6 @@ pub use self::isolation::{ISOLATION_ENV, ISOLATION_REMOVED, base_env};
 pub use self::ports::{Context, EmitFn, Fork, Io, Reporter, Storage};
 use self::prepare::get_record;
 pub use self::request::Request;
-use self::request::config_dir;
 pub use self::turn::is_cancelled;
 use self::turn::turn;
 

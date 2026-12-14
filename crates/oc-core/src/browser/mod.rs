@@ -27,7 +27,9 @@ mod tunnel_serve;
 use crate::bus::Bus;
 use crate::session::Sessions;
 use parking_lot::Mutex;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -39,7 +41,7 @@ use self::codec::encode_command;
 pub(crate) use self::codec::input_issue;
 pub use self::failure::{BrowserResult, RpcFailure};
 use self::handle::Instance;
-pub(crate) use self::requests::Target;
+use self::requests::access;
 
 pub mod egress;
 pub mod files;

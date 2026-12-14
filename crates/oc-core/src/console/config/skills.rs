@@ -1,16 +1,15 @@
 //! Loading and downloading the Console workspace skills.
 
-use super::error::LoadError;
-use super::fetch::{workspace, workspace_key};
-use super::snapshot::{ConsoleSkill, SkillRef, skills};
-use super::sso::{URI_COMPONENT, normalize_server};
-use super::{SKILL_TIMEOUT, load};
+use super::SKILL_TIMEOUT;
+use super::fetch::workspace_key;
+use super::snapshot::{ConsoleSkill, SkillRef};
+use super::sso::URI_COMPONENT;
 use crate::shared_cache;
 use crate::shared_cache::SharedCache;
 use oc_ai::credentials::CredentialValue;
 use oc_ai::credentials::flows::console::{credential_headers, server_url};
 use oc_ai::credentials::integration::{ConnectionInfo, Integrations};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::Arc;
 
 /// `loadSkills`: downloads the listed skills (at most 8 at a time), each shared by every location through the cache

@@ -1,7 +1,7 @@
 //! Recoveries and the retry decision taken before a failure is written to the session.
 
 use super::stream::{is_interrupted_stream, llm_failure_of, recovery_full};
-use super::{Outcome, RetryHook, StepError, attempt};
+use super::{Outcome, RetryHook, StepError};
 use crate::errors::from_ai;
 use crate::publisher::{Publisher, StepRecord};
 use crate::retry::{Decision, Policy};

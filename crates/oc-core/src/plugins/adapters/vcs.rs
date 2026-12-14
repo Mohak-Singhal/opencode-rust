@@ -3,7 +3,7 @@
 use super::super::Plugins;
 use async_trait::async_trait;
 use oc_plugin::ApiError;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::Weak;
 
 /// Runs one operation of a native VCS provider for a plugin (`rs:vcs.<id>.<op>`).

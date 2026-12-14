@@ -3,7 +3,6 @@
 use super::super::convert::ToolResult;
 use super::super::process::PendingTools;
 use super::super::session::ClaudeSession;
-use super::super::sync;
 use super::super::sync::Record;
 use super::IDLE;
 use parking_lot::Mutex;
