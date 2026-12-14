@@ -141,11 +141,13 @@ pub fn normalize(
     mime: &str,
     limits: &ImageLimits,
 ) -> Result<Normalized, ImageError> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(content_b64.as_bytes())
-        .map_err(|_| ImageError::Decode {
+    // `base64ToBytes` throws on invalid base64, and an empty payload is a decode error (v2.4.6 #69008).
+    if !crate::mime_inline::is_valid_base64(content_b64) {
+        return Err(ImageError::Decode {
             resource: resource.to_string(),
-        })?;
+        });
+    }
+    let bytes = crate::mime_inline::decode_lenient(content_b64);
     let decoded = image::load_from_memory(&bytes).map_err(|_| ImageError::Decode {
         resource: resource.to_string(),
     })?;
@@ -224,36 +226,12 @@ pub fn normalize(
 /// `normalizeImages` from `core/src/tool.ts`: every `image/*` file part with a base64 data
 /// URI is normalized; undecodable/oversized parts are dropped with a trailing note.
 pub fn normalize_content(content: Vec<ToolContent>, limits: &ImageLimits) -> Vec<ToolContent> {
-    let re = regex::Regex::new(r"(?s)^data:[^,]*;base64,(.*)$").unwrap();
     let mut out = Vec::with_capacity(content.len());
     let mut decode_failures = 0usize;
     let mut size_failures = 0usize;
     for item in content {
-        let ToolContent::File { uri, mime, name } = &item else {
-            out.push(item);
-            continue;
-        };
-        if !mime.starts_with("image/") {
-            out.push(item);
-            continue;
-        }
-        let Some(b64) = re
-            .captures(uri)
-            .and_then(|c| c.get(1))
-            .map(|m| m.as_str().to_string())
-        else {
-            out.push(item);
-            continue;
-        };
-        let resource = name
-            .clone()
-            .unwrap_or_else(|| format!("{mime} tool output"));
-        match normalize(&resource, &b64, mime, limits) {
-            Ok(result) => out.push(ToolContent::File {
-                uri: format!("data:{};base64,{}", result.mime, result.content),
-                mime: result.mime,
-                name: name.clone(),
-            }),
+        match normalize_item(item, limits) {
+            Ok(item) => out.push(item),
             Err(ImageError::Decode { .. }) => decode_failures += 1,
             Err(ImageError::Size { .. }) => size_failures += 1,
         }
@@ -275,6 +253,43 @@ pub fn normalize_content(content: Vec<ToolContent>, limits: &ImageLimits) -> Vec
     }
     out
 }
+
+/// One item of `normalizeImages`. The declared type is classified by its essence, and the payload must be valid
+/// base64 whose magic bytes, when recognized, name an image; the sniffed type replaces a mislabeled one (#69008).
+fn normalize_item(item: ToolContent, limits: &ImageLimits) -> Result<ToolContent, ImageError> {
+    let ToolContent::File { uri, mime, name } = &item else {
+        return Ok(item);
+    };
+    let declared = crate::mime_inline::essence(mime);
+    if !declared.starts_with("image/") {
+        return Ok(item);
+    }
+    let Some(b64) = DATA_URI_BASE64.captures(uri).and_then(|c| c.get(1)) else {
+        return Ok(item);
+    };
+    let b64 = b64.as_str();
+    let resource = |mime: &str| name.clone().unwrap_or_else(|| format!("{mime} tool output"));
+    if !crate::mime_inline::is_valid_base64(b64) {
+        return Err(ImageError::Decode { resource: resource(&declared) });
+    }
+    let detected = crate::mime_inline::detect_media_from_base64(b64);
+    if detected.is_some_and(|d| !d.starts_with("image/")) {
+        return Err(ImageError::Decode { resource: resource(&declared) });
+    }
+    let mime = detected.map(str::to_string).unwrap_or(declared);
+    let result = normalize(&resource(&mime), b64, &mime, limits)?;
+    Ok(ToolContent::File {
+        uri: format!("data:{};base64,{}", result.mime, result.content),
+        mime: result.mime,
+        name: name.clone(),
+    })
+}
+
+static DATA_URI_BASE64: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"(?s)^data:[^,]*;base64,(.*)$").unwrap());
+
+#[cfg(test)]
+mod sniff_tests;
 
 #[cfg(test)]
 mod tests {

@@ -12,6 +12,7 @@ pub mod html;
 pub mod image;
 pub mod jsdiff;
 pub mod mime;
+pub mod mime_inline;
 mod mime_db;
 pub mod patch;
 pub mod registry;

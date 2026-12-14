@@ -104,46 +104,19 @@ pub fn detect_media(bytes: &[u8]) -> Option<&'static str> {
     {
         return Some("image/webp");
     }
-    iso_bmff(bytes).or_else(|| offset_pdf_signature(bytes).then_some("application/pdf"))
+    // Audio, video and ISO-BMFF images share the model layer's sniffer so attachments, reads and stored blobs agree.
+    container(bytes).or_else(|| offset_pdf_signature(bytes).then_some("application/pdf"))
 }
 
-/// An `ftyp` box: AVIF, HEIC, QuickTime and M4A share MP4's container; the major brand tells them apart, and
-/// generic HEIF brands list `avif`/`avis` among the compatible brands that follow the minor version. (The same
-/// rule as `oc_ai::media::iso_bmff_media_type`.)
-fn iso_bmff(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.len() < 12 || &bytes[4..8] != b"ftyp" {
-        return None;
-    }
-    let brand = &bytes[8..12];
-    let box_end =
-        (u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize).min(bytes.len());
-    let compatible: Vec<&[u8]> = if box_end > 16 {
-        (0..(box_end - 16) / 4)
-            .map(|i| &bytes[16 + i * 4..20 + i * 4])
-            .collect()
-    } else {
-        vec![]
-    };
-    let generic = brand == b"mif1" || brand == b"msf1";
-    if brand == b"avif"
-        || brand == b"avis"
-        || (generic && compatible.iter().any(|b| *b == b"avif" || *b == b"avis"))
-    {
-        return Some("image/avif");
-    }
-    if generic
-        || [b"heic", b"heix", b"hevc", b"hevx"]
-            .iter()
-            .any(|b| brand == *b)
-    {
-        return Some("image/heic");
-    }
-    Some(match brand {
-        b"qt  " => "video/quicktime",
-        b"M4A " => "audio/mp4",
-        _ => "video/mp4",
+fn container(bytes: &[u8]) -> Option<&'static str> {
+    oc_util::media_sniff::detect_media_type(bytes).filter(|mime| {
+        mime.starts_with("audio/")
+            || mime.starts_with("video/")
+            || *mime == "image/avif"
+            || *mime == "image/heic"
     })
 }
+
 
 /// `Mime.isTextual`: text the model can read as-is (shared by webfetch and MCP results).
 pub fn is_textual(mime: &str) -> bool {
