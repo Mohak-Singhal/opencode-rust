@@ -1,7 +1,7 @@
 //! Catalog normalization into [`Snapshot`]s (eager and streaming), plus the included-model filters.
 
 use super::cost::{cost, mode_cost, released};
-use super::decode::{SourceMode, SourceModel, d_mode, d_model, d_provider};
+use super::decode::{SourceMode, SourceModel, SourceProvider, d_mode, d_model, d_provider};
 use super::route::{COMPATIBLE, Route, most_common, route};
 use super::{OPENAI_SUBSCRIPTIONS, Snapshot, TYPES, VoiceEntry};
 use crate::catalog::models_dev_v1::{is_v1, to_v2};
@@ -142,22 +142,15 @@ pub fn normalize_with_recommended(input: &Object, recommended: bool) -> Vec<Snap
     normalize_with_options(input, recommended, false)
 }
 
-/// One provider's normalization: models.dev entry -> snapshot, or None when the
-/// provider is skipped (subscription-only, undecodable, or no routed models).
-#[allow(clippy::too_many_arguments)]
-fn process_provider(
-    value: &Value,
+/// Decode every model of a provider and pair it with its API route; also collect voice entries.
+/// None when any model fails to decode, has an unsupported type, or no model is routed.
+fn collect_sources(
+    item: &SourceProvider<'_>,
+    provider_id: &str,
     recommended: bool,
-    speeds: bool,
-    subscriptions: &IndexMap<String, Vec<String>>,
     unknown: &mut IndexSet<String>,
     failed: &mut Vec<(String, String)>,
-) -> Option<Snapshot> {
-    let item = d_provider(value)?;
-    if OPENAI_SUBSCRIPTIONS.contains(&item.id.as_str()) {
-        return None;
-    }
-    let provider_id = item.id.clone();
+) -> Option<(Vec<(SourceModel, Route)>, Vec<VoiceEntry>)> {
     let mut sources: Vec<(SourceModel, Route)> = vec![];
     let mut voices: Vec<VoiceEntry> = vec![];
     for (key, value) in item.models {
@@ -201,6 +194,162 @@ fn process_provider(
     if sources.is_empty() {
         return None;
     }
+    Some((sources, voices))
+}
+
+/// Push the base model, its service-tier variants and its mode variants onto `models`.
+fn expand_model(
+    provider_id: &str,
+    defaults: &ProviderDefaults<'_>,
+    sources: &[(SourceModel, Route)],
+    model: &SourceModel,
+    route: &Route,
+    speeds: bool,
+    models: &mut Vec<ModelInfo>,
+) -> Option<()> {
+    let base_cost = cost(model.cost.as_ref());
+    let mut base = model_info(
+        &provider_id,
+        &defaults,
+        model.id.clone(),
+        model,
+        route,
+        ModelInput {
+            cost: Some(base_cost.clone()),
+            ..Default::default()
+        },
+    );
+    let mut probe = base.clone();
+    if !route.package.is_empty() {
+        probe.package = Some(route.package.clone());
+    }
+    let variants = variant::resolve(&probe, &variant::supports(&model.reasoning));
+    base.variants = variants.clone();
+    models.push(base);
+    let modes: Vec<(&String, SourceMode)> = model
+        .modes
+        .iter()
+        .flatten()
+        .filter_map(|(k, v)| d_mode(v).map(|m| (k, m)))
+        .collect();
+    // The selected API needs to implement its own service tier; AI SDK bridges cannot.
+    let mut tiers = if speeds && !route.package.starts_with("aisdk:") {
+        model.service_tier.clone().unwrap_or_default()
+    } else {
+        vec![]
+    };
+    const TIERS: &[&str] = &["standby", "flex", "priority", "fast", "ultrafast"];
+    tiers.sort_by_key(|tier| {
+        TIERS
+            .iter()
+            .position(|name| name == tier)
+            .unwrap_or(TIERS.len())
+    });
+    let identifiers: std::collections::HashSet<&str> = sources
+        .iter()
+        .map(|(source, _)| source.id.as_str())
+        .collect();
+    for tier in &tiers {
+        let name = if tier == "priority" && !tiers.iter().any(|v| v == "fast") {
+            "fast"
+        } else {
+            tier.as_str()
+        };
+        let id = format!("{}-{name}", model.id);
+        if identifiers.contains(id.as_str()) {
+            return None;
+        }
+        let existing_cost = modes
+            .iter()
+            .find(|(key, mode)| mode.service_tier.as_deref().unwrap_or(key.as_str()) == tier);
+        let mode = SourceMode {
+            cost: existing_cost.and_then(|(_, item)| item.cost.clone()),
+            ..Default::default()
+        };
+        let mut request_settings = Object::new();
+        let mut body = None;
+        if route.protocol == "messages" && tier == "fast" {
+            request_settings.insert("speed".into(), json!("fast"));
+        } else if route.protocol == "converse" && tier != "priority" && tier != "flex" {
+            body = Some(
+                json!({"additionalModelRequestFields":{"service_tier": tier}})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            );
+        } else {
+            request_settings.insert("serviceTier".into(), json!(tier));
+        }
+        models.push(model_info(
+            &provider_id,
+            &defaults,
+            id,
+            model,
+            route,
+            ModelInput {
+                name: Some(format!("{} {}", model.name, capitalize(name))),
+                cost: Some(mode_cost(model, &base_cost, tier, &mode)),
+                body,
+                request_settings: (!request_settings.is_empty()).then_some(request_settings),
+                variants: Some(variants.clone()),
+                speed: Some(ModelSpeed {
+                    base: model.id.clone(),
+                    id: name.to_owned(),
+                    faster: tier != "standby" && tier != "flex",
+                }),
+                ..Default::default()
+            },
+        ));
+    }
+    for (mode, options) in modes {
+        if tiers
+            .iter()
+            .any(|tier| tier == options.service_tier.as_ref().unwrap_or(mode))
+        {
+            return None;
+        }
+        let speed = (speeds && TIERS.contains(&mode.as_str())).then(|| ModelSpeed {
+            base: model.id.clone(),
+            id: mode.to_string(),
+            faster: mode != "standby" && mode != "flex",
+        });
+        models.push(model_info(
+            &provider_id,
+            &defaults,
+            format!("{}-{mode}", model.id),
+            model,
+            route,
+            ModelInput {
+                name: Some(format!("{} {}", model.name, capitalize(mode))),
+                cost: Some(mode_cost(model, &base_cost, mode, &options)),
+                headers: options.headers.clone(),
+                body: options.body.clone(),
+                variants: Some(variants.clone()),
+                speed,
+                ..Default::default()
+            },
+        ));
+    }
+    Some(())
+}
+
+/// One provider's normalization: models.dev entry -> snapshot, or None when the
+/// provider is skipped (subscription-only, undecodable, or no routed models).
+#[allow(clippy::too_many_arguments)]
+fn process_provider(
+    value: &Value,
+    recommended: bool,
+    speeds: bool,
+    subscriptions: &IndexMap<String, Vec<String>>,
+    unknown: &mut IndexSet<String>,
+    failed: &mut Vec<(String, String)>,
+) -> Option<Snapshot> {
+    let item = d_provider(value)?;
+    if OPENAI_SUBSCRIPTIONS.contains(&item.id.as_str()) {
+        return None;
+    }
+    let provider_id = item.id.clone();
+    let (sources, voices) = collect_sources(&item, &provider_id, recommended, unknown, failed)?;
     // v2 lists APIs per model, so the provider defaults are what most of its models use. A model that
     // builds its own URL would inherit a provider baseURL, so then every model carries its own instead.
     let packages: Vec<String> = sources
@@ -241,129 +390,15 @@ fn process_provider(
     };
     let mut models = vec![];
     for (model, route) in &sources {
-        let base_cost = cost(model.cost.as_ref());
-        let mut base = model_info(
+        expand_model(
             &provider_id,
             &defaults,
-            model.id.clone(),
+            &sources,
             model,
             route,
-            ModelInput {
-                cost: Some(base_cost.clone()),
-                ..Default::default()
-            },
-        );
-        let mut probe = base.clone();
-        if !route.package.is_empty() {
-            probe.package = Some(route.package.clone());
-        }
-        let variants = variant::resolve(&probe, &variant::supports(&model.reasoning));
-        base.variants = variants.clone();
-        models.push(base);
-        let modes: Vec<(&String, SourceMode)> = model
-            .modes
-            .iter()
-            .flatten()
-            .filter_map(|(k, v)| d_mode(v).map(|m| (k, m)))
-            .collect();
-        // The selected API needs to implement its own service tier; AI SDK bridges cannot.
-        let mut tiers = if speeds && !route.package.starts_with("aisdk:") {
-            model.service_tier.clone().unwrap_or_default()
-        } else {
-            vec![]
-        };
-        const TIERS: &[&str] = &["standby", "flex", "priority", "fast", "ultrafast"];
-        tiers.sort_by_key(|tier| {
-            TIERS
-                .iter()
-                .position(|name| name == tier)
-                .unwrap_or(TIERS.len())
-        });
-        let identifiers: std::collections::HashSet<&str> = sources
-            .iter()
-            .map(|(source, _)| source.id.as_str())
-            .collect();
-        for tier in &tiers {
-            let name = if tier == "priority" && !tiers.iter().any(|v| v == "fast") {
-                "fast"
-            } else {
-                tier.as_str()
-            };
-            let id = format!("{}-{name}", model.id);
-            if identifiers.contains(id.as_str()) {
-                return None;
-            }
-            let existing_cost = modes
-                .iter()
-                .find(|(key, mode)| mode.service_tier.as_deref().unwrap_or(key.as_str()) == tier);
-            let mode = SourceMode {
-                cost: existing_cost.and_then(|(_, item)| item.cost.clone()),
-                ..Default::default()
-            };
-            let mut request_settings = Object::new();
-            let mut body = None;
-            if route.protocol == "messages" && tier == "fast" {
-                request_settings.insert("speed".into(), json!("fast"));
-            } else if route.protocol == "converse" && tier != "priority" && tier != "flex" {
-                body = Some(
-                    json!({"additionalModelRequestFields":{"service_tier": tier}})
-                        .as_object()
-                        .unwrap()
-                        .clone(),
-                );
-            } else {
-                request_settings.insert("serviceTier".into(), json!(tier));
-            }
-            models.push(model_info(
-                &provider_id,
-                &defaults,
-                id,
-                model,
-                route,
-                ModelInput {
-                    name: Some(format!("{} {}", model.name, capitalize(name))),
-                    cost: Some(mode_cost(model, &base_cost, tier, &mode)),
-                    body,
-                    request_settings: (!request_settings.is_empty()).then_some(request_settings),
-                    variants: Some(variants.clone()),
-                    speed: Some(ModelSpeed {
-                        base: model.id.clone(),
-                        id: name.to_owned(),
-                        faster: tier != "standby" && tier != "flex",
-                    }),
-                    ..Default::default()
-                },
-            ));
-        }
-        for (mode, options) in modes {
-            if tiers
-                .iter()
-                .any(|tier| tier == options.service_tier.as_ref().unwrap_or(mode))
-            {
-                return None;
-            }
-            let speed = (speeds && TIERS.contains(&mode.as_str())).then(|| ModelSpeed {
-                base: model.id.clone(),
-                id: mode.to_string(),
-                faster: mode != "standby" && mode != "flex",
-            });
-            models.push(model_info(
-                &provider_id,
-                &defaults,
-                format!("{}-{mode}", model.id),
-                model,
-                route,
-                ModelInput {
-                    name: Some(format!("{} {}", model.name, capitalize(mode))),
-                    cost: Some(mode_cost(model, &base_cost, mode, &options)),
-                    headers: options.headers.clone(),
-                    body: options.body.clone(),
-                    variants: Some(variants.clone()),
-                    speed,
-                    ..Default::default()
-                },
-            ));
-        }
+            speeds,
+            &mut models,
+        )?;
     }
     let subscriptions =
         (provider_id == "openai" && !subscriptions.is_empty()).then(|| subscriptions.clone());
