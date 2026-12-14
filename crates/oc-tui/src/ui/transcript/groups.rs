@@ -13,6 +13,28 @@ use crate::util::locale;
 use serde_json::Value;
 use std::collections::HashSet;
 
+use std::ops::ControlFlow;
+
+/// Inputs shared by the per-kind group renderers.
+struct Group<'g, 'a> {
+    ctx: &'g RCtx<'a>,
+    kind: GroupKind,
+    children: &'g [Node],
+    completed: bool,
+    pending: &'g [PartRef],
+    level: usize,
+    light: bool,
+    expanded: bool,
+    entries: Vec<&'g Entry>,
+    click: Option<Click>,
+}
+
+impl Group<'_, '_> {
+    fn is_pending(&self, e: &Entry) -> bool {
+        matches!(e, Entry::Part(r) if self.pending.iter().any(|p| p == r))
+    }
+}
+
 pub(super) fn group_lines(
     ctx: &RCtx,
     kind: GroupKind,
@@ -22,7 +44,6 @@ pub(super) fn group_lines(
     level: usize,
     light: bool,
 ) -> Vec<SLine> {
-    let th = ctx.t();
     let id = group_id(kind, children, level);
     let verbosity = ctx.config.verbosity();
     let default_open =
@@ -30,334 +51,38 @@ pub(super) fn group_lines(
     let expanded = ctx.is_expanded(&id, default_open);
     let mut entries = Vec::new();
     collect_entries(children, &mut entries);
-    let is_pending = |e: &Entry| matches!(e, Entry::Part(r) if pending.iter().any(|p| p == r));
-    let click = Some(Click::ToggleGroup(id.clone()));
-    let mut out = Vec::new();
-    let render_children = |mode: &str| -> Vec<SLine> {
-        let mut v = Vec::new();
-        let (outside, tool_images) = (ctx.images_outside.get(), ctx.tool_images.get());
-        for n in children {
-            match n {
-                Node::Group {
-                    kind: k,
-                    children: c,
-                    ..
-                } => {
-                    ctx.images_outside.set(outside || mode == "tool");
-                    ctx.tool_images.set(true);
-                    v.extend(group_lines(ctx, *k, c, true, &[], level + 1, light));
-                    ctx.images_outside.set(outside);
-                    ctx.tool_images.set(tool_images);
-                }
-                Node::Entry(e) => {
-                    if is_pending(e) {
-                        continue;
-                    }
-                    ctx.tool_images.set(mode != "tool");
-                    if mode == "thought" {
-                        if let Entry::Part(r) = e
-                            && let Some(m) = ctx.message(&r.message)
-                            && let Some(Content::Reasoning { text, .. }) = resolve_part(m, &r.part)
-                        {
-                            let content = reasoning_content(text);
-                            if content.is_empty() {
-                                continue;
-                            }
-                            v.push(SLine::blank());
-                            let bar =
-                                vec![pad(3), s("┃", th.dec(th.background.raised.base)), pad(1)];
-                            for l in md_lines(ctx, &content, ctx.width.saturating_sub(5), true) {
-                                v.push(l.prefixed(&bar));
-                            }
-                        }
-                    } else {
-                        v.extend(render_entry(ctx, e, light));
-                    }
-                    ctx.tool_images.set(tool_images);
-                }
-            }
-        }
-        v
+    let g = Group {
+        ctx,
+        kind,
+        children,
+        completed,
+        pending,
+        level,
+        light,
+        expanded,
+        entries,
+        click: Some(Click::ToggleGroup(id)),
     };
-    match kind {
-        GroupKind::Reasoning => {
-            let thoughts: Vec<(&Message, &Content)> = entries
-                .iter()
-                .filter(|e| !is_pending(e))
-                .filter_map(|e| match e {
-                    Entry::Part(r) => {
-                        let m = ctx.message(&r.message)?;
-                        let p = resolve_part(m, &r.part)?;
-                        match p {
-                            Content::Reasoning { text, .. }
-                                if !reasoning_content(text).is_empty() =>
-                            {
-                                Some((m, p))
-                            }
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                })
-                .collect();
-            if thoughts.is_empty() {
-                return out;
-            }
-            if ctx.config.thinking() != "hide" {
-                // Not grouped: each part renders individually, separated by row gaps.
-                let mut first = true;
-                for e in &entries {
-                    let lines = render_entry(ctx, e, light);
-                    if lines.is_empty() {
-                        continue;
-                    }
-                    if !first {
-                        out.push(SLine::blank());
-                    }
-                    first = false;
-                    out.extend(lines);
-                }
-                return out;
-            }
-            // Latest title.
-            let mut latest: Option<String> = None;
-            for (m, p) in &thoughts {
-                if let Content::Reasoning { text, time, .. } = p {
-                    match reasoning_title(&reasoning_content(text)) {
-                        Some(t) => latest = Some(t),
-                        None => {
-                            if time.as_ref().and_then(|t| t.completed).is_some()
-                                || m.time.completed.is_some()
-                            {
-                                latest = None;
-                            }
-                        }
-                    }
-                }
-            }
-            let duration: i64 = thoughts
-                .iter()
-                .map(|(_, p)| match p {
-                    Content::Reasoning { time: Some(t), .. } => {
-                        t.completed.map(|c| (c - t.created).max(0)).unwrap_or(0)
-                    }
-                    _ => 0,
-                })
-                .sum();
-            let color = if !completed {
-                th.text.base
-            } else if expanded {
-                th.text.feedback.warning.base
-            } else {
-                warn60(ctx)
-            };
-            let pending_label = latest
-                .as_ref()
-                .map(|l| format!("Thinking: {l}"))
-                .unwrap_or_else(|| "Thinking".into());
-            let mut label = if completed {
-                "Thought".to_string()
-            } else {
-                pending_label.clone()
-            };
-            if completed
-                && !expanded
-                && let Some(l) = &latest
-            {
-                label.push_str(&format!(": {l}"));
-            }
-            if completed && thoughts.len() > 1 {
-                label.push_str(&format!(" · {} steps", thoughts.len()));
-            }
-            if completed && duration > 0 {
-                label.push_str(&format!(" · {}", locale::duration(duration)));
-            }
-            // opencode-rs: the busy status line says "Thinking…" (with the title) while a thought is in progress, so the
-            // collapsed live row is not drawn too; it appears as "Thought · <duration>" once the thought completes.
-            if !completed && !expanded {
-                return out;
-            }
-            out.extend(inline_row(
-                ctx,
-                if expanded { "-" } else { "+" },
-                color,
-                completed,
-                false,
-                false,
-                !completed,
-                &pending_label,
-                vec![s(label, color)],
-                None,
-                None,
-                click,
-            ));
-            if expanded {
-                out.extend(render_children("thought"));
-            }
-        }
-        GroupKind::Exploration => {
-            let tools: Vec<&ToolPart> = entries
-                .iter()
-                .filter(|e| !is_pending(e))
-                .filter_map(|e| match e {
-                    Entry::Part(r) => match resolve_part(ctx.message(&r.message)?, &r.part)? {
-                        Content::Tool(t) => Some(t),
-                        _ => None,
-                    },
-                    _ => None,
-                })
-                .collect();
-            if ctx.config.grouping() == "none" {
-                let mut first = true;
-                for e in &entries {
-                    let lines = render_entry(ctx, e, light);
-                    if lines.is_empty() {
-                        continue;
-                    }
-                    if !first {
-                        out.push(SLine::blank());
-                    }
-                    first = false;
-                    out.extend(lines);
-                }
-                return out;
-            }
-            let done = completed
-                || (!tools.is_empty() && tools.iter().all(|t| t.time.completed.is_some()));
-            if !tools.is_empty() {
-                let mut counts: Vec<(String, usize)> = Vec::new();
-                for t in &tools {
-                    let n = canonical_tool(&t.name);
-                    let name = match n {
-                        "grep" | "glob" | "websearch" => "search",
-                        "webfetch" => "fetch",
-                        o => o,
-                    }
-                    .to_string();
-                    match counts.iter_mut().find(|(k, _)| *k == name) {
-                        Some((_, c)) => *c += 1,
-                        None => counts.push((name, 1)),
-                    }
-                }
-                let names: Vec<String> = counts
-                    .iter()
-                    .map(|(n, c)| {
-                        let plural = if *c == 1 {
-                            n.clone()
-                        } else if n == "search" || n == "fetch" {
-                            format!("{n}es")
-                        } else {
-                            format!("{n}s")
-                        };
-                        format!("{c} {plural}")
-                    })
-                    .collect();
-                let label = format!(
-                    "{}: {}",
-                    if done { "Explored" } else { "Exploring" },
-                    names.join(", ")
-                );
-                out.extend(inline_row(
-                    ctx,
-                    if done { "→" } else { "✱" },
-                    th.text.muted,
-                    done,
-                    false,
-                    false,
-                    !done,
-                    &label,
-                    vec![s(label.clone(), th.text.muted)],
-                    None,
-                    None,
-                    click,
-                ));
-                if expanded {
-                    out.extend(render_children("tool"));
-                }
-            }
-            if !ctx.images_outside.get() {
-                out.extend(tool_images(ctx, &tools));
-            }
-        }
+    let mut out = Vec::new();
+    let flow = match g.kind {
+        GroupKind::Reasoning => reasoning_group(&g, &mut out),
+        GroupKind::Exploration => exploration_group(&g, &mut out),
         GroupKind::Instructions => {
-            let mut files: HashSet<String> = HashSet::new();
-            for e in &entries {
-                if let Entry::Message(id) = e
-                    && let Some(m) = ctx.message(id)
-                {
-                    files.extend(instruction_paths(m));
-                }
-            }
-            let n = files.len();
-            out.extend(inline_row(
-                ctx,
-                "◈",
-                th.text.muted,
-                true,
-                false,
-                false,
-                false,
-                "",
-                vec![s(
-                    format!(
-                        "Instructions: {n} {}",
-                        if n == 1 { "file" } else { "files" }
-                    ),
-                    th.text.muted,
-                )],
-                None,
-                None,
-                click,
-            ));
-            if expanded {
-                out.extend(render_children("normal"));
-            }
+            instructions_group(&g, &mut out);
+            ControlFlow::Continue(())
         }
         GroupKind::Activity => {
-            let (label, active) = activity_summary(ctx, &entries, pending, completed);
-            if !label.is_empty() {
-                out.extend(inline_row(
-                    ctx,
-                    if expanded { "−" } else { "+" },
-                    th.text.muted,
-                    true,
-                    false,
-                    false,
-                    !expanded && active,
-                    &label,
-                    vec![s(label.clone(), th.text.muted)],
-                    None,
-                    None,
-                    click,
-                ));
-                if expanded {
-                    let mut first = true;
-                    for n in children {
-                        let lines = match n {
-                            Node::Group {
-                                kind: k,
-                                children: c,
-                                ..
-                            } => group_lines(ctx, *k, c, true, &[], level + 1, light),
-                            Node::Entry(e) if !is_pending(e) => render_entry(ctx, e, light),
-                            _ => vec![],
-                        };
-                        if lines.is_empty() {
-                            continue;
-                        }
-                        out.push(SLine::blank());
-                        let _ = first;
-                        first = false;
-                        out.extend(lines);
-                    }
-                }
-            }
+            activity_group(&g, &mut out);
+            ControlFlow::Continue(())
         }
+    };
+    if flow.is_break() {
+        return out;
     }
     // Permission-blocked tools stay visible below the collapsed header.
     if level == 0 {
         for r in pending {
-            if entries
+            if g.entries
                 .iter()
                 .any(|e| matches!(e, Entry::Part(x) if x == r))
             {
@@ -366,6 +91,356 @@ pub(super) fn group_lines(
         }
     }
     out
+}
+
+/// Children of an expanded group; `mode` is "thought", "tool" or "normal".
+fn render_group_children(g: &Group, mode: &str) -> Vec<SLine> {
+    let ctx = g.ctx;
+    let th = ctx.t();
+    let mut v = Vec::new();
+    let (outside, tool_images) = (ctx.images_outside.get(), ctx.tool_images.get());
+    for n in g.children {
+        match n {
+            Node::Group {
+                kind: k,
+                children: c,
+                ..
+            } => {
+                ctx.images_outside.set(outside || mode == "tool");
+                ctx.tool_images.set(true);
+                v.extend(group_lines(ctx, *k, c, true, &[], g.level + 1, g.light));
+                ctx.images_outside.set(outside);
+                ctx.tool_images.set(tool_images);
+            }
+            Node::Entry(e) => {
+                if g.is_pending(e) {
+                    continue;
+                }
+                ctx.tool_images.set(mode != "tool");
+                if mode == "thought" {
+                    if let Entry::Part(r) = e
+                        && let Some(m) = ctx.message(&r.message)
+                        && let Some(Content::Reasoning { text, .. }) = resolve_part(m, &r.part)
+                    {
+                        let content = reasoning_content(text);
+                        if content.is_empty() {
+                            continue;
+                        }
+                        v.push(SLine::blank());
+                        let bar = vec![pad(3), s("┃", th.dec(th.background.raised.base)), pad(1)];
+                        for l in md_lines(ctx, &content, ctx.width.saturating_sub(5), true) {
+                            v.push(l.prefixed(&bar));
+                        }
+                    }
+                } else {
+                    v.extend(render_entry(ctx, e, g.light));
+                }
+                ctx.tool_images.set(tool_images);
+            }
+        }
+    }
+    v
+}
+
+/// Each entry rendered on its own, separated by blank rows (grouping turned off).
+fn render_ungrouped(g: &Group, out: &mut Vec<SLine>) {
+    let mut first = true;
+    for e in &g.entries {
+        let lines = render_entry(g.ctx, e, g.light);
+        if lines.is_empty() {
+            continue;
+        }
+        if !first {
+            out.push(SLine::blank());
+        }
+        first = false;
+        out.extend(lines);
+    }
+}
+
+/// Non-empty, non-pending reasoning parts of the group.
+fn group_thoughts<'g>(g: &Group<'g, '_>) -> Vec<(&'g Message, &'g Content)> {
+    let ctx: &'g RCtx = g.ctx;
+    g.entries
+        .iter()
+        .filter(|e| !g.is_pending(e))
+        .filter_map(|e| match e {
+            Entry::Part(r) => {
+                let m = ctx.message(&r.message)?;
+                let p = resolve_part(m, &r.part)?;
+                match p {
+                    Content::Reasoning { text, .. } if !reasoning_content(text).is_empty() => {
+                        Some((m, p))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Title of the latest thought, cleared when a later untitled thought has completed.
+fn latest_thought_title(thoughts: &[(&Message, &Content)]) -> Option<String> {
+    let mut latest: Option<String> = None;
+    for (m, p) in thoughts {
+        if let Content::Reasoning { text, time, .. } = p {
+            match reasoning_title(&reasoning_content(text)) {
+                Some(t) => latest = Some(t),
+                None => {
+                    if time.as_ref().and_then(|t| t.completed).is_some()
+                        || m.time.completed.is_some()
+                    {
+                        latest = None;
+                    }
+                }
+            }
+        }
+    }
+    latest
+}
+
+fn thoughts_duration(thoughts: &[(&Message, &Content)]) -> i64 {
+    thoughts
+        .iter()
+        .map(|(_, p)| match p {
+            Content::Reasoning { time: Some(t), .. } => {
+                t.completed.map(|c| (c - t.created).max(0)).unwrap_or(0)
+            }
+            _ => 0,
+        })
+        .sum()
+}
+
+fn reasoning_group(g: &Group, out: &mut Vec<SLine>) -> ControlFlow<()> {
+    let ctx = g.ctx;
+    let th = ctx.t();
+    let (completed, expanded) = (g.completed, g.expanded);
+    let thoughts = group_thoughts(g);
+    if thoughts.is_empty() {
+        return ControlFlow::Break(());
+    }
+    if ctx.config.thinking() != "hide" {
+        // Not grouped: each part renders individually, separated by row gaps.
+        render_ungrouped(g, out);
+        return ControlFlow::Break(());
+    }
+    // Latest title.
+    let latest = latest_thought_title(&thoughts);
+    let duration = thoughts_duration(&thoughts);
+    let color = if !completed {
+        th.text.base
+    } else if expanded {
+        th.text.feedback.warning.base
+    } else {
+        warn60(ctx)
+    };
+    let pending_label = latest
+        .as_ref()
+        .map(|l| format!("Thinking: {l}"))
+        .unwrap_or_else(|| "Thinking".into());
+    let mut label = if completed {
+        "Thought".to_string()
+    } else {
+        pending_label.clone()
+    };
+    if completed
+        && !expanded
+        && let Some(l) = &latest
+    {
+        label.push_str(&format!(": {l}"));
+    }
+    if completed && thoughts.len() > 1 {
+        label.push_str(&format!(" · {} steps", thoughts.len()));
+    }
+    if completed && duration > 0 {
+        label.push_str(&format!(" · {}", locale::duration(duration)));
+    }
+    // opencode-rs: the busy status line says "Thinking…" (with the title) while a thought is in progress, so the
+    // collapsed live row is not drawn too; it appears as "Thought · <duration>" once the thought completes.
+    if !completed && !expanded {
+        return ControlFlow::Break(());
+    }
+    out.extend(inline_row(
+        ctx,
+        if expanded { "-" } else { "+" },
+        color,
+        completed,
+        false,
+        false,
+        !completed,
+        &pending_label,
+        vec![s(label, color)],
+        None,
+        None,
+        g.click.clone(),
+    ));
+    if expanded {
+        out.extend(render_group_children(g, "thought"));
+    }
+    ControlFlow::Continue(())
+}
+
+/// "Explored: 2 reads, 1 search"-style label for an exploration group.
+fn exploration_label(tools: &[&ToolPart], done: bool) -> String {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for t in tools {
+        let n = canonical_tool(&t.name);
+        let name = match n {
+            "grep" | "glob" | "websearch" => "search",
+            "webfetch" => "fetch",
+            o => o,
+        }
+        .to_string();
+        match counts.iter_mut().find(|(k, _)| *k == name) {
+            Some((_, c)) => *c += 1,
+            None => counts.push((name, 1)),
+        }
+    }
+    let names: Vec<String> = counts
+        .iter()
+        .map(|(n, c)| {
+            let plural = if *c == 1 {
+                n.clone()
+            } else if n == "search" || n == "fetch" {
+                format!("{n}es")
+            } else {
+                format!("{n}s")
+            };
+            format!("{c} {plural}")
+        })
+        .collect();
+    format!(
+        "{}: {}",
+        if done { "Explored" } else { "Exploring" },
+        names.join(", ")
+    )
+}
+
+fn exploration_group(g: &Group, out: &mut Vec<SLine>) -> ControlFlow<()> {
+    let ctx = g.ctx;
+    let th = ctx.t();
+    let tools: Vec<&ToolPart> = g
+        .entries
+        .iter()
+        .filter(|e| !g.is_pending(e))
+        .filter_map(|e| match e {
+            Entry::Part(r) => match resolve_part(ctx.message(&r.message)?, &r.part)? {
+                Content::Tool(t) => Some(t),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    if ctx.config.grouping() == "none" {
+        render_ungrouped(g, out);
+        return ControlFlow::Break(());
+    }
+    let done =
+        g.completed || (!tools.is_empty() && tools.iter().all(|t| t.time.completed.is_some()));
+    if !tools.is_empty() {
+        let label = exploration_label(&tools, done);
+        out.extend(inline_row(
+            ctx,
+            if done { "→" } else { "✱" },
+            th.text.muted,
+            done,
+            false,
+            false,
+            !done,
+            &label,
+            vec![s(label.clone(), th.text.muted)],
+            None,
+            None,
+            g.click.clone(),
+        ));
+        if g.expanded {
+            out.extend(render_group_children(g, "tool"));
+        }
+    }
+    if !ctx.images_outside.get() {
+        out.extend(tool_images(ctx, &tools));
+    }
+    ControlFlow::Continue(())
+}
+
+fn instructions_group(g: &Group, out: &mut Vec<SLine>) {
+    let ctx = g.ctx;
+    let th = ctx.t();
+    let mut files: HashSet<String> = HashSet::new();
+    for e in &g.entries {
+        if let Entry::Message(id) = e
+            && let Some(m) = ctx.message(id)
+        {
+            files.extend(instruction_paths(m));
+        }
+    }
+    let n = files.len();
+    out.extend(inline_row(
+        ctx,
+        "◈",
+        th.text.muted,
+        true,
+        false,
+        false,
+        false,
+        "",
+        vec![s(
+            format!(
+                "Instructions: {n} {}",
+                if n == 1 { "file" } else { "files" }
+            ),
+            th.text.muted,
+        )],
+        None,
+        None,
+        g.click.clone(),
+    ));
+    if g.expanded {
+        out.extend(render_group_children(g, "normal"));
+    }
+}
+
+fn activity_group(g: &Group, out: &mut Vec<SLine>) {
+    let ctx = g.ctx;
+    let th = ctx.t();
+    let expanded = g.expanded;
+    let (label, active) = activity_summary(ctx, &g.entries, g.pending, g.completed);
+    if label.is_empty() {
+        return;
+    }
+    out.extend(inline_row(
+        ctx,
+        if expanded { "−" } else { "+" },
+        th.text.muted,
+        true,
+        false,
+        false,
+        !expanded && active,
+        &label,
+        vec![s(label.clone(), th.text.muted)],
+        None,
+        None,
+        g.click.clone(),
+    ));
+    if expanded {
+        for n in g.children {
+            let lines = match n {
+                Node::Group {
+                    kind: k,
+                    children: c,
+                    ..
+                } => group_lines(ctx, *k, c, true, &[], g.level + 1, g.light),
+                Node::Entry(e) if !g.is_pending(e) => render_entry(ctx, e, g.light),
+                _ => vec![],
+            };
+            if lines.is_empty() {
+                continue;
+            }
+            out.push(SLine::blank());
+            out.extend(lines);
+        }
+    }
 }
 
 pub fn reasoning_title(text: &str) -> Option<String> {
