@@ -211,6 +211,7 @@ impl Run<'_> {
     /// text counts as "too long". Other provider errors resend under the session's retry policy. `measured`, when
     /// given, sizes the unchanged request until the provider rejects it; after that it is only sent as text.
     /// `history_is_prepared`: `history` is the prepared request itself (no tail to leave out).
+    // reason: each parameter is an independent input; a parameter struct would only rename them.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn deliver(
         &self,

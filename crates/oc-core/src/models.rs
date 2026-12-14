@@ -354,6 +354,7 @@ impl Models {
 
     /// `SessionRunnerModel.resolve`: session model → config model → first available text model, then the
     /// `experimental.model.resolve` hook for the request (`kind`, `agent`).
+    // reason: each parameter is an independent input; a parameter struct would only rename them.
     #[allow(clippy::too_many_arguments)]
     pub async fn resolve_for_session(
         &self,

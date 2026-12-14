@@ -133,6 +133,7 @@ pub(super) fn writer_value(
     ]))
 }
 
+// reason: each parameter is an independent input; a parameter struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn file_value(
     ctx: ToolContext,
@@ -467,6 +468,7 @@ pub(super) fn mutation_preview(
     ))
 }
 
+// reason: each parameter is an independent input; a parameter struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn write_target(
     ctx: &ToolContext,

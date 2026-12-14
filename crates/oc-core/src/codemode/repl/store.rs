@@ -213,6 +213,7 @@ pub fn delete_persisted_in_tx(conn: &Connection, session_id: &str) -> Result<(),
     delete_orphan_blobs(conn, &released)
 }
 
+// reason: each parameter is an independent input; a parameter struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn save_row_in_tx(
     conn: &Connection,

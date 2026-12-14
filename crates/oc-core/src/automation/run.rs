@@ -351,6 +351,7 @@ impl Automations {
     }
 
     /// `admit(sessionID, text, values, done)`: admits the prompt through the session API, then commits the run.
+    // reason: each parameter is an independent input; a parameter struct would only rename them.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn admit(
         &self,
@@ -403,6 +404,7 @@ impl Automations {
 
     /// `complete(values, done)`: commits the action result and advances the timer together, only after any
     /// handoff is durable.
+    // reason: each parameter is an independent input; a parameter struct would only rename them.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn complete(
         &self,

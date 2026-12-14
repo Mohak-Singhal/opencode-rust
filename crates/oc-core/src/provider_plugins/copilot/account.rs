@@ -195,6 +195,7 @@ impl Copilot {
         }
     }
 
+    // reason: each parameter is an independent input; a parameter struct would only rename them.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn send_utility_title(
         &self,

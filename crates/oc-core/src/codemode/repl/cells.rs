@@ -20,6 +20,7 @@ use crate::codemode::repl::store::{
 
 impl ReplService {
     /// Spawns (or restores) the warm handle for `st` using `runtime`.
+    // reason: each parameter is an independent input; a parameter struct would only rename them.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_locked(
         &self,
@@ -90,6 +91,7 @@ impl ReplService {
 
     /// Runs one REPL cell end to end: ensure warm session (restore/transfer),
     /// evaluate, spill cold bindings, persist the root snapshot.
+    // reason: each parameter is an independent input; a parameter struct would only rename them.
     #[allow(clippy::too_many_arguments)]
     pub async fn run_cell(
         self: &Arc<ReplService>,
@@ -144,6 +146,7 @@ impl ReplService {
         }
     }
 
+    // reason: each parameter is an independent input; a parameter struct would only rename them.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn run_cell_blocking(
         &self,
@@ -257,6 +260,7 @@ impl ReplService {
         )
     }
 
+    // reason: each parameter is an independent input; a parameter struct would only rename them.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn eval_and_commit(
         &self,

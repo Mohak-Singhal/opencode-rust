@@ -70,7 +70,6 @@ pub(super) struct Prepared {
     measured_prompt: i64,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn load_and_prepare(
     db: &Database,
     paths: &GlobalPaths,

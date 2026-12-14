@@ -20,6 +20,7 @@ use crate::context_usage::{ItemRef, ItemRefKind, RawRole, RawSlot};
 mod assistant;
 mod user;
 
+// reason: each parameter is an independent input; a parameter struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_wire(
     items: &mut Vec<EpochItem>,

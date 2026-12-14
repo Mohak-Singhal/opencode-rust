@@ -307,7 +307,6 @@ fn short_title(title: &str) -> String {
 }
 
 /// Uploads only the files Console doesn't store yet, then publishes them as the artifact `slug`; Console's URL.
-#[allow(clippy::too_many_arguments)]
 async fn publish(
     current: &Current,
     slug: &str,
@@ -430,7 +429,6 @@ fn slug_of(db: &oc_storage::Database, id: &str) -> Result<String, String> {
 }
 
 /// `create`: publishes a new artifact under a new slug; Console's URL.
-#[allow(clippy::too_many_arguments)]
 pub async fn create(
     db: &oc_storage::Database,
     location: &str,
@@ -449,7 +447,6 @@ pub async fn create(
 }
 
 /// `update`: it's the same artifact, so it shares over the name whoever shared it last.
-#[allow(clippy::too_many_arguments)]
 pub async fn update(
     db: &oc_storage::Database,
     location: &str,

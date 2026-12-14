@@ -198,6 +198,7 @@ fn entries(snapshot: &Snapshot) -> Vec<ToolEntry> {
     out
 }
 
+// reason: each parameter is an independent input; a parameter struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 fn runtime(
     snapshot: &Snapshot,

@@ -110,6 +110,7 @@ pub async fn servers(
 
 /// The location's MCP manager. `sink` receives its events from the first one on (the startup statuses
 /// included), before the servers are set.
+// reason: each parameter is an independent input; a parameter struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 pub async fn manager(
     credentials: Arc<dyn oc_ai::credentials::store::CredentialStore>,

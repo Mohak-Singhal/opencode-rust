@@ -490,7 +490,6 @@ fn reply_str(r: Reply) -> &'static str {
     }
 }
 
-#[allow(dead_code)]
 type _Unused = HashMap<(), ()>;
 
 #[cfg(test)]

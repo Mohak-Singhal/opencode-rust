@@ -397,7 +397,6 @@ pub async fn execute_in(
 /// [`execute_in`] with the environment a persistent REPL needs: the shared
 /// [`codemode_repl::ReplService`] and whether this session runs as a subagent.
 /// `None` keeps one-shot behavior (no flag, no service, or a non-Rust backend).
-#[allow(clippy::too_many_arguments)]
 pub async fn execute_env(
     snapshot: &Snapshot,
     input: Value,

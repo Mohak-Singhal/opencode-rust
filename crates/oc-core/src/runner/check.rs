@@ -103,6 +103,7 @@ impl Engine {
     /// `Tool.check`: runs a Code Mode program with no model step over only the Code Mode tools named in `paths`
     /// (still subject to whole-tool permission filtering and each tool's own permissions), with no `fetch`. Nested
     /// calls get the ids `call_<messageID>_<n>`.
+    // reason: each parameter is an independent input; a parameter struct would only rename them.
     #[allow(clippy::too_many_arguments)]
     pub async fn run_check(
         &self,

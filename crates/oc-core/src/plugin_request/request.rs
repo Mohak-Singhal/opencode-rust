@@ -207,6 +207,7 @@ pub async fn model_request(
 }
 
 /// `session.retry`: may override the retry decision (`{retry: false}` stops retrying).
+// reason: each parameter is an independent input; a parameter struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 pub async fn retry(
     plugins: &Arc<Plugins>,

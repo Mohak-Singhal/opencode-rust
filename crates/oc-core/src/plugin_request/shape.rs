@@ -175,6 +175,7 @@ fn rename_tools(
 
 /// Runs the flow's shaping hook on `req` (system, messages, options and, except for titles, the
 /// tool definitions) and then `session.model.request`.
+// reason: each parameter is an independent input; a parameter struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 pub async fn shape(
     plugins: &Arc<Plugins>,

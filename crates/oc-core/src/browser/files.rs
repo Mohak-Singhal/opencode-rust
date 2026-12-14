@@ -91,6 +91,7 @@ pub(crate) fn errno(error: &std::io::Error) -> (&'static str, &'static str) {
 
 /// Linux errno values (the platforms opencode-rs ships on share them except where noted by libc).
 #[cfg(unix)]
+// reason: a table of errno values; not every code is referenced.
 #[allow(dead_code)]
 mod libc_codes {
     pub const EPERM: i32 = 1;
