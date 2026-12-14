@@ -61,7 +61,7 @@ fn pem_lines(der: &[u8]) -> String {
     let body = base64::engine::general_purpose::STANDARD.encode(der);
     body.as_bytes()
         .chunks(64)
-        .map(|c| std::str::from_utf8(c).unwrap())
+        .map(|c| std::str::from_utf8(c).expect("base64 output is ASCII"))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -120,7 +120,7 @@ impl TunnelKey {
         let base64 = base64::engine::general_purpose::STANDARD.encode(&request);
         let mut lines = String::new();
         for chunk in base64.as_bytes().chunks(64) {
-            lines.push_str(std::str::from_utf8(chunk).unwrap());
+            lines.push_str(std::str::from_utf8(chunk).expect("base64 output is ASCII"));
             lines.push('\n');
         }
         Ok(format!(
