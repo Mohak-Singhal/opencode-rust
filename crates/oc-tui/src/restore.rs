@@ -164,6 +164,9 @@ fn install() {
 /// other signal kills the process as before.
 #[cfg(unix)]
 extern "C" fn on_signal(sig: libc::c_int) {
+    // Async-signal-safe: `restore_now` only does atomic loads and swaps, `write(2)`, `tcsetattr(3)` and a lock-free
+    // `OnceLock::get` (`SAVED` is set in `arm` before the handler is installed). It does not allocate or lock: the
+    // `io::Error` built from errno in `out` is the non-allocating OS-code form.
     restore_now();
     // SAFETY: `_exit`, `signal` and `raise` are plain libc calls with valid arguments.
     unsafe {
