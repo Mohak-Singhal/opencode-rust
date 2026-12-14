@@ -1,9 +1,9 @@
 //! ICU field-set selection: layout defaults, field sets, lengths and the hour cycle.
 
-use super::options::{Components, Options, style};
+use super::options::{Components, Options};
 use crate::interp::errors::JsResult;
 use crate::value::Value;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use chrono_tz::Tz;
 use icu_datetime::DateTimeFormatterPreferences;
 use icu_datetime::fieldsets::builder::{DateFields, FieldSetBuilder, ZoneStyle};

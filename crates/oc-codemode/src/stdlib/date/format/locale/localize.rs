@@ -2,11 +2,12 @@
 
 use crate::interp::errors::{JsResult, range_error};
 use crate::stdlib::date::{MS_PER_SECOND, fields};
-use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Offset, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 use icu_datetime::fieldsets::builder::{DateFields, FieldSetBuilder};
 use icu_datetime::options::Length;
 use icu_datetime::{DateTimeFormatter, DateTimeFormatterPreferences};
+use writeable::Writeable;
 
 /// The time handed to ICU.
 pub(super) struct Localized {

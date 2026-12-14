@@ -1,7 +1,6 @@
 //! `Map`, `Set`, `WeakMap`, `WeakSet`, and `Map.groupBy`/`Object.groupBy`. Port of `stdlib/collections.ts`.
 
 use crate::interp::Rt;
-use crate::interp::function::NResult;
 use crate::object::{MapData, Obj, ObjKind, WeakData};
 use crate::value::Value;
 use std::cell::RefCell;

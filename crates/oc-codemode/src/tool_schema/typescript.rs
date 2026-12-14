@@ -3,8 +3,8 @@
 use super::doc::jsdoc;
 use super::refs::{has_unresolved_ref, ref_name};
 use super::{
-    effect_number_sentinel, field, is_effect_empty_struct, is_truthy, obj, render_key,
-    render_literal, type_str,
+    effect_number_sentinel, is_effect_empty_struct, is_truthy, obj, render_key, render_literal,
+    type_str,
 };
 use serde_json::{Map, Value as Json};
 use std::collections::HashSet;
