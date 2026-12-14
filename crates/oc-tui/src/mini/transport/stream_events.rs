@@ -16,120 +16,10 @@ impl Transport {
         let data = &event.data;
         let am = data_str(data, "assistantMessageID").to_string();
         match event.kind.as_str() {
-            "session.text.delta" => {
-                let (m, p) = fragment_ref(
-                    &am,
-                    "text",
-                    data.get("ordinal").and_then(|o| o.as_i64()).unwrap_or(0),
-                );
-                let delta = data_str(data, "delta").to_string();
-                if self.fragments.delta(&m, &p, &delta).is_none() {
-                    return;
-                }
-                if !self.show_tools() {
-                    self.buffer_quiet_text(&am, &p, &delta, false);
-                    return;
-                }
-                self.write(
-                    vec![StreamCommit {
-                        kind: EntryKind::Assistant,
-                        source: Source::Assistant,
-                        text: delta,
-                        phase: Phase::Progress,
-                        message_id: Some(am),
-                        part_id: Some(p),
-                        ..Default::default()
-                    }],
-                    None,
-                );
-            }
-            "session.text.ended" => {
-                let (m, p) = fragment_ref(
-                    &am,
-                    "text",
-                    data.get("ordinal").and_then(|o| o.as_i64()).unwrap_or(0),
-                );
-                let text = data_str(data, "text").to_string();
-                let update = self.fragments.end(&m, &p, &text);
-                if !self.show_tools() {
-                    self.buffer_quiet_text(&am, &update.part_id, &text, true);
-                    return;
-                }
-                if text.len() > update.previous.len() {
-                    self.write(
-                        vec![StreamCommit {
-                            kind: EntryKind::Assistant,
-                            source: Source::Assistant,
-                            text: text.get(update.previous.len()..).unwrap_or_default().into(),
-                            phase: Phase::Progress,
-                            message_id: Some(am),
-                            part_id: Some(update.part_id),
-                            ..Default::default()
-                        }],
-                        None,
-                    );
-                }
-            }
-            "session.reasoning.delta" => {
-                let (m, p) = fragment_ref(
-                    &am,
-                    "reasoning",
-                    data.get("ordinal").and_then(|o| o.as_i64()).unwrap_or(0),
-                );
-                let delta = data_str(data, "delta").to_string();
-                let Some(update) = self.fragments.delta(&m, &p, &delta) else {
-                    return;
-                };
-                if self.thinking {
-                    let text = if update.previous.is_empty() {
-                        format!("Thinking: {delta}")
-                    } else {
-                        delta
-                    };
-                    self.write(
-                        vec![StreamCommit {
-                            kind: EntryKind::Reasoning,
-                            source: Source::Reasoning,
-                            text,
-                            phase: Phase::Progress,
-                            message_id: Some(am),
-                            part_id: Some(update.part_id),
-                            ..Default::default()
-                        }],
-                        None,
-                    );
-                }
-            }
-            "session.reasoning.ended" => {
-                let (m, p) = fragment_ref(
-                    &am,
-                    "reasoning",
-                    data.get("ordinal").and_then(|o| o.as_i64()).unwrap_or(0),
-                );
-                let text = data_str(data, "text").to_string();
-                let update = self.fragments.end(&m, &p, &text);
-                if self.thinking && text.len() > update.previous.len() {
-                    let t = if update.previous.is_empty() {
-                        format!("Thinking: {text}")
-                    } else {
-                        text.get(update.previous.len()..)
-                            .unwrap_or_default()
-                            .to_string()
-                    };
-                    self.write(
-                        vec![StreamCommit {
-                            kind: EntryKind::Reasoning,
-                            source: Source::Reasoning,
-                            text: t,
-                            phase: Phase::Progress,
-                            message_id: Some(am),
-                            part_id: Some(update.part_id),
-                            ..Default::default()
-                        }],
-                        None,
-                    );
-                }
-            }
+            "session.text.delta" => self.apply_text_delta(event, am),
+            "session.text.ended" => self.apply_text_ended(event, am),
+            "session.reasoning.delta" => self.apply_reasoning_delta(event, am),
+            "session.reasoning.ended" => self.apply_reasoning_ended(event, am),
             "session.tool.input.started" => {
                 let part = ToolPart {
                     id: data_str(data, "id").into(),
@@ -142,147 +32,170 @@ impl Transport {
                 self.render_tool(&am, &part, true);
             }
             "session.tool.input.delta" | "session.tool.input.ended" => {
+                self.apply_tool_input(event, &am)
+            }
+            "session.tool.called" | "session.tool.progress" => {
                 let k = key(&am, data_str(data, "id"));
-                let Some(cur) = self.tracks.get(&k).cloned() else {
-                    return;
-                };
-                if cur.part.status != ToolStatus::Streaming {
+                if self.finished_tools.contains(&k) {
                     return;
                 }
-                let input = if kind == "session.tool.input.ended" {
-                    data_str(data, "text").to_string()
+                let cur = self.tracks.get(&k).map(|t| t.part.clone());
+                let part = if kind == "session.tool.called" {
+                    tool_called_part(event, cur.as_ref())
                 } else {
-                    format!(
-                        "{}{}",
-                        cur.part.input.as_str().unwrap_or_default(),
-                        data_str(data, "delta")
-                    )
-                };
-                let part = ToolPart {
-                    input: Value::String(input),
-                    ..cur.part
-                };
-                self.render_tool(&am, &part, true);
-            }
-            "session.tool.called" => {
-                let k = key(&am, data_str(data, "id"));
-                if self.finished_tools.contains(&k) {
-                    return;
-                }
-                let cur = self.tracks.get(&k).map(|t| t.part.clone());
-                let part = ToolPart {
-                    id: data_str(data, "id").into(),
-                    name: cur
-                        .as_ref()
-                        .map(|c| c.name.clone())
-                        .unwrap_or("tool".into()),
-                    status: ToolStatus::Running,
-                    input: data
-                        .get("input")
-                        .cloned()
-                        .unwrap_or(Value::Object(Default::default())),
-                    metadata: Value::Object(Default::default()),
-                    content: vec![],
-                    error: None,
-                    created: cur.as_ref().map(|c| c.created).unwrap_or(event.created),
-                    ran: Some(event.created),
-                    completed: None,
-                    executed: data.get("executed").cloned(),
-                    native: data.get("native").cloned(),
-                };
-                self.render_tool(&am, &part, true);
-            }
-            "session.tool.progress" => {
-                let k = key(&am, data_str(data, "id"));
-                if self.finished_tools.contains(&k) {
-                    return;
-                }
-                let cur = self.tracks.get(&k).map(|t| t.part.clone());
-                let part = ToolPart {
-                    id: data_str(data, "id").into(),
-                    name: cur
-                        .as_ref()
-                        .map(|c| c.name.clone())
-                        .unwrap_or("tool".into()),
-                    status: ToolStatus::Running,
-                    input: cur
-                        .as_ref()
-                        .filter(|c| c.status != ToolStatus::Streaming)
-                        .map(|c| c.input.clone())
-                        .unwrap_or(Value::Object(Default::default())),
-                    metadata: data
-                        .get("metadata")
-                        .cloned()
-                        .unwrap_or(Value::Object(Default::default())),
-                    content: vec![],
-                    error: None,
-                    created: cur.as_ref().map(|c| c.created).unwrap_or(event.created),
-                    ran: cur.as_ref().and_then(|c| c.ran).or(Some(event.created)),
-                    completed: None,
-                    executed: cur.as_ref().and_then(|c| c.executed.clone()),
-                    native: cur.as_ref().and_then(|c| c.native.clone()),
+                    tool_progress_part(event, cur.as_ref())
                 };
                 self.render_tool(&am, &part, true);
             }
             "session.tool.success" | "session.tool.failed" => {
                 let k = key(&am, data_str(data, "id"));
                 let cur = self.tracks.get(&k).map(|t| t.part.clone());
-                let failed = kind == "session.tool.failed";
-                let native = match (
-                    data.get("native").filter(|n| !n.is_null()),
-                    cur.as_ref().and_then(|c| c.native.clone()),
-                ) {
-                    (Some(n), Some(Value::Object(mut base))) => {
-                        if let Some(o) = n.as_object() {
-                            for (k, v) in o {
-                                base.insert(k.clone(), v.clone());
-                            }
-                        }
-                        Some(Value::Object(base))
-                    }
-                    (Some(n), _) => Some(n.clone()),
-                    (None, c) => c,
-                };
-                let part = ToolPart {
-                    id: data_str(data, "id").into(),
-                    name: cur
-                        .as_ref()
-                        .map(|c| c.name.clone())
-                        .unwrap_or("tool".into()),
-                    status: if failed {
-                        ToolStatus::Error
-                    } else {
-                        ToolStatus::Completed
-                    },
-                    input: cur
-                        .as_ref()
-                        .filter(|c| c.status != ToolStatus::Streaming)
-                        .map(|c| c.input.clone())
-                        .unwrap_or(Value::Object(Default::default())),
-                    metadata: data
-                        .get("metadata")
-                        .cloned()
-                        .unwrap_or(Value::Object(Default::default())),
-                    content: data
-                        .get("content")
-                        .and_then(|c| c.as_array())
-                        .cloned()
-                        .unwrap_or_default(),
-                    error: if failed {
-                        data.get("error").cloned()
-                    } else {
-                        None
-                    },
-                    created: cur.as_ref().map(|c| c.created).unwrap_or(event.created),
-                    ran: cur.as_ref().and_then(|c| c.ran),
-                    completed: Some(event.created),
-                    executed: data.get("executed").cloned(),
-                    native,
-                };
+                let part = tool_finished_part(event, cur.as_ref());
                 self.render_tool(&am, &part, true);
             }
             _ => {}
         }
+    }
+
+    /// The `(message, part)` fragment ids of a text or reasoning event.
+    fn fragment_of(event: &Event, am: &str, kind: &str) -> (String, String) {
+        fragment_ref(
+            am,
+            kind,
+            event
+                .data
+                .get("ordinal")
+                .and_then(|o| o.as_i64())
+                .unwrap_or(0),
+        )
+    }
+
+    fn apply_text_delta(&mut self, event: &Event, am: String) {
+        let (m, p) = Self::fragment_of(event, &am, "text");
+        let delta = data_str(&event.data, "delta").to_string();
+        if self.fragments.delta(&m, &p, &delta).is_none() {
+            return;
+        }
+        if !self.show_tools() {
+            self.buffer_quiet_text(&am, &p, &delta, false);
+            return;
+        }
+        self.write(
+            vec![StreamCommit {
+                kind: EntryKind::Assistant,
+                source: Source::Assistant,
+                text: delta,
+                phase: Phase::Progress,
+                message_id: Some(am),
+                part_id: Some(p),
+                ..Default::default()
+            }],
+            None,
+        );
+    }
+
+    fn apply_text_ended(&mut self, event: &Event, am: String) {
+        let (m, p) = Self::fragment_of(event, &am, "text");
+        let text = data_str(&event.data, "text").to_string();
+        let update = self.fragments.end(&m, &p, &text);
+        if !self.show_tools() {
+            self.buffer_quiet_text(&am, &update.part_id, &text, true);
+            return;
+        }
+        if text.len() > update.previous.len() {
+            self.write(
+                vec![StreamCommit {
+                    kind: EntryKind::Assistant,
+                    source: Source::Assistant,
+                    text: text.get(update.previous.len()..).unwrap_or_default().into(),
+                    phase: Phase::Progress,
+                    message_id: Some(am),
+                    part_id: Some(update.part_id),
+                    ..Default::default()
+                }],
+                None,
+            );
+        }
+    }
+
+    fn apply_reasoning_delta(&mut self, event: &Event, am: String) {
+        let (m, p) = Self::fragment_of(event, &am, "reasoning");
+        let delta = data_str(&event.data, "delta").to_string();
+        let Some(update) = self.fragments.delta(&m, &p, &delta) else {
+            return;
+        };
+        if self.thinking {
+            let text = if update.previous.is_empty() {
+                format!("Thinking: {delta}")
+            } else {
+                delta
+            };
+            self.write(
+                vec![StreamCommit {
+                    kind: EntryKind::Reasoning,
+                    source: Source::Reasoning,
+                    text,
+                    phase: Phase::Progress,
+                    message_id: Some(am),
+                    part_id: Some(update.part_id),
+                    ..Default::default()
+                }],
+                None,
+            );
+        }
+    }
+
+    fn apply_reasoning_ended(&mut self, event: &Event, am: String) {
+        let (m, p) = Self::fragment_of(event, &am, "reasoning");
+        let text = data_str(&event.data, "text").to_string();
+        let update = self.fragments.end(&m, &p, &text);
+        if self.thinking && text.len() > update.previous.len() {
+            let t = if update.previous.is_empty() {
+                format!("Thinking: {text}")
+            } else {
+                text.get(update.previous.len()..)
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            self.write(
+                vec![StreamCommit {
+                    kind: EntryKind::Reasoning,
+                    source: Source::Reasoning,
+                    text: t,
+                    phase: Phase::Progress,
+                    message_id: Some(am),
+                    part_id: Some(update.part_id),
+                    ..Default::default()
+                }],
+                None,
+            );
+        }
+    }
+
+    /// `session.tool.input.delta`/`ended`: grows the streaming tool's raw input.
+    fn apply_tool_input(&mut self, event: &Event, am: &str) {
+        let (kind, data) = (event.kind.as_str(), &event.data);
+        let k = key(am, data_str(data, "id"));
+        let Some(cur) = self.tracks.get(&k).cloned() else {
+            return;
+        };
+        if cur.part.status != ToolStatus::Streaming {
+            return;
+        }
+        let input = if kind == "session.tool.input.ended" {
+            data_str(data, "text").to_string()
+        } else {
+            format!(
+                "{}{}",
+                cur.part.input.as_str().unwrap_or_default(),
+                data_str(data, "delta")
+            )
+        };
+        let part = ToolPart {
+            input: Value::String(input),
+            ..cur.part
+        };
+        self.render_tool(am, &part, true);
     }
 
     pub(super) fn apply_prompt_event(&mut self, event: &Event) {
@@ -322,5 +235,104 @@ impl Transport {
             }
             _ => {}
         }
+    }
+}
+
+/// The input of `cur` once it stopped streaming, else an empty object.
+fn settled_input(cur: Option<&ToolPart>) -> Value {
+    cur.filter(|c| c.status != ToolStatus::Streaming)
+        .map(|c| c.input.clone())
+        .unwrap_or(Value::Object(Default::default()))
+}
+
+fn tool_called_part(event: &Event, cur: Option<&ToolPart>) -> ToolPart {
+    let data = &event.data;
+    ToolPart {
+        id: data_str(data, "id").into(),
+        name: cur.map(|c| c.name.clone()).unwrap_or("tool".into()),
+        status: ToolStatus::Running,
+        input: data
+            .get("input")
+            .cloned()
+            .unwrap_or(Value::Object(Default::default())),
+        metadata: Value::Object(Default::default()),
+        content: vec![],
+        error: None,
+        created: cur.map(|c| c.created).unwrap_or(event.created),
+        ran: Some(event.created),
+        completed: None,
+        executed: data.get("executed").cloned(),
+        native: data.get("native").cloned(),
+    }
+}
+
+fn tool_progress_part(event: &Event, cur: Option<&ToolPart>) -> ToolPart {
+    let data = &event.data;
+    ToolPart {
+        id: data_str(data, "id").into(),
+        name: cur.map(|c| c.name.clone()).unwrap_or("tool".into()),
+        status: ToolStatus::Running,
+        input: settled_input(cur),
+        metadata: data
+            .get("metadata")
+            .cloned()
+            .unwrap_or(Value::Object(Default::default())),
+        content: vec![],
+        error: None,
+        created: cur.map(|c| c.created).unwrap_or(event.created),
+        ran: cur.and_then(|c| c.ran).or(Some(event.created)),
+        completed: None,
+        executed: cur.and_then(|c| c.executed.clone()),
+        native: cur.and_then(|c| c.native.clone()),
+    }
+}
+
+/// `session.tool.success`/`failed`; the event's `native` is merged over the current part's.
+fn tool_finished_part(event: &Event, cur: Option<&ToolPart>) -> ToolPart {
+    let data = &event.data;
+    let failed = event.kind == "session.tool.failed";
+    let native = match (
+        data.get("native").filter(|n| !n.is_null()),
+        cur.and_then(|c| c.native.clone()),
+    ) {
+        (Some(n), Some(Value::Object(mut base))) => {
+            if let Some(o) = n.as_object() {
+                for (k, v) in o {
+                    base.insert(k.clone(), v.clone());
+                }
+            }
+            Some(Value::Object(base))
+        }
+        (Some(n), _) => Some(n.clone()),
+        (None, c) => c,
+    };
+    ToolPart {
+        id: data_str(data, "id").into(),
+        name: cur.map(|c| c.name.clone()).unwrap_or("tool".into()),
+        status: if failed {
+            ToolStatus::Error
+        } else {
+            ToolStatus::Completed
+        },
+        input: settled_input(cur),
+        metadata: data
+            .get("metadata")
+            .cloned()
+            .unwrap_or(Value::Object(Default::default())),
+        content: data
+            .get("content")
+            .and_then(|c| c.as_array())
+            .cloned()
+            .unwrap_or_default(),
+        error: if failed {
+            data.get("error").cloned()
+        } else {
+            None
+        },
+        created: cur.map(|c| c.created).unwrap_or(event.created),
+        ran: cur.and_then(|c| c.ran),
+        completed: Some(event.created),
+        executed: data.get("executed").cloned(),
+        native,
     }
 }
