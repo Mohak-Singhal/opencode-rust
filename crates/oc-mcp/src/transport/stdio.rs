@@ -165,7 +165,10 @@ impl StdioTransport {
         let drained_rx =
             spawn_stderr_drain(stderr, self.stderr.clone(), self.options.server.clone());
 
-        let this = self.this.upgrade().expect("transport alive");
+        let this = self
+            .this
+            .upgrade()
+            .expect("&self is reached through the owning Arc, so the Weak upgrades");
         tokio::spawn(pump_stdout(this, stdout, handle, drained_rx));
         Ok(())
     }

@@ -146,11 +146,13 @@ struct CallbackState {
 }
 
 fn html_response(status: u16, html: String) -> Response<AxumBody> {
+    // An out-of-range status (never produced by the exchange leg) degrades to 500 instead of panicking.
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     Response::builder()
         .status(status)
         .header("Content-Type", "text/html")
         .body(AxumBody::from(html))
-        .unwrap()
+        .expect("status and static header are valid")
 }
 
 async fn handle_callback(
@@ -158,15 +160,13 @@ async fn handle_callback(
     uri: Uri,
     headers: HeaderMap,
 ) -> Response<AxumBody> {
-    let url = Url::parse("http://127.0.0.1")
-        .unwrap()
-        .join(&uri.to_string())
-        .unwrap_or_else(|_| Url::parse("http://127.0.0.1/").unwrap());
+    let base = Url::parse("http://127.0.0.1/").expect("constant base url");
+    let url = base.join(&uri.to_string()).unwrap_or(base);
     if url.path() != state.path {
         return Response::builder()
             .status(StatusCode::NOT_FOUND)
             .body(AxumBody::from("Not found"))
-            .unwrap();
+            .expect("status and body are valid");
     }
     let param = |key: &str| {
         url.query_pairs()
@@ -203,7 +203,7 @@ async fn handle_callback(
         return Response::builder()
             .status(StatusCode::CONFLICT)
             .body(AxumBody::from("OAuth callback already received"))
-            .unwrap();
+            .expect("status and body are valid");
     };
     // The page waits for the token exchange so the browser never reports success for a rejected code.
     let (respond, response) = oneshot::channel();
@@ -223,14 +223,14 @@ async fn handle_callback(
         return Response::builder()
             .status(StatusCode::CONFLICT)
             .body(AxumBody::from("OAuth callback already received"))
-            .unwrap();
+            .expect("status and body are valid");
     }
     match response.await {
         Ok((status, html)) => html_response(status, html),
         Err(_) => Response::builder()
             .status(StatusCode::INTERNAL_SERVER_ERROR)
             .body(AxumBody::empty())
-            .unwrap(),
+            .expect("status and body are valid"),
     }
 }
 

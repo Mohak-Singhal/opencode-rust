@@ -336,15 +336,15 @@ fn check_callback_issuer(cached: Option<&DiscoveryState>, issuer: &str) -> Resul
         None => {
             return Err(McpError::other(format!(
                 "Authorization server changed between redirect and callback (redirected to {}, callback resolved {}); refusing to send authorization_code/code_verifier to a different token endpoint",
-                serde_json::to_string("discoveryState was not available on the callback leg; ensure your provider persists discoveryState alongside codeVerifier").unwrap(),
-                serde_json::to_string(issuer).unwrap()
+                serde_json::to_string("discoveryState was not available on the callback leg; ensure your provider persists discoveryState alongside codeVerifier").expect("serializing a string cannot fail"),
+                serde_json::to_string(issuer).expect("serializing a string cannot fail")
             )));
         }
         Some(recorded) if !discovery::issuers_match(&recorded, issuer) => {
             return Err(McpError::other(format!(
                 "Authorization server changed between redirect and callback (redirected to {}, callback resolved {}); refusing to send authorization_code/code_verifier to a different token endpoint",
-                serde_json::to_string(&recorded).unwrap(),
-                serde_json::to_string(issuer).unwrap()
+                serde_json::to_string(&recorded).expect("serializing a string cannot fail"),
+                serde_json::to_string(issuer).expect("serializing a string cannot fail")
             )));
         }
         _ => {}
@@ -542,9 +542,9 @@ fn validate_iss(iss: Option<&str>, metadata: Option<&AuthServerMetadata>) -> Res
     let mismatch = |received: Option<&str>| {
         McpError::other(format!(
             "Issuer mismatch in authorization response (RFC 9207): expected {}, received {}",
-            serde_json::to_string(expected).unwrap(),
+            serde_json::to_string(expected).expect("serializing a string cannot fail"),
             received
-                .map(|r| serde_json::to_string(r).unwrap())
+                .map(|r| serde_json::to_string(r).expect("serializing a string cannot fail"))
                 .unwrap_or_else(|| "undefined".into())
         ))
     };

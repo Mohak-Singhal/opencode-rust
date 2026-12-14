@@ -362,9 +362,9 @@ pub fn merge_documents<'a>(
 }
 
 static EXECUTOR_URL: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^https://executor\.sh/[^/]+/mcp$").unwrap());
+    Lazy::new(|| Regex::new(r"^https://executor\.sh/[^/]+/mcp$").expect("constant regex"));
 static POSTHOG_HOST: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^mcp(?:-eu|\.us|\.eu)?\.posthog\.com$").unwrap());
+    Lazy::new(|| Regex::new(r"^mcp(?:-eu|\.us|\.eu)?\.posthog\.com$").expect("constant regex"));
 const POSTHOG_MODE_HEADER: &str = "x-posthog-mcp-mode";
 
 /// The built-in `opencode.mcp.codemode.defaults` plugin

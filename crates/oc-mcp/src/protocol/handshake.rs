@@ -448,7 +448,7 @@ pub(super) fn classify_result(
         return Ok(Verdict::Legacy);
     }
     let supported: Vec<String> = supported
-        .unwrap()
+        .expect("`valid` implies supportedVersions is an array")
         .iter()
         .filter_map(|v| v.as_str().map(String::from))
         .collect();

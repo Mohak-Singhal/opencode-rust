@@ -137,7 +137,9 @@ impl Entry {
     }
 
     pub(super) fn conn(&self) -> &Conn {
-        self.conn.get().expect("entry connection")
+        self.conn
+            .get()
+            .expect("conn is set right after construction, before the entry is shared")
     }
 
     /// `connecting`: a server still pending from creation keeps the window that started with its entry.

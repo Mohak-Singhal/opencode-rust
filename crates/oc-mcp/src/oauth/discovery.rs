@@ -183,7 +183,7 @@ fn www_field(header: &str, field: &str) -> Option<String> {
             r#"{}=(?:"([^"]+)"|([^\s,]+))"#,
             regex::escape(field)
         ))
-        .unwrap()
+        .expect("escaped field name yields a valid regex")
     });
     let captures = re.captures(header)?;
     captures
@@ -385,8 +385,8 @@ pub async fn discover_authorization_server(
         {
             return Err(McpError::other(format!(
                 "Issuer mismatch in authorization server metadata (RFC 8414 §3.3): expected {}, received {}",
-                serde_json::to_string(expected).unwrap(),
-                serde_json::to_string(issuer).unwrap()
+                serde_json::to_string(expected).expect("serializing a string cannot fail"),
+                serde_json::to_string(issuer).expect("serializing a string cannot fail")
             )));
         }
         return Ok(Some(metadata));
