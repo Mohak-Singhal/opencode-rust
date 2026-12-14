@@ -239,7 +239,7 @@ impl Auth {
         self.authorized(&credential_from_request(query, headers)) || self.authorized_cookie(headers)
     }
 
-    fn authorized_cookie(&self, headers: &HeaderMap) -> bool {
+    pub(crate) fn authorized_cookie(&self, headers: &HeaderMap) -> bool {
         let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
         let name = session_cookie_name(host);
         let Some(token) = cookie(headers, &name) else {

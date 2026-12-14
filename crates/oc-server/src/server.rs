@@ -79,6 +79,12 @@ impl RunningServer {
         &self.url
     }
 
+    /// `remoteAccessDenied`: why managed policy turns off remote access, if it does, so the service skips the remote
+    /// access tunnel (v2.4.6 #68919).
+    pub async fn remote_access_denied(&self) -> Result<Option<String>, crate::error::ApiError> {
+        self.app.backend.remote_access_denied().await
+    }
+
     /// Bound socket address.
     pub fn local_addr(&self) -> SocketAddr {
         self.addr
@@ -294,6 +300,7 @@ async fn vary_accept_encoding(
 pub(crate) fn build_router(app: Arc<App>) -> Router {
     crate::router::api_router(app.clone())
         .layer(axum::middleware::from_fn(crate::error::catch_panic))
+        .layer(from_fn_with_state(app.clone(), crate::remote_access::guard))
         .layer(from_fn_with_state(app.clone(), crate::app::gate))
         .layer(from_fn_with_state(app.clone(), crate::webui::web_ui))
         .layer(from_fn_with_state(
@@ -534,7 +541,9 @@ pub async fn serve(
     backend.set_code_mode_api(Arc::downgrade(&code_mode_api));
     let (tx, rx) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
-        let result = axum::serve(listener, router.into_make_service())
+        // The peer address lets managed policy refuse requests from other machines (`remote_access`).
+        let service = router.into_make_service_with_connect_info::<SocketAddr>();
+        let result = axum::serve(listener, service)
             .with_graceful_shutdown(async {
                 let _ = rx.await;
             })

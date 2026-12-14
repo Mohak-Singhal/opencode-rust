@@ -91,6 +91,14 @@ pub fn decision(policies: &[Statement], action: PolicyAction, resource: &str) ->
         .unwrap_or(PolicyEffect::Allow)
 }
 
+/// `RemoteAccess.make` (`server/src/remote-access.ts`, v2.4.6 #68919): why an `experimental.server.pair` statement
+/// for `*` turns off remote access, if one does.
+pub fn remote_access_denied(policies: &[Statement]) -> Option<String> {
+    find(policies, PolicyAction::ExperimentalServerPair, "*")
+        .filter(|p| p.effect == PolicyEffect::Deny)
+        .map(|p| format!("{}: remote access is turned off", p.message))
+}
+
 /// `provider.use` against a provider id (deny removes the provider).
 pub fn provider_allowed(policies: &[Statement], provider_id: &str) -> bool {
     find(policies, PolicyAction::ProviderUse, provider_id).map(|p| p.effect)
@@ -220,6 +228,9 @@ pub fn read_update_policy(global_config: &Path) -> UpdatePolicy {
         .next_back()
         .unwrap_or(UpdatePolicy::Notify)
 }
+
+#[cfg(test)]
+mod remote_access_tests;
 
 #[cfg(test)]
 mod tests {

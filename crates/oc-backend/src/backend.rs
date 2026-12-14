@@ -37,6 +37,7 @@ mod persistent_pty;
 mod plugin;
 mod project;
 mod pty;
+mod remote_access;
 mod rpc;
 mod session;
 mod shell;
@@ -60,6 +61,10 @@ fn unavailable(service: &str) -> ApiError {
 impl Backend for Engine {
     fn set_code_mode_api(&self, api: std::sync::Weak<oc_tools::host::CodeModeApiHandler>) {
         self.app.set_code_mode_api(api);
+    }
+
+    async fn remote_access_denied(&self) -> Result<Option<String>, ApiError> {
+        self.remote_access_denied_inherent().await
     }
 
     // ---- location / agent ---------------------------------------------------------------------

@@ -4,6 +4,7 @@ use oc_util::Global;
 use serde_json::Value;
 
 use super::machine::is_loopback;
+use super::remote_policy::assert_remote_allowed;
 use super::service_cmd::{disable_remote, stop_service};
 use crate::cli::parse::Input;
 use crate::client::{Client, Req};
@@ -30,6 +31,7 @@ pub(super) async fn pair(global: &Global, input: &Input) -> anyhow::Result<i32> 
         anyhow::bail!("--remote cannot be combined with --url");
     }
     if remote && info.remote.is_none() {
+        assert_remote_allowed(global, &config, None).await?;
         if let Consent::Refused(code) =
             remote_consent(&config, &info, input.flag("yes"), &TerminalPrompt)?
         {
@@ -40,6 +42,10 @@ pub(super) async fn pair(global: &Global, input: &Input) -> anyhow::Result<i32> 
     }
     let endpoint = service::ensure(&config.options(false), None).await?;
     let client = Client::new(&endpoint);
+    // Before waiting for the tunnel URL, so a deny policy fails immediately instead of timing out.
+    if remote {
+        assert_remote_allowed(global, &config, Some(&client)).await?;
+    }
     let urls: Vec<String> = if remote {
         vec![remote_url(&client, &config).await?]
     } else {

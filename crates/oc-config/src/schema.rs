@@ -92,10 +92,12 @@ literal_enum!(
     /// (an integration ID: which integrations are listed and connectable), `integration.use`
     /// (`<integration>#<account>`, or the bare integration ID for connectionless use), and `mcp.use`, `skill.use`,
     /// `plugin.use` (an MCP server name, skill ID or plugin target), and `websearch.use` (a web search provider ID,
-    /// 2.2.7).
+    /// 2.2.7). `experimental.server.pair` (resource `*`, v2.4.6 #68919): `deny` turns off remote access to the server:
+    /// pairing, paired devices, connections from other machines, and the remote access tunnel.
     PolicyAction {
         ProviderUse = "provider.use",
         ToolUse = "tool.use",
+        ExperimentalServerPair = "experimental.server.pair",
         IntegrationConnect = "integration.connect",
         IntegrationUse = "integration.use",
         McpUse = "mcp.use",
