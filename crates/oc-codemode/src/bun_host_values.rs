@@ -171,33 +171,7 @@ pub(crate) fn decode(
                 })
                 .map(HostValue::Number)
                 .ok_or_else(|| "invalid non-finite number".to_string()),
-            "sparse_array" => {
-                let length = data
-                    .get("length")
-                    .and_then(Json::as_u64)
-                    .and_then(|value| usize::try_from(value).ok())
-                    .ok_or_else(|| "invalid sparse array length".to_string())?;
-                let mut entries = Vec::new();
-                for entry in data
-                    .get("entries")
-                    .and_then(Json::as_array)
-                    .ok_or_else(|| "invalid sparse array entries".to_string())?
-                {
-                    let pair = entry
-                        .as_array()
-                        .filter(|pair| pair.len() == 2)
-                        .ok_or_else(|| "invalid sparse array entry".to_string())?;
-                    let index = pair[0]
-                        .as_u64()
-                        .and_then(|value| usize::try_from(value).ok())
-                        .ok_or_else(|| "invalid sparse array index".to_string())?;
-                    if index >= length {
-                        return Err("sparse array index is outside its length".into());
-                    }
-                    entries.push((index, decode(&pair[1], functions)?));
-                }
-                Ok(HostValue::SparseArray { length, entries })
-            }
+            "sparse_array" => decode_sparse_array(data, functions),
             "host_function" => {
                 let id = data
                     .get("id")
@@ -231,20 +205,7 @@ pub(crate) fn decode(
                 .ok_or_else(|| "invalid URL value".to_string()),
             "search_params" => Ok(HostValue::SearchParams(decode_pairs(data, functions)?)),
             "headers" => Ok(HostValue::Headers(decode_pairs(data, functions)?)),
-            "map" => {
-                let items = data
-                    .as_array()
-                    .ok_or_else(|| "invalid map entries".to_string())?;
-                let mut entries = Vec::with_capacity(items.len());
-                for item in items {
-                    let pair = item
-                        .as_array()
-                        .filter(|pair| pair.len() == 2)
-                        .ok_or_else(|| "invalid map entry".to_string())?;
-                    entries.push((decode(&pair[0], functions)?, decode(&pair[1], functions)?));
-                }
-                Ok(HostValue::Map(entries))
-            }
+            "map" => decode_map(data, functions),
             "set" => data
                 .as_array()
                 .ok_or_else(|| "invalid set values".to_string())?
@@ -260,30 +221,7 @@ pub(crate) fn decode(
                     HostValue::Bytes(bytes)
                 })
             }
-            "error" => {
-                let name = data
-                    .get("name")
-                    .and_then(Json::as_str)
-                    .ok_or_else(|| "invalid error name".to_string())?
-                    .into();
-                let message = data
-                    .get("message")
-                    .and_then(Json::as_str)
-                    .ok_or_else(|| "invalid error message".to_string())?
-                    .into();
-                let cause = data
-                    .get("cause")
-                    .filter(|value| !value.is_null())
-                    .map(|value| decode(value, functions).map(Box::new))
-                    .transpose()?;
-                let fields = decode_fields(data.get("fields"), functions)?;
-                Ok(HostValue::Error {
-                    name,
-                    message,
-                    cause,
-                    fields,
-                })
-            }
+            "error" => decode_error(data, functions),
             "unrepresentable" => data
                 .as_str()
                 .map(|value| HostValue::Unrepresentable(value.into()))
@@ -311,6 +249,83 @@ pub(crate) fn decode(
             .collect::<Result<Vec<_>, _>>()
             .map(HostValue::Object),
     }
+}
+
+fn decode_sparse_array(
+    data: &Json,
+    functions: &HashMap<u64, Arc<dyn HostFunction>>,
+) -> Result<HostValue, String> {
+    let length = data
+        .get("length")
+        .and_then(Json::as_u64)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or_else(|| "invalid sparse array length".to_string())?;
+    let mut entries = Vec::new();
+    for entry in data
+        .get("entries")
+        .and_then(Json::as_array)
+        .ok_or_else(|| "invalid sparse array entries".to_string())?
+    {
+        let pair = entry
+            .as_array()
+            .filter(|pair| pair.len() == 2)
+            .ok_or_else(|| "invalid sparse array entry".to_string())?;
+        let index = pair[0]
+            .as_u64()
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or_else(|| "invalid sparse array index".to_string())?;
+        if index >= length {
+            return Err("sparse array index is outside its length".into());
+        }
+        entries.push((index, decode(&pair[1], functions)?));
+    }
+    Ok(HostValue::SparseArray { length, entries })
+}
+
+fn decode_map(
+    data: &Json,
+    functions: &HashMap<u64, Arc<dyn HostFunction>>,
+) -> Result<HostValue, String> {
+    let items = data
+        .as_array()
+        .ok_or_else(|| "invalid map entries".to_string())?;
+    let mut entries = Vec::with_capacity(items.len());
+    for item in items {
+        let pair = item
+            .as_array()
+            .filter(|pair| pair.len() == 2)
+            .ok_or_else(|| "invalid map entry".to_string())?;
+        entries.push((decode(&pair[0], functions)?, decode(&pair[1], functions)?));
+    }
+    Ok(HostValue::Map(entries))
+}
+
+fn decode_error(
+    data: &Json,
+    functions: &HashMap<u64, Arc<dyn HostFunction>>,
+) -> Result<HostValue, String> {
+    let name = data
+        .get("name")
+        .and_then(Json::as_str)
+        .ok_or_else(|| "invalid error name".to_string())?
+        .into();
+    let message = data
+        .get("message")
+        .and_then(Json::as_str)
+        .ok_or_else(|| "invalid error message".to_string())?
+        .into();
+    let cause = data
+        .get("cause")
+        .filter(|value| !value.is_null())
+        .map(|value| decode(value, functions).map(Box::new))
+        .transpose()?;
+    let fields = decode_fields(data.get("fields"), functions)?;
+    Ok(HostValue::Error {
+        name,
+        message,
+        cause,
+        fields,
+    })
 }
 
 fn decode_pairs(
