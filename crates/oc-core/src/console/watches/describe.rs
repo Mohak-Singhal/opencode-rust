@@ -23,14 +23,15 @@ pub(super) static GH_PR_CREATE: Lazy<regex::Regex> =
     Lazy::new(|| js_regex(r"(?:^|[\s;&|(])gh\s+pr\s+create(?:$|[^A-Za-z0-9_])"));
 
 pub(super) static PULL_URL: Lazy<regex::Regex> = Lazy::new(|| {
-    regex::Regex::new(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+").unwrap()
+    regex::Regex::new(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+")
+        .expect("constant regex")
 });
 
 pub(super) static GIT_PUSH: Lazy<regex::Regex> =
     Lazy::new(|| js_regex(r"(?:^|[\s;&|(])git\s+(?:-C\s+\S+\s+)?push(?:$|[^A-Za-z0-9_])"));
 
 pub(super) static REMOTE: Lazy<regex::Regex> = Lazy::new(|| {
-    regex::Regex::new(r"(?m)^To (?:https://github\.com/|(?:ssh://)?(?:git@)?github\.com[:/])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$").unwrap()
+    regex::Regex::new(r"(?m)^To (?:https://github\.com/|(?:ssh://)?(?:git@)?github\.com[:/])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$").expect("constant regex")
 });
 
 pub(super) static BRANCH: Lazy<regex::Regex> = Lazy::new(|| {

@@ -35,7 +35,9 @@ pub fn export(
         .into_iter()
         .map(|(_, m)| m)
         .filter(is_settled)
-        .map(|m| serde_json::to_value(&m).unwrap())
+        .map(|m| {
+            serde_json::to_value(&m).expect("serializing a plain derived type to JSON cannot fail")
+        })
         .collect();
     let mut data = json!({"info": info, "messages": messages});
     if sanitize {
@@ -412,7 +414,7 @@ where
                 busy,
                 t.idle.map(|v| v as i64),
                 viewed,
-                t.idle.and(info.outcome).map(|o| serde_json::to_value(o).unwrap().as_str().unwrap().to_string()),
+                t.idle.and(info.outcome).map(|o| serde_json::to_value(o).expect("an enum serializes to JSON").as_str().expect("outcome enum serializes to a string").to_string()),
                 t.archived.map(|v| v as i64),
                 sid
             ],

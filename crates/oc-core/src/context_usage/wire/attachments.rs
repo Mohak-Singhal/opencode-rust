@@ -18,7 +18,7 @@ pub(super) fn stub_file(file: &Value) -> Value {
         .unwrap_or_default()
         .to_string();
     let mime = str_at(file, "mime");
-    let mut obj = file.as_object().unwrap().clone();
+    let mut obj = file.as_object().expect("checked is_object above").clone();
     obj.shift_remove("uri");
     obj.shift_remove("bytes");
     obj.shift_remove("width");
@@ -97,7 +97,10 @@ pub(super) fn media_label(file: &Value, label_all_inline: bool) -> Option<String
                 .file_name()
                 .and_then(|f| f.to_str());
             if name != mention_name && base != Some(mention_name) {
-                return Some(format!("Attached file ({}): {name}", mention.unwrap()));
+                return Some(format!(
+                    "Attached file ({}): {name}",
+                    mention.expect("mention_name is Some only when mention is Some")
+                ));
             }
         }
         return Some(format!("Attached file: {}", name.unwrap_or(mention_name)));
@@ -128,7 +131,10 @@ pub(super) fn attachment_content(file: &Value, label_all_inline: bool) -> Vec<Va
             None => {
                 let source = file.get("source");
                 if source.and_then(|s| s.get("type")).and_then(Value::as_str) == Some("uri") {
-                    str_at(source.unwrap(), "uri")
+                    str_at(
+                        source.expect("source type was read from Some(source)"),
+                        "uri",
+                    )
                 } else {
                     "inline attachment".into()
                 }
@@ -148,7 +154,10 @@ pub(super) fn attachment_content(file: &Value, label_all_inline: bool) -> Vec<Va
             .unwrap_or_else(|| {
                 let source = file.get("source");
                 if source.and_then(|s| s.get("type")).and_then(Value::as_str) == Some("uri") {
-                    str_at(source.unwrap(), "uri")
+                    str_at(
+                        source.expect("source type was read from Some(source)"),
+                        "uri",
+                    )
                 } else {
                     "directory".into()
                 }

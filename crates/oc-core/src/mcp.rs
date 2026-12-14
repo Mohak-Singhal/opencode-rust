@@ -387,7 +387,7 @@ pub fn elicitation_field(key: &str, property: &Value, required: bool) -> Value {
         regex::Regex::new(
             r"(?i)^(boolean|string|number|integer|array|object)(\s+with\b.*|\s+in\b.*)?$",
         )
-        .unwrap()
+        .expect("constant regex")
     });
     let description = property.get("description").and_then(Value::as_str);
     let title = match property.get("title").and_then(Value::as_str) {

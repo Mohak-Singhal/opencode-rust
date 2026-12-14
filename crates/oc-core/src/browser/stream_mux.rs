@@ -431,7 +431,10 @@ async fn flush_pending(
         if data.len() as u32 > stream.send_window {
             break;
         }
-        let data = stream.pending.pop_front().unwrap();
+        let data = stream
+            .pending
+            .pop_front()
+            .expect("front() returned Some above");
         stream.pending_bytes = stream.pending_bytes.saturating_sub(data.len());
         *buffered = buffered.saturating_sub(data.len());
         stream.send_window -= data.len() as u32;

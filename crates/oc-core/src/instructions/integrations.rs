@@ -24,7 +24,10 @@ pub fn machine_source_for(names: Option<Vec<String>>) -> Source {
         .join("\n")
     }
     let read = match names {
-        Some(list) if !list.is_empty() => Read::Value(serde_json::to_value(list).unwrap()),
+        Some(list) if !list.is_empty() => Read::Value(
+            serde_json::to_value(list)
+                .expect("serializing a plain derived type to JSON cannot fail"),
+        ),
         _ => Read::Removed,
     };
     let decode = |v: &Value| serde_json::from_value::<Vec<String>>(v.clone()).ok();
@@ -79,7 +82,8 @@ pub fn machine_source_for(names: Option<Vec<String>>) -> Source {
 fn js_stringify_pretty(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
-        other => serde_json::to_string_pretty(other).unwrap(),
+        other => serde_json::to_string_pretty(other)
+            .expect("serializing a plain derived type to JSON cannot fail"),
     }
 }
 
@@ -157,7 +161,12 @@ pub fn agent_source(agent: &crate::agent::Agent) -> Source {
     Source {
         key: "core/agent".into(),
         read: selected
-            .map(|v| Read::Value(serde_json::to_value(v).unwrap()))
+            .map(|v| {
+                Read::Value(
+                    serde_json::to_value(v)
+                        .expect("serializing a plain derived type to JSON cannot fail"),
+                )
+            })
             .unwrap_or(Read::Removed),
         initial: Box::new(move |v| decode(v).map(|x| x.active)),
         changed: Box::new(move |previous, current| {
@@ -238,7 +247,7 @@ pub fn mcp_source(mut servers: Vec<oc_mcp::naming::InstructionSummary>) -> Sourc
                     })
                     .collect::<Vec<_>>(),
             )
-            .unwrap(),
+            .expect("serializing a plain derived type to JSON cannot fail"),
         )
     };
     Source {

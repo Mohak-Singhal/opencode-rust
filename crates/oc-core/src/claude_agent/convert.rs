@@ -269,7 +269,7 @@ pub fn convert_result(output: &Value, files: &[Value], failed: bool) -> Result<T
         if sync::kind(block) == "image"
             && source.and_then(|s| s.get("type")).and_then(Value::as_str) == Some("base64")
         {
-            let source = source.unwrap();
+            let source = source.expect("guard checked source is Some");
             mcp_content.push(json!({ "type": "image", "mimeType": source["media_type"], "data": source["data"] }));
             continue;
         }

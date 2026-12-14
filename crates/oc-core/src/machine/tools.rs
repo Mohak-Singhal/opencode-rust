@@ -292,8 +292,8 @@ impl Tool for MachineCopyTool {
                 "Both paths must be on machines, such as `gpu:~/file`.",
             ));
         }
-        let from = from.unwrap();
-        let to = to.unwrap();
+        let from = from.expect("both checked Some above");
+        let to = to.expect("both checked Some above");
 
         let mut external = Vec::new();
         for file in [&from, &to] {

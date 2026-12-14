@@ -33,7 +33,9 @@ pub fn discovery_source(files: Option<Vec<File>>) -> Source {
     let read = match files {
         None => Read::Unavailable,
         Some(f) if f.is_empty() => Read::Removed,
-        Some(f) => Read::Value(serde_json::to_value(f).unwrap()),
+        Some(f) => Read::Value(
+            serde_json::to_value(f).expect("serializing a plain derived type to JSON cannot fail"),
+        ),
     };
     let decode = |v: &Value| serde_json::from_value::<Vec<File>>(v.clone()).ok();
     Source {

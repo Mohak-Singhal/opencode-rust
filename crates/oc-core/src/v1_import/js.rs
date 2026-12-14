@@ -116,7 +116,10 @@ pub(super) fn write_js(v: &Value, out: &mut String) {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) => out.push_str(&js_number(n)),
-        Value::String(s) => out.push_str(&serde_json::to_string(s).unwrap()),
+        Value::String(s) => out.push_str(
+            &serde_json::to_string(s)
+                .expect("serializing a plain derived type to JSON cannot fail"),
+        ),
         Value::Array(a) => {
             out.push('[');
             for (i, item) in a.iter().enumerate() {
@@ -141,7 +144,10 @@ pub(super) fn write_js(v: &Value, out: &mut String) {
                     out.push(',');
                 }
                 first = false;
-                out.push_str(&serde_json::to_string(k).unwrap());
+                out.push_str(
+                    &serde_json::to_string(k)
+                        .expect("serializing a plain derived type to JSON cannot fail"),
+                );
                 out.push(':');
                 write_js(v, out);
             }
@@ -173,9 +179,11 @@ pub fn js_f64(f: f64) -> String {
         return "0".into();
     }
     let sci = format!("{:e}", f.abs());
-    let (mantissa, exp) = sci.split_once('e').unwrap();
+    let (mantissa, exp) = sci
+        .split_once('e')
+        .expect("`{:e}` output always contains an `e`");
     let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let exp: i32 = exp.parse().unwrap();
+    let exp: i32 = exp.parse().expect("`{:e}` exponent is a valid integer");
     let k = digits.len() as i32;
     let n = exp + 1;
     let body = if k <= n && n <= 21 {

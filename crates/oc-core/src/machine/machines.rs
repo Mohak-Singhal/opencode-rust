@@ -190,9 +190,11 @@ impl Machines {
             key: None,
             time_created: now,
         };
-        let _ = self
-            .db
-            .kv_set(&key, &serde_json::to_value(&stored).unwrap());
+        let _ = self.db.kv_set(
+            &key,
+            &serde_json::to_value(&stored)
+                .expect("serializing a plain derived type to JSON cannot fail"),
+        );
         instances.insert(id.clone(), MachineDriver::new(id.clone()));
         Ok(id)
     }
@@ -396,9 +398,11 @@ impl Machines {
             key: Some(encoded_key.clone()),
             time_created: existing_created,
         };
-        let _ = self
-            .db
-            .kv_set(&kv_key, &serde_json::to_value(&stored).unwrap());
+        let _ = self.db.kv_set(
+            &kv_key,
+            &serde_json::to_value(&stored)
+                .expect("serializing a plain derived type to JSON cannot fail"),
+        );
         keys.insert(id.clone(), encoded_key);
         Ok(id)
     }

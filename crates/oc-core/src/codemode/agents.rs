@@ -278,7 +278,13 @@ fn invoke(
                     if request.schema.is_none() {
                         return Ok(to_host(value));
                     }
-                    match structured(value, request.schema.as_ref().unwrap()) {
+                    match structured(
+                        value,
+                        request
+                            .schema
+                            .as_ref()
+                            .expect("schema.is_none() returned above"),
+                    ) {
                         Ok(value) => return Ok(to_host(value)),
                         Err(error) if attempt < retries => {
                             request.prompt = format!(

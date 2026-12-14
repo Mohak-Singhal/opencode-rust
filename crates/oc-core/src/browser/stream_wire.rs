@@ -221,8 +221,9 @@ pub fn decode(raw: &[u8]) -> Result<Frame, WireError> {
             if !(7..=6 + MAX_HOST_BYTES).contains(&len) {
                 return Err(WireError(format!("Invalid OPEN payload length: {len}.")));
             }
-            let port = u16::from_be_bytes(p[..2].try_into().unwrap());
-            let initial_window = u32::from_be_bytes(p[2..6].try_into().unwrap());
+            let port = u16::from_be_bytes(p[..2].try_into().expect("len checked to be at least 7"));
+            let initial_window =
+                u32::from_be_bytes(p[2..6].try_into().expect("len checked to be at least 7"));
             valid_port(port)?;
             valid_window(initial_window)?;
             let host = std::str::from_utf8(&p[6..])
@@ -243,7 +244,7 @@ pub fn decode(raw: &[u8]) -> Result<Frame, WireError> {
             if len != 4 {
                 return Err(WireError(format!("Invalid OPENED payload length: {len}.")));
             }
-            let initial_window = u32::from_be_bytes(p.try_into().unwrap());
+            let initial_window = u32::from_be_bytes(p.try_into().expect("len checked to be 4"));
             valid_window(initial_window)?;
             Ok(Frame::Opened {
                 stream_id: stream,
@@ -267,7 +268,7 @@ pub fn decode(raw: &[u8]) -> Result<Frame, WireError> {
                     "Invalid WINDOW_UPDATE payload length: {len}."
                 )));
             }
-            let delta = u32::from_be_bytes(p.try_into().unwrap());
+            let delta = u32::from_be_bytes(p.try_into().expect("len checked to be 4"));
             valid_window(delta)?;
             Ok(Frame::WindowUpdate {
                 stream_id: stream,
@@ -288,7 +289,9 @@ pub fn decode(raw: &[u8]) -> Result<Frame, WireError> {
             }
             Ok(Frame::Reset {
                 stream_id: stream,
-                code: ResetCode::decode(u16::from_be_bytes(p[..2].try_into().unwrap())),
+                code: ResetCode::decode(u16::from_be_bytes(
+                    p[..2].try_into().expect("len checked to be at least 2"),
+                )),
                 reason: utf8_reason(&p[2..])?,
             })
         }
@@ -301,7 +304,7 @@ pub fn decode(raw: &[u8]) -> Result<Frame, WireError> {
                     "Invalid PING/PONG payload length: {len}."
                 )));
             }
-            let token: [u8; 8] = p.try_into().unwrap();
+            let token: [u8; 8] = p.try_into().expect("len checked to be 8");
             if kind == 0x07 {
                 Ok(Frame::Ping { token })
             } else {
@@ -316,7 +319,9 @@ pub fn decode(raw: &[u8]) -> Result<Frame, WireError> {
                 return Err(WireError(format!("Invalid GOAWAY payload length: {len}.")));
             }
             Ok(Frame::GoAway {
-                code: ResetCode::decode(u16::from_be_bytes(p[..2].try_into().unwrap())),
+                code: ResetCode::decode(u16::from_be_bytes(
+                    p[..2].try_into().expect("len checked to be at least 2"),
+                )),
                 reason: utf8_reason(&p[2..])?,
             })
         }

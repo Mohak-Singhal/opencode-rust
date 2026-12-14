@@ -34,7 +34,11 @@ fn text_part(text: impl Into<String>, metadata: Option<Map<String, Value>>) -> C
 
 fn attachment_meta(f: &FileAttachment) -> Map<String, Value> {
     let mut a = Map::new();
-    a.insert("source".into(), serde_json::to_value(&f.source).unwrap());
+    a.insert(
+        "source".into(),
+        serde_json::to_value(&f.source)
+            .expect("serializing a plain derived type to JSON cannot fail"),
+    );
     if let Some(n) = &f.name {
         a.insert("name".into(), json!(n));
     }
@@ -150,9 +154,12 @@ fn user_attachment_content(files: &[FileAttachment]) -> Vec<ContentPart> {
                 f.mime,
                 f.name,
                 f.description,
-                f.mention.as_ref().unwrap().text
+                f.mention
+                    .as_ref()
+                    .expect("duplicate-detection branch only runs for files with a mention")
+                    .text
             ]))
-            .unwrap();
+            .expect("serializing a plain derived type to JSON cannot fail");
             let payloads = seen.entry(key).or_default();
             if !payloads.insert(f.data.clone()) {
                 return vec![];

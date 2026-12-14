@@ -60,7 +60,7 @@ pub fn calculate_cost(costs: &[Cost], t: &TokenUsage) -> f64 {
     let tier = costs
         .iter()
         .filter(|c| c.tier_size.is_some_and(|s| ctx > s))
-        .max_by_key(|c| c.tier_size.unwrap())
+        .max_by_key(|c| c.tier_size.expect("filtered to entries with a tier size"))
         .or_else(|| costs.iter().find(|c| c.tier_size.is_none()));
     let Some(c) = tier else { return 0.0 };
     (t.input as f64 * c.input

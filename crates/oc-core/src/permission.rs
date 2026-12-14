@@ -203,7 +203,8 @@ impl Permissions {
         }
         // Registered before it is announced, so a reply that follows the event at once finds it (`pending.set`, then
         // `publish`).
-        let event = serde_json::to_value(&request).unwrap();
+        let event = serde_json::to_value(&request)
+            .expect("serializing a plain derived type to JSON cannot fail");
         {
             let mut pending = self.pending.lock();
             // Upstream terminates duplicate pending IDs instead of replacing an

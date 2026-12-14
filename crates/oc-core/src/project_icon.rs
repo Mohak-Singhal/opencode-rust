@@ -17,9 +17,10 @@ const MAX_BYTES: u64 = 64 * 1024;
 const MAX_URL: usize = 64 * 1024;
 const IMAGES: &[&str] = &[".svg", ".png", ".ico", ".jpg", ".jpeg", ".webp"];
 
-static WINDOWS_ICON: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^icon-(\d+)\.png$").unwrap());
+static WINDOWS_ICON: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)^icon-(\d+)\.png$").expect("constant regex"));
 static COLOR: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^(gray|srgb|display-p3):([\d.,]+)$").unwrap());
+    Lazy::new(|| Regex::new(r"^(gray|srgb|display-p3):([\d.,]+)$").expect("constant regex"));
 
 /// `CANDIDATES`, in preference order.
 fn candidates() -> Vec<String> {

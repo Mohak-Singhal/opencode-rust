@@ -66,7 +66,7 @@ fn go_refusal(body: &str) -> bool {
         .and_then(Value::as_str)
         .unwrap_or_default();
     static WORKSPACE: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r"^(?:org|wrk)_[A-Za-z0-9_-]+$").unwrap());
+        Lazy::new(|| Regex::new(r"^(?:org|wrk)_[A-Za-z0-9_-]+$").expect("constant regex"));
     WORKSPACE.is_match(workspace)
         && matches!(reason, "none" | "upcoming" | "lapsed" | "paused" | "ended")
 }
@@ -168,7 +168,7 @@ pub fn from_ai(e: &AIError) -> SessionError {
     // clients, ErrorInfo.
     if body.contains("BudgetLimitError") {
         static COVERAGE_MODELS: Lazy<Regex> =
-            Lazy::new(|| Regex::new(r#""coverage"\s*:\s*"models""#).unwrap());
+            Lazy::new(|| Regex::new(r#""coverage"\s*:\s*"models""#).expect("constant regex"));
         return if COVERAGE_MODELS.is_match(body) {
             SessionError {
                 kind: "provider.model-budget-limit".into(),
@@ -187,7 +187,7 @@ pub fn from_ai(e: &AIError) -> SessionError {
     // metadata.
     if body.contains("GoUsageLimitError") {
         static LIMIT_NAME: Lazy<Regex> =
-            Lazy::new(|| Regex::new(r#""limitName"\s*:\s*"([^"]+)""#).unwrap());
+            Lazy::new(|| Regex::new(r#""limitName"\s*:\s*"([^"]+)""#).expect("constant regex"));
         let name = LIMIT_NAME
             .captures(body)
             .map(|c| format!("{} ", &c[1]))

@@ -111,13 +111,19 @@ pub fn canonical(v: &Value) -> String {
                 "{{{}}}",
                 entries
                     .iter()
-                    .map(|(k, v)| format!("{}:{}", serde_json::to_string(k).unwrap(), canonical(v)))
+                    .map(|(k, v)| format!(
+                        "{}:{}",
+                        serde_json::to_string(k)
+                            .expect("serializing a plain derived type to JSON cannot fail"),
+                        canonical(v)
+                    ))
                     .collect::<Vec<_>>()
                     .join(",")
             )
         }
         Value::Number(n) => js_number(n),
-        other => serde_json::to_string(other).unwrap(),
+        other => serde_json::to_string(other)
+            .expect("serializing a plain derived type to JSON cannot fail"),
     }
 }
 

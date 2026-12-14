@@ -139,7 +139,7 @@ impl CoreHost {
             id: a.id.clone(),
             name: a.name.clone(),
             mode: serde_json::to_value(a.mode)
-                .unwrap()
+                .expect("an enum serializes to JSON")
                 .as_str()
                 .unwrap_or("primary")
                 .to_string(),

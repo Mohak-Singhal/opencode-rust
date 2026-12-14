@@ -85,7 +85,10 @@ pub fn environment_source_with_cwd(
             ]);
         }
         Some(cwd) if cwd.machine.is_some() => {
-            let machine = cwd.machine.as_deref().unwrap();
+            let machine = cwd
+                .machine
+                .as_deref()
+                .expect("match guard checked machine is Some");
             lines.extend([
                 format!("  Working directory: {}", cwd.path),
                 format!("  Machine: {machine}"),

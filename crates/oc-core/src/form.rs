@@ -290,7 +290,9 @@ impl Forms {
         location: Option<oc_schema::types::LocationRef>,
     ) -> Result<State, FormError> {
         let form = self.create_at(input, location)?;
-        let id = s(&form, "id").unwrap().to_string();
+        let id = s(&form, "id")
+            .expect("create_at always sets a string id")
+            .to_string();
         let mut rx = self.forms.lock()[&id].state.subscribe();
         struct Guard<'a>(&'a Forms, String, bool);
         impl Drop for Guard<'_> {

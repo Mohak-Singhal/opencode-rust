@@ -98,7 +98,7 @@ pub fn system_parts(
             if !matched {
                 continue;
             }
-            let rendered = render(&template.unwrap(), tools);
+            let rendered = render(&template.expect("every matched hook has a template"), tools);
             base = if append {
                 format!("{base}\n\n{rendered}")
             } else {

@@ -115,7 +115,10 @@ pub(super) fn resolve_prompt(
                 live.map(|l| l.agent_id.as_str()).unwrap_or_default()
             )
         } else if base_text != raw_base && model.is_some() {
-            format!("Model system prompt ({})", model.unwrap().id)
+            format!(
+                "Model system prompt ({})",
+                model.expect("guarded by model.is_some()").id
+            )
         } else {
             "Base harness prompt".into()
         };

@@ -204,7 +204,10 @@ impl Publisher {
         // The parser's final raw input may differ from streamed deltas; use it for the recovery excerpt.
         // The call fails at the next flush, once the finish reason tells a cut-off from invalid JSON.
         let mut g = self.inner.lock();
-        let t = g.tools.get_mut(id).unwrap();
+        let t = g
+            .tools
+            .get_mut(id)
+            .expect("tool entry created earlier in this call");
         t.input = Some(input_excerpt(raw));
         t.malformed = true;
         Ok(())
@@ -227,7 +230,10 @@ impl Publisher {
         }
         let executed = {
             let mut g = self.inner.lock();
-            let t = g.tools.get_mut(id).unwrap();
+            let t = g
+                .tools
+                .get_mut(id)
+                .expect("tool entry created earlier in this call");
             if t.name != name {
                 return Err(die(format!(
                     "Tool call name changed for {id}: {} -> {name}",
@@ -298,7 +304,9 @@ impl Publisher {
                     ToolResultValue::Content(c) if !c.is_empty() => {
                         serde_json::from_value(serde_json::to_value(c)?).unwrap_or_else(|_| {
                             vec![ToolContent::Text {
-                                text: stringify(&serde_json::to_value(c).unwrap()),
+                                text: stringify(&serde_json::to_value(c).expect(
+                                    "serializing a plain derived type to JSON cannot fail",
+                                )),
                             }]
                         })
                     }

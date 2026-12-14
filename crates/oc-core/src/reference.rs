@@ -182,7 +182,10 @@ pub fn source(refs: &[Info]) -> Source {
         read: if available.is_empty() {
             Read::Removed
         } else {
-            Read::Value(serde_json::to_value(&available).unwrap())
+            Read::Value(
+                serde_json::to_value(&available)
+                    .expect("serializing a plain derived type to JSON cannot fail"),
+            )
         },
         initial: Box::new(move |v| decode(v).map(|s| render(&s))),
         changed: Box::new(move |p, c| {

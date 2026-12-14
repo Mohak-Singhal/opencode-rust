@@ -27,10 +27,11 @@ const GATEWAYS: [&str; 3] = [
 /// `supportsVerbosity`: every gpt-6 model, and the GPT-5 versions whose support is known.
 pub fn supports_verbosity(id: &str) -> bool {
     static MINOR: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
-        regex::Regex::new(r"(?:^|[/.])gpt-5\.[1-6](?:[.:-]|$)").unwrap()
+        regex::Regex::new(r"(?:^|[/.])gpt-5\.[1-6](?:[.:-]|$)").expect("constant regex")
     });
     static BASE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
-        regex::Regex::new(r"(?:^|[/.])gpt-5(?:-(?:mini|nano)(?:[.:-]|$)|$)").unwrap()
+        regex::Regex::new(r"(?:^|[/.])gpt-5(?:-(?:mini|nano)(?:[.:-]|$)|$)")
+            .expect("constant regex")
     });
     if id.contains("gpt-6") {
         return true;

@@ -250,7 +250,9 @@ impl Jobs {
         }
         job.consumed = true;
         // Order history by first consumption, not by start time or later reads.
-        let entry = jobs.shift_remove(id).unwrap();
+        let entry = jobs
+            .shift_remove(id)
+            .expect("job fetched under the same lock above");
         jobs.insert(id.to_string(), entry);
         let completed: Vec<String> = jobs
             .iter()

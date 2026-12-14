@@ -258,13 +258,25 @@ impl Sessions {
         let mut payload = Map::new();
         payload.insert("text".into(), json!(input.text));
         if let Some(a) = input.agents.as_ref().filter(|a| !a.is_empty()) {
-            payload.insert("agents".into(), serde_json::to_value(a).unwrap());
+            payload.insert(
+                "agents".into(),
+                serde_json::to_value(a)
+                    .expect("serializing a plain derived type to JSON cannot fail"),
+            );
         }
         if let Some(f) = input.files.as_ref().filter(|f| !f.is_empty()) {
-            payload.insert("files".into(), serde_json::to_value(f).unwrap());
+            payload.insert(
+                "files".into(),
+                serde_json::to_value(f)
+                    .expect("serializing a plain derived type to JSON cannot fail"),
+            );
         }
         if let Some(s) = input.skills.as_ref().filter(|s| !s.is_empty()) {
-            payload.insert("skills".into(), serde_json::to_value(s).unwrap());
+            payload.insert(
+                "skills".into(),
+                serde_json::to_value(s)
+                    .expect("serializing a plain derived type to JSON cannot fail"),
+            );
         }
         if let Some(m) = &input.metadata {
             payload.insert("metadata".into(), Value::Object(m.clone()));

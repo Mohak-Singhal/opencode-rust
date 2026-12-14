@@ -361,7 +361,10 @@ pub fn synthetic_id(source: &str, used: &mut HashSet<String>) -> String {
             suffix.push(ALPHABET[rem as usize]);
         }
         suffix.reverse();
-        let id = format!("{prefix}{}", String::from_utf8(suffix).unwrap());
+        let id = format!(
+            "{prefix}{}",
+            String::from_utf8(suffix).expect("base62 alphabet is ASCII")
+        );
         if used.insert(id.clone()) {
             return id;
         }

@@ -119,7 +119,7 @@ pub fn normalize_remote(input: &str) -> Option<String> {
         }
         return parts(u.host_str().unwrap_or(""), u.path());
     }
-    let re = regex::Regex::new(r"^([^@/:]+@)?([^/:]+):(.+)$").unwrap();
+    let re = regex::Regex::new(r"^([^@/:]+@)?([^/:]+):(.+)$").expect("constant regex");
     let c = re.captures(value)?;
     parts(&c[2], &c[3])
 }
@@ -289,7 +289,10 @@ pub async fn resolve(input: &Path) -> Resolved {
         return resolved;
     }
     if let Some(dot_hg) = native.filter(|p| p.file_name().is_some_and(|n| n == ".hg")) {
-        let worktree = dot_hg.parent().unwrap().to_path_buf();
+        let worktree = dot_hg
+            .parent()
+            .expect("the .hg entry has a parent directory")
+            .to_path_buf();
         let previous = cached(&dot_hg);
         let id = match previous.clone() {
             Some(id) => Some(id),

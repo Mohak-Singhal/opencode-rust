@@ -103,7 +103,10 @@ impl Engine {
                 if !force
                     && !continuing
                     && (pending.is_none()
-                        || (pending.as_ref().unwrap().delivery
+                        || (pending
+                            .as_ref()
+                            .expect("is_none() short-circuited above")
+                            .delivery
                             == oc_schema::event::Delivery::Queue
                             && promotable == Scope::Steer))
                 {

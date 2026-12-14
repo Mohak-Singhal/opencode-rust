@@ -178,7 +178,11 @@ pub fn websearch_provider_for(
                 return Err("OpenCode Console connection changed".to_string());
             }
             let credential = integrations
-                .resolve(active.as_ref().unwrap())
+                .resolve(
+                    active
+                        .as_ref()
+                        .expect("active matched Some(connection key) above"),
+                )
                 .await
                 .map_err(|e| e.to_string())?;
             let credential = match credential {

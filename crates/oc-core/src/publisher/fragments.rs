@@ -153,7 +153,13 @@ impl Publisher {
             c.timer = false;
         }
         self.publish_delta(k, id)?;
-        let frag = self.inner.lock().frags(k).chunks.shift_remove(id).unwrap();
+        let frag = self
+            .inner
+            .lock()
+            .frags(k)
+            .chunks
+            .shift_remove(id)
+            .expect("fragment checked present earlier in this call");
         let text = value.unwrap_or(frag.values);
         let native = if native.is_none() {
             frag.native

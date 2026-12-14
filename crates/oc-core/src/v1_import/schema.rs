@@ -74,7 +74,9 @@ fn format(v: &Value) -> bool {
 fn user(o: &Obj) -> bool {
     req(o, "time", |t| {
         obj(t, |t| {
-            req(t, "created", |c| finite(c) && c.as_f64().unwrap() >= 0.0)
+            req(t, "created", |c| {
+                finite(c) && c.as_f64().expect("finite(c) just verified as_f64 is Some") >= 0.0
+            })
         })
     }) && opt(o, "format", format)
         && opt(o, "summary", |s| {

@@ -130,7 +130,10 @@ pub fn prepare(bus: &Bus, sources: &[Source], session: &str) -> anyhow::Result<(
     let text = if initial {
         String::new()
     } else {
-        let previous = &stored.as_ref().unwrap().current;
+        let previous = &stored
+            .as_ref()
+            .expect("non-initial implies stored is Some")
+            .current;
         let replaced: Vec<String> = previous
             .iter()
             .filter(|(k, _)| admission.delta.contains_key(*k))
@@ -154,7 +157,7 @@ pub fn prepare(bus: &Bus, sources: &[Source], session: &str) -> anyhow::Result<(
         json!({"instructions": {"initial": true}})
             .as_object()
             .cloned()
-            .unwrap()
+            .expect("json! object literal")
     });
     bus.commit_with(
         vec![Durable1 {

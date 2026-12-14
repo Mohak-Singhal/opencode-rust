@@ -397,7 +397,7 @@ pub(super) fn attribute_epoch(
                 let delta = if is_first {
                     *ev_prompt
                 } else {
-                    ev_prompt - prev_prompt.unwrap()
+                    ev_prompt - prev_prompt.expect("is_first is false so prev_prompt is Some")
                 };
                 if !is_first && delta < 0 {
                     shrink_reasoning(&mut tally.buckets, delta);

@@ -78,7 +78,7 @@ impl CoreHost {
         if request.max_depth.is_some_and(|limit| depth >= limit) {
             return Err(format!(
                 "agent() cannot start agents this deep (limit {}).",
-                request.max_depth.unwrap()
+                request.max_depth.expect("is_some_and above")
             ));
         }
         Ok(agent)
