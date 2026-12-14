@@ -656,43 +656,7 @@ impl Tool for ShellTool {
                 .filter(|t| *t > 0)
                 .unwrap_or(DEFAULT_TIMEOUT_MS)
         };
-        let shell = Self::compatible_shell(&ctx);
-        let base_env: HashMap<String, String> = if ctx.workspace_id.is_some() {
-            HashMap::new()
-        } else {
-            match ctx.host.session_environment(&ctx.session_id).await {
-                Some(env) => env,
-                None => std::env::vars().collect(),
-            }
-        };
-        let mut invocation = ShellInvocation {
-            command: input.command.clone(),
-            cwd: input
-                .workdir
-                .clone()
-                .unwrap_or_else(|| ctx.directory.to_string_lossy().into_owned()),
-            timeout,
-            shell,
-            env: base_env,
-        };
-        invocation
-            .env
-            .insert("TERM".into(), "xterm-256color".into());
-        invocation
-            .env
-            .insert("OPENCODE_TERMINAL".into(), "1".into());
-        ctx.host
-            .shell_create_before(&mut invocation)
-            .await
-            .map_err(|m| ToolError::with_cause(leaf.clone(), ErrorCause::Error(m)))?;
-        invocation.env.insert("AGENT".into(), "1".into());
-        invocation.env.insert("OPENCODE".into(), "1".into());
-        if invocation.env.get("AI_AGENT").is_none_or(|v| v.is_empty()) {
-            invocation.env.insert("AI_AGENT".into(), "opencode".into());
-        }
-        invocation
-            .env
-            .insert("OPENCODE_SESSION_ID".into(), ctx.session_id.clone());
+        let mut invocation = self.build_invocation(&input, &ctx, timeout, &leaf).await?;
         // Asking for permission can take a while; a stop then ends the call before any command starts.
         let final_timeout = tokio::select! {
             biased;
@@ -736,41 +700,9 @@ impl Tool for ShellTool {
             job: None,
         };
         if ctx.automation_id.is_some() {
-            let result = self
-                .service
-                .result(&info, ctx.config.max_lines(), ctx.config.max_bytes())
+            return self
+                .automation_result(&ctx, info, final_timeout, leaf, &mut interrupted)
                 .await;
-            interrupted.armed = false;
-            if result.capture.is_none() {
-                return Err(ToolError::with_cause(
-                    leaf,
-                    ErrorCause::Error("Command failed".into()),
-                ));
-            }
-            let completed = result
-                .info
-                .time
-                .completed
-                .unwrap_or_else(crate::util::now_ms);
-            let truncated = result
-                .capture
-                .as_ref()
-                .is_some_and(|capture| capture.truncated);
-            let output = ShellOutput {
-                base: shell_result::output(&result),
-                shell_id: Some(info.id),
-                running: false,
-                wall_time_seconds: wall_time_seconds(result.info.time.started, completed),
-                output_path: truncated.then_some(result.info.file.clone()),
-                pid: result.info.pid,
-            };
-            let timeout = output.base.timeout == Some(true);
-            let error = timeout.then(|| result_messages(&output, Some(final_timeout)).join("\n\n"));
-            let result = tool_result(output, Some(final_timeout));
-            return match error {
-                Some(error) => Err(ToolError::with_cause(leaf, ErrorCause::Error(error))),
-                None => Ok(result),
-            };
         }
         let ended = self
             .started(
@@ -789,6 +721,100 @@ impl Tool for ShellTool {
 }
 
 impl ShellTool {
+    /// Builds the shell invocation: environment, `shell.create.before` hook, and agent markers.
+    async fn build_invocation(
+        &self,
+        input: &Input,
+        ctx: &ToolContext,
+        timeout: u64,
+        leaf: &str,
+    ) -> Result<ShellInvocation, ToolError> {
+        let shell = Self::compatible_shell(ctx);
+        let base_env: HashMap<String, String> = if ctx.workspace_id.is_some() {
+            HashMap::new()
+        } else {
+            match ctx.host.session_environment(&ctx.session_id).await {
+                Some(env) => env,
+                None => std::env::vars().collect(),
+            }
+        };
+        let mut invocation = ShellInvocation {
+            command: input.command.clone(),
+            cwd: input
+                .workdir
+                .clone()
+                .unwrap_or_else(|| ctx.directory.to_string_lossy().into_owned()),
+            timeout,
+            shell,
+            env: base_env,
+        };
+        invocation
+            .env
+            .insert("TERM".into(), "xterm-256color".into());
+        invocation
+            .env
+            .insert("OPENCODE_TERMINAL".into(), "1".into());
+        ctx.host
+            .shell_create_before(&mut invocation)
+            .await
+            .map_err(|m| ToolError::with_cause(leaf.to_string(), ErrorCause::Error(m)))?;
+        invocation.env.insert("AGENT".into(), "1".into());
+        invocation.env.insert("OPENCODE".into(), "1".into());
+        if invocation.env.get("AI_AGENT").is_none_or(|v| v.is_empty()) {
+            invocation.env.insert("AI_AGENT".into(), "opencode".into());
+        }
+        invocation
+            .env
+            .insert("OPENCODE_SESSION_ID".into(), ctx.session_id.clone());
+        Ok(invocation)
+    }
+
+    /// Waits for an automation's command to settle and turns its result into the tool result.
+    async fn automation_result(
+        &self,
+        ctx: &ToolContext,
+        info: oc_schema::message::ShellInfo,
+        final_timeout: u64,
+        leaf: String,
+        interrupted: &mut StopOnDrop,
+    ) -> Result<ToolResult, ToolError> {
+        let result = self
+            .service
+            .result(&info, ctx.config.max_lines(), ctx.config.max_bytes())
+            .await;
+        interrupted.armed = false;
+        if result.capture.is_none() {
+            return Err(ToolError::with_cause(
+                leaf,
+                ErrorCause::Error("Command failed".into()),
+            ));
+        }
+        let completed = result
+            .info
+            .time
+            .completed
+            .unwrap_or_else(crate::util::now_ms);
+        let truncated = result
+            .capture
+            .as_ref()
+            .is_some_and(|capture| capture.truncated);
+        let output = ShellOutput {
+            base: shell_result::output(&result),
+            shell_id: Some(info.id),
+            running: false,
+            wall_time_seconds: wall_time_seconds(result.info.time.started, completed),
+            output_path: truncated.then_some(result.info.file.clone()),
+            pid: result.info.pid,
+        };
+        let timeout = output.base.timeout == Some(true);
+        let error = timeout.then(|| result_messages(&output, Some(final_timeout)).join("\n\n"));
+        let result = tool_result(output, Some(final_timeout));
+        return match error {
+            Some(error) => Err(ToolError::with_cause(leaf, ErrorCause::Error(error))),
+            None => Ok(result),
+        };
+    }
+
     /// The call once its command started: starts its job, then moves it to the background or waits for it.
     #[allow(clippy::too_many_arguments)]
     async fn started(
