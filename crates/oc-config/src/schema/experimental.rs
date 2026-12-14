@@ -1,0 +1,237 @@
+//! Experimental settings and managed policies.
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::decode::{Decode, non_negative_int, opt, opt_with, record, req};
+
+use super::agent::ModelSelection;
+use super::warming::Duration;
+use super::{PolicyAction, PolicyEffect};
+
+/// `ConfigPolicy.Info`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Policy {
+    pub action: PolicyAction,
+    pub resource: String,
+    pub effect: PolicyEffect,
+}
+
+impl Decode for Policy {
+    /// `ConfigPolicy.Info`. Before `mcp.use`, `skill.use` and `plugin.use` existed, `integration.use` covered them
+    /// with a resource prefix: every policy source decodes through here, so an `integration.use` statement whose
+    /// resource is `mcp:…`, `skill:…` or `plugin:…` becomes the new action with the prefix stripped. A bare
+    /// `integration.use` keeps its action.
+    fn decode(value: &Value) -> Option<Self> {
+        let o = record(value)?;
+        let mut policy = Policy {
+            action: req(o, "action")?,
+            resource: req(o, "resource")?,
+            effect: req(o, "effect")?,
+        };
+        if policy.action == PolicyAction::IntegrationUse
+            && let Some((prefix, rest)) = policy.resource.split_once(':')
+        {
+            let action = match prefix {
+                "mcp" => Some(PolicyAction::McpUse),
+                "skill" => Some(PolicyAction::SkillUse),
+                "plugin" => Some(PolicyAction::PluginUse),
+                _ => None,
+            };
+            if let Some(action) = action {
+                policy = Policy {
+                    action,
+                    resource: rest.to_string(),
+                    effect: policy.effect,
+                };
+            }
+        }
+        Some(policy)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct Experimental {
+    /// Deprecated: the built-in shell permission scanner is now always enabled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub portable_shell_scanner: Option<bool>,
+    /// Deprecated: ignored because Code Mode always runs on the VM.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codemode_vm: Option<bool>,
+    /// Enable all flags except opt-in-only flags on any build channel, like OPENCODE_FLAGS=all (see [`crate::flag`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub all_flags: Option<bool>,
+    /// Opt-in-only flag: the experimental todowrite tool.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub todo: Option<bool>,
+    /// Flag: store new session media once in a deduplicated blob table.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_blob: Option<bool>,
+    /// Flag: experimental artifacts backed by pluggable providers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifacts: Option<bool>,
+    /// Flag: OpenCode Console watches (`oc_core::console_watches`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub console_watches: Option<bool>,
+    /// Flag: models.dev's recommended API per model (2.4.1; accepted, not ported yet).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recommended_api: Option<bool>,
+    /// Flag: service tiers as model speeds (2.4.1; accepted, not ported yet).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_speeds: Option<bool>,
+    /// Flag: the full Code Mode work in progress.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_codemode: Option<bool>,
+    /// Flag: Code Mode `agent()` and `llm()` APIs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codemode_agents: Option<bool>,
+    /// Flag: machine-qualified tool paths (2.4.1; accepted, not ported yet).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machines: Option<bool>,
+    /// Flag: the home folder's memory workspace (2.4.1; accepted, not ported yet).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home_memory: Option<bool>,
+    /// Flag: the per-project personal config dir (2.4.1; accepted, not ported yet).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_overlay: Option<bool>,
+    /// Opt-in-only, local-only flag: `opencode:///api/...` from Code Mode (2.4.1; never on in an opencode-rs build).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opencode_api: Option<bool>,
+    /// Flag: discover skills advertised by MCP servers (2.4.2; discovery is separately tracked).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_skills: Option<bool>,
+    /// Flag: persist active jobs and subagent lists in compaction checkpoints (2.4.2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compaction_jobs: Option<bool>,
+    /// Flag: the SQLite full-text index of sessions (2.4.1; accepted, not ported yet).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sqlite_fts: Option<bool>,
+    /// Flag: tunnel browser TCP traffic over an authenticated binary WebSocket.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_stream_tunnel: Option<bool>,
+    /// Settings for the generate_video tool: `false` turns the tool off, `{model}` sets its preferred model
+    /// (accepted; video generation is not ported yet).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_generate: Option<VideoGenerate>,
+    /// Write each assistant part as its own session_part row instead of rewriting the whole message on every event.
+    /// Defaults to true; `false` falls back to whole-message writes (read where an event projects: the session's
+    /// location).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part_rows: Option<bool>,
+    /// Settings for the image generation tool: `false` turns the tool off, `{model}` sets its preferred model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_generate: Option<ImageGenerate>,
+    /// Maximum subagent nesting depth. Defaults to 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subagent_depth: Option<u64>,
+    /// How long a location can go without session activity before its services are unloaded
+    /// (accepted; opencode-rs never unloads idle locations).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location_idle_timeout: Option<IdleTimeout>,
+    /// Deprecated: use top-level policies. Ordered policies controlling access to configured resources.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policies: Option<Vec<Policy>>,
+}
+
+impl Experimental {
+    /// The value of a flag of the registry, or of a staged flag (`experimental.<key>`).
+    pub fn flag(&self, key: &str) -> Option<bool> {
+        match key {
+            "todo" => self.todo,
+            "media_blob" => self.media_blob,
+            "artifacts" => self.artifacts,
+            "console_watches" => self.console_watches,
+            "recommended_api" => self.recommended_api,
+            "model_speeds" => self.model_speeds,
+            "full_codemode" => self.full_codemode,
+            "codemode_agents" => self.codemode_agents,
+            "machines" => self.machines,
+            "home_memory" => self.home_memory,
+            "project_overlay" => self.project_overlay,
+            "opencode_api" => self.opencode_api,
+            "mcp_skills" => self.mcp_skills,
+            "compaction_jobs" => self.compaction_jobs,
+            "sqlite_fts" => self.sqlite_fts,
+            "browser_stream_tunnel" => self.browser_stream_tunnel,
+            _ => None,
+        }
+    }
+}
+
+impl Decode for Experimental {
+    fn decode(value: &Value) -> Option<Self> {
+        let o = record(value)?;
+        Some(Experimental {
+            portable_shell_scanner: opt(o, "portable_shell_scanner")?,
+            codemode_vm: opt(o, "codemode_vm")?,
+            all_flags: opt(o, "all_flags")?,
+            todo: opt(o, "todo")?,
+            media_blob: opt(o, "media_blob")?,
+            artifacts: opt(o, "artifacts")?,
+            console_watches: opt(o, "console_watches")?,
+            recommended_api: opt(o, "recommended_api")?,
+            model_speeds: opt(o, "model_speeds")?,
+            full_codemode: opt(o, "full_codemode")?,
+            codemode_agents: opt(o, "codemode_agents")?,
+            machines: opt(o, "machines")?,
+            home_memory: opt(o, "home_memory")?,
+            project_overlay: opt(o, "project_overlay")?,
+            opencode_api: opt(o, "opencode_api")?,
+            mcp_skills: opt(o, "mcp_skills")?,
+            compaction_jobs: opt(o, "compaction_jobs")?,
+            sqlite_fts: opt(o, "sqlite_fts")?,
+            browser_stream_tunnel: opt(o, "browser_stream_tunnel")?,
+            video_generate: opt(o, "video_generate")?,
+            part_rows: opt(o, "part_rows")?,
+            image_generate: opt(o, "image_generate")?,
+            subagent_depth: opt_with(o, "subagent_depth", non_negative_int)?,
+            location_idle_timeout: opt(o, "location_idle_timeout")?,
+            policies: opt(o, "policies")?,
+        })
+    }
+}
+
+/// `experimental.image_generate`: `boolean | {model?: Config.ModelSelection}`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ImageGenerate {
+    Enabled(bool),
+    Settings {
+        /// Default model for the tool when the agent doesn't choose one, as providerID/modelID.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<ModelSelection>,
+    },
+}
+
+impl Decode for ImageGenerate {
+    fn decode(value: &Value) -> Option<Self> {
+        if let Value::Bool(b) = value {
+            return Some(ImageGenerate::Enabled(*b));
+        }
+        let o = record(value)?;
+        Some(ImageGenerate::Settings {
+            model: opt(o, "model")?,
+        })
+    }
+}
+
+/// `experimental.video_generate` (2.4.1): `boolean | {model?: Config.ModelSelection}`, the same shape as
+/// `image_generate`.
+pub type VideoGenerate = ImageGenerate;
+
+/// `Schema.Union([Schema.DurationFromString, Schema.Literal(false)])`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum IdleTimeout {
+    Never(bool),
+    After(Duration),
+}
+
+impl Decode for IdleTimeout {
+    fn decode(value: &Value) -> Option<Self> {
+        match value {
+            Value::Bool(false) => Some(IdleTimeout::Never(false)),
+            _ => Duration::decode(value).map(IdleTimeout::After),
+        }
+    }
+}
