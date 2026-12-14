@@ -15,6 +15,17 @@ impl Shared {
         self: Arc<Self>,
         stream: EventStream,
     ) -> Result<Option<Projected>, String> {
+        self.switch_agent_and_model().await?;
+        if crate::signals::received().is_some() {
+            return Ok(None);
+        }
+        self.start_consumer(stream);
+        self.admit_prompt().await?;
+        self.answer_open_asks().await?;
+        self.wait_until_settled().await
+    }
+
+    async fn switch_agent_and_model(&self) -> Result<(), String> {
         let client = self.p.client.clone();
         let sid = self.p.session_id.clone();
         if let Some(agent) = &self.p.agent {
@@ -39,10 +50,11 @@ impl Shared {
                 .await
                 .map_err(|e| e.to_string())?;
         }
-        if crate::signals::received().is_some() {
-            return Ok(None);
-        }
-        // A failed stream rejects whatever wait is pending, since no further end could be seen.
+        Ok(())
+    }
+
+    /// Consumes the event stream on a tracked task; a failed stream rejects whatever wait is pending.
+    fn start_consumer(self: &Arc<Self>, stream: EventStream) {
         {
             let me = self.clone();
             self.track(tokio::spawn(async move {
@@ -51,6 +63,12 @@ impl Shared {
                 }
             }));
         }
+    }
+
+    /// Sends the prompt and waits for its admission.
+    async fn admit_prompt(&self) -> Result<(), String> {
+        let client = self.p.client.clone();
+        let sid = self.p.session_id.clone();
         let body = json!({"id": self.message_id, "text": self.p.message, "files": self.p.files, "delivery": "steer"});
         let admission: Admission = {
             let client = client.clone();
@@ -70,6 +88,13 @@ impl Shared {
         };
         *self.admission.lock() = Some(admission.clone());
         admission.await?;
+        Ok(())
+    }
+
+    /// Replies to the permissions and cancels the forms the run left open.
+    async fn answer_open_asks(&self) -> Result<(), String> {
+        let client = self.p.client.clone();
+        let sid = self.p.session_id.clone();
         let (permissions, forms, globals) = tokio::join!(
             client.call(
                 "session.permission.list",
@@ -115,7 +140,13 @@ impl Shared {
             futures::future::join_all(cancels.iter().map(|f| self.cancel_form(f))),
         );
         cancelled.into_iter().collect::<Result<Vec<_>, _>>()?;
+        Ok(())
+    }
 
+    /// Waits for the session to go idle, showing background jobs the prompt still waits on.
+    async fn wait_until_settled(&self) -> Result<Option<Projected>, String> {
+        let client = self.p.client.clone();
+        let sid = self.p.session_id.clone();
         let mut waited = false;
         let mut shown = 0usize;
         loop {
