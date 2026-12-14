@@ -23,6 +23,7 @@ use crate::instructions::{Read, Source};
 pub mod agents;
 pub mod bun;
 pub mod diffs;
+pub mod handoff;
 pub mod job;
 pub mod repl;
 

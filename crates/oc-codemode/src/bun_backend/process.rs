@@ -189,7 +189,7 @@ pub(super) fn worker_cpu_limit_seconds(limits: ResolvedLimits) -> u64 {
 
 fn configure_worker_cpu_limit(command: &mut Command, seconds: u64) {
     use std::os::unix::process::CommandExt;
-    let soft = seconds.min(libc::rlim_t::MAX as u64) as libc::rlim_t;
+    let soft = libc::rlim_t::try_from(seconds).unwrap_or(libc::rlim_t::MAX);
     let hard = soft.saturating_add(1);
     // SAFETY: The `pre_exec` closure runs between fork and exec and only calls `setrlimit`, which is async-signal-safe and does not allocate.
     unsafe {

@@ -61,6 +61,116 @@ pub fn handle_key(d: &mut Dialog, s: &Stroke, kb: &Keybinds) -> Outcome {
             }
             _ => Outcome::Handled,
         },
+        Body::Media(v) => match name {
+            "escape" | "q" => Outcome::Close,
+            "[" => {
+                v.step(-1);
+                Outcome::Handled
+            }
+            "]" => {
+                v.step(1);
+                Outcome::Handled
+            }
+            "l" if v.current_is_video() => {
+                v.looping = !v.looping;
+                Outcome::Handled
+            }
+            "left" | "h" if v.current_is_image() && v.zoom > 1 => {
+                v.pan(-8, 0);
+                Outcome::Handled
+            }
+            "right" | "l" if v.current_is_image() && v.zoom > 1 => {
+                v.pan(8, 0);
+                Outcome::Handled
+            }
+            "up" | "k" if v.current_is_image() && v.zoom > 1 => {
+                v.pan(0, -8);
+                Outcome::Handled
+            }
+            "down" | "j" if v.current_is_image() && v.zoom > 1 => {
+                v.pan(0, 8);
+                Outcome::Handled
+            }
+            "left" | "right" if v.current_is_video() => {
+                let dir = if name == "left" { -1 } else { 1 };
+                v.seek(dir * if s.shift { 1_000 } else { 5_000 });
+                Outcome::Handled
+            }
+            "left" | "h" => {
+                v.step(-1);
+                Outcome::Handled
+            }
+            "right" | "l" => {
+                v.step(1);
+                Outcome::Handled
+            }
+            "j" | "k" if v.current_is_video() => {
+                v.seek(if name == "j" { 5_000 } else { -5_000 });
+                Outcome::Handled
+            }
+            "up" | "down" if v.current_is_video() => {
+                v.change_volume(if name == "up" { 1 } else { -1 });
+                Outcome::Handled
+            }
+            "space" => {
+                v.toggle_play();
+                Outcome::Handled
+            }
+            "," => {
+                v.step_frame(-1);
+                Outcome::Handled
+            }
+            "." => {
+                v.step_frame(1);
+                Outcome::Handled
+            }
+            digit
+                if digit.len() == 1
+                    && digit.as_bytes()[0].is_ascii_digit()
+                    && v.current_is_video() =>
+            {
+                v.jump_percent(digit.parse::<u8>().unwrap_or(0) * 10);
+                Outcome::Handled
+            }
+            "m" => {
+                v.muted = !v.muted;
+                Outcome::Handled
+            }
+            "s" => {
+                v.stop();
+                Outcome::Handled
+            }
+            "p" => {
+                v.toggle_pip();
+                Outcome::Close
+            }
+            "+" | "=" => {
+                v.zoom(1);
+                Outcome::Handled
+            }
+            "-" => {
+                v.zoom(-1);
+                Outcome::Handled
+            }
+            "f" => {
+                v.cycle_view();
+                Outcome::Handled
+            }
+            "r" => {
+                v.reset_view();
+                Outcome::Handled
+            }
+            "i" => {
+                v.show_info = !v.show_info;
+                Outcome::Handled
+            }
+            "?" => {
+                v.show_keys = !v.show_keys;
+                Outcome::Handled
+            }
+            "c" => Outcome::Key("copy-media-path".into()),
+            _ => Outcome::Handled,
+        },
         Body::Text(td)
             if td.buttons.is_some() && matches!(name, "left" | "right" | "tab" | "return") =>
         {

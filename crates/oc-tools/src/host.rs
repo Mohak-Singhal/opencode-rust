@@ -181,6 +181,39 @@ pub struct CodeModeAgentRequest {
     pub max_depth: Option<usize>,
 }
 
+/// Starts a persistent Code Mode worker child session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodeModeWorkerStartRequest {
+    pub session_id: String,
+    pub message_id: String,
+    pub call_id: String,
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub label: Option<String>,
+    pub max_depth: Option<usize>,
+}
+
+/// One turn sent to a persistent Code Mode worker.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodeModeWorkerAskRequest {
+    pub session_id: String,
+    pub child_session_id: String,
+    pub message_id: String,
+    pub call_id: String,
+    pub prompt: String,
+    pub schema: Option<Value>,
+    pub max_depth: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodeModeWorkerJob {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub command: Option<String>,
+    pub started_at: i64,
+}
+
 /// `Agent.Info` subset.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentSummary {
@@ -591,6 +624,37 @@ pub trait ToolHost: Send + Sync {
         _cancel: CancellationToken,
     ) -> Result<Value, String> {
         Err(unsupported("Code Mode llm()"))
+    }
+
+    async fn code_mode_worker_start(
+        &self,
+        _request: CodeModeWorkerStartRequest,
+        _cancel: CancellationToken,
+    ) -> Result<String, String> {
+        Err(unsupported("Code Mode agent.start()"))
+    }
+
+    async fn code_mode_worker_ask(
+        &self,
+        _request: CodeModeWorkerAskRequest,
+        _cancel: CancellationToken,
+    ) -> Result<Value, String> {
+        Err(unsupported("Code Mode worker ask()"))
+    }
+
+    async fn code_mode_worker_jobs(
+        &self,
+        _child_session_id: &str,
+    ) -> Result<Vec<CodeModeWorkerJob>, String> {
+        Err(unsupported("Code Mode worker jobs()"))
+    }
+
+    async fn code_mode_worker_stop(&self, _child_session_id: &str) -> Result<(), String> {
+        Err(unsupported("Code Mode worker stop()"))
+    }
+
+    async fn code_mode_worker_close(&self, _child_session_id: &str) -> Result<(), String> {
+        Err(unsupported("Code Mode worker close()"))
     }
 
     async fn providers_list(&self) -> Result<Vec<ProviderSummary>, String> {

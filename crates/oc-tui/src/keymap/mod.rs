@@ -651,6 +651,6 @@ mod tests {
         assert_eq!(kb.match_command("diff.last", &[ev]), Match::Full);
         assert_eq!(kb.shortcut("speed.cycle"), "");
         assert_eq!(kb.shortcut("speed.list"), "");
-        assert_eq!(defs::DEFINITIONS.len(), 250);
+        assert_eq!(defs::DEFINITIONS.len(), 254);
     }
 }

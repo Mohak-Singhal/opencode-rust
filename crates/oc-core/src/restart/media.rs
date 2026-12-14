@@ -183,18 +183,69 @@ impl Engine {
 
     /// `recoverToolJob` for a Code Mode script (`CodeModeJob.notice`): one still running was interrupted by the
     /// restart; a settled one replays its result.
-    pub(super) async fn recover_codemode(&self, bg: &Background) {
-        let JobRecovery::Codemode { session_id, .. } = &bg.recovery else {
+    pub(super) async fn recover_codemode(
+        self: &Arc<Self>,
+        bg: &Background,
+        notices: &super::Notices,
+    ) {
+        let JobRecovery::Codemode { session_id, job_id } = &bg.recovery else {
             return;
         };
+        let repl = self.app.sessions.repl.as_ref();
+        let has_suspended = repl.is_some_and(|repl| repl.has_suspended_run(session_id, job_id));
+        let suspended = repl
+            .filter(|_| has_suspended)
+            .and_then(|repl| repl.run_context(session_id, job_id));
+        if let Some(context) = suspended {
+            let resumed = self
+                .resume_codemode_job(
+                    session_id,
+                    &context.message_id,
+                    job_id.clone(),
+                    bg.notification_id.clone(),
+                    context.tool_call_id,
+                    context.code,
+                )
+                .await;
+            if resumed.is_ok() {
+                // The replacement job reused the same notification ID, so its durable row now represents the live
+                // continuation and must remain pending until that continuation settles.
+                return;
+            }
+            tracing::warn!(job_id, error = ?resumed.err(), "failed to reattach suspended Code Mode job");
+            if let Some(repl) = repl {
+                let _ = repl.discard_suspended_run(session_id, job_id);
+            }
+        } else if has_suspended {
+            tracing::warn!(
+                job_id,
+                "saved Code Mode continuation has no recoverable run context"
+            );
+            if let Some(repl) = repl {
+                let _ = repl.discard_suspended_run(session_id, job_id);
+            }
+        }
         let (description, text, metadata) = crate::codemode::job::notice(
             &bg.id,
             bg.status,
             bg.output.as_deref(),
             bg.error.as_deref(),
         );
-        // Restart notices must not revive idle owners of background tools.
-        let _ = self
+        // Restart notices must not revive idle owners of background tools — except a running Code Mode
+        // script this boot could not resume: its owner has no execution left to report the interruption,
+        // so the notice wakes an idle non-worker owner when full Code Mode is on (#68382).
+        let resume = if bg.status != JobStatus::Running {
+            false
+        } else {
+            match self.app.sessions.get(session_id) {
+                Ok(session) if !is_worker_session(&session) => self
+                    .location(&session.location.directory)
+                    .await
+                    .is_ok_and(|loc| crate::runner::full_codemode(&loc.entries)),
+                _ => false,
+            }
+        };
+        let admitted = self
             .app
             .sessions
             .synthetic(
@@ -206,6 +257,25 @@ impl Engine {
                 None,
             )
             .await;
+        if resume && admitted.is_ok() && !notices.suspended.lock().contains(session_id) {
+            let mut wakes = notices.wakes.lock();
+            if !wakes.iter().any(|id| id == session_id) {
+                wakes.push(session_id.to_string());
+            }
+        }
         self.app.jobs.complete_background(&bg.notification_id);
     }
+}
+
+/// `CodeModeAgents.isWorkerSession`: a persisted worker marker (kind other than `agent`) on a child
+/// session. At boot no worker is open, so the marker alone decides.
+fn is_worker_session(session: &oc_schema::types::SessionInfo) -> bool {
+    session.parent_id.is_some()
+        && session
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get(crate::codemode::agents::METADATA_KEY))
+            .and_then(|marker| marker.get("kind"))
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|kind| kind != "agent")
 }

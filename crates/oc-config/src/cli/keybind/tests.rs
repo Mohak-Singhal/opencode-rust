@@ -5,7 +5,7 @@ use serde_json::json;
 
 #[test]
 fn table_shape() {
-    assert_eq!(DEFINITIONS.len(), 243);
+    assert_eq!(DEFINITIONS.len(), 247);
     assert_eq!(DEFINITIONS[0].name, "leader");
     assert_eq!(default_value("leader"), Some(json!("ctrl+x")));
     assert_eq!(default_value("input.undo"), Some(json!("ctrl+-,super+z")));
@@ -13,6 +13,13 @@ fn table_shape() {
         default_value("prompt.paste"),
         Some(json!({"key": "ctrl+v", "preventDefault": false}))
     );
+    assert_eq!(
+        default_value("session.media.view"),
+        Some(json!("<leader>i"))
+    );
+    assert_eq!(default_value("media.pip.toggle"), Some(json!("<leader>p")));
+    assert_eq!(default_value("media.pip.expand"), Some(json!("<leader>o")));
+    assert_eq!(default_value("media.pip.close"), Some(json!("none")));
     assert_eq!(
         description("which-key.end"),
         Some("Jump to last which-key binding")

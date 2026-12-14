@@ -10,12 +10,16 @@ use thiserror::Error;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::frames::ConnectionInfo;
+use super::outbox::OutboundSender;
 use super::wire::{self, FromWorker, FsError, Hello, ToWorker};
 
 mod connection;
 mod environment;
 
 pub const START_GRACE: Duration = Duration::from_secs(5);
+/// How long a replaced same-instance link keeps draining in-flight RPC replies before failing them
+/// (upstream driver.ts `DRAIN_GRACE`).
+pub const DRAIN_GRACE: Duration = Duration::from_secs(5);
 /// How long a worker has to answer an update request.
 pub const UPDATE_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -81,8 +85,9 @@ pub enum PeerCommand {
 
 pub struct ConnectionInput {
     pub hello: Hello,
+    pub peer_key: Option<[u8; super::identity::KEY_BYTES]>,
     pub describe: Option<ConnectionInfo>,
-    pub send: mpsc::UnboundedSender<ToWorker>,
+    pub send: OutboundSender,
     pub messages: mpsc::UnboundedReceiver<FromWorker>,
 }
 
@@ -107,7 +112,7 @@ type ExitResultReceiver = oneshot::Receiver<Result<(Option<i32>, Option<String>)
 struct ActiveLink {
     hello: Hello,
     describe: Option<ConnectionInfo>,
-    send: mpsc::UnboundedSender<ToWorker>,
+    send: OutboundSender,
     calls: Mutex<HashMap<u64, oneshot::Sender<Result<FsReplyPayload, MachineError>>>>,
     inputs: Mutex<StdinWaiterMap>,
     peers: Mutex<HashMap<u64, oneshot::Sender<Result<(), MachineError>>>>,
@@ -142,9 +147,22 @@ pub struct RunningProcess {
 struct State {
     id: String,
     link: Option<Arc<ActiveLink>>,
+    /// Replaced same-instance links kept briefly so their in-flight replies can land
+    /// (upstream driver.ts `draining`).
+    draining: Vec<Arc<ActiveLink>>,
     instance: Option<String>,
     req: u64,
     processes: HashMap<String, ProcessTrack>,
+}
+
+impl ActiveLink {
+    /// RPCs still awaiting a reply on this link (fs calls, stdin waits, peer ops, updates).
+    fn pending_count(&self) -> usize {
+        self.calls.lock().len()
+            + self.inputs.lock().len()
+            + self.peers.lock().len()
+            + self.updates.lock().len()
+    }
 }
 
 impl State {
@@ -165,6 +183,7 @@ impl State {
     }
 
     fn lose_link(&mut self, current: &Arc<ActiveLink>) {
+        self.draining.retain(|l| !Arc::ptr_eq(l, current));
         if self.link.as_ref().is_some_and(|l| Arc::ptr_eq(l, current)) {
             self.link = None;
         }
@@ -203,6 +222,7 @@ impl MachineDriver {
             state: Arc::new(Mutex::new(State {
                 id: id.into(),
                 link: None,
+                draining: Vec::new(),
                 instance: None,
                 req: 0,
                 processes: HashMap::new(),
@@ -239,6 +259,9 @@ impl MachineDriver {
         let mut st = self.state.lock();
         if let Some(cur) = st.link.clone() {
             st.lose_link(&cur);
+        }
+        for old in st.draining.clone() {
+            st.lose_link(&old);
         }
         let ids: Vec<String> = st.processes.keys().cloned().collect();
         for pid in ids {

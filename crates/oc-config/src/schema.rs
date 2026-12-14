@@ -118,7 +118,9 @@ mod provider;
 mod warming;
 
 pub use agent::{AGENT_FIELDS, Agent, ModelSelection, Request, is_hex_color};
-pub use experimental::{Experimental, IdleTimeout, ImageGenerate, Policy, VideoGenerate};
+pub use experimental::{
+    Experimental, IdleTimeout, ImageGenerate, MachineRelays, Policy, VideoGenerate,
+};
 pub use extensions::{
     Command, Compaction, CompactionBuffer, CompactionKeep, Plugin, PluginEntry, Reference,
     ReferenceGit, ReferenceLocal,

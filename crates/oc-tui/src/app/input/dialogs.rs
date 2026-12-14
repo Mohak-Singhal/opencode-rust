@@ -9,6 +9,11 @@ use serde_json::{Value, json};
 impl App {
     pub fn close_dialog(&mut self) {
         if let Some(d) = self.dialogs.pop() {
+            if let Body::Media(viewer) = &d.body
+                && viewer.pip
+            {
+                self.pip_media = Some((**viewer).clone());
+            }
             if d.purpose == "theme"
                 && let Some(initial) = self.theme_preview_initial.take()
             {
@@ -178,6 +183,14 @@ impl App {
     /// Purpose-specific keys of text dialogs (`Outcome::Key`).
     fn dialog_key(&mut self, purpose: &str, key: &str, d: &dialog::Dialog) {
         match (purpose, key) {
+            ("session-media" | "prompt-media", "copy-media-path") => {
+                if let Some(Body::Media(viewer)) = self.dialogs.last().map(|dialog| &dialog.body)
+                    && let Some(item) = viewer.items.get(viewer.index)
+                {
+                    crate::clipboard::write(&item.uri);
+                    self.toast(Toast::new("info", "Media path copied"));
+                }
+            }
             ("export-result", "return") => self.close_dialog(),
             (super::super::update::PURPOSE, _) => self.update_dialog_key(key),
             ("execute", "c") => self.execute_copy("code"),

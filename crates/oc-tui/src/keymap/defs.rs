@@ -429,6 +429,22 @@ pub const DEFINITIONS: &[(&str, &str, &str)] = &[
         "Clear editor context",
     ),
     ("prompt.images.view", "<leader>i", "View image attachments"),
+    ("session.media.view", "<leader>i", "View session media"),
+    (
+        "media.pip.toggle",
+        "<leader>p",
+        "Play or pause the picture-in-picture video",
+    ),
+    (
+        "media.pip.expand",
+        "<leader>o",
+        "Open the picture-in-picture video in the media viewer",
+    ),
+    (
+        "media.pip.close",
+        "none",
+        "Close the picture-in-picture video",
+    ),
     ("prompt.skills", "none", "Open skill selector"),
     ("prompt.stash", "none", "Stash prompt"),
     ("prompt.stash.pop", "none", "Pop stashed prompt"),

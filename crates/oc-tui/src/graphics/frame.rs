@@ -159,6 +159,18 @@ impl Graphics {
         }
     }
 
+    /// Approximate source pixels represented by one terminal cell. When a terminal does not report its pixel
+    /// dimensions, use the common 10 by 20 pixel cell estimate used by media view sizing.
+    pub fn cell_pixels(&self) -> (u32, u32) {
+        match self.resolution() {
+            Some((w, h)) => (
+                (w / self.term.0.max(1) as u32).max(1),
+                (h / self.term.1.max(1) as u32).max(1),
+            ),
+            None => (10, 20),
+        }
+    }
+
     /// `getFittedSize`.
     pub fn fitted_size(
         &self,

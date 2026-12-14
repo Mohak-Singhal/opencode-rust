@@ -110,7 +110,7 @@ async fn run_plain(
     };
     let hostname = hostname.unwrap_or_else(|| "127.0.0.1".into());
     let rt = crate::runtime::build(global)?;
-    let (server, _engine) = crate::runtime::serve(
+    let (server, engine) = crate::runtime::serve(
         &rt,
         server_options(
             &hostname,
@@ -122,6 +122,9 @@ async fn run_plain(
         ),
     )
     .await?;
+    if let Err(error) = engine.ensure_machine_iroh().await {
+        tracing::warn!(%error, "Machines connect over WebSockets only: Iroh is unavailable");
+    }
     let url = server.url().to_string();
     if mode == Mode::Stdio {
         crate::term::write_stdout(&format!("{}\n", serde_json::json!({ "url": url })));
@@ -232,6 +235,9 @@ async fn serve_when_free(
         .await
         {
             Ok((s, engine)) => {
+                if let Err(error) = engine.ensure_machine_iroh().await {
+                    tracing::warn!(%error, "Machines connect over WebSockets only: Iroh is unavailable");
+                }
                 // The managed service owns restart continuity.
                 oc_backend::resume_suspended(&engine);
                 oc_backend::prefetch_pty(&engine).await;

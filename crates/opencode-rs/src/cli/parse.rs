@@ -244,7 +244,10 @@ fn consume_value(
             && let Some(Tok::Value(v)) = cursor.peek()
             && is_bool_literal(v)
         {
-            let t = cursor.take().unwrap().clone();
+            let t = cursor
+                .take()
+                .expect("peek() just returned Some for this token")
+                .clone();
             return (Err(invalid(v)), vec![t]);
         }
         return (Ok(Some("false".into())), vec![]);
@@ -260,13 +263,19 @@ fn consume_value(
         if let Some(Tok::Value(v)) = cursor.peek()
             && is_bool_literal(v)
         {
-            let t = cursor.take().unwrap().clone();
+            let t = cursor
+                .take()
+                .expect("peek() just returned Some for this token")
+                .clone();
             return (Ok(Some(v.clone())), vec![t]);
         }
         return (Ok(Some("true".into())), vec![]);
     }
     if let Some(Tok::Value(v)) = cursor.peek() {
-        let t = cursor.take().unwrap().clone();
+        let t = cursor
+            .take()
+            .expect("peek() just returned Some for this token")
+            .clone();
         return (Ok(Some(v.clone())), vec![t]);
     }
     (Err(missing_value(spec)), vec![])
@@ -327,7 +336,11 @@ pub fn consume_global_flags(tokens: &[Tok], command: &Cmd, globals: &[FlagDef]) 
                     let (value, _) = consume_value(&mut cursor, token, g.param, g.negated);
                     match value {
                         Err(e) => out.errors.push(e),
-                        Ok(Some(v)) => out.flags.get_mut(g.param.name).unwrap().push(v),
+                        Ok(Some(v)) => out
+                            .flags
+                            .get_mut(g.param.name)
+                            .expect("flags pre-populated for every param by empty_map")
+                            .push(v),
                         Ok(None) => {}
                     }
                     continue;
@@ -504,7 +517,10 @@ pub fn parse_args(
                 None => errors.push(unrecognized(token, &registry.params, &path)),
                 Some(r) => match consume_value(&mut cursor, token, r.param, r.negated).0 {
                     Err(e) => errors.push(e),
-                    Ok(Some(v)) => flags.get_mut(r.param.name).unwrap().push(v),
+                    Ok(Some(v)) => flags
+                        .get_mut(r.param.name)
+                        .expect("flags pre-populated for every param by empty_map")
+                        .push(v),
                     Ok(None) => {}
                 },
             }

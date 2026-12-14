@@ -3,7 +3,13 @@
 pub mod ast;
 #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
 mod bun_backend;
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+// Shared by bun_backend and by worker_rpc under jsc-prototype (jsc_backend
+// uses worker_rpc::execute_tool_rpc); gating it bun-only left the
+// jsc-prototype-only build with unresolved crate::bun_host_values paths.
+#[cfg(all(
+    any(feature = "bun-prototype", feature = "jsc-prototype"),
+    target_os = "macos"
+))]
 mod bun_host_values;
 pub mod catalog;
 pub mod codemode;

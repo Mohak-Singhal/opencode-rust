@@ -269,6 +269,37 @@ impl ToolHost for CoreHost {
         self.code_mode_llm(request, cancel).await
     }
 
+    async fn code_mode_worker_start(
+        &self,
+        request: CodeModeWorkerStartRequest,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<String, String> {
+        self.code_mode_worker_start(request, cancel).await
+    }
+
+    async fn code_mode_worker_ask(
+        &self,
+        request: CodeModeWorkerAskRequest,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<Value, String> {
+        self.code_mode_worker_ask(request, cancel).await
+    }
+
+    async fn code_mode_worker_jobs(
+        &self,
+        child_session_id: &str,
+    ) -> Result<Vec<CodeModeWorkerJob>, String> {
+        self.code_mode_worker_jobs(child_session_id).await
+    }
+
+    async fn code_mode_worker_stop(&self, child_session_id: &str) -> Result<(), String> {
+        self.code_mode_worker_stop(child_session_id).await
+    }
+
+    async fn code_mode_worker_close(&self, child_session_id: &str) -> Result<(), String> {
+        self.code_mode_worker_close(child_session_id).await
+    }
+
     async fn session_search(&self, input: Value, project_id: &str) -> Result<Value, String> {
         self.session_search(input, project_id).await
     }

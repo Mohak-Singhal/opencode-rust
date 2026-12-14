@@ -180,6 +180,7 @@ pub(super) fn host_to_js(
         }
         HostValue::Function(function) => {
             let asynchronous = function.asynchronous();
+            let properties = function.properties();
             let data = Box::new(FunctionData {
                 bridge: bridge.clone(),
                 target: Target::Extension {
@@ -191,6 +192,11 @@ pub(super) fn host_to_js(
             // SAFETY: `bridge.class` is a live class created for this runtime. The boxed `FunctionData` is leaked into the object as its private data and reclaimed by `finalize_native` when the object is collected.
             let object = unsafe { JSObjectMake(context, bridge.class, Box::into_raw(data).cast()) };
             let object = object as JSValueRef;
+            for (key, value) in properties {
+                let value =
+                    host_to_js(context, bridge, extension, &format!("{name}.{key}"), value)?;
+                set_property(context, object as JSObjectRef, &key, value, 0)?;
+            }
             if asynchronous {
                 wrap_promise(
                     context,

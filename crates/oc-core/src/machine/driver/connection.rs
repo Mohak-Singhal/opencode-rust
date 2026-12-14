@@ -2,11 +2,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use parking_lot::Mutex;
 use tokio::sync::{oneshot, watch};
 
-use super::{ActiveLink, ConnectionInput, FsReplyPayload, MachineDriver, MachineError};
+use super::{
+    ActiveLink, ConnectionInput, DRAIN_GRACE, FsReplyPayload, MachineDriver, MachineError,
+};
 use crate::environment::EnvironmentError;
 use crate::machine::wire;
 use crate::machine::wire::{FileCallOp, FromWorker, FsCall, OutputStream, ProcessState, ToWorker};
@@ -20,8 +23,26 @@ impl MachineDriver {
     ) -> impl std::future::Future<Output = ()> + Send + 'static {
         let current = {
             let mut st = self.state.lock();
+            let restarted = st
+                .instance
+                .as_deref()
+                .is_some_and(|prev| prev != conn.hello.instance);
             if let Some(prev) = st.link.clone() {
-                st.lose_link(&prev);
+                if restarted {
+                    // A restarted instance fails the previous link (and any draining) at once
+                    // (upstream driver.ts).
+                    st.lose_link(&prev);
+                    for old in st.draining.clone() {
+                        st.lose_link(&old);
+                    }
+                } else if prev.pending_count() > 0 {
+                    // Same-instance replacement: keep the previous link draining briefly so
+                    // in-flight replies can still land (upstream `drainLink`).
+                    st.draining.push(prev.clone());
+                    spawn_drain_watcher(self.clone(), prev);
+                } else {
+                    st.lose_link(&prev);
+                }
             }
             let (lost_tx, _) = watch::channel(false);
             let links = conn.hello.links.iter().cloned().collect::<HashSet<_>>();
@@ -36,10 +57,6 @@ impl MachineDriver {
                 links: Mutex::new(links),
                 lost_tx,
             });
-            let restarted = st
-                .instance
-                .as_deref()
-                .is_some_and(|prev| prev != conn.hello.instance);
             st.instance = Some(conn.hello.instance.clone());
 
             let listed: HashMap<String, _> = conn
@@ -140,7 +157,9 @@ impl MachineDriver {
 
     pub(super) fn handle_message(&self, current: &Arc<ActiveLink>, msg: FromWorker) {
         let mut st = self.state.lock();
-        if !st.link.as_ref().is_some_and(|l| Arc::ptr_eq(l, current)) {
+        let active = st.link.as_ref().is_some_and(|l| Arc::ptr_eq(l, current));
+        let draining = st.draining.iter().any(|l| Arc::ptr_eq(l, current));
+        if !active && !draining {
             return;
         }
         match msg {
@@ -336,4 +355,23 @@ impl MachineDriver {
             }
         }
     }
+}
+
+/// Loses a draining link once its pending RPCs settle, or when the drain grace
+/// elapses — whichever comes first (upstream driver.ts `drained`/`DRAIN_GRACE`).
+fn spawn_drain_watcher(driver: Arc<MachineDriver>, prev: Arc<ActiveLink>) {
+    tokio::spawn(async move {
+        let deadline = tokio::time::Instant::now() + DRAIN_GRACE;
+        loop {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            let mut st = driver.state.lock();
+            if !st.draining.iter().any(|l| Arc::ptr_eq(l, &prev)) {
+                break;
+            }
+            if prev.pending_count() == 0 || tokio::time::Instant::now() >= deadline {
+                st.lose_link(&prev);
+                break;
+            }
+        }
+    });
 }

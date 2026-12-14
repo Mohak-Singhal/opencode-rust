@@ -329,6 +329,19 @@ pub struct App {
     pub pending_actions: std::collections::HashSet<String>,
     /// Bytes of `media:` refs read so far (`createMediaCache`).
     pub media: std::sync::Arc<media::MediaCache>,
+    /// A viewer detached into the picture-in-picture surface.
+    pub pip_media: Option<media::MediaViewer>,
+    pub pip_rect: Option<Rect>,
+    pub pip_drag_origin: Option<(u16, u16, i16, i16)>,
+    /// Optional ffplay audio process synchronized with the visible video playhead.
+    pub media_audio: media::MediaAudio,
+    pub video_last_frame: Option<Instant>,
+    pub video_requested: HashSet<String>,
+    pub inline_video_frames: HashMap<String, u64>,
+    pub inline_video_last_frame: HashMap<String, Instant>,
+    pub inline_video_finished: HashSet<String>,
+    pub inline_video_active: bool,
+    pub video_unavailable: HashSet<String>,
     /// Terminal images: capabilities, this frame's placements and what the terminal shows.
     pub gfx: crate::graphics::Graphics,
     /// Decoded images by source URI.
@@ -494,6 +507,17 @@ impl App {
             drafts: HashMap::new(),
             pending_actions: Default::default(),
             media: Default::default(),
+            pip_media: None,
+            pip_rect: None,
+            pip_drag_origin: None,
+            media_audio: Default::default(),
+            video_last_frame: None,
+            video_requested: HashSet::new(),
+            inline_video_frames: HashMap::new(),
+            inline_video_last_frame: HashMap::new(),
+            inline_video_finished: HashSet::new(),
+            inline_video_active: false,
+            video_unavailable: HashSet::new(),
             gfx: crate::graphics::Graphics::new(crate::graphics::Caps::from_env(&|k| {
                 std::env::var(k).ok()
             })),

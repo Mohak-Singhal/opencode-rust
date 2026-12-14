@@ -128,6 +128,13 @@ pub(super) fn render_part(ctx: &RCtx, r: &PartRef) -> Vec<SLine> {
 /// `inlineToolImages`: the image files of finished tool results, inline (an emptied `data:` URI is a payload the
 /// store dropped) or stored as `media:` refs.
 pub fn inline_tool_images(t: &ToolPart) -> Vec<String> {
+    inline_tool_media(t)
+        .into_iter()
+        .filter_map(|(uri, video)| (!video).then_some(uri))
+        .collect()
+}
+
+fn inline_tool_media(t: &ToolPart) -> Vec<(String, bool)> {
     if t.state.status == "streaming" || t.state.status == "running" {
         return vec![];
     }
@@ -136,11 +143,21 @@ pub fn inline_tool_images(t: &ToolPart) -> Vec<String> {
         .as_deref()
         .unwrap_or_default()
         .iter()
-        .filter(|c| c.kind == "file" && c.mime.as_deref().is_some_and(|m| m.starts_with("image/")))
-        .filter_map(|c| c.uri.clone())
+        .filter(|c| {
+            c.kind == "file"
+                && c.mime
+                    .as_deref()
+                    .is_some_and(|m| m.starts_with("image/") || m.starts_with("video/"))
+        })
+        .filter_map(|c| {
+            Some((
+                c.uri.clone()?,
+                c.mime.as_deref().is_some_and(|m| m.starts_with("video/")),
+            ))
+        })
         .filter(|u| {
-            (u.starts_with("data:image/") && !u.ends_with(','))
-                || crate::app::media::media_hash(u).is_some()
+            (u.0.starts_with("data:") && !u.0.ends_with(','))
+                || crate::app::media::media_hash(&u.0).is_some()
         })
         .collect()
 }
@@ -150,9 +167,11 @@ pub(super) fn tool_images(ctx: &RCtx, tools: &[&ToolPart]) -> Vec<SLine> {
     if ctx.image_height == 0 {
         return vec![];
     }
-    let uris: Vec<String> = tools.iter().flat_map(|t| inline_tool_images(t)).collect();
-    crate::ui::images::session_lines(
+    let files: Vec<(String, bool)> = tools.iter().flat_map(|t| inline_tool_media(t)).collect();
+    let (uris, videos): (Vec<_>, Vec<_>) = files.into_iter().unzip();
+    crate::ui::images::session_lines_typed(
         uris,
+        videos,
         ctx.image_height,
         3,
         ctx.width.saturating_sub(5) as u16,
@@ -165,6 +184,13 @@ pub(super) fn tool_images(ctx: &RCtx, tools: &[&ToolPart]) -> Vec<SLine> {
 /// The images of a user message (`UserMessage`'s `images`): its image files, deduplicated like
 /// `deduplicateVisibleImages`.
 pub fn user_images(files: &[FileAttachment]) -> Vec<String> {
+    user_media(files)
+        .into_iter()
+        .filter_map(|(uri, video)| (!video).then_some(uri))
+        .collect()
+}
+
+pub fn user_media(files: &[FileAttachment]) -> Vec<(String, bool)> {
     let mut seen: HashMap<String, HashSet<String>> = HashMap::new();
     files
         .iter()
@@ -189,15 +215,23 @@ pub fn user_images(files: &[FileAttachment]) -> Vec<String> {
             let payload = f.uri.clone().or_else(|| f.data.clone()).unwrap_or_default();
             seen.entry(meta).or_default().insert(payload)
         })
-        .filter(|f| f.mime.as_deref().is_some_and(|m| m.starts_with("image/")))
+        .filter(|f| {
+            f.mime
+                .as_deref()
+                .is_some_and(|m| m.starts_with("image/") || m.starts_with("video/"))
+        })
         .map(|f| {
-            f.uri.clone().unwrap_or_else(|| {
-                format!(
-                    "data:{};base64,{}",
-                    f.mime.as_deref().unwrap_or(""),
-                    f.data.as_deref().unwrap_or("")
-                )
-            })
+            let video = f.mime.as_deref().is_some_and(|m| m.starts_with("video/"));
+            (
+                f.uri.clone().unwrap_or_else(|| {
+                    format!(
+                        "data:{};base64,{}",
+                        f.mime.as_deref().unwrap_or(""),
+                        f.data.as_deref().unwrap_or("")
+                    )
+                }),
+                video,
+            )
         })
         .collect()
 }

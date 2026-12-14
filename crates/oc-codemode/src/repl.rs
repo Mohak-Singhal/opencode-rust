@@ -635,11 +635,6 @@ impl BunReplSession {
         cancelled: Arc<AtomicBool>,
     ) -> Result<ExecResult, String> {
         let hash = repl_hash(snapshot);
-        if self.consumed.lock().contains(&hash) {
-            return Err(format!(
-                "Suspended session snapshot for run {run_id} was already consumed."
-            ));
-        }
         let result = self.run_op_outcome(
             "resume",
             Some(run_id),
@@ -662,16 +657,16 @@ impl BunReplSession {
         snapshot: Option<&[u8]>,
         cancelled: Arc<AtomicBool>,
     ) -> Result<(), String> {
-        if let Some(bytes) = snapshot {
-            if is_suspended_session(bytes) {
-                let hash = repl_hash(bytes);
-                if !self.consumed.lock().contains(&hash) {
-                    self.dropped
-                        .lock()
-                        .entry(hash)
-                        .or_default()
-                        .insert(run_id.to_string());
-                }
+        if let Some(bytes) = snapshot
+            && is_suspended_session(bytes)
+        {
+            let hash = repl_hash(bytes);
+            if !self.consumed.lock().contains(&hash) {
+                self.dropped
+                    .lock()
+                    .entry(hash)
+                    .or_default()
+                    .insert(run_id.to_string());
             }
         }
         self.run_op(

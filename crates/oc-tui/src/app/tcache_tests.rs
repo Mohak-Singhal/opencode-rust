@@ -613,3 +613,43 @@ fn resize_event_relayouts_transcript_cache() {
     assert!(a.dirty, "resize back must mark the app dirty");
     check(&mut a, s, 100, "restored to 100");
 }
+
+/// Resizing a partially rendered, long transcript preserves the bottom-anchored viewport and
+/// keeps off-screen rows lazy. The Rust renderer rebuilds visible lines on demand instead of
+/// mounting transcript rows in a UI tree, so the equivalent invariant is bounded work per frame.
+#[test]
+fn resize_keeps_long_transcript_window_lazy() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let mut a = perf_app();
+    let sid = long_session(&mut a, 1500);
+    a.tcache.budget = Some(std::time::Duration::ZERO);
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| a.draw(f)).unwrap();
+    assert!(!a.tcache.is_complete());
+
+    let before = a.tcache.stats.rendered;
+    crate::app::event_loop::on_term(&mut a, crossterm::event::Event::Resize(36, 24));
+    term.resize(ratatui::layout::Rect::new(0, 0, 36, 24))
+        .unwrap();
+    term.draw(|f| a.draw(f)).unwrap();
+    assert!(
+        !a.tcache.is_complete(),
+        "resize must not eagerly render off-screen rows"
+    );
+    assert!(
+        a.tcache.stats.rendered - before < 20,
+        "resize rendered {} rows",
+        a.tcache.stats.rendered - before
+    );
+
+    a.tcache.budget = None;
+    a.transcript_sync(&sid, 36);
+    let expected = a.render_transcript_lines(&sid, 36).0;
+    assert_eq!(
+        a.tcache.to_vec(),
+        expected,
+        "completed resized render must match reference"
+    );
+}

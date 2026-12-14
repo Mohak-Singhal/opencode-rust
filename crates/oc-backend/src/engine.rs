@@ -247,7 +247,24 @@ impl Engine {
     pub async fn prepare_pty_handoff(
         &self,
     ) -> Result<Option<oc_persistent_pty::handoff::Handoff>, oc_persistent_pty::Error> {
-        self.persistent().await.handoff().await
+        // Code Mode handoff is independent of whether a persistent PTY exists. Start the signal first so no new
+        // full script races the bounded suspend pass, then ask every live Bun REPL to save its run continuation.
+        oc_core::codemode::handoff::begin();
+        if let Some(repl) = &self.app.sessions.repl {
+            let _ = repl
+                .suspend_all(std::time::Duration::from_millis(1_500))
+                .await;
+        }
+        match self.persistent().await.handoff().await {
+            Ok(handoff) => Ok(handoff),
+            Err(error) => {
+                oc_core::codemode::handoff::clear();
+                if let Some(repl) = &self.app.sessions.repl {
+                    let _ = repl.discard_all_suspended();
+                }
+                Err(error)
+            }
+        }
     }
 
     /// The shell command service.

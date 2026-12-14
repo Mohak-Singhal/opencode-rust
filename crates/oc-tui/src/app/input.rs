@@ -55,6 +55,7 @@ const BASE: &[&str] = &[
     "prompt.paste",
     "prompt.editor",
     "prompt.images.view",
+    "session.media.view",
     "session.timeline",
     "session.rename",
     "session.compact",

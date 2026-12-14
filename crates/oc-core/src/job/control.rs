@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use oc_tools::host::{JobBlockResult, JobInfo, JobStatus};
+use oc_tools::host::{JobBlockResult, JobInfo, JobRecovery, JobStatus};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -11,6 +11,50 @@ use super::{Active, Done, Jobs, StartInput, await_some, matches_session, now};
 use crate::job::background::listed;
 
 impl Jobs {
+    /// Running jobs directly owned by a session, without backgrounding foreground work.
+    pub fn running_for_session(&self, session: &str) -> Vec<JobInfo> {
+        self.jobs
+            .lock()
+            .values()
+            .filter(|job| job.info.status == JobStatus::Running && matches_session(job, session))
+            .map(|job| job.info.clone())
+            .collect()
+    }
+
+    pub fn code_mode_worker_jobs(&self, session: &str) -> Vec<oc_tools::host::CodeModeWorkerJob> {
+        self.jobs
+            .lock()
+            .values()
+            .filter_map(|job| {
+                let owner = job
+                    .metadata_session
+                    .as_deref()
+                    .or_else(|| job.recovery.as_ref().map(super::owner_session));
+                if job.info.status != JobStatus::Running || owner != Some(session) {
+                    return None;
+                }
+                let command = match &job.recovery {
+                    Some(JobRecovery::Shell { command, .. }) => Some(command.clone()),
+                    _ => None,
+                };
+                if !matches!(job.info.kind.as_str(), "shell" | "codemode") {
+                    return None;
+                }
+                Some(oc_tools::host::CodeModeWorkerJob {
+                    id: job.info.id.clone(),
+                    kind: job.info.kind.clone(),
+                    title: job.info.title.clone().unwrap_or_else(|| {
+                        command
+                            .clone()
+                            .unwrap_or_else(|| crate::codemode::job::TITLE.into())
+                    }),
+                    command,
+                    started_at: job.info.started_at as i64,
+                })
+            })
+            .collect()
+    }
+
     /// `Job.start`: a running job with this ID is joined (unless its generation is settling a report); otherwise a
     /// new generation starts. Background work with a recovery is written to the `job` table before its run starts.
     pub fn start_input(self: &Arc<Self>, input: StartInput) -> JobInfo {
@@ -271,6 +315,15 @@ impl Jobs {
 
     pub fn cancel(&self, id: &str) -> Option<JobInfo> {
         self.cancel_internal(id, true, true)
+    }
+
+    /// `Job.isCancelled`: the job was cancelled by a caller (`cancel`), as opposed to a quiet
+    /// teardown cancel (`cancelSession`, persist=false) whose outcome stays silent.
+    pub fn is_cancelled_by_caller(&self, id: &str) -> bool {
+        self.jobs
+            .lock()
+            .get(id)
+            .is_some_and(|job| job.cancelled_by_caller)
     }
 
     /// [`Jobs::cancel`] for a global request (`POST /api/experimental/job/{id}/cancel`): its update has no location.

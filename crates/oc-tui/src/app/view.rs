@@ -44,6 +44,7 @@ pub const LIVE_CLICK: &str = "session.child.first:";
 impl App {
     /// Render the whole UI.
     pub fn draw(&mut self, f: &mut Frame) {
+        self.inline_video_active = false;
         // Integration dialogs that left the stack cancel their sign-in attempts.
         self.integration_reconcile();
         self.refresh_btw_links();
@@ -56,6 +57,7 @@ impl App {
         self.image_hits.clear();
         self.dialog_hits.clear();
         self.dialog_rect = None;
+        self.pip_rect = None;
         self.gfx.set_term(area.width, area.height);
         let t = self.theme().clone();
         let buf = f.buffer_mut();
@@ -86,11 +88,13 @@ impl App {
             look = None;
         }
         self.prepare_image_dialog();
+        self.prepare_media_frame();
         if let Some(mut d) = self.dialogs.pop() {
             let kb = self.keybinds.clone();
             let (rect, hits, c) =
                 dialog::render(buf, area, &mut d, &t, &kb, self.config.new_designs());
             let image = matches!(d.body, dialog::Body::Image(_));
+            let media = matches!(d.body, dialog::Body::Media(_));
             let dt = t.dialog();
             look = c.map(|_| {
                 let color = match &d.body {
@@ -116,7 +120,11 @@ impl App {
             if image {
                 self.draw_image_dialog(buf, rect, area);
             }
+            if media {
+                self.draw_media_frame(buf, rect, false);
+            }
         }
+        self.draw_media_frame(buf, area, true);
         self.cursor_look = look;
         self.draw_reconnecting(buf, area, &t);
         self.draw_migration(buf, area, &t);

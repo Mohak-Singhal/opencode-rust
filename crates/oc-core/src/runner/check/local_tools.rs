@@ -35,6 +35,36 @@ pub(in super::super) struct LocalTools {
 }
 
 impl LocalTools {
+    /// Reattach a detached Code Mode job after a planned process handoff. The saved job ID is also the REPL
+    /// continuation key, so the execute call is replayed with that same ID.
+    pub(crate) async fn resume_codemode_job(
+        &self,
+        job_id: String,
+        call_id: String,
+        message_id: String,
+        code: String,
+        notification_id: String,
+    ) -> Result<oc_tools::ToolResult, oc_tools::ToolError> {
+        let progress: step::Progress = Arc::new(|_| {});
+        let cancel = CancellationToken::new();
+        let host = self.host(Some(job_id.clone()));
+        let ctx = self.tool_context(&call_id, progress, cancel, oc_tools::Stop::none(), host);
+        let hooks: Arc<dyn oc_tools::registry::ExecuteHooks> = self.core_hooks();
+        let mut ctx = ctx;
+        ctx.message_id = message_id;
+        let input = serde_json::json!({"code": code, "background": true});
+        self.run_execute_program(
+            "execute".into(),
+            input,
+            ctx,
+            &hooks,
+            self.job_output(),
+            Some(job_id),
+            Some(notification_id),
+        )
+        .await
+    }
+
     pub(super) fn host(&self, blocking_parent: Option<String>) -> Arc<dyn oc_tools::ToolHost> {
         Arc::new(crate::host::CoreHost {
             app: self.engine.app.clone(),
@@ -197,7 +227,7 @@ impl LocalTools {
             self.run_as_code_mode_call(id, tool, input, ctx, hooks, output)
                 .await
         } else if real == oc_codemode::execute_tool::NAME && execute_enabled {
-            self.run_execute_program(real, input, ctx, hooks, output)
+            self.run_execute_program(real, input, ctx, hooks, output, None, None)
                 .await
         } else if let Some(tool) = self.snapshot.direct_tool(&real) {
             oc_tools::registry::execute_tool(tool.as_ref(), &real, input, ctx, hooks.as_ref()).await
@@ -252,6 +282,8 @@ impl LocalTools {
     }
 
     /// The `execute` tool: a Code Mode program, moved to the background when it runs long (full Code Mode).
+    // reason: each parameter is an independent input; a parameter struct would only rename them.
+    #[allow(clippy::too_many_arguments)]
     async fn run_execute_program(
         &self,
         real: String,
@@ -259,8 +291,10 @@ impl LocalTools {
         mut ctx: ToolContext,
         hooks: &Arc<dyn oc_tools::registry::ExecuteHooks>,
         output: crate::codemode_job::Output,
+        resumed_job_id: Option<String>,
+        notification_id: Option<String>,
     ) -> Result<oc_tools::ToolResult, oc_tools::ToolError> {
-        let tool = crate::codemode::ExecuteTool {
+        let make_tool = |job_id: Option<String>| crate::codemode::ExecuteTool {
             snapshot: self.snapshot.clone(),
             hooks: hooks.clone(),
             full: self.full_codemode,
@@ -268,9 +302,12 @@ impl LocalTools {
             env: Some(crate::codemode::ExecuteEnv {
                 repl: self.engine.repl.clone(),
                 subagent: self.session.parent_id.is_some(),
+                full: self.full_codemode,
+                job_id,
             }),
         };
         if !self.full_codemode {
+            let tool = make_tool(None);
             return oc_tools::registry::execute_tool(&tool, &real, input, ctx, hooks.as_ref())
                 .await;
         }
@@ -284,9 +321,11 @@ impl LocalTools {
                 .get("background")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false),
+            notification_id,
             repl: Some(self.engine.repl.clone()),
         };
-        let id = crate::codemode_job::id();
+        let id = resumed_job_id.unwrap_or_else(crate::codemode_job::id);
+        let tool = make_tool(Some(id.clone()));
         ctx.host = self.host(Some(id.clone()));
         let hooks = hooks.clone();
         let execute: crate::codemode_job::Execute = Box::new(move |ctx| {

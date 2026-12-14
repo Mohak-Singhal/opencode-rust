@@ -1,13 +1,15 @@
 //! Machine endpoints (`handlers/machine.ts`, gated behind the `experimental.machines` flag),
 //! including machine-link sockets and remote machine file access.
 
+use oc_core::machine::Reach;
 use oc_server::generated::{
     ExperimentalMachineAddRequest, ExperimentalMachineFileListRequest,
     ExperimentalMachineFileReadRequest, ExperimentalMachineFileTicketRequest,
     ExperimentalMachineListRequest, ExperimentalMachineRemoveRequest,
     ExperimentalMachineUpdateRequest, MachineFileEntry, MachineFileEntryType, MachineFileTicket,
-    MachineInfo, MachineInvite, MachineInviteReachItemIroh, MachineNotFoundErrorEncoded,
-    MachineReach, MachineUpdateMode, MachineUpdateResult, MachineUpdateState,
+    MachineInfo, MachineInvite, MachineInviteReachItem, MachineInviteReachItemIroh,
+    MachineNotFoundErrorEncoded, MachineReach, MachineUpdateMode, MachineUpdateResult,
+    MachineUpdateState,
 };
 use oc_server::{ApiError, RequestContext};
 
@@ -17,6 +19,35 @@ use super::helpers::{machine_file_url, map_machine_info};
 use super::transport::MachineLinkSessionImpl;
 
 impl Engine {
+    /// Restore the Iroh endpoint for enabled machines, including paired machines on startup.
+    /// `None` means the Iroh endpoint is inactive; `Some(None)` advertises public relays and
+    /// `Some(Some(...))` carries the explicitly configured relay set, including an empty direct-only set.
+    pub async fn ensure_machine_iroh(&self) -> anyhow::Result<Option<Option<Vec<String>>>> {
+        let directory = self.app.global.config.display().to_string();
+        let Ok(location) = self.locations.get(&directory).await else {
+            return Ok(None);
+        };
+        let enabled = oc_config::flag::resolve(
+            &location.location.entries,
+            oc_util::version::CHANNEL,
+            std::env::var("OPENCODE_FLAGS").ok().as_deref(),
+        )
+        .get("machines")
+        .is_some_and(|flag| flag.enabled);
+        self.app.machines.set_enabled(enabled);
+        if !enabled || self.app.machines.list().is_empty() {
+            return Ok(None);
+        }
+        let relays = oc_config::fold::experimental(&location.location.entries)
+            .and_then(|experimental| experimental.machine_relays.as_ref())
+            .map(|relays| match relays {
+                oc_config::schema::MachineRelays::Disabled(_) => Vec::new(),
+                oc_config::schema::MachineRelays::Custom(urls) => urls.clone(),
+            });
+        self.app.machines.start_iroh(relays.clone()).await?;
+        Ok(Some(relays))
+    }
+
     pub(super) async fn experimental_machine_link_ws_inherent(
         &self,
         ctx: &RequestContext,
@@ -50,10 +81,10 @@ impl Engine {
         ctx: &RequestContext,
         req: ExperimentalMachineAddRequest,
     ) -> Result<MachineInvite, ApiError> {
-        use oc_core::machine::{MachinesError, Reach};
+        use oc_core::machine::MachinesError;
 
         self.require_machines(ctx).await?;
-        let reach: Vec<Reach> = req
+        let mut reach: Vec<Reach> = req
             .body
             .reach
             .into_iter()
@@ -67,6 +98,16 @@ impl Engine {
                 )));
             }
             Err(err) => return Err(ApiError::defect(err.to_string())),
+        }
+        match self.ensure_machine_iroh().await {
+            Ok(endpoint) => {
+                if let Some(iroh) = iroh_reach(endpoint) {
+                    reach.push(iroh);
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "Machines connect over WebSockets only: Iroh is unavailable")
+            }
         }
         let invite = self
             .app
@@ -90,24 +131,7 @@ impl Engine {
             name: invite.name,
             join: invite.join,
             expires: invite.expires,
-            reach: invite
-                .reach
-                .into_iter()
-                .map(|r| match r {
-                    Reach::Url { url } => MachineReach {
-                        r#type: Default::default(),
-                        url,
-                    }
-                    .into(),
-                    Reach::Iroh => MachineInviteReachItemIroh {
-                        r#type: Default::default(),
-                        // No custom relay override: the invite names none, so the peer uses n0's public relays
-                        // (`options?.relays` undefined). An empty list would instead mean "direct UDP only".
-                        relays: None,
-                    }
-                    .into(),
-                })
-                .collect(),
+            reach: map_machine_invite_reach(invite.reach),
         })
     }
 
@@ -319,5 +343,63 @@ impl Engine {
             b_dir.cmp(&a_dir).then_with(|| a.path.cmp(&b.path))
         });
         Ok(items)
+    }
+}
+
+fn iroh_reach(endpoint_relays: Option<Option<Vec<String>>>) -> Option<Reach> {
+    endpoint_relays.map(|relays| Reach::Iroh { relays })
+}
+
+fn map_machine_invite_reach(reach: Vec<Reach>) -> Vec<MachineInviteReachItem> {
+    reach
+        .into_iter()
+        .map(|reach| match reach {
+            Reach::Url { url } => MachineReach {
+                r#type: Default::default(),
+                url,
+            }
+            .into(),
+            Reach::Iroh { relays } => MachineInviteReachItemIroh {
+                r#type: Default::default(),
+                relays,
+            }
+            .into(),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod iroh_invite_reach_tests {
+    use super::*;
+
+    #[test]
+    fn endpoint_state_controls_whether_and_how_iroh_is_advertised() {
+        assert_eq!(iroh_reach(None), None);
+        assert_eq!(iroh_reach(Some(None)), Some(Reach::Iroh { relays: None }));
+        assert_eq!(
+            iroh_reach(Some(Some(vec![]))),
+            Some(Reach::Iroh {
+                relays: Some(vec![])
+            })
+        );
+    }
+
+    #[test]
+    fn iroh_invite_reach_preserves_public_disabled_and_custom_relay_modes() {
+        let cases = [
+            (None, serde_json::json!({"type":"iroh"})),
+            (Some(vec![]), serde_json::json!({"type":"iroh","relays":[]})),
+            (
+                Some(vec!["https://relay.example".to_string()]),
+                serde_json::json!({"type":"iroh","relays":["https://relay.example"]}),
+            ),
+        ];
+        for (relays, expected) in cases {
+            let mapped = map_machine_invite_reach(vec![Reach::Iroh { relays }]);
+            assert_eq!(
+                serde_json::to_value(mapped).unwrap(),
+                serde_json::json!([expected])
+            );
+        }
     }
 }

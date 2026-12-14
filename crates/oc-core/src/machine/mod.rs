@@ -3,10 +3,12 @@
 pub mod driver;
 pub mod frames;
 pub mod identity;
+pub mod iroh;
 pub mod join;
 pub mod link;
 pub mod machines;
 pub mod noise;
+pub mod outbox;
 pub mod tools;
 pub mod wire;
 pub mod worker_client;

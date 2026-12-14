@@ -114,6 +114,7 @@ impl Engine {
     /// `resumeSuspendedSessions` (called at managed server boot). Returns how many sessions it resumed.
     pub async fn resume_suspended(self: &Arc<Self>) -> anyhow::Result<usize> {
         let coordinator = self.app.coordinator();
+        self.close_orphan_workers().await?;
         let active: HashSet<String> = coordinator.active().into_iter().collect();
         let pending: Vec<Background> = self
             .app
@@ -178,6 +179,75 @@ impl Engine {
         result
     }
 
+    /// A worker handle is process-local. After a restart, any persisted worker marker whose session does not belong to
+    /// this process is closed and its descendant work is stopped before ordinary recovery begins.
+    async fn close_orphan_workers(&self) -> anyhow::Result<()> {
+        let rows: Vec<(String, String)> = self.app.db.with(|c| {
+            let mut statement =
+                c.prepare("SELECT id, metadata FROM session_v2 WHERE metadata IS NOT NULL")?;
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect()
+        })?;
+        let mut workers = Vec::new();
+        for (id, metadata) in rows {
+            let Ok(metadata) = serde_json::from_str::<Value>(&metadata) else {
+                continue;
+            };
+            let Some(marker) = metadata.get(crate::codemode::agents::METADATA_KEY) else {
+                continue;
+            };
+            let own = marker.get("childID").and_then(Value::as_str) == Some(id.as_str());
+            if own
+                && marker.get("kind").and_then(Value::as_str) == Some("worker")
+                && marker.get("closed").and_then(Value::as_bool) != Some(true)
+                && !crate::codemode::agents::worker_is_open(&id)
+            {
+                workers.push(id);
+            }
+        }
+        for root in workers {
+            crate::codemode::agents::close_worker(&root);
+            let mut pending = vec![root.clone()];
+            let mut seen = HashSet::new();
+            while let Some(session_id) = pending.pop() {
+                if !seen.insert(session_id.clone()) {
+                    continue;
+                }
+                let children: Vec<String> = self.app.db.with(|c| {
+                    let mut statement =
+                        c.prepare("SELECT id FROM session_v2 WHERE parent_id = ?1")?;
+                    statement
+                        .query_map([&session_id], |row| row.get(0))?
+                        .collect()
+                })?;
+                pending.extend(children);
+                self.app.jobs.cancel_session(&session_id);
+                if self.app.coordinator().is_active(&session_id) {
+                    self.app
+                        .coordinator()
+                        .interrupt(&session_id, Some(crate::coordinator::Reason::User), false)
+                        .await;
+                    self.app.coordinator().await_idle(&session_id).await;
+                }
+            }
+            if let Ok(session) = self.app.sessions.get(&root) {
+                let mut metadata = session.metadata.unwrap_or_default();
+                let mut marker = metadata
+                    .get(crate::codemode::agents::METADATA_KEY)
+                    .cloned()
+                    .unwrap_or(Value::Object(Default::default()));
+                marker["closed"] = Value::Bool(true);
+                metadata.insert(crate::codemode::agents::METADATA_KEY.into(), marker);
+                self.app
+                    .sessions
+                    .set_metadata(&root, metadata)
+                    .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+
     async fn sweep(
         self: &Arc<Self>,
         pending: &[Background],
@@ -208,7 +278,7 @@ impl Engine {
                 }
                 JobRecovery::Image { .. } => self.recover_image(bg).await,
                 JobRecovery::Video { .. } => self.recover_video(bg).await,
-                JobRecovery::Codemode { .. } => self.recover_codemode(bg).await,
+                JobRecovery::Codemode { .. } => self.recover_codemode(bg, notices).await,
                 JobRecovery::Subagent { .. } => {}
             }
         }

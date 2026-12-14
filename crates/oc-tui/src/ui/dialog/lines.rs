@@ -60,6 +60,100 @@ pub(super) fn image_lines(
     v
 }
 
+pub(super) fn media_lines(
+    v: &crate::app::media::MediaViewer,
+    w: usize,
+    t: &Theme,
+    new_designs: bool,
+) -> Vec<SLine> {
+    let current = v.items.get(v.index);
+    let title = format!("Media {} of {}", v.index.saturating_add(1), v.items.len());
+    let mut lines = vec![header(&title, "esc", t, w, new_designs), SLine::blank()];
+    lines.push(SLine::new(vec![
+        pad(DIALOG_INSET),
+        Seg::new(
+            current
+                .and_then(|i| i.name.as_deref())
+                .unwrap_or("Unnamed media"),
+            bold(fg(t.text.base)),
+        ),
+    ]));
+    lines.push(SLine::new(vec![
+        pad(DIALOG_INSET),
+        seg(
+            match current.map(|i| i.kind) {
+                Some(crate::app::media::MediaKind::Video) => "Video",
+                Some(crate::app::media::MediaKind::Image) => "Image",
+                None => "No media",
+            },
+            fg(t.text.muted),
+        ),
+    ]));
+    lines.push(SLine::blank());
+    let position = format!(
+        "{:02}:{:02}",
+        v.position_ms / 60000,
+        v.position_ms / 1000 % 60
+    );
+    let duration = v
+        .duration_ms
+        .map(|ms| format!("{:02}:{:02}", ms / 60000, ms / 1000 % 60))
+        .unwrap_or_else(|| "--:--".into());
+    lines.push(SLine::new(vec![
+        pad(DIALOG_INSET),
+        seg(
+            format!(
+                "{}  {}  {} / {}  volume {}%{}{}  zoom {}x  {:?}",
+                if v.playing {
+                    "▶ playing"
+                } else {
+                    "▮▮ paused"
+                },
+                if v.pip { "PiP on" } else { "PiP off" },
+                position,
+                duration,
+                v.volume,
+                if v.muted { " muted" } else { "" },
+                if v.looping { " loop" } else { "" },
+                v.zoom,
+                v.view_mode
+            ),
+            fg(t.text.muted),
+        ),
+    ]));
+    if v.show_info
+        && let Some(item) = current
+    {
+        lines.push(SLine::new(vec![
+            pad(DIALOG_INSET),
+            seg(
+                format!(
+                    "{} · {} · {}",
+                    item.mime,
+                    item.name.as_deref().unwrap_or("Unnamed"),
+                    item.uri
+                ),
+                fg(t.text.muted),
+            ),
+        ]));
+    }
+    if v.show_keys {
+        lines.push(SLine::new(vec![
+            pad(DIALOG_INSET),
+            seg("Keys: ←/→ seek, [/] media, ⇧←/→ ±1s, ,/. frame, 0–9 jump, ↑/↓ volume, m mute, l loop, p PiP, +/- zoom, f view, r reset, i details, c copy, ? keys", fg(t.text.muted)),
+        ]));
+    }
+    lines.push(SLine::new(vec![
+        pad(DIALOG_INSET),
+        seg(
+            "←/→ seek · [/] navigate · space play · j/k ±5s · ,/. frame · m mute · l loop · f fit/fill/actual · p PiP",
+            fg(t.text.muted),
+        ),
+    ]));
+    lines.push(SLine::blank());
+    lines
+}
+
 pub(super) fn text_lines(
     td: &mut TextDialog,
     w: usize,

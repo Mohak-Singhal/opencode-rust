@@ -310,6 +310,10 @@ pub async fn execute_with(
 pub struct ExecuteEnv {
     pub repl: Arc<codemode_repl::ReplService>,
     pub subagent: bool,
+    /// True only when the caller is in upstream's full Code Mode bundle, whose scripts are restart-aware.
+    pub full: bool,
+    /// Durable background job ID; upstream `CodeModeJob.RunID` is the suspended program's resume key.
+    pub job_id: Option<String>,
 }
 
 /// Runs one execute program: through the persistent REPL when armed, else
@@ -324,19 +328,44 @@ pub(super) async fn execute_dispatch(
     stop: Stopper,
     host: &Arc<ExecuteHost>,
 ) -> Result<ExecResult, ToolError> {
-    let repl_env = env.filter(|_| {
-        ctx.config.codemode_repl
+    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+    if env
+        .as_ref()
+        .is_some_and(|env| env.full && ctx.config.codemode_repl)
+        && matches!(runtime.backend(), ExecutionBackend::Rust)
+    {
+        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            tracing::warn!(
+                "Code Mode REPL is using the Rust interpreter; active cells cannot resume across a planned server handoff on this build"
+            );
+        }
+    }
+    if env.as_ref().is_some_and(|env| env.full) && crate::codemode::handoff::active() {
+        return Err(ToolError::new(
+            "The server is restarting, so this Code Mode script was not started. Run it again after the restart.",
+        ));
+    }
+    let repl_env = env.filter(|env| {
+        env.full
+            && ctx.config.codemode_repl
             && (matches!(runtime.backend(), ExecutionBackend::Rust)
                 || cfg!(all(feature = "bun-prototype", target_os = "macos")))
     });
     if let Some(env) = repl_env {
+        let run_id = env.job_id.as_deref().unwrap_or(&ctx.call_id);
+        if let Some(job_id) = env.job_id.as_deref() {
+            env.repl
+                .save_run_context(&ctx.session_id, job_id, &ctx.call_id, &ctx.message_id, code)
+                .map_err(ToolError::new)?;
+        }
         let flag = env.repl.cancel_token_of(&ctx.session_id);
         flag.store(false, std::sync::atomic::Ordering::Relaxed);
         let mode_key = codemode_repl::mode_key(ctx.config.codemode_agents);
         let cell = env.repl.run_cell(
             &ctx.session_id,
             Some(&ctx.message_id),
-            &ctx.call_id,
+            run_id,
             &mode_key,
             env.subagent,
             Some(format!(
@@ -351,6 +380,15 @@ pub(super) async fn execute_dispatch(
         );
         tokio::select! {
             result = cell => {
+                if env.repl.has_suspended_run(&ctx.session_id, run_id) {
+                    if ctx.config.codemode_agents {
+                        crate::codemode::agents::suspend_call_workers(&ctx.call_id);
+                    }
+                    return Err(ToolError::interrupted());
+                }
+                if let Some(job_id) = env.job_id.as_deref() {
+                    let _ = env.repl.delete_run_context(&ctx.session_id, job_id);
+                }
                 if let Some(defect) = stop.defect.lock().take() {
                     host.interrupt();
                     return Err(defect);
@@ -472,7 +510,7 @@ pub async fn execute_env(
     // back to the Rust serializer (spawn_warm_handle refuses non-Bun
     // backends under the same cfg).
     #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-    let runtime = if env.is_some() && ctx.config.codemode_repl {
+    let runtime = if env.as_ref().is_some_and(|env| env.full) && ctx.config.codemode_repl {
         runtime.with_execution_backend(oc_codemode::codemode::ExecutionBackend::BunCodeMode)
     } else {
         runtime
@@ -486,7 +524,7 @@ pub async fn execute_env(
         }
     }
     let _unnest = Unnest(host.clone());
-    let result = match execute_dispatch(
+    let dispatched = execute_dispatch(
         &runtime,
         &code,
         &ctx,
@@ -495,8 +533,11 @@ pub async fn execute_env(
         stop.clone(),
         &host,
     )
-    .await
-    {
+    .await;
+    if ctx.config.codemode_agents {
+        crate::codemode::agents::close_call_workers(&ctx.call_id).await;
+    }
+    let result = match dispatched {
         Ok(result) => result,
         Err(e) => return Err(e),
     };

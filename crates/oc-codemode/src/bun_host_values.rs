@@ -103,6 +103,14 @@ pub(crate) fn encode(
             let id = *next_function;
             *next_function = next_function.saturating_add(1);
             functions.insert(id, function.clone());
+            let properties = function
+                .properties()
+                .into_iter()
+                .map(|(key, value)| {
+                    let value = encode(&value, functions, getters, next_function);
+                    (key, value)
+                })
+                .collect::<Vec<_>>();
             tagged(
                 "host_function",
                 json!({
@@ -111,6 +119,7 @@ pub(crate) fn encode(
                     "length": function.length(),
                     "asynchronous": function.asynchronous(),
                     "constructible": function.constructible(),
+                    "properties": properties,
                 }),
             )
         }

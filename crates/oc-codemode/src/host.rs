@@ -282,6 +282,50 @@ pub trait HostFunction: Send + Sync {
     fn constructible(&self) -> bool {
         false
     }
+    /// Own enumerable properties attached to a function value (for globals such as `agent.start`).
+    fn properties(&self) -> Vec<(String, HostValue)> {
+        Vec::new()
+    }
+}
+
+struct FunctionProperties {
+    function: Arc<dyn HostFunction>,
+    properties: Vec<(String, HostValue)>,
+}
+
+impl HostFunction for FunctionProperties {
+    fn name(&self) -> &str {
+        self.function.name()
+    }
+    fn length(&self) -> usize {
+        self.function.length()
+    }
+    fn call(&self, args: Vec<HostValue>) -> HostCall {
+        self.function.call(args)
+    }
+    fn asynchronous(&self) -> bool {
+        self.function.asynchronous()
+    }
+    fn constructible(&self) -> bool {
+        self.function.constructible()
+    }
+    fn properties(&self) -> Vec<(String, HostValue)> {
+        self.properties.clone()
+    }
+}
+
+/// Attach own properties to a callable host value while preserving its call behavior.
+pub fn with_function_properties(
+    function: HostValue,
+    properties: Vec<(String, HostValue)>,
+) -> HostValue {
+    let HostValue::Function(function) = function else {
+        return function;
+    };
+    HostValue::Function(Arc::new(FunctionProperties {
+        function,
+        properties,
+    }))
 }
 
 /// A host function from a closure, with upstream's options (see [`HostFunction`]):

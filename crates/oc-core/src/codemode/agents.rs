@@ -7,10 +7,12 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use oc_codemode::host::{Extension, HostCall, HostValue, SimpleExtension, host_fn_async};
+use oc_codemode::host::{
+    Extension, GlobalsExtension, HostCall, HostValue, host_fn_async, with_function_properties,
+};
 use oc_tools::{
     Tool, ToolContext, ToolDefinition, ToolResult,
-    host::CodeModeAgentRequest,
+    host::{CodeModeAgentRequest, CodeModeWorkerAskRequest, CodeModeWorkerStartRequest},
     tool::{DefinitionContext, ToolError, ToolOptions},
 };
 use serde_json::Value;
@@ -21,23 +23,58 @@ const LLM_TOTAL: usize = 500;
 const AGENT_CONCURRENCY: usize = 16;
 const LLM_CONCURRENCY: usize = 32;
 const INSTRUCTIONS_KEY: &str = "core/codemode-agents";
+static OPEN_WORKERS: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashSet::new()));
 pub const METADATA_KEY: &str = "codemodeAgent";
 pub const OUTPUT_TOOL: &str = "structured_output";
 
-const GUIDE: &str = "## agent() and llm() in Code Mode\n\n- `await agent(prompt, { agent?, model?, effort?, label?, schema?, retries? })` starts a subagent and returns its final text, or JSON checked against `schema`.\n- `await llm(prompt, { model?, effort?, system?, schema?, retries? })` makes a single model call without conversation history or tools.\n\nPer script, at most 16 agent calls and 32 llm calls may run concurrently; total caps are 100 agents and 500 model calls. Retries are limited to 0 through 3.\n";
+pub fn open_worker(session_id: &str) {
+    OPEN_WORKERS.lock().insert(session_id.to_string());
+}
 
-pub fn instruction_source(enabled: bool) -> crate::instructions::Source {
+pub fn worker_is_open(session_id: &str) -> bool {
+    OPEN_WORKERS.lock().contains(session_id)
+}
+
+pub fn close_worker(session_id: &str) {
+    OPEN_WORKERS.lock().remove(session_id);
+}
+
+const GUIDE: &str = "## agent() and llm() in Code Mode\n\n- `await agent(prompt, { agent?, model?, effort?, label?, schema?, retries? })` starts a subagent and returns its final text, or JSON checked against `schema`.\n- `await llm(prompt, { model?, effort?, system?, schema?, retries? })` makes a single model call without conversation history or tools.\n\nPer script, at most 16 agent calls and 32 llm calls may run concurrently; total caps are 100 agents and 500 model calls. Retries are limited to 0 through 3.\n";
+const LLM_ONLY_GUIDE: &str = "## llm() in Code Mode\n\n- `await llm(prompt, { model?, effort?, system?, schema?, retries? })` makes a single model call without conversation history or tools.\n\nPer script, at most 32 llm calls may run concurrently; total cap is 500 model calls. Retries are limited to 0 through 3.\n";
+
+pub fn instruction_source(enabled: bool, can_spawn_agents: bool) -> crate::instructions::Source {
     use crate::instructions::{Read, Source};
+    let guide = if can_spawn_agents {
+        GUIDE
+    } else {
+        LLM_ONLY_GUIDE
+    };
     Source::new(
         INSTRUCTIONS_KEY,
         if enabled {
-            Read::Value(Value::String(GUIDE.into()))
+            Read::Value(Value::String(guide.into()))
         } else {
             Read::Removed
         },
         |value| value.as_str().map(str::to_string),
-        |_, value| value.as_str().map(str::to_string),
-        Some("agent() and llm() are no longer available in Code Mode scripts.".into()),
+        |previous, current| {
+            let text = current.as_str()?;
+            let dropped_agents = text == LLM_ONLY_GUIDE
+                && previous
+                    .as_str()
+                    .is_some_and(|guide| guide.starts_with("## agent()"));
+            Some(if dropped_agents {
+                format!(
+                    "agent() and agent.start() are no longer available in Code Mode scripts; llm() still is.\n\n{text}"
+                )
+            } else {
+                text.to_string()
+            })
+        },
+        Some(
+            "agent(), agent.start() and llm() are no longer available in Code Mode scripts.".into(),
+        ),
     )
 }
 
@@ -85,9 +122,9 @@ pub fn marker(session_id: &str, schema: Option<&Value>) -> Value {
     match schema {
         Some(schema) => {
             let (schema, wrapped) = output_schema(schema);
-            serde_json::json!({"childID":session_id,"structured":true,"schema":schema,"wrapped":wrapped})
+            serde_json::json!({"childID":session_id,"kind":"agent","structured":true,"schema":schema,"wrapped":wrapped})
         }
-        None => serde_json::json!({"childID":session_id,"structured":false}),
+        None => serde_json::json!({"childID":session_id,"kind":"agent","structured":false}),
     }
 }
 
@@ -152,7 +189,14 @@ struct RunLimits {
     llm: Gate,
     stopped: parking_lot::Mutex<Option<String>>,
     calls: AtomicUsize,
+    handoff_suspended: std::sync::atomic::AtomicBool,
+    host: parking_lot::Mutex<Option<Arc<dyn oc_tools::ToolHost>>>,
+    workers: parking_lot::Mutex<Vec<String>>,
 }
+
+static RUNS: std::sync::LazyLock<
+    parking_lot::Mutex<std::collections::HashMap<String, std::sync::Weak<RunLimits>>>,
+> = std::sync::LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
 
 impl Default for RunLimits {
     fn default() -> Self {
@@ -161,6 +205,30 @@ impl Default for RunLimits {
             llm: Gate::new(LLM_CONCURRENCY, LLM_TOTAL),
             stopped: parking_lot::Mutex::new(None),
             calls: AtomicUsize::new(0),
+            handoff_suspended: std::sync::atomic::AtomicBool::new(false),
+            host: parking_lot::Mutex::new(None),
+            workers: parking_lot::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl Drop for RunLimits {
+    fn drop(&mut self) {
+        if self.handoff_suspended.load(Ordering::Acquire) {
+            return;
+        }
+        let Some(host) = self.host.get_mut().clone() else {
+            return;
+        };
+        let workers = std::mem::take(self.workers.get_mut());
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        for worker in workers {
+            let host = host.clone();
+            runtime.spawn(async move {
+                let _ = host.code_mode_worker_close(&worker).await;
+            });
         }
     }
 }
@@ -168,30 +236,350 @@ impl Default for RunLimits {
 /// Creates extension functions for a single Code Mode execution.
 pub fn extension(ctx: ToolContext) -> Arc<dyn Extension> {
     let state = Arc::new(RunLimits::default());
+    *state.host.lock() = Some(ctx.host.clone());
+    RUNS.lock()
+        .insert(ctx.call_id.clone(), Arc::downgrade(&state));
     let agent_ctx = ctx.clone();
     let agent_state = state.clone();
     let agent = host_fn_async("agent", 1, move |args| {
         invoke(agent_ctx.clone(), agent_state.clone(), "agent", args)
+    });
+    let start_ctx = ctx.clone();
+    let start_state = state.clone();
+    let start = host_fn_async("start", 0, move |args| {
+        let parsed = match parse_start(&args) {
+            Ok(parsed) => parsed,
+            Err(error) => return HostCall::Ready(Err(HostValue::error("TypeError", error))),
+        };
+        if let Some(previous) = start_state.stopped.lock().clone() {
+            return HostCall::Ready(Err(HostValue::error(
+                "Error",
+                format!("agent.start() was not started: an earlier call hit a limit ({previous})."),
+            )));
+        }
+        if let Err(error) = start_state.agent.start("agent.start") {
+            return HostCall::Ready(Err(HostValue::error("Error", error)));
+        }
+        let host = start_ctx.host.clone();
+        let cancel = start_ctx.cancel.clone();
+        let call_id = format!(
+            "{}_worker_{}",
+            start_ctx.call_id,
+            start_state.calls.fetch_add(1, Ordering::Relaxed)
+        );
+        let request = CodeModeWorkerStartRequest {
+            session_id: start_ctx.session_id.clone(),
+            message_id: start_ctx.message_id.clone(),
+            call_id,
+            agent: parsed.agent,
+            model: parsed.model,
+            label: parsed.label,
+            max_depth: start_ctx.config.subagent_depth.map(|value| value as usize),
+        };
+        let worker_ctx = start_ctx.clone();
+        let pending_state = start_state.clone();
+        HostCall::Pending(Box::pin(async move {
+            let child_id = host
+                .code_mode_worker_start(request, cancel)
+                .await
+                .map_err(|error| HostValue::error("Error", error))?;
+            pending_state.workers.lock().push(child_id.clone());
+            Ok(worker_handle(worker_ctx, child_id, pending_state.clone()))
+        }))
     });
     let llm_ctx = ctx.clone();
     let llm_state = state;
     let llm = host_fn_async("llm", 1, move |args| {
         invoke(llm_ctx.clone(), llm_state.clone(), "llm", args)
     });
-    Arc::new(SimpleExtension {
+    let agent = with_function_properties(agent, vec![("start".into(), start)]);
+    Arc::new(GlobalsExtension {
         name: "agents".into(),
-        globals: vec![
-            ("agent".into(), function(agent)),
-            ("llm".into(), function(llm)),
-        ],
+        modules: vec![],
+        globals: vec![("agent".into(), agent), ("llm".into(), llm)],
     })
 }
 
-fn function(value: HostValue) -> Arc<dyn oc_codemode::host::HostFunction> {
-    let HostValue::Function(function) = value else {
-        unreachable!()
+/// Closes workers when the script's execute scope ends, including interruption and failure.
+pub async fn close_call_workers(call_id: &str) {
+    let state = RUNS
+        .lock()
+        .remove(call_id)
+        .and_then(|state| state.upgrade());
+    let Some(state) = state else {
+        return;
     };
-    function
+    if state.handoff_suspended.load(Ordering::Acquire) {
+        // A planned handoff leaves the durable child alive. The new server closes worker children if their run does
+        // not resume; an ordinary cancellation/terminal failure still reaches the close path below.
+        return;
+    }
+    let host = state.host.lock().clone();
+    let workers = std::mem::take(&mut *state.workers.lock());
+    let Some(host) = host else {
+        return;
+    };
+    for worker in workers {
+        let _ = host.code_mode_worker_close(&worker).await;
+        close_worker(&worker);
+    }
+}
+
+/// Marks this call's Code Mode workers as handoff-owned so dropping the in-process extension does not close them.
+pub fn suspend_call_workers(call_id: &str) {
+    if let Some(state) = RUNS.lock().get(call_id).and_then(std::sync::Weak::upgrade) {
+        state.handoff_suspended.store(true, Ordering::Release);
+    }
+}
+
+struct StartParsed {
+    agent: Option<String>,
+    model: Option<String>,
+    label: Option<String>,
+}
+
+fn parse_start(args: &[HostValue]) -> Result<StartParsed, String> {
+    if args.len() > 1 {
+        return Err("agent.start() accepts at most one options object.".into());
+    }
+    let mut out = StartParsed {
+        agent: None,
+        model: None,
+        label: None,
+    };
+    if let Some(value) = args.first() {
+        let HostValue::Object(fields) = value else {
+            return Err("agent.start() options must be an object.".into());
+        };
+        for (key, value) in fields {
+            match (key.as_str(), value) {
+                ("agent", HostValue::String(value)) => out.agent = Some(value.clone()),
+                ("model", HostValue::String(value)) => out.model = Some(value.clone()),
+                ("label", HostValue::String(value)) => out.label = Some(value.clone()),
+                _ => {
+                    return Err(
+                        "agent.start() options are invalid (valid options: agent, model, label)"
+                            .into(),
+                    );
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn worker_handle(ctx: ToolContext, child_id: String, state: Arc<RunLimits>) -> HostValue {
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let id = HostValue::String(child_id.clone());
+    let ask_ctx = ctx.clone();
+    let ask_id = child_id.clone();
+    let ask_closed = closed.clone();
+    let ask_calls = Arc::new(AtomicUsize::new(0));
+    let ask_sequence = ask_calls.clone();
+    let ask = host_fn_async("ask", 1, move |args| {
+        if ask_closed.load(Ordering::Acquire) {
+            return HostCall::Ready(Err(HostValue::error(
+                "Error",
+                format!("Worker {ask_id} is closed."),
+            )));
+        }
+        let parsed = match parse_worker_ask(&args) {
+            Ok(parsed) => parsed,
+            Err(error) => return HostCall::Ready(Err(HostValue::error("TypeError", error))),
+        };
+        let retries = parsed.retries;
+        let schema = parsed.schema;
+        let request_base = CodeModeWorkerAskRequest {
+            session_id: ask_ctx.session_id.clone(),
+            child_session_id: ask_id.clone(),
+            message_id: ask_ctx.message_id.clone(),
+            call_id: format!(
+                "{}_worker_{}",
+                ask_ctx.call_id,
+                ask_sequence.fetch_add(1, Ordering::Relaxed)
+            ),
+            prompt: parsed.message,
+            schema: schema.clone(),
+            max_depth: ask_ctx.config.subagent_depth.map(|value| value as usize),
+        };
+        let host = ask_ctx.host.clone();
+        let cancel = ask_ctx.cancel.clone();
+        HostCall::Pending(Box::pin(async move {
+            let mut request = request_base;
+            for attempt in 0..=retries {
+                if cancel.is_cancelled() {
+                    return Err(HostValue::error(
+                        "AbortError",
+                        "The Code Mode execution was interrupted.",
+                    ));
+                }
+                let value = host
+                    .code_mode_worker_ask(request.clone(), cancel.clone())
+                    .await
+                    .map_err(|error| HostValue::error("Error", error))?;
+                let Some(schema) = schema.as_ref() else {
+                    return Ok(to_host(value));
+                };
+                match structured(value.clone(), schema) {
+                    Ok(value) => return Ok(to_host(value)),
+                    Err(error) if attempt < retries => {
+                        request.prompt = format!(
+                            "{}\n\nYour previous answer did not match the required schema:\n{}\nAnswer again, fixing these.",
+                            request.prompt, error
+                        );
+                    }
+                    Err(error) => return Err(HostValue::error("Error", error)),
+                }
+            }
+            Err(HostValue::error(
+                "Error",
+                "Worker did not return a value matching the requested schema.",
+            ))
+        }))
+    });
+    let jobs_ctx = ctx.clone();
+    let jobs_id = child_id.clone();
+    let jobs_closed = closed.clone();
+    let jobs = host_fn_async("jobs", 0, move |args| {
+        if !args.is_empty() {
+            return HostCall::Ready(Err(HostValue::error(
+                "TypeError",
+                "jobs() accepts no arguments.",
+            )));
+        }
+        if jobs_closed.load(Ordering::Acquire) {
+            return HostCall::Ready(Err(HostValue::error(
+                "Error",
+                format!("Worker {jobs_id} is closed."),
+            )));
+        }
+        let host = jobs_ctx.host.clone();
+        let child = jobs_id.clone();
+        HostCall::Pending(Box::pin(async move {
+            let jobs = host
+                .code_mode_worker_jobs(&child)
+                .await
+                .map_err(|error| HostValue::error("Error", error))?;
+            Ok(HostValue::Array(
+                jobs.into_iter()
+                    .map(|job| {
+                        HostValue::Object(
+                            vec![
+                                ("id".into(), HostValue::String(job.id)),
+                                ("kind".into(), HostValue::String(job.kind)),
+                                ("title".into(), HostValue::String(job.title)),
+                                ("status".into(), HostValue::String("running".into())),
+                                ("startedAt".into(), HostValue::Number(job.started_at as f64)),
+                            ]
+                            .into_iter()
+                            .chain(
+                                job.command
+                                    .map(|command| ("command".into(), HostValue::String(command))),
+                            )
+                            .collect(),
+                        )
+                    })
+                    .collect(),
+            ))
+        }))
+    });
+    let stop_ctx = ctx.clone();
+    let stop_id = child_id.clone();
+    let stop_closed = closed.clone();
+    let stop = host_fn_async("stop", 0, move |args| {
+        if !args.is_empty() {
+            return HostCall::Ready(Err(HostValue::error(
+                "TypeError",
+                "stop() accepts no arguments.",
+            )));
+        }
+        if stop_closed.load(Ordering::Acquire) {
+            return HostCall::Ready(Err(HostValue::error(
+                "Error",
+                format!("Worker {stop_id} is closed."),
+            )));
+        }
+        let host = stop_ctx.host.clone();
+        let child = stop_id.clone();
+        HostCall::Pending(Box::pin(async move {
+            host.code_mode_worker_stop(&child)
+                .await
+                .map_err(|error| HostValue::error("Error", error))?;
+            Ok(HostValue::Undefined)
+        }))
+    });
+    let close_ctx = ctx;
+    let close_id = child_id;
+    let close_state = state;
+    let close = host_fn_async("close", 0, move |args| {
+        if !args.is_empty() {
+            return HostCall::Ready(Err(HostValue::error(
+                "TypeError",
+                "close() accepts no arguments.",
+            )));
+        }
+        if closed.swap(true, Ordering::AcqRel) {
+            return HostCall::Ready(Ok(HostValue::Undefined));
+        }
+        let host = close_ctx.host.clone();
+        let child = close_id.clone();
+        let state = close_state.clone();
+        HostCall::Pending(Box::pin(async move {
+            host.code_mode_worker_close(&child)
+                .await
+                .map_err(|error| HostValue::error("Error", error))?;
+            state.workers.lock().retain(|worker| worker != &child);
+            Ok(HostValue::Undefined)
+        }))
+    });
+    HostValue::Object(vec![
+        ("id".into(), id),
+        ("ask".into(), ask),
+        ("jobs".into(), jobs),
+        ("stop".into(), stop),
+        ("close".into(), close),
+    ])
+}
+
+struct WorkerAskParsed {
+    message: String,
+    schema: Option<Value>,
+    retries: usize,
+}
+
+fn parse_worker_ask(args: &[HostValue]) -> Result<WorkerAskParsed, String> {
+    if args.len() > 2 {
+        return Err("ask(message, options?) accepts at most two arguments.".into());
+    }
+    let message = match args.first() {
+        Some(HostValue::String(message)) if !message.trim().is_empty() => message.clone(),
+        _ => return Err("ask(message, options?) needs a non-empty message string.".into()),
+    };
+    let mut parsed = WorkerAskParsed {
+        message,
+        schema: None,
+        retries: 0,
+    };
+    if let Some(options) = args.get(1) {
+        let HostValue::Object(fields) = options else {
+            return Err("ask() options must be an object.".into());
+        };
+        for (key, value) in fields {
+            match (key.as_str(), value) {
+                ("schema", HostValue::Object(_)) => parsed.schema = Some(to_json(value.clone())),
+                ("retries", HostValue::Number(value))
+                    if *value >= 0.0 && *value <= 3.0 && value.fract() == 0.0 =>
+                {
+                    parsed.retries = *value as usize
+                }
+                ("retries", _) => return Err("retries must be an integer from 0 through 3.".into()),
+                _ => {
+                    return Err("ask() options are invalid (valid options: schema, retries)".into());
+                }
+            }
+        }
+    }
+    Ok(parsed)
 }
 
 fn invoke(
@@ -499,13 +887,21 @@ fn compile_schema(schema: &Value) -> Result<Arc<jsonschema::Validator>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oc_tools::host::CodeModeWorkerJob;
     use serde_json::json;
     use std::sync::atomic::AtomicUsize;
+    static NEXT_MOCK_WORKER: AtomicUsize = AtomicUsize::new(0);
+    static NEXT_MOCK_CALL: AtomicUsize = AtomicUsize::new(0);
 
     #[derive(Default)]
     struct MockHost {
         agent_calls: AtomicUsize,
         llm_calls: AtomicUsize,
+        worker_starts: AtomicUsize,
+        worker_asks: AtomicUsize,
+        worker_stops: AtomicUsize,
+        worker_closes: AtomicUsize,
+        worker_id: parking_lot::Mutex<String>,
         response: parking_lot::Mutex<Value>,
     }
 
@@ -533,6 +929,45 @@ mod tests {
             self.llm_calls.fetch_add(1, Ordering::Relaxed);
             Ok(self.response.lock().clone())
         }
+
+        async fn code_mode_worker_start(
+            &self,
+            _: CodeModeWorkerStartRequest,
+            _: tokio_util::sync::CancellationToken,
+        ) -> Result<String, String> {
+            self.worker_starts.fetch_add(1, Ordering::Relaxed);
+            let id = format!(
+                "ses_worker_{}",
+                NEXT_MOCK_WORKER.fetch_add(1, Ordering::Relaxed)
+            );
+            *self.worker_id.lock() = id.clone();
+            open_worker(&id);
+            Ok(id)
+        }
+
+        async fn code_mode_worker_ask(
+            &self,
+            _: CodeModeWorkerAskRequest,
+            _: tokio_util::sync::CancellationToken,
+        ) -> Result<Value, String> {
+            self.worker_asks.fetch_add(1, Ordering::Relaxed);
+            Ok(self.response.lock().clone())
+        }
+
+        async fn code_mode_worker_jobs(&self, _: &str) -> Result<Vec<CodeModeWorkerJob>, String> {
+            Ok(Vec::new())
+        }
+
+        async fn code_mode_worker_stop(&self, _: &str) -> Result<(), String> {
+            self.worker_stops.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+
+        async fn code_mode_worker_close(&self, child_id: &str) -> Result<(), String> {
+            self.worker_closes.fetch_add(1, Ordering::Relaxed);
+            close_worker(child_id);
+            Ok(())
+        }
     }
 
     fn context(host: Arc<dyn oc_tools::ToolHost>, enabled: bool) -> ToolContext {
@@ -540,7 +975,10 @@ mod tests {
             automation_id: None,
             session_id: "ses_test_parent".into(),
             message_id: "msg_test".into(),
-            call_id: "call_test".into(),
+            call_id: format!(
+                "call_test_{}",
+                NEXT_MOCK_CALL.fetch_add(1, Ordering::Relaxed)
+            ),
             agent: "build".into(),
             directory: std::env::temp_dir(),
             worktree: std::env::temp_dir(),
@@ -598,6 +1036,98 @@ mod tests {
         );
         assert_eq!(host.llm_calls.load(Ordering::Relaxed), 1);
         assert_eq!(host.agent_calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn callable_global_can_expose_a_dotted_async_function() {
+        let start = oc_codemode::host::host_fn_async("start", 0, |_| {
+            HostCall::Ready(Ok(HostValue::String("worker-1".into())))
+        });
+        let agent = with_function_properties(
+            oc_codemode::host::host_fn("agent", 0, |_| HostCall::Ready(Ok(HostValue::Null))),
+            vec![("start".into(), start)],
+        );
+        let extension = Arc::new(GlobalsExtension {
+            name: "agents".into(),
+            modules: vec![],
+            globals: vec![("agent".into(), agent)],
+        });
+        assert_eq!(
+            result_value(
+                runtime(Some(extension))
+                    .execute("return await agent.start()")
+                    .await
+            ),
+            json!("worker-1")
+        );
+    }
+
+    #[tokio::test]
+    async fn worker_handle_supports_repeated_asks_jobs_stop_and_close() {
+        let host = Arc::new(MockHost {
+            response: parking_lot::Mutex::new(json!("answer")),
+            ..Default::default()
+        });
+        let mode = runtime(Some(extension(context(host.clone(), true))));
+        let result = result_value(mode.execute("const worker = await agent.start({label: 'worker'}); const first = await worker.ask('first'); const second = await worker.ask('second'); const jobs = await worker.jobs(); await worker.stop(); await worker.close(); let closed; try { await worker.ask('after close') } catch (error) { closed = error.message } return [worker.id, first, second, jobs.length, closed]").await);
+        let expected_id = host.worker_id.lock().clone();
+        assert_eq!(
+            result,
+            json!([
+                expected_id,
+                "answer",
+                "answer",
+                0,
+                format!("Worker {} is closed.", expected_id)
+            ])
+        );
+        assert_eq!(host.worker_starts.load(Ordering::Relaxed), 1);
+        assert_eq!(host.worker_asks.load(Ordering::Relaxed), 2);
+        assert_eq!(host.worker_stops.load(Ordering::Relaxed), 1);
+        assert_eq!(host.worker_closes.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn planned_handoff_keeps_workers_alive_until_restart_cleanup() {
+        let host = Arc::new(MockHost::default());
+        let ctx = context(host.clone(), true);
+        let call_id = ctx.call_id.clone();
+        let mode = runtime(Some(extension(ctx)));
+        let result = result_value(
+            mode.execute("const worker = await agent.start(); return worker.id")
+                .await,
+        );
+        let worker_id = result.as_str().expect("worker id").to_string();
+        suspend_call_workers(&call_id);
+        close_call_workers(&call_id).await;
+        assert_eq!(host.worker_closes.load(Ordering::Relaxed), 0);
+        assert!(
+            worker_is_open(&worker_id),
+            "handoff must not close the durable child early"
+        );
+
+        // The next process applies the orphan-worker policy after it cannot rebind a process-local handle.
+        <MockHost as oc_tools::ToolHost>::code_mode_worker_close(&host, &worker_id)
+            .await
+            .unwrap();
+        close_worker(&worker_id);
+        assert_eq!(host.worker_closes.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn execute_scope_closes_workers_that_were_not_explicitly_closed() {
+        let host = Arc::new(MockHost::default());
+        let ctx = context(host.clone(), true);
+        let call_id = ctx.call_id.clone();
+        let mode = runtime(Some(extension(ctx)));
+        let result = result_value(
+            mode.execute("const worker = await agent.start(); return worker.id")
+                .await,
+        );
+        assert_eq!(result, json!(host.worker_id.lock().clone()));
+        close_call_workers(&call_id).await;
+        assert_eq!(host.worker_closes.load(Ordering::Relaxed), 1);
+        assert!(!worker_is_open(&host.worker_id.lock()));
     }
 
     #[tokio::test]
@@ -721,5 +1251,41 @@ mod validator_cache_tests {
         assert!(a.is_valid(&json!({"value":"text"})));
         assert!(!b.is_valid(&json!({"value":"text"})));
         assert!(b.is_valid(&json!({"value":42})));
+    }
+}
+
+#[cfg(test)]
+mod instruction_tests {
+    use super::*;
+    use crate::instructions::{Read, Source};
+
+    fn read(source: &Source) -> Value {
+        match &source.read {
+            Read::Value(value) => value.clone(),
+            _ => panic!("expected guide value"),
+        }
+    }
+
+    #[test]
+    fn permission_limited_guide_keeps_llm_and_announces_agent_removal() {
+        let full = instruction_source(true, true);
+        let limited = instruction_source(true, false);
+        let full_value = read(&full);
+        let limited_value = read(&limited);
+
+        let full_text = (full.initial)(&full_value).unwrap();
+        let limited_text = (limited.initial)(&limited_value).unwrap();
+        assert!(full_text.contains("agent()"));
+        assert!(limited_text.contains("llm()"));
+        assert!(!limited_text.contains("agent()"));
+        let changed = (limited.changed)(&full_value, &limited_value).unwrap();
+        assert!(changed.starts_with(
+            "agent() and agent.start() are no longer available in Code Mode scripts; llm() still is."
+        ));
+        assert!(changed.contains("## llm() in Code Mode"));
+        assert_eq!(
+            (limited.removed)(&limited_value).as_deref(),
+            Some("agent(), agent.start() and llm() are no longer available in Code Mode scripts.")
+        );
     }
 }

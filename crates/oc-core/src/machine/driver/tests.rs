@@ -13,17 +13,43 @@ fn attached(
 ) -> (
     Arc<MachineDriver>,
     mpsc::UnboundedSender<FromWorker>,
-    mpsc::UnboundedReceiver<ToWorker>,
+    crate::machine::outbox::OutboundReceiver,
+) {
+    attached_on(id, version, "inst-1")
+}
+
+/// Like [`attached`], on a named worker instance (for replacement tests).
+fn attached_on(
+    id: &str,
+    version: Option<&str>,
+    instance: &str,
+) -> (
+    Arc<MachineDriver>,
+    mpsc::UnboundedSender<FromWorker>,
+    crate::machine::outbox::OutboundReceiver,
 ) {
     let driver = MachineDriver::new(id);
-    let (send, sent) = mpsc::unbounded_channel::<ToWorker>();
+    let (messages_tx, sent) = attach_to(&driver, instance, version);
+    (driver, messages_tx, sent)
+}
+
+/// Attaches one more link to an existing driver; returns its message sender and outbound receiver.
+fn attach_to(
+    driver: &Arc<MachineDriver>,
+    instance: &str,
+    version: Option<&str>,
+) -> (
+    mpsc::UnboundedSender<FromWorker>,
+    crate::machine::outbox::OutboundReceiver,
+) {
+    let (send, sent) = crate::machine::outbox::channel();
     let (messages_tx, messages) = mpsc::unbounded_channel::<FromWorker>();
     // The pump runs for as long as the test's messages can arrive; dropping their sender ends it.
     let _keep_alive = messages_tx.clone();
     let pump = driver.attach(ConnectionInput {
         hello: Hello {
             protocol: super::wire::PROTOCOL,
-            instance: "inst-1".into(),
+            instance: instance.into(),
             os: "linux".into(),
             arch: "x64".into(),
             home: "/root".into(),
@@ -31,6 +57,7 @@ fn attached(
             processes: Vec::new(),
             links: Vec::new(),
         },
+        peer_key: None,
         describe: None,
         send,
         messages,
@@ -38,7 +65,7 @@ fn attached(
     // The pump must stay alive for the link's send half to accept messages.
     let handle = tokio::spawn(pump);
     HANDLES.lock().push(handle);
-    (driver, messages_tx, sent)
+    (messages_tx, sent)
 }
 
 #[test]
@@ -127,4 +154,63 @@ async fn update_reports_refusals_timeouts_and_the_recommended_version() {
     let offline = MachineDriver::new("gamma");
     let err = offline.update(None, None).await.unwrap_err();
     assert!(matches!(err, MachineError::NotSent { .. }));
+}
+
+#[tokio::test]
+async fn same_instance_replacement_drains_in_flight_reply() {
+    let (driver, worker, mut sent) = attached("alpha", Some("0.2.0"));
+    let call_driver = driver.clone();
+    let call = tokio::spawn(async move {
+        call_driver
+            .update(Some("0.3.1".into()), Some(UpdateMode::Force))
+            .await
+    });
+    let req = match sent.recv().await.unwrap() {
+        ToWorker::Update { req, .. } => req,
+        other => panic!("expected an update request, got {other:?}"),
+    };
+    // A second connection from the same worker instance replaces the first for
+    // new calls at once, but the in-flight update keeps draining on the old link.
+    let (_worker2, _sent2) = attach_to(&driver, "inst-1", Some("0.2.0"));
+    worker
+        .send(FromWorker::Update {
+            req: Some(req),
+            ok: true,
+            state: None,
+            running_processes: Some(1),
+            active_forwards: None,
+            reason: None,
+            message: None,
+        })
+        .unwrap();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), call)
+        .await
+        .expect("drained reply lands well within the grace")
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.version, "0.3.1");
+}
+
+#[tokio::test]
+async fn restarted_instance_fails_in_flight_update_at_once() {
+    let (driver, _worker, mut sent) = attached("alpha", Some("0.2.0"));
+    let call_driver = driver.clone();
+    let call = tokio::spawn(async move {
+        call_driver
+            .update(Some("0.3.1".into()), Some(UpdateMode::Force))
+            .await
+    });
+    let _req = match sent.recv().await.unwrap() {
+        ToWorker::Update { req, .. } => req,
+        other => panic!("expected an update request, got {other:?}"),
+    };
+    // A different instance is a restart: the previous link is lost immediately,
+    // so the in-flight update fails instead of draining.
+    let (_worker2, _sent2) = attach_to(&driver, "inst-2", Some("0.2.0"));
+    let err = tokio::time::timeout(std::time::Duration::from_secs(5), call)
+        .await
+        .expect("restarted instance settles the call promptly")
+        .unwrap()
+        .unwrap_err();
+    assert!(matches!(err, MachineError::Unknown { .. }), "got {err:?}");
 }

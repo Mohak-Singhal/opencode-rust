@@ -755,7 +755,17 @@ pub fn extension_globals(rt: &Rt) -> JsResult<Vec<(String, Value)>> {
 /// in. Nothing in a global crosses back to the host as itself.
 fn extension_value(rt: &Rt, extension: &str, label: &str, value: &HostValue) -> JsResult<Value> {
     match value {
-        HostValue::Function(f) => Ok(wrap(rt, f.clone(), label, Some(extension.to_string()))),
+        HostValue::Function(f) => {
+            let value = wrap(rt, f.clone(), label, Some(extension.to_string()));
+            if let Value::Object(object) = &value {
+                for (key, item) in f.properties() {
+                    let property =
+                        extension_value(rt, extension, &format!("{label}.{key}"), &item)?;
+                    define_data(object, key.as_str(), property);
+                }
+            }
+            Ok(value)
+        }
         HostValue::Object(fields) => {
             let copied = Obj::ordinary(&rt.builtins.object);
             for (key, item) in fields {

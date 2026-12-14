@@ -14,7 +14,8 @@ use super::driver::{ConnectionInput, MachineDriver};
 use super::frames::{Carrier, LinkError};
 use super::identity::{IdentityKey, KEY_BYTES};
 use super::link::{self, FixedKeys};
-use super::wire::{FromWorker, ToWorker};
+use super::outbox;
+use super::wire::FromWorker;
 
 pub const MAX_STDIO_FRAME: usize = 64 * 1024 * 1024;
 pub const STDIO_HEADER_BYTES: usize = 4;
@@ -92,6 +93,7 @@ pub async fn dial(
         id,
         ConnectionInput {
             hello: served.hello,
+            peer_key: Some(served.peer_key),
             describe,
             send: served.send,
             messages: served.messages,
@@ -132,7 +134,7 @@ where
     .await
     .map_err(|_| LinkError::Refused)??;
 
-    let (to_tx, mut to_rx) = mpsc::unbounded_channel::<ToWorker>();
+    let (to_tx, mut to_rx) = outbox::channel();
     let (from_tx, from_rx) = mpsc::unbounded_channel::<FromWorker>();
 
     tokio::spawn(async move {
@@ -189,6 +191,7 @@ where
         id,
         ConnectionInput {
             hello,
+            peer_key: None,
             describe: None,
             send: to_tx,
             messages: from_rx,
@@ -237,7 +240,7 @@ impl Carrier for ChannelCarrier {
 mod tests {
     use super::*;
     use crate::environment::EnvironmentDriver;
-    use crate::machine::wire::{PROTOCOL, ProcessEntry};
+    use crate::machine::wire::{PROTOCOL, ProcessEntry, ToWorker};
     use tokio::io::AsyncWriteExt;
 
     #[test]

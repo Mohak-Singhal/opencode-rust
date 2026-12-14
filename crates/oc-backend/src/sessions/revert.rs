@@ -39,6 +39,14 @@ impl Engine {
         let Some(boundary) = boundary else {
             return Err(ApiError::message_not_found(id, message_id));
         };
+        // Upstream `beforeRestore` (5ddb4ca8): after validating the boundary message, cancel the
+        // session's backgrounded REPL runs and forget its warm REPL before files are captured/restored.
+        if let Some(repl) = &self.app.sessions.repl {
+            for run_id in repl.background_runs(id) {
+                self.app.jobs.cancel(&run_id);
+            }
+            repl.forget(id);
+        }
         let mut next: IndexMap<String, String> = IndexMap::new();
         for row in store::rows_of_types(&self.app.db, id, &["assistant"]).map_err(defect)? {
             if row.seq <= boundary {
@@ -124,6 +132,9 @@ impl Engine {
             return Err(ApiError::session_busy(id));
         }
         tracing::info!(session = id, "session.revert.clear");
+        if let Some(repl) = &self.app.sessions.repl {
+            repl.forget(id);
+        }
         if let Some(revert) = &session.revert {
             if let Some(original) = &revert.snapshot {
                 let plan: Vec<(String, oc_git::git::TreeId)> = revert

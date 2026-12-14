@@ -4,11 +4,145 @@
 
 use super::tests::{app, session};
 use super::*;
+use crate::keymap::Stroke;
+use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
 const HASH: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfake";
+
+#[test]
+fn session_media_command_opens_navigable_pip_gallery() {
+    let mut a = app();
+    let sid = session(&mut a);
+    let media: crate::api::types::Message = serde_json::from_value(json!({
+        "id":"media-message", "type":"user", "files":[
+            {"name":"still.png","mime":"image/png","uri":"data:image/png;base64,AA=="},
+            {"name":"clip.mp4","mime":"video/mp4","uri":"data:video/mp4;base64,AA=="}
+        ]
+    }))
+    .unwrap();
+    a.store.messages.get_mut(&sid).unwrap().push(media);
+    assert!(a.run_command("session.media.view", None));
+    assert!(
+        matches!(a.dialogs.last().map(|d| &d.body), Some(crate::ui::dialog::Body::Media(viewer)) if viewer.items.len() == 2)
+    );
+    a.on_key(Stroke::key("right"));
+    assert!(
+        matches!(a.dialogs.last().map(|d| &d.body), Some(crate::ui::dialog::Body::Media(viewer)) if viewer.index == 1)
+    );
+    a.on_key(Stroke::key("p"));
+    assert!(a.dialogs.is_empty());
+    assert!(
+        a.pip_media
+            .as_ref()
+            .is_some_and(|viewer| viewer.pip && viewer.index == 1)
+    );
+}
+
+#[test]
+fn pip_commands_preserve_playback_expand_and_bound_placement() {
+    let mut a = app();
+    let sid = session(&mut a);
+    let media: crate::api::types::Message = serde_json::from_value(json!({
+        "id":"video-message", "type":"user", "files":[
+            {"name":"clip.mp4","mime":"video/mp4","uri":"data:video/mp4;base64,AA=="}
+        ]
+    }))
+    .unwrap();
+    a.store.messages.get_mut(&sid).unwrap().push(media);
+    assert!(a.run_command("session.media.view", None));
+    if let Some(crate::ui::dialog::Body::Media(viewer)) = a.dialogs.last_mut().map(|d| &mut d.body)
+    {
+        viewer.playing = true;
+        viewer.position_ms = 4_250;
+        viewer.looping = true;
+        viewer.toggle_pip();
+    } else {
+        panic!("media viewer should be open");
+    }
+    a.close_dialog();
+    assert!(
+        a.pip_media
+            .as_ref()
+            .is_some_and(|viewer| viewer.playing && viewer.position_ms == 4_250)
+    );
+    assert!(a.run_command("media.pip.move.right", None));
+    assert_eq!(a.pip_media.as_ref().unwrap().pip_x, 2);
+    assert!(a.run_command("media.pip.toggle", None));
+    assert!(!a.pip_media.as_ref().unwrap().playing);
+    assert!(a.run_command("media.pip.expand", None));
+    assert!(a.pip_media.is_none());
+    assert!(
+        matches!(a.dialogs.last().map(|d| &d.body), Some(crate::ui::dialog::Body::Media(viewer)) if viewer.position_ms == 4_250 && viewer.looping && !viewer.playing)
+    );
+}
+
+#[test]
+fn pip_can_be_dragged_with_terminal_mouse_events() {
+    let mut a = app();
+    a.pip_media = Some(crate::app::media::MediaViewer::new(
+        vec![crate::app::media::MediaItem {
+            id: "drag-video".into(),
+            kind: crate::app::media::MediaKind::Video,
+            mime: "video/mp4".into(),
+            uri: "data:video/mp4;base64,AA==".into(),
+            name: Some("clip.mp4".into()),
+            directory: None,
+        }],
+        0,
+    ));
+    a.pip_rect = Some(ratatui::layout::Rect::new(10, 10, 20, 8));
+    let event = |kind, column, row| MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    a.on_mouse(event(MouseEventKind::Down(MouseButton::Left), 14, 12));
+    a.on_mouse(event(MouseEventKind::Drag(MouseButton::Left), 19, 14));
+    assert_eq!(
+        (
+            a.pip_media.as_ref().unwrap().pip_x,
+            a.pip_media.as_ref().unwrap().pip_y
+        ),
+        (5, 2)
+    );
+    a.on_mouse(event(MouseEventKind::Up(MouseButton::Left), 19, 14));
+    assert!(a.pip_drag_origin.is_none());
+}
+
+#[tokio::test]
+async fn missing_ffplay_shows_a_visible_audio_warning() {
+    let mut a = app();
+    a.media_audio = crate::app::media::MediaAudio::with_binary(
+        std::env::temp_dir()
+            .join("definitely-missing-ffplay")
+            .into_os_string(),
+    );
+    let mut viewer = crate::app::media::MediaViewer::new(
+        vec![crate::app::media::MediaItem {
+            id: "audio-failure".into(),
+            kind: crate::app::media::MediaKind::Video,
+            mime: "video/mp4".into(),
+            uri: "data:video/mp4;base64,AA==".into(),
+            name: Some("clip.mp4".into()),
+            directory: None,
+        }],
+        0,
+    );
+    viewer.playing = true;
+    a.pip_media = Some(viewer);
+    a.reconcile_media_audio();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    a.reconcile_media_audio();
+    assert!(
+        a.toast
+            .as_ref()
+            .is_some_and(|toast| toast.message.contains("Audio playback unavailable"))
+    );
+}
 
 /// What the mock answers: status, content type, body.
 type Reply = (u16, &'static str, Vec<u8>);

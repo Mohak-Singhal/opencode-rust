@@ -127,9 +127,21 @@ impl RunLoop<'_> {
     /// Terminates the worker, aborts in-flight host calls, and returns `result`.
     fn stop(self, result: ExecResult) -> ExecResult {
         let Self {
-            worker, mut tasks, ..
+            worker,
+            mut tasks,
+            pinned,
+            session_key,
+            ..
         } = self;
         worker.terminate();
+        // The pinned worker is gone; drop its checkout marker so a later
+        // suspend does not deposit a waiter nobody can forward.
+        if pinned && let Some(skey) = &session_key {
+            let mut sessions = pool_sessions().lock();
+            if sessions.get(skey).is_some_and(|pin| pin.inner.is_none()) {
+                sessions.remove(skey);
+            }
+        }
         for task in tasks.drain(..) {
             task.abort();
         }
@@ -143,6 +155,8 @@ impl RunLoop<'_> {
     }
 
     /// Cancellation, the deadline, and the worker's memory and CPU limits.
+    // reason: failures are the run's terminal ExecResult, returned by value like every other stop path.
+    #[allow(clippy::result_large_err)]
     fn check_limits(&self) -> Result<(), ExecResult> {
         if self.cancelled.load(Ordering::SeqCst) {
             return Err(failure("Execution was cancelled."));
@@ -216,9 +230,32 @@ impl RunLoop<'_> {
                 let _ = sender.send(Err("Bun suspend forward failed.".into()));
             }
         }
+        // Forwarded sibling cells share this worker (and its psychoscript session);
+        // their results route back through the same suspend_forwarded map by req_id,
+        // and finish() defers until forwarded replies drain.
+        let forwards: Vec<super::super::ForwardWaiter> = {
+            let mut sessions = pool_sessions().lock();
+            match sessions.get_mut(skey) {
+                Some(pin) => std::mem::take(&mut pin.forward_waiters),
+                None => Vec::new(),
+            }
+        };
+        for fwd in forwards {
+            let sent = match self.worker.stdin.as_mut() {
+                Some(stdin) => write_json_line(stdin, &fwd.line).is_ok() && stdin.flush().is_ok(),
+                None => false,
+            };
+            if sent {
+                self.suspend_forwarded.insert(fwd.req_id, fwd.reply);
+            } else {
+                let _ = fwd.reply.send(Err("Bun cell forward failed.".into()));
+            }
+        }
     }
 
     /// Writes the results of finished host calls back to the worker.
+    // reason: failures are the run's terminal ExecResult, returned by value like every other stop path.
+    #[allow(clippy::result_large_err)]
     fn reply_completed(&mut self) -> Result<(), ExecResult> {
         while let Ok(message) = self.completed_rx.try_recv() {
             let write_ok = {
@@ -252,6 +289,8 @@ impl RunLoop<'_> {
         Ok(())
     }
 
+    // reason: failures are the run's terminal ExecResult, returned by value like every other stop path.
+    #[allow(clippy::result_large_err)]
     fn on_rpc(&mut self, id: u64, method: String, payload: Json) -> Result<(), ExecResult> {
         if method == "tool_execute" {
             self.spawn_tool_call(id, payload);
@@ -292,6 +331,8 @@ impl RunLoop<'_> {
         }));
     }
 
+    // reason: failures are the run's terminal ExecResult, returned by value like every other stop path.
+    #[allow(clippy::result_large_err)]
     fn spawn_extension_call(&mut self, id: u64, payload: Json) -> Result<(), ExecResult> {
         let function_id = payload
             .get("function_id")
@@ -337,6 +378,8 @@ impl RunLoop<'_> {
     }
 
     /// Answers a synchronous RPC; `unable` is the failure when the write fails.
+    // reason: failures are the run's terminal ExecResult, returned by value like every other stop path.
+    #[allow(clippy::result_large_err)]
     fn respond(&mut self, id: u64, result: Json, unable: &str) -> Result<(), ExecResult> {
         let write_ok = {
             let Some(stdin) = self.worker.stdin.as_mut() else {
@@ -360,25 +403,25 @@ impl RunLoop<'_> {
     }
 
     fn route_result(&mut self, result: Json, rid: Option<u64>) -> Routed {
-        if let Some(got) = rid {
-            if let Some(sender) = self.suspend_forwarded.remove(&got) {
-                let _ = sender.send(Ok(result));
-                if self.suspend_forwarded.is_empty() {
-                    if let Some(own) = self.own_result.take() {
-                        return Routed::SuspendsDone(own);
-                    }
-                }
-                return Routed::Continue;
+        if let Some(got) = rid
+            && let Some(sender) = self.suspend_forwarded.remove(&got)
+        {
+            let _ = sender.send(Ok(result));
+            if self.suspend_forwarded.is_empty()
+                && let Some(own) = self.own_result.take()
+            {
+                return Routed::SuspendsDone(own);
             }
+            return Routed::Continue;
         }
-        if let (Some(want), Some(got)) = (self.req_id, rid) {
-            if want != got {
-                // Out-of-order session completion (a sibling cell
-                // finished first): buffer and keep waiting for ours.
-                let slot = self.pending_results.entry(got).or_insert_with(Vec::new);
-                slot.push(result);
-                return Routed::Continue;
-            }
+        if let (Some(want), Some(got)) = (self.req_id, rid)
+            && want != got
+        {
+            // Out-of-order session completion (a sibling cell
+            // finished first): buffer and keep waiting for ours.
+            let slot = self.pending_results.entry(got).or_default();
+            slot.push(result);
+            return Routed::Continue;
         }
         if self.pinned && !self.suspend_forwarded.is_empty() {
             // Own result arrived before a forwarded suspend's
@@ -459,6 +502,7 @@ fn pin(skey: &str, worker: PooledWorker) {
         .or_insert_with(|| PinnedWorker {
             inner: None,
             suspend_waiters: std::collections::HashMap::new(),
+            forward_waiters: Vec::new(),
         })
         .put(worker);
 }

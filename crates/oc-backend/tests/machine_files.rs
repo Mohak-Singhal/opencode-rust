@@ -21,7 +21,7 @@ use oc_server::RequestContext;
 use oc_server::generated::{
     ExperimentalMachineAddRequest, ExperimentalMachineFileListRequest,
     ExperimentalMachineFileReadRequest, ExperimentalMachineListRequest,
-    ExperimentalMachineRemoveRequest, MachineAddPayload, MachineReach,
+    ExperimentalMachineRemoveRequest, MachineAddPayload, MachineInviteReachItem, MachineReach,
 };
 
 // ---- a local-filesystem environment driver (test-only) ----
@@ -573,14 +573,38 @@ async fn machine_add_list_remove_round_trip_at_the_backend() {
         .unwrap();
     assert_eq!(invite.name, "alpha");
     assert!(!invite.join.is_empty(), "invite carries a join string");
-    assert_eq!(invite.reach.len(), 1);
+    // Upstream: explicit URLs come first, with Iroh appended when the home endpoint binds
+    // (`handlers/machine.ts` add). Whether the endpoint binds is environment-dependent, so the
+    // Iroh item is present only on hosts where binding succeeded.
+    assert!(
+        matches!(
+            invite.reach.first(),
+            Some(MachineInviteReachItem::MachineReach(_))
+        ),
+        "explicit URL reach comes first: {:?}",
+        invite.reach
+    );
+    assert!(
+        invite.reach.len() <= 2
+            && invite
+                .reach
+                .get(1)
+                .is_none_or(|item| matches!(item, MachineInviteReachItem::Iroh(_))),
+        "at most one appended Iroh reach item: {:?}",
+        invite.reach
+    );
 
     let listed = fx
         .engine
         .experimental_machine_list(ctx, ExperimentalMachineListRequest {})
         .await
         .unwrap();
-    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        listed.len(),
+        1,
+        "listed ids: {:?}",
+        listed.iter().map(|m| &m.id).collect::<Vec<_>>()
+    );
     assert_eq!(listed[0].id, "alpha");
     assert!(
         matches!(

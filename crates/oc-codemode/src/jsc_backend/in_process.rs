@@ -245,7 +245,16 @@ fn install_json_globals(
 }
 
 fn tool_calls(bridge: &Bridge) -> Vec<ToolCall> {
-    tool_calls(bridge)
+    // ToolRuntime records invoked names in order (natives.rs); ToolCall is
+    // name-only. This was previously a self-recursive stub that would
+    // stack-overflow on any in-process execution reaching it.
+    bridge
+        .tools
+        .calls
+        .borrow()
+        .iter()
+        .map(|name| ToolCall { name: name.clone() })
+        .collect()
 }
 
 /// Runs the program wrapped in an async function and turns the settled result into an `ExecResult`.

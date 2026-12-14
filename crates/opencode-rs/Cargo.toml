@@ -6,6 +6,7 @@ license.workspace = true
 description = "opencode-rs — the opencode-compatible command line interface (port of packages/cli)"
 
 [features]
+default = ["bun-prototype"]
 bun-prototype = ["oc-core/bun-prototype"]
 upstream-fixtures = []
 

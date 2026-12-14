@@ -120,10 +120,11 @@ impl Engine {
         sources.insert(0, crate::codemode::instruction_source(&snapshot));
         sources.insert(
             1,
-            crate::codemode_agents::instruction_source(oc_config::flag::enabled(
-                &location.entries,
-                "codemode_agents",
-            )),
+            crate::codemode_agents::instruction_source(
+                oc_config::flag::enabled(&location.entries, "codemode_agents"),
+                !crate::permission::PermissionPolicy::from_rules(&permissions)
+                    .is_action_denied("subagent"),
+            ),
         );
         Ok(Selected {
             session,

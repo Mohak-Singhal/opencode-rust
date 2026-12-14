@@ -12,6 +12,7 @@ use super::frames::{
 use super::identity::{self, IdentityKey, KEY_BYTES, SIGNATURE_BYTES};
 use super::machines::is_valid_machine_name;
 use super::noise::{Handshake, KeyPair};
+use super::outbox;
 use super::wire::{FromWorker, Hello, PROTOCOL, ToWorker};
 
 const PROLOGUE: &[u8] = b"opencode-link-v1";
@@ -56,8 +57,9 @@ pub struct DialedHandshake {
 
 pub struct ServedConnection {
     pub machine: String,
+    pub peer_key: [u8; KEY_BYTES],
     pub hello: Hello,
-    pub send: mpsc::UnboundedSender<ToWorker>,
+    pub send: outbox::OutboundSender,
     pub messages: mpsc::UnboundedReceiver<FromWorker>,
     pub carrier: Arc<dyn Carrier>,
 }
@@ -65,7 +67,7 @@ pub struct ServedConnection {
 pub struct DialedWorkerLink {
     pub machine: String,
     pub send: mpsc::UnboundedSender<FromWorker>,
-    pub messages: mpsc::UnboundedReceiver<ToWorker>,
+    pub messages: outbox::OutboundReceiver,
 }
 
 #[derive(Debug, Clone)]
@@ -272,14 +274,15 @@ where
     F: FnOnce(PeerAuth) -> Fut,
     Fut: std::future::Future<Output = Result<String, LinkError>>,
 {
-    let (machine, mut send_half, mut recv_half, hello) =
+    let (machine, peer_key, mut send_half, mut recv_half, hello) =
         match tokio::time::timeout(HANDSHAKE_DEADLINE, async {
             let accepted =
                 accept_handshake(carrier.as_ref(), home_identity, authenticate, fixed).await?;
+            let peer_key = accepted.peer_key;
             let mut receive = accepted.receive;
             let hello_bytes = read_frame(carrier.as_ref(), &mut receive).await?;
             let hello = decode_hello(&hello_bytes)?;
-            Ok::<_, LinkError>((accepted.machine, accepted.send, receive, hello))
+            Ok::<_, LinkError>((accepted.machine, peer_key, accepted.send, receive, hello))
         })
         .await
         {
@@ -287,7 +290,7 @@ where
             Ok(Err(_)) | Err(_) => return Err(LinkError::Refused),
         };
 
-    let (to_tx, mut to_rx) = mpsc::unbounded_channel::<ToWorker>();
+    let (to_tx, mut to_rx) = outbox::channel();
     let (from_tx, from_rx) = mpsc::unbounded_channel::<FromWorker>();
 
     let writer_carrier = carrier.clone();
@@ -326,6 +329,7 @@ where
 
     Ok(ServedConnection {
         machine,
+        peer_key,
         hello,
         send: to_tx,
         messages: from_rx,
@@ -342,7 +346,7 @@ pub async fn connect_worker_side(
     let mut recv_half = dialed.receive;
 
     let (from_tx, mut from_rx) = mpsc::unbounded_channel::<FromWorker>();
-    let (to_tx, to_rx) = mpsc::unbounded_channel::<ToWorker>();
+    let (to_tx, to_rx) = outbox::channel();
 
     let writer_carrier = carrier.clone();
     tokio::spawn(async move {

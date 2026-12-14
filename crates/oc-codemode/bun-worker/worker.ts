@@ -132,21 +132,37 @@ const suspendedSnapshot = (state: any): boolean => {
 
 const snapshotContainsRun = (snapshot: any, runID: string): boolean => {
   try {
-    const pendingRef = snapshot.roots?.[5]
-    if (!Array.isArray(pendingRef) || pendingRef[0] !== "r" || typeof pendingRef[1] !== "number") return false
     const records = snapshot.records as any[]
-    const pending = records[pendingRef[1]]
-    if (pending?.t !== "Map" || !Array.isArray(pending.e)) return false
-    let cellsRef: unknown
-    for (let i = 0; i < pending.e.length; i += 2) {
-      if (pending.e[i] === "cells") cellsRef = pending.e[i + 1]
+    if (!Array.isArray(records)) return false
+    // Upstream dig: root 5 is session.pending, its `cells` array holds one Object per live cell.
+    const pendingRef = snapshot.roots?.[5]
+    if (Array.isArray(pendingRef) && pendingRef[0] === "r" && typeof pendingRef[1] === "number") {
+      const pending = records[pendingRef[1]]
+      if (pending?.t === "Map" && Array.isArray(pending.e)) {
+        let cellsRef: unknown
+        for (let i = 0; i < pending.e.length; i += 2) {
+          if (pending.e[i] === "cells") cellsRef = pending.e[i + 1]
+        }
+        if (Array.isArray(cellsRef) && (cellsRef as any)[0] === "r") {
+          const cells = records[(cellsRef as any)[1]]
+          if (cells?.t === "Array" && Array.isArray(cells.v)) {
+            for (const itemRef of cells.v) {
+              if (!Array.isArray(itemRef) || itemRef[0] !== "r") continue
+              const item = records[itemRef[1]]
+              if (item?.t !== "Object" || !Array.isArray(item.e)) continue
+              for (let i = 0; i < item.e.length; i += 2) {
+                if (item.e[i] === "runId" && item.e[i + 1] === runID) return true
+              }
+            }
+            // Dig found the cells array but not this run: fall through to the record scan.
+          }
+        }
+      }
     }
-    if (!Array.isArray(cellsRef) || (cellsRef as any)[0] !== "r") return false
-    const cells = records[(cellsRef as any)[1]]
-    if (cells?.t !== "Array" || !Array.isArray(cells.v)) return false
-    for (const itemRef of cells.v) {
-      if (!Array.isArray(itemRef) || itemRef[0] !== "r") continue
-      const item = records[itemRef[1]]
+    // Fallback for snapshot layouts where the pending root is not at index 5 (pinned
+    // psychoscript versions differ): pending cells are the only records carrying a
+    // `runId` field, so scan for one naming this run.
+    for (const item of records) {
       if (item?.t !== "Object" || !Array.isArray(item.e)) continue
       for (let i = 0; i < item.e.length; i += 2) {
         if (item.e[i] === "runId" && item.e[i + 1] === runID) return true
@@ -483,6 +499,14 @@ const decodeHostValue = (value: any, extension: string, name: string): any => {
       }
       Object.defineProperty(fn, "name", { value: data.name })
       Object.defineProperty(fn, "length", { value: data.length })
+      for (const [key, item] of data.properties ?? []) {
+        Object.defineProperty(fn, key, {
+          value: decodeHostValue(item, extension, `${name}.${key}`),
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        })
+      }
       hostFunctionIds.set(fn, meta)
       return data.asynchronous
         ? Extension.async(data.constructible ? Extension.constructible(fn) : fn)
@@ -747,15 +771,17 @@ const handleRequest = async (request: Request) => {
         await writeResult({ type: "result", result: { ok: false, error: "no live program for run" } })
         return
       }
+      // Capture before suspending: settling the cells deletes them from the map.
+      const programIDs = [...entry.programs.keys()]
       const susp: any = await Effect.runPromise(entry.session.suspend())
       const session = entry.session
       const live = new Set<string>((session.bindings() as any[]).map((b: any) => b.storeKey).filter(Boolean))
       await flushStaged(store, live)
       const state = susp.state
       const bytes = CodeMode.toBytes(state)
-      const isGroup = entry.programs.size > 1 && suspendedSnapshot(state)
+      const isGroup = programIDs.length > 1 && suspendedSnapshot(state)
       const targets = isGroup
-        ? [...entry.programs.keys()].filter((id) => snapshotContainsRun(state, id))
+        ? programIDs.filter((id) => snapshotContainsRun(state, id))
         : [request.run_id ?? ""]
       await writeResult({
         type: "result",
@@ -773,7 +799,28 @@ const handleRequest = async (request: Request) => {
       const bytes = fromB64((request as any).snapshot_b64)
       const stateHash = hashOf(bytes)
       if (entry.consumed.has(stateHash)) {
-        await writeResult({ type: "result", result: { ok: false, error: `Suspended session snapshot for run ${request.run_id} was already consumed.` } })
+        // A shared suspended REPL snapshot is consumed once, then its other run programs live in this worker entry.
+        // Resume those siblings from the in-memory continuation instead of attempting to decode the same bytes twice.
+        const sibling = entry.programs.get(request.run_id ?? "")
+        if (!sibling) {
+          await writeResult({ type: "result", result: { ok: false, error: `Suspended session snapshot for run ${request.run_id} was already consumed.` } })
+          return
+        }
+        const promise = sibling.promise ?? Effect.runPromise(sibling.program.run())
+        sibling.promise = promise
+        promise.then(
+          async (outcome: any) => {
+            const current = entry.programs.get(request.run_id ?? "")
+            if (current?.promise === promise) entry.programs.delete(request.run_id ?? "")
+            await writeResult({ type: "result", result: outcome }, request.req_id)
+          },
+          async (error: any) => {
+            const current = entry.programs.get(request.run_id ?? "")
+            if (current?.promise === promise) entry.programs.delete(request.run_id ?? "")
+            const message = error instanceof Error ? error.message : String(error)
+            await writeResult({ type: "result", result: { ok: false, error: { kind: "ExecutionFailure", message }, toolCalls: [] } }, request.req_id)
+          },
+        )
         return
       }
       const resumed: any = await Effect.runPromise(

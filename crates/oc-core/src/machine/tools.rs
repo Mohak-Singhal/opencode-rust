@@ -1,6 +1,10 @@
 //! Model-facing tools for remote machines.
 
-use std::{path::Path, sync::Arc};
+use std::{
+    future::Future,
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -30,7 +34,7 @@ pub fn register(registry: &mut oc_tools::Registry, machines: Arc<Machines>, enab
 pub fn namespace() -> Namespace {
     Namespace {
         name: NAMESPACE.into(),
-        description: "The other computers this server can work on. See which machines exist and which are connected, to pick one or to run the same thing on several. Use a machine by naming it in a path, such as gpu:~/project, for the file tools or as the shell tool's workdir. Copy or move a file between two machines, or map a port on one to a port on another; the machines connect to each other directly for it.".into(),
+        description: "The other computers this server can work on. See which machines exist and which are connected, to pick one or to run the same thing on several. Use a machine by naming it in a path, such as gpu:~/project, for the file tools or as the shell tool's workdir. Copy or move a file between two machines or between a machine and this server, or map a port on one to a port on another.".into(),
     }
 }
 
@@ -232,6 +236,62 @@ struct MachineFile {
     absolute: String,
     resource: String,
     external: Option<String>,
+    local: bool,
+}
+
+struct StagedFile {
+    local_path: Option<PathBuf>,
+    remote: Option<Arc<dyn EnvironmentDriver>>,
+    remote_path: String,
+    armed: bool,
+}
+
+impl StagedFile {
+    fn new(
+        local_path: Option<PathBuf>,
+        remote: Option<Arc<dyn EnvironmentDriver>>,
+        path: String,
+    ) -> Self {
+        Self {
+            local_path,
+            remote,
+            remote_path: path,
+            armed: true,
+        }
+    }
+
+    fn commit(&mut self) {
+        self.armed = false;
+    }
+
+    async fn cleanup(&mut self) {
+        if let Some(path) = &self.local_path {
+            let _ = tokio::fs::remove_file(path).await;
+        } else if let Some(driver) = &self.remote {
+            let _ = driver.remove(&self.remote_path).await;
+        }
+        self.armed = false;
+    }
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let local_path = self.local_path.clone();
+        let remote = self.remote.clone();
+        let remote_path = self.remote_path.clone();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                if let Some(path) = local_path {
+                    let _ = tokio::fs::remove_file(path).await;
+                } else if let Some(driver) = remote {
+                    let _ = driver.remove(&remote_path).await;
+                }
+            });
+        }
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -252,9 +312,9 @@ impl Tool for MachineCopyTool {
 
     fn definition(&self, _: &DefinitionContext) -> ToolDefinition {
         let description = if self.move_file {
-            "Move one file from one machine to another, directly between the two machines: the source is removed once the copy is written. Only single files, not directories."
+            "Move one file from a machine to another machine or this server: the source is removed once the copy is written. Only single files, not directories."
         } else {
-            "Copy one file from one machine to another, directly between the two machines. Only single files, not directories."
+            "Copy one file between machines or between a machine and this server. Only single files, not directories."
         };
         ToolDefinition::new(
             format!("machine_{}", self.name()),
@@ -262,8 +322,8 @@ impl Tool for MachineCopyTool {
             json!({
                 "type":"object",
                 "properties":{
-                    "from":{"type":"string","description":"The file, as a machine path such as `gpu:~/data.bin`"},
-                    "to":{"type":"string","description":"Where it goes, on another machine, such as `pro:/srv/data.bin`. Its directory must exist; a file there is replaced."}
+                    "from":{"type":"string","description":"The file, as a machine path such as `gpu:~/data.bin`, or a path on this server such as `/tmp/data.bin`."},
+                    "to":{"type":"string","description":"Where it goes, on a machine such as `pro:/srv/data.bin`, or on this server such as `/tmp/data.bin` (or `local:~/data.bin`). Its directory must exist; a file there is replaced."}
                 },
                 "required":["from","to"],"additionalProperties":false
             }),
@@ -283,17 +343,34 @@ impl Tool for MachineCopyTool {
             .session_cwd(&ctx.session_id)
             .await
             .map_err(|error| ToolError::new(format!("{failure}: {error}")))?;
-        let from = resolve_machine_file(&self.machines, current.as_ref(), &input.from)
-            .map_err(|error| ToolError::new(format!("{failure}: {error}")))?;
-        let to = resolve_machine_file(&self.machines, current.as_ref(), &input.to)
-            .map_err(|error| ToolError::new(format!("{failure}: {error}")))?;
-        if from.is_none() || to.is_none() {
+        let from = resolve_machine_file(
+            &self.machines,
+            current.as_ref(),
+            &input.from,
+            &ctx.global.home,
+            &ctx.worktree,
+        )
+        .map_err(|error| ToolError::new(format!("{failure}: {error}")))?;
+        let to = resolve_machine_file(
+            &self.machines,
+            current.as_ref(),
+            &input.to,
+            &ctx.global.home,
+            &ctx.worktree,
+        )
+        .map_err(|error| ToolError::new(format!("{failure}: {error}")))?;
+        if from.is_none() && to.is_none() {
             return Err(ToolError::new(
-                "Both paths must be on machines, such as `gpu:~/file`.",
+                "At least one path must be on a machine, such as `gpu:~/file`.",
             ));
         }
         let from = from.expect("both checked Some above");
         let to = to.expect("both checked Some above");
+        if from.machine == to.machine {
+            return Err(ToolError::new(
+                "Source and destination must be on different machines (or one on this server); use the shell tool to copy or move files within one machine.",
+            ));
+        }
 
         let mut external = Vec::new();
         for file in [&from, &to] {
@@ -314,7 +391,11 @@ impl Tool for MachineCopyTool {
             .ask_permission(ctx.permission(
                 "read",
                 vec![from.resource.clone()],
-                Some(vec![format!("{}:*", from.machine)]),
+                Some(vec![if from.local {
+                    from.resource.clone()
+                } else {
+                    format!("{}:*", from.machine)
+                }]),
                 None,
             ))
             .await
@@ -323,7 +404,11 @@ impl Tool for MachineCopyTool {
             .ask_permission(ctx.permission(
                 "edit",
                 vec![to.resource.clone()],
-                Some(vec![format!("{}:*", to.machine)]),
+                Some(vec![if to.local {
+                    to.resource.clone()
+                } else {
+                    format!("{}:*", to.machine)
+                }]),
                 None,
             ))
             .await
@@ -333,26 +418,42 @@ impl Tool for MachineCopyTool {
                 .ask_permission(ctx.permission(
                     "edit",
                     vec![from.resource.clone()],
-                    Some(vec![format!("{}:*", from.machine)]),
+                    Some(vec![if from.local {
+                        from.resource.clone()
+                    } else {
+                        format!("{}:*", from.machine)
+                    }]),
                     None,
                 ))
                 .await
                 .map_err(|error| error.into_tool_error(&failure))?;
         }
 
-        self.machines
-            .copy(&from.machine, &from.absolute, &to.machine, &to.absolute)
-            .await
-            .map_err(|error| ToolError::caused_by(&failure, error.to_string()))?;
-        if self.move_file {
-            let driver = self
-                .machines
-                .get(&from.machine)
-                .map_err(|error| ToolError::caused_by(&failure, error.to_string()))?;
-            driver
-                .remove(&from.absolute)
+        if !from.local && !to.local {
+            self.machines
+                .copy(&from.machine, &from.absolute, &to.machine, &to.absolute)
                 .await
                 .map_err(|error| ToolError::caused_by(&failure, error.to_string()))?;
+        } else {
+            relay_copy(&self.machines, &from, &to)
+                .await
+                .map_err(|error| ToolError::caused_by(&failure, error))?;
+        }
+        if self.move_file {
+            if from.local {
+                tokio::fs::remove_file(&from.absolute)
+                    .await
+                    .map_err(|error| ToolError::caused_by(&failure, error.to_string()))?;
+            } else {
+                let driver = self
+                    .machines
+                    .get(&from.machine)
+                    .map_err(|error| ToolError::caused_by(&failure, error.to_string()))?;
+                driver
+                    .remove(&from.absolute)
+                    .await
+                    .map_err(|error| ToolError::caused_by(&failure, error.to_string()))?;
+            }
         }
         let output = json!({"from":from.resource,"to":to.resource});
         Ok(ToolResult::text(format!(
@@ -369,9 +470,11 @@ fn resolve_machine_file(
     machines: &Machines,
     current: Option<&oc_tools::host::SessionCwdInfo>,
     input: &str,
+    home: &Path,
+    worktree: &Path,
 ) -> Result<Option<MachineFile>, String> {
     let (machine, raw) = match input.split_once(':') {
-        Some(("local", _)) => return Ok(None),
+        Some(("local", rest)) => (Some("local"), rest),
         Some((prefix, rest))
             if prefix.len() > 1
                 && prefix
@@ -393,6 +496,50 @@ fn resolve_machine_file(
             .filter(|cwd| cwd.environment_id != "local")
             .map(|cwd| cwd.environment_id.as_str())
     });
+    if machine == Some("local")
+        || (machine.is_none() && current.is_none_or(|cwd| cwd.environment_id == "local"))
+    {
+        let base = current
+            .filter(|cwd| cwd.environment_id == "local")
+            .map(|cwd| PathBuf::from(&cwd.absolute))
+            .unwrap_or_else(|| worktree.to_path_buf());
+        let mut path = if raw == "~" {
+            home.to_path_buf()
+        } else if let Some(rest) = raw.strip_prefix("~/") {
+            home.join(rest)
+        } else {
+            let path = PathBuf::from(raw);
+            if path.is_absolute() {
+                path
+            } else {
+                base.join(path)
+            }
+        };
+        path = normalize_local(&path);
+        if !path.is_absolute() {
+            return Err(format!("Invalid local path: {input}"));
+        }
+        let absolute = path.to_string_lossy().into_owned();
+        let resource = format!("local:{absolute}");
+        let in_current = current
+            .filter(|cwd| cwd.environment_id == "local")
+            .is_some_and(|cwd| path.starts_with(&cwd.absolute));
+        let external = (!in_current).then(|| {
+            let parent = path.parent().unwrap_or(Path::new("/"));
+            format!(
+                "local:{}{}*",
+                parent.display(),
+                if parent == Path::new("/") { "" } else { "/" }
+            )
+        });
+        return Ok(Some(MachineFile {
+            machine: "local".into(),
+            absolute,
+            resource,
+            external,
+            local: true,
+        }));
+    }
     let Some(machine) = machine else {
         return Ok(None);
     };
@@ -450,7 +597,249 @@ fn resolve_machine_file(
         absolute,
         resource,
         external,
+        local: false,
     }))
+}
+
+fn normalize_local(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+async fn relay_copy(
+    machines: &Machines,
+    from: &MachineFile,
+    to: &MachineFile,
+) -> Result<(), String> {
+    let source = if from.local {
+        None
+    } else {
+        let driver: Arc<dyn EnvironmentDriver> =
+            machines.get(&from.machine).map_err(|e| e.to_string())?;
+        Some(driver)
+    };
+    let target = if to.local {
+        None
+    } else {
+        let driver: Arc<dyn EnvironmentDriver> =
+            machines.get(&to.machine).map_err(|e| e.to_string())?;
+        Some(driver)
+    };
+    let chunk_size = machines
+        .transfer_chunk_bytes(
+            (!from.local).then_some(from.machine.as_str()),
+            (!to.local).then_some(to.machine.as_str()),
+        )
+        .max(1);
+    let target_machine = (!to.local).then_some(to.machine.as_str());
+    relay_copy_stream(from, to, source, target, chunk_size, || async {
+        if let Some(machine) = target_machine {
+            let permit = machines
+                .bulk_write_permit(None, Some(machine))
+                .await
+                .map_err(|error| error.to_string())?;
+            drop(permit);
+        }
+        Ok(())
+    })
+    .await
+}
+
+async fn relay_copy_stream<F, Fut>(
+    from: &MachineFile,
+    to: &MachineFile,
+    source: Option<Arc<dyn EnvironmentDriver>>,
+    target: Option<Arc<dyn EnvironmentDriver>>,
+    chunk_size: usize,
+    mut gate_write: F,
+) -> Result<(), String>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<(), String>>,
+{
+    let source_size = if let Some(driver) = &source {
+        let info = driver
+            .stat(&from.absolute)
+            .await
+            .map_err(|e| e.to_string())?;
+        if info.kind != crate::environment::FileType::File {
+            return Err(format!("Source {} is not a file.", from.resource));
+        }
+        info.size
+    } else {
+        let info = tokio::fs::metadata(&from.absolute)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !info.is_file() {
+            return Err(format!("Source {} is not a file.", from.resource));
+        }
+        info.len()
+    };
+    if let Some(driver) = &target {
+        let parent = Path::new(&to.absolute).parent().unwrap_or(Path::new("/"));
+        let info = driver
+            .stat(&parent.to_string_lossy())
+            .await
+            .map_err(|e| e.to_string())?;
+        if info.kind != crate::environment::FileType::Directory {
+            return Err(format!(
+                "Destination directory for {} does not exist.",
+                to.resource
+            ));
+        }
+        match driver.stat(&to.absolute).await {
+            Ok(info) if info.kind == crate::environment::FileType::Directory => {
+                return Err(format!(
+                    "Destination {} is a directory, not a file.",
+                    to.resource
+                ));
+            }
+            Ok(_) => {}
+            Err(crate::environment::EnvironmentError::NotFound { .. }) => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    } else {
+        let parent = Path::new(&to.absolute).parent().unwrap_or(Path::new("/"));
+        if !tokio::fs::metadata(parent)
+            .await
+            .map_err(|e| e.to_string())?
+            .is_dir()
+        {
+            return Err(format!(
+                "Destination directory for {} does not exist.",
+                to.resource
+            ));
+        }
+        match tokio::fs::metadata(&to.absolute).await {
+            Ok(metadata) if metadata.is_dir() => {
+                return Err(format!(
+                    "Destination {} is a directory, not a file.",
+                    to.resource
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    let temp = if to.local {
+        let parent = Path::new(&to.absolute).parent().unwrap_or(Path::new("/"));
+        parent
+            .join(format!(".opencode-copy-{}.tmp", uuid::Uuid::new_v4()))
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        let parent = Path::new(&to.absolute).parent().unwrap_or(Path::new("/"));
+        format!(
+            "{}/.opencode-copy-{}.tmp",
+            parent.to_string_lossy().trim_end_matches('/'),
+            uuid::Uuid::new_v4()
+        )
+    };
+    let mut local_file = if to.local {
+        Some(
+            tokio::fs::File::create(&temp)
+                .await
+                .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
+    let mut staged = StagedFile::new(
+        to.local.then(|| PathBuf::from(&temp)),
+        target.clone(),
+        temp.clone(),
+    );
+    let mut written = false;
+    let result = async {
+        let mut offset = 0u64;
+        while offset < source_size {
+            let length = chunk_size.min((source_size - offset) as usize);
+            let bytes = if let Some(driver) = &source {
+                driver
+                    .read(
+                        &from.absolute,
+                        Some(crate::environment::ReadRange {
+                            offset,
+                            length: length as u64,
+                        }),
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .1
+            } else {
+                use tokio::io::{AsyncReadExt, AsyncSeekExt};
+                let mut file = tokio::fs::File::open(&from.absolute)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                file.seek(std::io::SeekFrom::Start(offset))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let mut bytes = vec![0; length];
+                let n = file.read(&mut bytes).await.map_err(|e| e.to_string())?;
+                bytes.truncate(n);
+                bytes
+            };
+            if bytes.is_empty() {
+                return Err(format!(
+                    "Source {} changed while it was being read.",
+                    from.resource
+                ));
+            }
+            if let Some(file) = &mut local_file {
+                use tokio::io::AsyncWriteExt;
+                file.write_all(&bytes).await.map_err(|e| e.to_string())?;
+            } else if let Some(driver) = &target {
+                gate_write().await?;
+                if written {
+                    driver
+                        .append(&temp, &bytes)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                } else {
+                    driver
+                        .write(&temp, &bytes)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    written = true;
+                }
+            }
+            offset += bytes.len() as u64;
+        }
+        if let Some(file) = &mut local_file {
+            use tokio::io::AsyncWriteExt;
+            file.flush().await.map_err(|e| e.to_string())?;
+            drop(local_file.take());
+            tokio::fs::rename(&temp, &to.absolute)
+                .await
+                .map_err(|e| e.to_string())?;
+            staged.commit();
+        } else if let Some(driver) = &target {
+            if !written {
+                driver.write(&temp, &[]).await.map_err(|e| e.to_string())?;
+            }
+            driver
+                .move_file(&temp, &to.absolute)
+                .await
+                .map_err(|e| e.to_string())?;
+            staged.commit();
+        }
+        Ok::<_, String>(())
+    }
+    .await;
+    if result.is_err() {
+        staged.cleanup().await;
+    }
+    result
 }
 
 fn normalize_posix(path: &str) -> String {

@@ -8,6 +8,41 @@ use serde_json::json;
 
 impl App {
     pub fn on_mouse(&mut self, m: MouseEvent) {
+        if self.dialogs.is_empty() {
+            match m.kind {
+                MouseEventKind::Down(MouseButton::Left)
+                    if self.pip_rect.is_some_and(|rect| {
+                        m.column >= rect.x
+                            && m.column < rect.right()
+                            && m.row >= rect.y
+                            && m.row < rect.bottom()
+                    }) =>
+                {
+                    if let Some(viewer) = self.pip_media.as_ref() {
+                        self.pip_drag_origin = Some((m.column, m.row, viewer.pip_x, viewer.pip_y));
+                        return;
+                    }
+                }
+                MouseEventKind::Drag(MouseButton::Left) if self.pip_drag_origin.is_some() => {
+                    if let (Some((x, y, origin_x, origin_y)), Some(viewer)) =
+                        (self.pip_drag_origin, self.pip_media.as_mut())
+                    {
+                        viewer.pip_x = origin_x
+                            .saturating_add(m.column as i16 - x as i16)
+                            .clamp(-100, 100);
+                        viewer.pip_y = origin_y
+                            .saturating_add(m.row as i16 - y as i16)
+                            .clamp(-100, 100);
+                        self.dirty = true;
+                    }
+                    return;
+                }
+                MouseEventKind::Up(MouseButton::Left) if self.pip_drag_origin.take().is_some() => {
+                    return;
+                }
+                _ => {}
+            }
+        }
         if self.dialogs.is_empty() && self.tab_mouse(m.kind, m.column, m.row) {
             return;
         }

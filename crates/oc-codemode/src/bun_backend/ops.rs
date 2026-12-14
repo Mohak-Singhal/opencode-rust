@@ -14,8 +14,8 @@ use tokio::runtime::Handle;
 use super::process::{spawn_worker, take_reusable_worker, worker_cpu_limit_seconds, worker_rusage};
 use super::wire::{b64_encode, decode_result, encode_extensions, failure, write_json_line};
 use super::{
-    CompletedMessage, NEXT_REQ_ID, POOLED_LIFETIME_CPU_LIMIT_SECONDS, PinnedWorker, PooledWorker,
-    Request, SessionOp, pool_sessions,
+    CompletedMessage, ForwardWaiter, NEXT_REQ_ID, POOLED_LIFETIME_CPU_LIMIT_SECONDS, PinnedWorker,
+    PooledWorker, Request, SessionOp, pool_sessions,
 };
 use crate::codemode::{ExecResult, ResolvedLimits};
 use crate::host::Host;
@@ -25,6 +25,8 @@ mod run_loop;
 
 use run_loop::RunLoop;
 
+// reason: each parameter is an independent input; kept as a flat parameter list like its callers.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute(
     code: &str,
     prepared: Arc<Prepared>,
@@ -121,6 +123,8 @@ pub(crate) fn execute_op(
     )
 }
 
+// reason: each parameter is an independent input; kept as a flat parameter list like its callers.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_op_inner(
     code: &str,
     prepared: Arc<Prepared>,
@@ -187,6 +191,17 @@ pub(crate) fn execute_op_inner(
     let per_run_cpu_limit_seconds = worker_cpu_limit_seconds(limits);
     let session_key = sop.session_id.clone();
 
+    // Cell demux: a sibling cell of the same session cannot take the checked-out worker, so
+    // deposit its request with the in-flight loop, which forwards it to the same worker —
+    // co-active cells share one psychoscript session instead of splitting across workers.
+    if pinned
+        && sop.op.as_deref() == Some("cell")
+        && let Some(result) =
+            await_checked_out_cell(&session_key, req_id.unwrap(), &request, limits.timeout_ms)
+    {
+        return result;
+    }
+
     // Pinned acquire (leaf-1.2.4): session ops always demux to the ONE worker
     // pinned for this session_id; one-shot ops keep the pooled fast path.
     let pinned_taken = if pinned {
@@ -222,6 +237,21 @@ pub(crate) fn execute_op_inner(
         return failure("Unable to send the program to the Bun Code Mode worker.");
     }
 
+    // Register the checkout before the loop runs: a suspend deposited while this
+    // (possibly first-ever) cell is in flight demuxes only when a pin entry
+    // exists with no resident worker (`await_checked_out_suspend`). Without
+    // this marker the first cell has no entry at all and a suspend would spawn
+    // a fresh worker that owns no live program.
+    if pinned && let Some(skey) = &session_key {
+        pool_sessions()
+            .lock()
+            .entry(skey.clone())
+            .or_insert_with(|| PinnedWorker {
+                inner: None,
+                suspend_waiters: std::collections::HashMap::new(),
+                forward_waiters: Vec::new(),
+            });
+    }
     let (completed_tx, completed_rx) = mpsc::channel::<CompletedMessage>();
     RunLoop {
         worker,
@@ -253,35 +283,81 @@ pub(crate) fn execute_op_inner(
     .run()
 }
 
+/// Cell demux: a cell op for a session whose pinned worker is checked out by a sibling cell
+/// deposits its serialized request; the in-flight loop forwards it to the same worker and
+/// routes the result back by request id (extension ids are deterministic per session, and
+/// tool RPCs are answered by the in-flight loop's host — the same session host).
+fn await_checked_out_cell(
+    session_key: &Option<String>,
+    req_id: u64,
+    request: &Request,
+    timeout_ms: Option<u64>,
+) -> Option<ExecResult> {
+    let skey = session_key.as_ref()?;
+    let checked_out = {
+        let sessions = pool_sessions().lock();
+        sessions.get(skey).is_some_and(|pin| pin.inner.is_none())
+    };
+    if !checked_out {
+        return None;
+    }
+    let line = serde_json::to_value(request).ok()?;
+    let (tx, rx) = std::sync::mpsc::channel::<Result<Json, String>>();
+    {
+        let mut sessions = pool_sessions().lock();
+        sessions
+            .entry(skey.clone())
+            .or_insert_with(|| PinnedWorker {
+                inner: None,
+                suspend_waiters: std::collections::HashMap::new(),
+                forward_waiters: Vec::new(),
+            })
+            .forward_waiters
+            .push(ForwardWaiter {
+                req_id,
+                line,
+                reply: tx,
+            });
+    }
+    let wait =
+        Duration::from_millis(timeout_ms.unwrap_or(30_000)).saturating_add(Duration::from_secs(30));
+    Some(match rx.recv_timeout(wait) {
+        Ok(Ok(value)) => decode_result(value),
+        Ok(Err(e)) => failure(&e),
+        Err(_) => failure("Bun cell timed out waiting for the in-flight session worker."),
+    })
+}
+
 /// Suspend demux (leaf-1.2.4): a suspend for a session whose cell is in flight on its pinned worker cannot take
 /// the worker (it's checked out). Deposit a waiter; the cell op's loop forwards + answers it.
 fn await_checked_out_suspend(sop: &SessionOp) -> Option<ExecResult> {
-    if sop.op.as_deref() == Some("suspend") {
-        if let Some(skey) = &sop.session_id {
-            let checked_out = {
-                let sessions = pool_sessions().lock();
-                sessions.get(skey).is_some_and(|pin| pin.inner.is_none())
-            };
-            if checked_out {
-                let run = sop.run_id.clone().unwrap_or_default();
-                let (tx, rx) = std::sync::mpsc::channel::<Result<Json, String>>();
-                {
-                    let mut sessions = pool_sessions().lock();
-                    sessions
-                        .entry(skey.clone())
-                        .or_insert_with(|| PinnedWorker {
-                            inner: None,
-                            suspend_waiters: std::collections::HashMap::new(),
-                        })
-                        .suspend_waiters
-                        .insert(run, tx);
-                }
-                return Some(match rx.recv_timeout(Duration::from_secs(30)) {
-                    Ok(Ok(value)) => decode_result(value),
-                    Ok(Err(e)) => failure(&e),
-                    Err(_) => failure("Bun suspend timed out waiting for the in-flight cell."),
-                });
+    if sop.op.as_deref() == Some("suspend")
+        && let Some(skey) = &sop.session_id
+    {
+        let checked_out = {
+            let sessions = pool_sessions().lock();
+            sessions.get(skey).is_some_and(|pin| pin.inner.is_none())
+        };
+        if checked_out {
+            let run = sop.run_id.clone().unwrap_or_default();
+            let (tx, rx) = std::sync::mpsc::channel::<Result<Json, String>>();
+            {
+                let mut sessions = pool_sessions().lock();
+                sessions
+                    .entry(skey.clone())
+                    .or_insert_with(|| PinnedWorker {
+                        inner: None,
+                        suspend_waiters: std::collections::HashMap::new(),
+                        forward_waiters: Vec::new(),
+                    })
+                    .suspend_waiters
+                    .insert(run, tx);
             }
+            return Some(match rx.recv_timeout(Duration::from_secs(30)) {
+                Ok(Ok(value)) => decode_result(value),
+                Ok(Err(e)) => failure(&e),
+                Err(_) => failure("Bun suspend timed out waiting for the in-flight cell."),
+            });
         }
     }
     None
@@ -289,6 +365,8 @@ fn await_checked_out_suspend(sop: &SessionOp) -> Option<ExecResult> {
 
 /// The worker script (`OPENCODE_RS_CODEMODE_BUN_WORKER`, next to the executable, or the in-tree `worker.ts`) and the
 /// `bun` binary to run it with.
+// reason: failures are the run's terminal ExecResult, returned by value like every other stop path.
+#[allow(clippy::result_large_err)]
 fn locate_worker() -> Result<(PathBuf, OsString), ExecResult> {
     let worker_path = std::env::var_os("OPENCODE_RS_CODEMODE_BUN_WORKER")
         .map(PathBuf::from)
@@ -317,6 +395,8 @@ fn locate_worker() -> Result<(PathBuf, OsString), ExecResult> {
 }
 
 /// Takes the live worker pinned for `session_key`; a dead pin is terminated and removed.
+/// Checked-out pins (a sibling cell in flight) yield nothing here: suspend and cell ops
+/// demux onto the checked-out worker instead (see `await_checked_out_*`).
 fn take_pinned_worker(session_key: &Option<String>) -> Option<PooledWorker> {
     let mut pinned_taken: Option<PooledWorker> = None;
     if let Some(skey) = session_key {
@@ -329,7 +409,9 @@ fn take_pinned_worker(session_key: &Option<String>) -> Option<PooledWorker> {
             if let Some(pin) = sessions.get_mut(skey) {
                 pinned_taken = pin.take();
             }
-        } else if sessions.contains_key(skey) {
+        } else if sessions.contains_key(skey)
+            && sessions.get(skey).is_some_and(|pin| pin.inner.is_some())
+        {
             if let Some(pin) = sessions.get_mut(skey) {
                 pin.terminate();
             }
@@ -350,6 +432,8 @@ struct Acquire<'a> {
 }
 
 impl Acquire<'_> {
+    // reason: failures are the run's terminal ExecResult, returned by value like every other stop path.
+    #[allow(clippy::result_large_err)]
     fn worker(&self, pinned_taken: Option<PooledWorker>) -> Result<PooledWorker, ExecResult> {
         let (pinned, reuse_enabled, per_run_cpu_limit_seconds) = (
             self.pinned,

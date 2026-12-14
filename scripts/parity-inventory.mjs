@@ -26,10 +26,18 @@ const trait = generated.slice(generated.indexOf("pub trait Backend"))
 const methods = [...trait.matchAll(/async fn (\w+)\(\s*&self,\s*ctx: &RequestContext/g)].map((match) => match[1])
 
 const overrides = new Set()
-for (const file of readdirSync(new URL("crates/oc-backend/src/", root)).filter((name) => name.endsWith(".rs"))) {
-  const source = read(`crates/oc-backend/src/${file}`)
-  for (const match of source.matchAll(/async fn (\w+)\(/g)) overrides.add(match[1])
+// Recursive: the engine overrides live in submodule files (backend/, sessions/,
+// push/, …) since the modularity split; a top-level-only scan measures zero.
+const collectRs = (dir, prefix) => {
+  for (const entry of readdirSync(new URL(dir, root), { withFileTypes: true })) {
+    const rel = `${prefix}${entry.name}`
+    if (entry.isDirectory()) collectRs(`${dir}${entry.name}/`, `${rel}/`)
+    else if (entry.name.endsWith(".rs")) {
+      for (const match of read(rel).matchAll(/async fn (\w+)\(/g)) overrides.add(match[1])
+    }
+  }
 }
+collectRs("crates/oc-backend/src/", "crates/oc-backend/src/")
 
 // Operations the server deliberately answers with the generated error default. The audit documents
 // each one with the upstream source that was not ported and the reason.

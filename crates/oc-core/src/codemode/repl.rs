@@ -21,9 +21,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, params};
 use serde_json::{Value as Json, json};
 
-use oc_codemode::codemode::ExecutionBackend;
+use oc_codemode::codemode::{CodeMode, ExecResult, ExecutionBackend};
 #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
 use oc_codemode::repl::BunReplSession;
+#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+use oc_codemode::repl::SuspendOutcome;
 use oc_codemode::repl::{BindingInfo, CellOutcome, ReplSessionHandle, SessionStore};
 use oc_schema::message::{AssistantContent, CompactionStatus, Message, ToolState};
 use oc_storage::Database;
@@ -31,6 +33,7 @@ use oc_storage::Database;
 mod cells;
 mod store;
 
+pub use store::{RunContext, SuspendedRun};
 pub use store::{SessionRow, TrackedStore, delete_persisted_in_tx};
 use store::{forget_handle, load_row, load_row_db};
 
@@ -135,6 +138,49 @@ impl WarmHandle {
             WarmHandle::Bun(session) => session.save(_cancelled),
         }
     }
+
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    fn suspend(
+        &self,
+        run_id: &str,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<SuspendOutcome, String> {
+        match self {
+            WarmHandle::Bun(session) => session.suspend(run_id, cancelled),
+            WarmHandle::Rust(_) => {
+                Err("mid-cell Code Mode suspension requires the Bun backend".into())
+            }
+        }
+    }
+
+    fn resume(
+        &self,
+        _run_id: &str,
+        _snapshot: &[u8],
+        _cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<ExecResult, String> {
+        match self {
+            WarmHandle::Rust(_) => Err("mid-cell Code Mode resume requires the Bun backend".into()),
+            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+            WarmHandle::Bun(session) => session.resume(_run_id, _snapshot, _cancelled),
+        }
+    }
+
+    /// Pre-discards one run of a suspended snapshot (upstream `dropResumed`): the worker records
+    /// the run as dropped for that snapshot hash so a later sibling resume skips it. The Rust
+    /// backend holds no suspended programs, so this is a no-op there.
+    fn drop_resumed(
+        &self,
+        _run_id: &str,
+        _snapshot: Option<&[u8]>,
+        _cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<(), String> {
+        match self {
+            WarmHandle::Rust(_) => Ok(()),
+            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+            WarmHandle::Bun(session) => session.drop_resumed(_run_id, _snapshot, _cancelled),
+        }
+    }
 }
 
 /// Stable identifier for the Code Mode REPL extension profile (upstream `modeKey`).
@@ -166,7 +212,7 @@ fn decompress(bytes: &[u8]) -> Result<Vec<u8>, String> {
 // ---------------------------------------------------------------------------
 
 struct EntryState {
-    handle: Option<WarmHandle>,
+    handle: Option<Arc<WarmHandle>>,
     backend: ExecutionBackend,
     store: Option<Arc<TrackedStore>>,
     runtime_id: usize,
@@ -182,6 +228,17 @@ struct EntryState {
 
 struct Entry {
     state: Mutex<EntryState>,
+    /// Separate from `state`: evaluation holds that mutex while the Bun worker is running, but a handoff must be
+    /// able to address the same pinned worker concurrently with the in-flight cell.
+    live_handle: Mutex<Option<Arc<WarmHandle>>>,
+    live_store: Mutex<Option<Arc<TrackedStore>>>,
+    active_runs: Mutex<HashSet<String>>,
+    // Read only by the Bun-backend suspend path; kept (unused) in other builds so the entry layout is uniform.
+    #[cfg_attr(
+        not(all(feature = "bun-prototype", target_os = "macos")),
+        allow(dead_code)
+    )]
+    suspend_lock: Mutex<()>,
     /// Caller-owned cancellation flag for the warm actor (execute_in sets it).
     cancel: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -189,6 +246,10 @@ struct Entry {
 impl Entry {
     fn new() -> Entry {
         Entry {
+            live_handle: Mutex::new(None),
+            live_store: Mutex::new(None),
+            active_runs: Mutex::new(HashSet::new()),
+            suspend_lock: Mutex::new(()),
             cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             state: Mutex::new(EntryState {
                 handle: None,
@@ -205,6 +266,13 @@ impl Entry {
                 busy: false,
             }),
         }
+    }
+}
+
+impl Entry {
+    fn publish_handle(&self, handle: Option<Arc<WarmHandle>>, store: Option<Arc<TrackedStore>>) {
+        *self.live_handle.lock() = handle;
+        *self.live_store.lock() = store;
     }
 }
 
@@ -233,6 +301,246 @@ impl ReplService {
             .entry(session_id.to_string())
             .or_insert_with(|| Arc::new(Entry::new()))
             .clone()
+    }
+
+    /// Suspends every in-flight Bun-backed REPL run and persists the resulting shared snapshot per run ID. Returns
+    /// the number of durable run continuations written. The Rust interpreter deliberately reports no resumable runs.
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    pub async fn suspend_all(self: &Arc<Self>, budget: std::time::Duration) -> usize {
+        let deadline = tokio::time::Instant::now() + budget;
+        let entries: Vec<(String, Arc<Entry>)> = self
+            .entries
+            .lock()
+            .iter()
+            .map(|(id, entry)| (id.clone(), entry.clone()))
+            .collect();
+        let mut tasks = Vec::new();
+        let mut cancel_on_timeout = Vec::new();
+        for (session_id, entry) in entries {
+            // One suspend operation snapshots all co-active runs for this REPL entry.
+            if let Some(run_id) = entry.active_runs.lock().iter().next().cloned() {
+                let service = self.clone();
+                let entry = entry.clone();
+                cancel_on_timeout.push(entry.clone());
+                let session_id = session_id.clone();
+                tasks.push(tokio::task::spawn_blocking(move || {
+                    service.suspend_run_blocking(&entry, &session_id, &run_id, deadline)
+                }));
+            }
+        }
+        match tokio::time::timeout_at(deadline, futures::future::join_all(&mut tasks)).await {
+            Ok(results) => results
+                .into_iter()
+                .filter_map(Result::ok)
+                .filter_map(Result::ok)
+                .sum(),
+            Err(_) => {
+                for entry in cancel_on_timeout {
+                    entry
+                        .cancel
+                        .store(true, std::sync::atomic::Ordering::Release);
+                }
+                0
+            }
+        }
+    }
+
+    /// Non-Bun builds cannot resume a suspended interpreter stack; they keep the default unsupported behavior.
+    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+    pub async fn suspend_all(self: &Arc<Self>, _budget: std::time::Duration) -> usize {
+        0
+    }
+
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    fn suspend_run_blocking(
+        &self,
+        entry: &Entry,
+        session_id: &str,
+        run_id: &str,
+        deadline: tokio::time::Instant,
+    ) -> Result<usize, String> {
+        let _suspend = entry.suspend_lock.lock();
+        if !entry.active_runs.lock().contains(run_id) {
+            return Ok(0);
+        }
+        let handle = entry
+            .live_handle
+            .lock()
+            .clone()
+            .ok_or_else(|| "REPL has no live handle to suspend".to_string())?;
+        if !matches!(handle.as_ref(), WarmHandle::Bun(_)) {
+            return Err("mid-cell Code Mode suspension requires the Bun backend".into());
+        }
+        let store = entry.live_store.lock().clone();
+        let outcome = handle.suspend(run_id, entry.cancel.clone())?;
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(0);
+        }
+        if !oc_codemode::repl::is_suspended_session(&outcome.snapshot) {
+            return Err("Bun returned a non-suspended Code Mode snapshot".into());
+        }
+        let runs: Vec<String> = outcome
+            .runs
+            .into_iter()
+            .filter(|id| !id.is_empty())
+            .collect();
+        if runs.is_empty() {
+            return Err("Bun suspended snapshot did not contain a run ID".into());
+        }
+        let state = entry.state.lock();
+        let mode_key = state.mode_key.clone();
+        let build = build_id_for(state.backend);
+        drop(state);
+        let staged = store
+            .as_ref()
+            .map(|store| {
+                let live: HashSet<String> = outcome
+                    .bindings
+                    .iter()
+                    .filter_map(|binding| binding.store_key.clone())
+                    .collect();
+                store.staged_live(&live)
+            })
+            .unwrap_or_default();
+        let snapshot = outcome.snapshot;
+        self.db
+            .immediate(|conn| {
+                if tokio::time::Instant::now() >= deadline {
+                    anyhow::bail!("Code Mode handoff snapshot budget elapsed");
+                }
+                if store.is_some() {
+                    flush_suspended_blobs_in_tx(conn, session_id, &staged)
+                        .map_err(|e| anyhow::anyhow!(e))?;
+                }
+                store::save_suspended_runs_in_tx(
+                    conn,
+                    session_id,
+                    &runs,
+                    &snapshot,
+                    &mode_key,
+                    &build,
+                    now_ms(),
+                )
+                .map_err(|e| anyhow::anyhow!(e))?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(runs.len())
+    }
+
+    /// Whether this session has a durable Code Mode continuation for restart recovery.
+    pub fn has_suspended_session(&self, session_id: &str) -> bool {
+        !store::suspended_runs_for_session_db(&self.db, session_id).is_empty()
+    }
+
+    pub fn has_suspended_run(&self, session_id: &str, run_id: &str) -> bool {
+        store::suspended_run_db(&self.db, session_id, run_id).is_some()
+    }
+
+    pub fn run_context(&self, session_id: &str, run_id: &str) -> Option<RunContext> {
+        store::run_context_db(&self.db, session_id, run_id)
+    }
+
+    pub fn save_run_context(
+        &self,
+        session_id: &str,
+        run_id: &str,
+        tool_call_id: &str,
+        message_id: &str,
+        code: &str,
+    ) -> Result<(), String> {
+        self.db
+            .immediate(|conn| {
+                store::save_run_context_in_tx(
+                    conn,
+                    session_id,
+                    run_id,
+                    tool_call_id,
+                    message_id,
+                    code,
+                )
+                .map_err(|error| anyhow::anyhow!(error))
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn delete_run_context(&self, session_id: &str, run_id: &str) -> Result<(), String> {
+        self.db
+            .immediate(|conn| {
+                store::delete_run_context_in_tx(conn, session_id, run_id)
+                    .map_err(|error| anyhow::anyhow!(error))
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    /// Pre-discards one run of a saved suspended snapshot before a sibling resumes
+    /// (upstream `dropResumed`): ensures the warm handle exists, then records the run as
+    /// dropped for that snapshot in the worker. Best-effort when no saved run exists.
+    pub async fn drop_resumed(
+        self: &Arc<Self>,
+        session_id: &str,
+        run_id: &str,
+        mode_key: &str,
+        runtime: Arc<CodeMode>,
+    ) -> Result<(), String> {
+        let service = self.clone();
+        let session_id = session_id.to_string();
+        let run_id = run_id.to_string();
+        let mode_key = mode_key.to_string();
+        tokio::task::spawn_blocking(move || {
+            let runtime_id = Arc::as_ptr(&runtime) as usize;
+            let entry = service.entry(&session_id);
+            let handle = {
+                let mut st = entry.state.lock();
+                service.acquire_handle(
+                    &entry,
+                    &mut st,
+                    &session_id,
+                    runtime,
+                    runtime_id,
+                    &mode_key,
+                )?;
+                st.handle
+                    .clone()
+                    .ok_or_else(|| "REPL handle missing after acquire".to_string())?
+            };
+            let snapshot = store::suspended_run_db(&service.db, &session_id, &run_id)
+                .map(|saved| saved.snapshot);
+            handle.drop_resumed(&run_id, snapshot.as_deref(), entry.cancel.clone())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub fn discard_suspended_run(&self, session_id: &str, run_id: &str) -> Result<(), String> {
+        self.db
+            .immediate(|conn| {
+                store::delete_suspended_run_in_tx(conn, session_id, run_id)
+                    .map_err(|error| anyhow::anyhow!(error))?;
+                store::delete_run_context_in_tx(conn, session_id, run_id)
+                    .map_err(|error| anyhow::anyhow!(error))
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    /// Discards all saved continuations for a session when a planned handoff fails.
+    pub fn discard_suspended_session(&self, session_id: &str) -> Result<(), String> {
+        self.db
+            .immediate(|conn| {
+                store::delete_suspended_session_in_tx(conn, session_id)
+                    .map_err(|e| anyhow::anyhow!(e))
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn discard_all_suspended(&self) -> Result<(), String> {
+        self.db
+            .immediate(|conn| {
+                conn.execute("DELETE FROM codemode_repl_suspended_run", [])
+                    .map_err(|e| anyhow::anyhow!(e))?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
     }
 
     /// Pure read-only emptiness check (upstream `isEmpty`): never deletes;
@@ -271,13 +579,16 @@ impl ReplService {
     }
 
     /// Evicts idle warm entries tagged with `location` (directory + workspace key).
+    /// `location_key` is the bare directory: entries are tagged `"<directory>\0<workspace>"`, so a
+    /// directory matches itself and every workspace suffix under it (upstream `forgetLocation`).
     pub fn forget_location(&self, location_key: &str) -> usize {
         let mut evicted = 0;
         let mut map = self.entries.lock();
         map.retain(|_, entry| {
             let mut st = entry.state.lock();
-            let hit = st.location.as_deref() == Some(location_key)
-                && !st.busy
+            let hit = st.location.as_deref().is_some_and(|loc| {
+                loc == location_key || loc.starts_with(&format!("{location_key}\0"))
+            }) && !st.busy
                 && st.active_runs.is_empty();
             if hit {
                 if let Some(handle) = st.handle.take() {

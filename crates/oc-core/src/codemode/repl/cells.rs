@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use oc_codemode::codemode::{CodeMode, ExecResult};
+use oc_codemode::codemode::{CodeMode, ExecResult, ExecutionBackend};
 use oc_codemode::repl::{CellOutcome, SessionStore, is_untouched_global_this};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value as Json;
@@ -13,6 +13,7 @@ use super::{
     Entry, EntryState, ReplService, UNLOAD_AFTER_CELLS, UNLOAD_IMMEDIATE_SIZE_HINT, build_id_for,
     decompress, now_ms,
 };
+use crate::codemode::repl::WarmHandle;
 use crate::codemode::repl::store::{
     TrackedStore, delete_persisted_in_tx, forget_handle, format_matches_backend, load_row_db,
     save_row_in_tx, spawn_warm_handle,
@@ -74,16 +75,22 @@ impl ReplService {
         let was_restore = bytes.is_some();
         let spawn_restore = bytes.map(|b| (b, store.clone() as Arc<dyn SessionStore>));
         let backend = runtime.backend();
-        let handle = spawn_warm_handle(runtime, session_id, spawn_restore, entry.cancel.clone())?;
+        let handle = Arc::new(spawn_warm_handle(
+            runtime,
+            session_id,
+            spawn_restore,
+            entry.cancel.clone(),
+        )?);
         if let Some(row) = load_row_db(&self.db, session_id) {
             st.max_visible_seq = st.max_visible_seq.max(row.visible_seq);
         }
         if was_restore {
             st.persisted = true;
         }
-        st.store = Some(store);
+        st.store = Some(store.clone());
         st.backend = backend;
-        st.handle = Some(handle);
+        st.handle = Some(handle.clone());
+        entry.publish_handle(Some(handle), Some(store));
         st.runtime_id = runtime_id;
         st.mode_key = mode_key.to_string();
         Ok(())
@@ -163,33 +170,65 @@ impl ReplService {
         bindings: &[(String, Json)],
         cancel: Option<CancellationToken>,
     ) -> ExecResult {
-        let mut st = entry.state.lock();
-        st.busy = true;
-        st.active_runs.insert(run_id.to_string());
-        if location_key.is_some() {
-            st.location = location_key;
-        }
-        st.subagent = subagent;
-        let acquired =
-            self.acquire_handle(entry, &mut st, session_id, runtime, runtime_id, mode_key);
-        let result = match acquired {
-            Ok(()) => self.eval_and_commit(
-                entry, &mut st, session_id, message_id, run_id, code, bindings, cancel,
-            ),
-            Err(e) => ExecResult::Failure {
-                error: oc_codemode::interp::errors::Diagnostic::new(
-                    oc_codemode::interp::errors::DiagnosticKind::ExecutionFailure,
-                    e,
-                ),
-                logs: None,
-                truncated: false,
-                tool_calls: Vec::new(),
-            },
+        let backend = runtime.backend();
+        entry.active_runs.lock().insert(run_id.to_string());
+        let handle = {
+            let mut st = entry.state.lock();
+            let active_before = !st.active_runs.is_empty();
+            st.busy = true;
+            st.active_runs.insert(run_id.to_string());
+            if location_key.is_some() {
+                st.location = location_key;
+            }
+            st.subagent = subagent;
+            if active_before && (st.runtime_id != runtime_id || st.mode_key != mode_key) {
+                Err("A Code Mode REPL cannot change runtime while a cell is active.".to_string())
+            } else {
+                self.acquire_handle(entry, &mut st, session_id, runtime, runtime_id, mode_key)
+                    .map(|()| st.handle.as_ref().expect("acquired handle").clone())
+            }
         };
-        st.busy = false;
+        let outcome = handle.as_ref().map_err(Clone::clone).and_then(|handle| {
+            self.eval_run(
+                handle,
+                session_id,
+                run_id,
+                code,
+                bindings,
+                entry.cancel.clone(),
+                mode_key,
+                backend,
+            )
+        });
+        let mut st = entry.state.lock();
         st.active_runs.remove(run_id);
+        entry.active_runs.lock().remove(run_id);
+        st.busy = !st.active_runs.is_empty();
         st.last_used_ms = now_ms();
-        result
+        match outcome {
+            Ok(outcome) if st.active_runs.is_empty() => {
+                self.commit_outcome(entry, &mut st, session_id, message_id, outcome, cancel)
+            }
+            Ok(outcome) => outcome.result,
+            Err(error) => {
+                if st.active_runs.is_empty()
+                    && let Some(handle) = st.handle.take()
+                {
+                    entry.publish_handle(None, None);
+                    st.store = None;
+                    forget_handle(handle, entry.cancel.clone());
+                }
+                ExecResult::Failure {
+                    error: oc_codemode::interp::errors::Diagnostic::new(
+                        oc_codemode::interp::errors::DiagnosticKind::ExecutionFailure,
+                        error,
+                    ),
+                    logs: None,
+                    truncated: false,
+                    tool_calls: Vec::new(),
+                }
+            }
+        }
     }
 
     pub(super) fn acquire_handle(
@@ -208,6 +247,7 @@ impl ReplService {
             // Runtime or mode changed: transfer state onto the new runtime when
             // the mode still matches; a mode change starts fresh.
             let old = st.handle.take();
+            entry.publish_handle(None, None);
             let store = st.store.take();
             if st.mode_key == mode_key {
                 if let (Some(handle), Some(store)) = (old, store) {
@@ -228,10 +268,12 @@ impl ReplService {
                             );
                             return match spawn {
                                 Ok(handle) => {
+                                    let handle = Arc::new(handle);
                                     st.backend = (*runtime).backend();
-                                    st.handle = Some(handle);
-                                    st.store = Some(store);
+                                    st.handle = Some(handle.clone());
+                                    st.store = Some(store.clone());
                                     st.runtime_id = runtime_id;
+                                    entry.publish_handle(Some(handle), Some(store));
                                     Ok(())
                                 }
                                 Err(e) => Err(e),
@@ -262,41 +304,66 @@ impl ReplService {
 
     // reason: each parameter is an independent input; a parameter struct would only rename them.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn eval_and_commit(
+    pub(super) fn eval_run(
+        &self,
+        handle: &WarmHandle,
+        session_id: &str,
+        run_id: &str,
+        code: &str,
+        bindings: &[(String, Json)],
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+        mode_key: &str,
+        backend: ExecutionBackend,
+    ) -> Result<CellOutcome, String> {
+        if let Some(saved) =
+            crate::codemode::repl::store::suspended_run_db(&self.db, session_id, run_id)
+        {
+            if saved.mode_key != mode_key || saved.build != build_id_for(backend) {
+                // Upstream `discard`: tell the worker this run is dropped before its row goes.
+                let _ = handle.drop_resumed(run_id, Some(&saved.snapshot), cancelled.clone());
+                let _ = self.db.immediate(|conn| {
+                    crate::codemode::repl::store::delete_suspended_run_in_tx(
+                        conn, session_id, run_id,
+                    )
+                    .map_err(|e| anyhow::anyhow!(e))
+                });
+                return Err(
+                    "Saved Code Mode continuation no longer matches the active runtime."
+                        .to_string(),
+                );
+            }
+            let result = handle.resume(run_id, &saved.snapshot, cancelled.clone())?;
+            let bindings = handle.bindings(cancelled)?;
+            self.db
+                .immediate(|conn| {
+                    crate::codemode::repl::store::delete_suspended_run_in_tx(
+                        conn, session_id, run_id,
+                    )
+                    .map_err(|e| anyhow::anyhow!(e))
+                })
+                .map_err(|e| e.to_string())?;
+            return Ok(CellOutcome {
+                cell_counter: bindings
+                    .iter()
+                    .map(|binding| binding.last_cell)
+                    .max()
+                    .unwrap_or(0),
+                bindings,
+                result,
+            });
+        }
+        handle.eval_cell(run_id, code, bindings, cancelled)
+    }
+
+    pub(super) fn commit_outcome(
         &self,
         entry: &Entry,
         st: &mut EntryState,
         session_id: &str,
         message_id: Option<&str>,
-        run_id: &str,
-        code: &str,
-        bindings: &[(String, Json)],
-        cancel: Option<CancellationToken>,
+        outcome: CellOutcome,
+        _cancel: Option<CancellationToken>,
     ) -> ExecResult {
-        let outcome = {
-            let handle = st.handle.as_ref().expect("handle acquired");
-            handle.eval_cell(run_id, code, bindings, entry.cancel.clone())
-        };
-        let outcome: CellOutcome = match outcome {
-            Ok(o) => o,
-            Err(e) => {
-                // Session died mid-cell: evict, commit nothing (persisted row stands).
-                if let Some(handle) = st.handle.take() {
-                    forget_handle(handle, entry.cancel.clone());
-                }
-                st.store = None;
-                return ExecResult::Failure {
-                    error: oc_codemode::interp::errors::Diagnostic::new(
-                        oc_codemode::interp::errors::DiagnosticKind::ExecutionFailure,
-                        e,
-                    ),
-                    logs: None,
-                    truncated: false,
-                    tool_calls: Vec::new(),
-                };
-            }
-        };
-        let _ = cancel;
         let result = outcome.result;
         // Commit (upstream commitEntry): skip the empty first cell, spill cold
         // bindings, then snapshot + save in one transaction.

@@ -104,6 +104,94 @@ async fn a_restarted_server_wakes_the_parent_a_stopped_one_left_behind() {
     );
 }
 
+/// b6dd1d3f39 (#68382): a still-running backgrounded Code Mode script that this boot cannot
+/// resume (no saved continuation) reports its interruption notice with a wake, so an idle
+/// non-worker owner actually runs and reads it instead of the notice sitting unpromoted.
+#[tokio::test]
+async fn failed_codemode_resume_wakes_idle_owner_at_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let global = test_global(tmp.path());
+    let db_path = global.data.join("opencode.db");
+    let work = global.data.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(
+        work.join("opencode.json"),
+        r#"{"experimental":{"full_codemode":true}}"#,
+    )
+    .unwrap();
+    let directory = work.display().to_string();
+    {
+        let db = oc_storage::Database::open(&db_path, &global.data).unwrap();
+        db.with(|c| {
+            c.execute_batch(
+                "INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('global', '/', 0, 0, '[]');",
+            )?;
+            c.execute(
+                "INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated) VALUES ('ses_owner', 'global', 's', ?1, 'v', 1, 1)",
+                [&directory],
+            )?;
+            c.execute(
+                "INSERT INTO job (notification_id, id, session_id, kind, title, status, recovery, time_created, time_updated) \
+                 VALUES ('msg_cm_failed', 'cm_failed', 'ses_owner', 'codemode', 'Script', 'running', \
+                         '{\"kind\":\"codemode\",\"sessionID\":\"ses_owner\",\"jobID\":\"cm_failed\"}', 0, 0)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    let db = oc_storage::Database::open(&db_path, &global.data).unwrap();
+    let app = App::new(global, db, "2.4.6");
+    let engine = crate::runner::Engine::new(app.clone(), &crate::services::default_services(&app));
+    engine.install();
+    let mut events = app.bus.subscribe();
+    engine
+        .resume_suspended()
+        .await
+        .expect("boot sweep succeeds");
+
+    // The notice is admitted and its outbox row acknowledged…
+    let notices = crate::inbox::list(&app.bus, "ses_owner").unwrap_or_default();
+    let messages = app.db.session_messages("ses_owner").unwrap_or_default();
+    let admitted = notices.iter().any(|row| row.kind == "synthetic")
+        || messages.iter().any(|(_, m)| {
+            matches!(m, oc_schema::Message::Synthetic { text, .. } if text.contains("Interrupted by server restart"))
+        });
+    assert!(admitted, "interruption notice admitted for the owner");
+    assert!(
+        app.jobs
+            .pending_background()
+            .iter()
+            .all(|row| row["id"] != "cm_failed"),
+        "job row completed after delivery"
+    );
+
+    // …and the deferred wake starts the idle owner's execution so it can read the notice.
+    let started = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            match events.recv().await {
+                Ok(ev) => {
+                    if ev.kind == "session.execution.started"
+                        && ev.data.get("sessionID").and_then(Value::as_str) == Some("ses_owner")
+                    {
+                        return;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => {
+                    panic!("bus closed before execution started")
+                }
+            }
+        }
+    })
+    .await;
+    assert!(
+        started.is_ok(),
+        "failed-resume notice never woke the idle owner"
+    );
+}
+
 /// Combined live-provider recovery (G7): a real provider stream (local stub)
 /// drives parent → subagent tool → child blocked mid-stream; Engine A is
 /// shut down mid-child; Engine B resumes the child against the same stub,

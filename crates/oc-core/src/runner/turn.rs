@@ -15,15 +15,39 @@ use crate::coordinator::DrainError;
 use crate::retry::Policy;
 use crate::runner::check::LocalTools;
 use crate::step;
-use crate::step::{Outcome, StepError, ToolRunner};
+use crate::step::{Outcome, StepError};
 
 impl Engine {
+    pub(crate) async fn resume_codemode_job(
+        self: &Arc<Self>,
+        session_id: &str,
+        message_id: &str,
+        job_id: String,
+        notification_id: String,
+        call_id: String,
+        code: String,
+    ) -> anyhow::Result<()> {
+        let selected = self.select(session_id).await?;
+        let loaded = self.load(selected).await?;
+        self.tool_runner(&loaded, message_id, None)
+            .resume_codemode_job(
+                job_id,
+                call_id,
+                message_id.to_string(),
+                code,
+                notification_id,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| anyhow::anyhow!(error.message))
+    }
+
     pub(super) fn tool_runner(
         self: &Arc<Self>,
         loaded: &Loaded,
         assistant: &str,
         renamed: Option<HashMap<String, String>>,
-    ) -> Arc<dyn ToolRunner> {
+    ) -> Arc<LocalTools> {
         let entries = &loaded.sel.location.entries;
         // The location's web search registry with its config selection (`opencode.config.websearch`).
         if let Some(selection) = crate::plugins::config_websearch_selection(entries)

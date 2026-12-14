@@ -320,6 +320,51 @@ impl App {
     /// Periodic work: toasts, leader timeout, interrupt reset, shell polling.
     pub fn tick(&mut self) {
         self.frame += 1;
+        let now = Instant::now();
+        let interval = crate::app::media::frame_interval();
+        if self
+            .video_last_frame
+            .is_none_or(|last| now.duration_since(last) >= interval)
+        {
+            let elapsed = self
+                .video_last_frame
+                .map_or(interval, |last| now.duration_since(last));
+            self.video_last_frame = Some(now);
+            let viewer = self
+                .dialogs
+                .last_mut()
+                .and_then(|d| match &mut d.body {
+                    crate::ui::dialog::Body::Media(v) => Some(v.as_mut()),
+                    _ => None,
+                })
+                .or(self.pip_media.as_mut());
+            if let Some(viewer) = viewer
+                && viewer.playing
+                && viewer
+                    .items
+                    .get(viewer.index)
+                    .is_some_and(|item| item.kind == crate::app::media::MediaKind::Video)
+            {
+                let next = viewer
+                    .position_ms
+                    .saturating_add(elapsed.as_millis() as u64);
+                if let Some(duration) = viewer.duration_ms.filter(|duration| *duration > 0)
+                    && next >= duration
+                {
+                    if viewer.looping {
+                        viewer.position_ms = next % duration;
+                    } else {
+                        viewer.position_ms = duration.saturating_sub(1);
+                        viewer.playing = false;
+                    }
+                } else {
+                    viewer.position_ms = next;
+                }
+                viewer.invalidate_frame();
+                self.dirty = true;
+            }
+        }
+        self.reconcile_media_audio();
         self.watch_config();
         self.usage_tick();
         self.goal_tick();
@@ -384,6 +429,12 @@ impl App {
     /// Whether any animation needs periodic redraws.
     pub fn animating(&self) -> bool {
         self.running()
+            || self.inline_video_active
+            || self.pip_media.as_ref().is_some_and(|v| v.playing)
+            || self
+                .dialogs
+                .last()
+                .is_some_and(|d| matches!(&d.body, crate::ui::dialog::Body::Media(v) if v.playing))
             || self.toast.is_some()
             || self.pending_deadline.is_some()
             || self.connection != ConnStatus::Connected

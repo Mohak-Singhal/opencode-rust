@@ -160,6 +160,10 @@ impl Engine {
         if let Some(handle) = self.home_memories.lock().remove(directory) {
             handle.abort();
         }
+        // `instance.ts` scope close: evict warm REPL entries tagged with this location.
+        if let Some(repl) = &self.app.sessions.repl {
+            repl.forget_location(directory);
+        }
         crate::console_config::forget(directory);
         crate::console_artifacts::sync(directory, None);
         crate::console_watches::sync(

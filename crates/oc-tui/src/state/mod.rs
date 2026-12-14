@@ -114,7 +114,7 @@ impl KeyedStore {
     }
     fn valid(key: &str) -> bool {
         regex::Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
-            .unwrap()
+            .expect("constant regex")
             .is_match(key)
     }
     pub fn get(&self, key: &str) -> Option<Value> {

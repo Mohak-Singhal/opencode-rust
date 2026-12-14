@@ -238,6 +238,16 @@ impl App {
             "stats.open" => self.open_stats(),
             "session.move" => self.open_worktrees_dialog(),
             "prompt.images.view" => return self.view_prompt_images(),
+            "session.media.view" => return self.view_session_media(),
+            "media.pip.toggle"
+            | "media.pip.expand"
+            | "media.pip.close"
+            | "media.pip.move.left"
+            | "media.pip.move.right"
+            | "media.pip.move.up"
+            | "media.pip.move.down" => {
+                return self.media_pip_command(id);
+            }
             "prompt.skills" => self.open_skills_dialog(),
             "prompt.stash" => {
                 if self.editor.is_empty() {

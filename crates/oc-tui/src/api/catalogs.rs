@@ -10,6 +10,17 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 impl Client {
+    /// Read a file from the server's machine (`GET /api/fs/read/*`), used for remote file-backed media.
+    pub async fn fs_read(&self, path: &str, directory: Option<&str>) -> anyhow::Result<Vec<u8>> {
+        let path = urlencode(path);
+        let request = self.loc(
+            self.request(Method::GET, &format!("/api/fs/read/{path}")),
+            directory,
+        );
+        let response = self.send(request).await?;
+        Ok(response.bytes().await?.to_vec())
+    }
+
     pub async fn location_get(&self, dir: Option<&str>) -> anyhow::Result<LocationInfo> {
         self.json(self.loc(self.request(Method::GET, "/api/location"), dir))
             .await

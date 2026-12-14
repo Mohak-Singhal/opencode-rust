@@ -88,6 +88,9 @@ pub struct Experimental {
     /// Flag: machine-qualified tool paths (2.4.1; accepted, not ported yet).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machines: Option<bool>,
+    /// Iroh relay servers for machine links: `false` or `[]` disables relays, omitted uses public relays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine_relays: Option<MachineRelays>,
     /// Flag: the home folder's memory workspace (2.4.1; accepted, not ported yet).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub home_memory: Option<bool>,
@@ -174,6 +177,7 @@ impl Decode for Experimental {
             full_codemode: opt(o, "full_codemode")?,
             codemode_agents: opt(o, "codemode_agents")?,
             machines: opt(o, "machines")?,
+            machine_relays: opt(o, "machine_relays")?,
             home_memory: opt(o, "home_memory")?,
             project_overlay: opt(o, "project_overlay")?,
             opencode_api: opt(o, "opencode_api")?,
@@ -189,6 +193,81 @@ impl Decode for Experimental {
             policies: opt(o, "policies")?,
         })
     }
+}
+
+#[cfg(test)]
+mod machine_relay_tests {
+    use super::*;
+
+    #[test]
+    fn machine_relays_decode_and_serialize_in_both_supported_forms() {
+        let disabled =
+            Experimental::decode(&serde_json::json!({ "machine_relays": false })).unwrap();
+        assert_eq!(
+            disabled.machine_relays,
+            Some(MachineRelays::Disabled(false))
+        );
+        assert_eq!(
+            serde_json::to_value(disabled).unwrap()["machine_relays"],
+            serde_json::json!(false)
+        );
+
+        let custom = Experimental::decode(&serde_json::json!({
+            "machine_relays": ["https://relay.example"]
+        }))
+        .unwrap();
+        assert_eq!(
+            custom.machine_relays,
+            Some(MachineRelays::Custom(vec!["https://relay.example".into()]))
+        );
+        assert_eq!(
+            serde_json::to_value(custom).unwrap()["machine_relays"],
+            serde_json::json!(["https://relay.example"])
+        );
+        assert!(Experimental::decode(&serde_json::json!({ "machine_relays": true })).is_none());
+        assert!(
+            Experimental::decode(&serde_json::json!({
+                "machine_relays": ["ftp://relay.example"]
+            }))
+            .is_none()
+        );
+    }
+}
+
+/// `experimental.machine_relays`: `false` disables relays; a string array selects custom relay URLs.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MachineRelays {
+    Disabled(bool),
+    Custom(Vec<String>),
+}
+
+impl Decode for MachineRelays {
+    fn decode(value: &Value) -> Option<Self> {
+        match value {
+            Value::Bool(false) => Some(Self::Disabled(false)),
+            Value::Array(_) => {
+                let urls = Vec::<String>::decode(value)?;
+                urls.iter()
+                    .all(|raw| valid_machine_relay_url(raw))
+                    .then_some(Self::Custom(urls))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn valid_machine_relay_url(raw: &str) -> bool {
+    if raw.bytes().any(|b| b.is_ascii_control() || b == b'\\') {
+        return false;
+    }
+    let Ok(url) = url::Url::parse(raw) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
 }
 
 /// `experimental.image_generate`: `boolean | {model?: Config.ModelSelection}`.

@@ -136,6 +136,7 @@ pub fn render(
         Body::Export(e) => export_lines(&lay, e),
         Body::Text(td) => text_lines(td, wu, area, lay.narrow, t, new_designs),
         Body::Image(p) => image_lines(p, wu, area, t, new_designs),
+        Body::Media(v) => super::lines::media_lines(v, wu, t, new_designs),
         Body::Choice(c) => {
             let (lines, at) = super::super::choice::lines(
                 c,

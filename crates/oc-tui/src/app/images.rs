@@ -9,7 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use serde_json::Value;
 
-use super::App;
+use super::{App, Toast};
 use crate::graphics::Fit;
 use crate::graphics::decode::{Loaded, Source};
 use crate::ui::dialog::{Body, Dialog, Size};
@@ -21,6 +21,59 @@ use crate::util::locale::{self, width as sw};
 const DEFAULT_FG: Color = Color::Rgb(255, 255, 255);
 
 impl App {
+    pub(super) fn media_pip_command(&mut self, id: &str) -> bool {
+        match id {
+            "media.pip.toggle" => {
+                let Some(viewer) = self.pip_media.as_mut() else {
+                    return false;
+                };
+                viewer.toggle_play();
+            }
+            "media.pip.close" => {
+                if self.pip_media.take().is_none() {
+                    return false;
+                }
+            }
+            "media.pip.expand" => {
+                let Some(pip) = self.pip_media.take() else {
+                    return false;
+                };
+                let Some(item) = pip.items.get(pip.index).cloned() else {
+                    return false;
+                };
+                let mut viewer = super::media::MediaViewer::new(vec![item], 0);
+                viewer.position_ms = pip.position_ms;
+                viewer.playing = pip.playing;
+                viewer.volume = pip.volume;
+                viewer.muted = pip.muted;
+                viewer.looping = pip.looping;
+                viewer.zoom = pip.zoom;
+                viewer.view_mode = pip.view_mode;
+                let mut dialog = Dialog::new("session-media", Body::Media(Box::new(viewer)));
+                dialog.size = Size::Large;
+                self.open_dialog(dialog);
+            }
+            "media.pip.move.left"
+            | "media.pip.move.right"
+            | "media.pip.move.up"
+            | "media.pip.move.down" => {
+                let Some(viewer) = self.pip_media.as_mut() else {
+                    return false;
+                };
+                let (dx, dy) = match id {
+                    "media.pip.move.left" => (-2, 0),
+                    "media.pip.move.right" => (2, 0),
+                    "media.pip.move.up" => (0, -1),
+                    _ => (0, 1),
+                };
+                viewer.move_pip(dx, dy);
+            }
+            _ => return false,
+        }
+        self.dirty = true;
+        true
+    }
+
     /// Rows of a transcript image strip, 0 while `session.image_preview` is off.
     pub fn session_image_height(&self) -> u16 {
         if self.config.bool("session.image_preview") == Some(true) {
@@ -36,15 +89,42 @@ impl App {
         prompt_images(&self.editor.info().files)
     }
 
+    /// Prompt attachments supported by the viewer, with video kinds retained for hidden `media:` URIs.
+    pub fn prompt_media(&self) -> Vec<(String, Option<String>, bool)> {
+        self.editor
+            .info()
+            .files
+            .iter()
+            .filter_map(|file| {
+                let uri = file.get("uri")?.as_str()?;
+                let mime = file.get("mime").and_then(Value::as_str);
+                let name = file.get("name").and_then(Value::as_str);
+                let kind = super::media::media_kind(mime, name)?;
+                Some((
+                    uri.to_string(),
+                    file.get("mention")
+                        .and_then(|m| m.get("text"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    kind == super::media::MediaKind::Video,
+                ))
+            })
+            .collect()
+    }
+
     /// The prompt's preview strip rows (`prompt.image_preview`), `inner` columns wide.
     pub(super) fn prompt_strip(&self, inner: u16) -> Option<Arc<Strip>> {
         if self.config.bool("prompt.image_preview") != Some(true) {
             return None;
         }
-        let imgs = self.prompt_images();
-        if imgs.is_empty() {
+        let media = self.prompt_media();
+        if media.is_empty() {
             return None;
         }
+        let imgs: Vec<(String, Option<String>)> = media
+            .iter()
+            .map(|(uri, mention, _)| (uri.clone(), mention.clone()))
+            .collect();
         let height = images::preview_height(self.size.1);
         let mut s = images::strip(
             imgs.iter().map(|(u, _)| u.clone()).collect(),
@@ -53,6 +133,7 @@ impl App {
             true,
         );
         s.mentions = imgs.into_iter().map(|(_, m)| m).collect();
+        s.videos = media.iter().map(|(_, _, video)| *video).collect();
         Some(Arc::new(s))
     }
 
@@ -87,15 +168,19 @@ impl App {
                 continue;
             };
             let bx = x0 + bx;
-            match self.images.get(uri) {
-                Loaded::Ready(p) => {
-                    self.gfx
-                        .draw_at(buf, &p, bx as i32, top, bw as u32, h, Fit::Cover, clip)
+            if strip.videos.get(j).copied().unwrap_or(false) {
+                self.draw_inline_video(buf, uri, bx, top, bw, h, clip, text_fg);
+            } else {
+                match self.images.get(uri) {
+                    Loaded::Ready(p) => {
+                        self.gfx
+                            .draw_at(buf, &p, bx as i32, top, bw as u32, h, Fit::Cover, clip)
+                    }
+                    Loaded::Failed => {
+                        center_text(buf, "No preview", bx, top, bw, strip.height, text_fg, clip)
+                    }
+                    Loaded::Pending => {}
                 }
-                Loaded::Failed => {
-                    center_text(buf, "No preview", bx, top, bw, strip.height, text_fg, clip)
-                }
-                Loaded::Pending => {}
             }
             self.image_box_hit(Rect::new(bx, top.max(0) as u16, bw, 0), top, strip, j, clip);
         }
@@ -111,6 +196,146 @@ impl App {
                     clip,
                 );
             }
+        }
+    }
+
+    // reason: each parameter is an independent input; a parameter struct would only rename them.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_inline_video(
+        &mut self,
+        buf: &mut Buffer,
+        uri: &str,
+        x: u16,
+        top: i32,
+        width: u16,
+        height: u32,
+        clip: Rect,
+        text_fg: Color,
+    ) {
+        if self.video_unavailable.contains(uri) {
+            center_text(
+                buf,
+                "Video unavailable",
+                x,
+                top,
+                width,
+                height as u16,
+                text_fg,
+                clip,
+            );
+            return;
+        }
+        let frame = *self.inline_video_frames.entry(uri.to_string()).or_default();
+        if self.inline_video_finished.contains(uri) {
+            let last = super::media::inline_frame_uri(uri, frame.saturating_sub(1));
+            if let Loaded::Ready(picture) = self.images.get(&last) {
+                self.gfx.draw_at(
+                    buf,
+                    &picture,
+                    x as i32,
+                    top,
+                    width as u32,
+                    height,
+                    Fit::Cover,
+                    clip,
+                );
+            }
+            return;
+        }
+        self.inline_video_active = true;
+        let interval = super::media::frame_interval().as_millis().max(1) as u64;
+        let key = super::media::inline_frame_uri(uri, frame);
+        match self.images.get(&key) {
+            Loaded::Ready(frame) => self.gfx.draw_at(
+                buf,
+                &frame,
+                x as i32,
+                top,
+                width as u32,
+                height,
+                Fit::Cover,
+                clip,
+            ),
+            Loaded::Failed | Loaded::Pending => {
+                if frame > 0 {
+                    let previous = super::media::inline_frame_uri(uri, frame - 1);
+                    if let Loaded::Ready(picture) = self.images.get(&previous) {
+                        self.gfx.draw_at(
+                            buf,
+                            &picture,
+                            x as i32,
+                            top,
+                            width as u32,
+                            height,
+                            Fit::Cover,
+                            clip,
+                        );
+                    } else {
+                        center_text(buf, "Video", x, top, width, height as u16, text_fg, clip);
+                    }
+                } else {
+                    center_text(buf, "Video", x, top, width, height as u16, text_fg, clip)
+                }
+            }
+        }
+        let task_key = uri.to_string();
+        let due = self
+            .inline_video_last_frame
+            .get(uri)
+            .is_none_or(|last| last.elapsed().as_millis() as u64 >= interval);
+        // Keep decoded-tile work bounded; the upstream media context also ranks and caps poster players so a long
+        // transcript cannot spawn a decoder for every visible video at once.
+        if due && self.video_requested.len() < 2 && self.video_requested.insert(task_key.clone()) {
+            let (client, cache, source, at, prefer_server, uri_key, frame_index) = (
+                self.client.clone(),
+                self.media.clone(),
+                uri.to_string(),
+                frame * interval,
+                !self.opts.local_server,
+                key.clone(),
+                frame,
+            );
+            let directory = self
+                .session()
+                .map(|session| session.location.directory.clone());
+            let unavailable_source = source.clone();
+            self.spawn(
+                async move {
+                    super::media::decode_video_frame(
+                        source,
+                        at,
+                        directory,
+                        prefer_server,
+                        client,
+                        cache,
+                        false,
+                    )
+                    .await
+                },
+                move |app, result| {
+                    app.images.resolve(
+                        &uri_key,
+                        result.as_ref().ok().map(|frame| frame.png.as_slice()),
+                    );
+                    if result.is_ok() {
+                        app.inline_video_frames
+                            .insert(task_key.clone(), frame_index + 1);
+                        app.inline_video_last_frame
+                            .insert(task_key.clone(), std::time::Instant::now());
+                    } else if frame_index == 0 {
+                        if app.video_unavailable.insert(unavailable_source) {
+                            app.toast(Toast::new(
+                                "warning",
+                                "Video preview unavailable (ffmpeg is required)",
+                            ));
+                        }
+                    } else {
+                        app.inline_video_finished.insert(task_key.clone());
+                    }
+                    app.video_requested.remove(&task_key);
+                    app.dirty = true;
+                },
+            );
         }
     }
 
@@ -164,17 +389,107 @@ impl App {
         else {
             return;
         };
+        if let Some(uri) = uris.get(index)
+            && let Some(sid) = self.session_id()
+        {
+            let directory = self
+                .session()
+                .map(|session| session.location.directory.clone());
+            let items =
+                super::media::collect_media_at(self.store.messages(sid), directory.as_deref());
+            if let Some(position) = items
+                .iter()
+                .position(|item| item.uri == *uri && item.kind == super::media::MediaKind::Video)
+            {
+                let mut dialog = Dialog::new(
+                    "session-media",
+                    Body::Media(Box::new(super::media::MediaViewer::new(items, position))),
+                );
+                dialog.size = Size::Large;
+                self.open_dialog(dialog);
+                return;
+            }
+        }
+        if let Some(uri) = uris.get(index)
+            && uri.to_ascii_lowercase().starts_with("data:video/")
+        {
+            let item = super::media::MediaItem {
+                id: format!("inline:{index}"),
+                kind: super::media::MediaKind::Video,
+                mime: String::new(),
+                uri: uri.clone(),
+                name: None,
+                directory: None,
+            };
+            let mut dialog = Dialog::new(
+                "session-media",
+                Body::Media(Box::new(super::media::MediaViewer::new(vec![item], 0))),
+            );
+            dialog.size = Size::Large;
+            self.open_dialog(dialog);
+            return;
+        }
         self.open_image_preview(uris, mentions, index);
     }
 
     /// `prompt.images.view`: the preview of the prompt's images, from the first.
     pub(super) fn view_prompt_images(&mut self) -> bool {
-        let imgs = self.prompt_images();
-        if imgs.is_empty() {
+        let media = self.prompt_media();
+        if media.is_empty() {
             return false;
         }
-        let (uris, mentions) = imgs.into_iter().unzip();
-        self.open_image_preview(uris, mentions, 0);
+        if media.iter().any(|(_, _, video)| *video) {
+            let items = media
+                .into_iter()
+                .enumerate()
+                .map(|(index, (uri, _, video))| super::media::MediaItem {
+                    id: format!("prompt:{index}"),
+                    kind: if video {
+                        super::media::MediaKind::Video
+                    } else {
+                        super::media::MediaKind::Image
+                    },
+                    mime: String::new(),
+                    uri,
+                    name: None,
+                    directory: None,
+                })
+                .collect();
+            let mut dialog = Dialog::new(
+                "prompt-media",
+                Body::Media(Box::new(super::media::MediaViewer::new(items, 0))),
+            );
+            dialog.size = Size::Large;
+            self.open_dialog(dialog);
+        } else {
+            let (uris, mentions) = media
+                .into_iter()
+                .map(|(uri, mention, _)| (uri, mention))
+                .unzip();
+            self.open_image_preview(uris, mentions, 0);
+        }
+        true
+    }
+
+    /// Open the session media gallery, including video attachments and tool-produced files.
+    pub(super) fn view_session_media(&mut self) -> bool {
+        let Some(sid) = self.session_id() else {
+            return false;
+        };
+        let directory = self
+            .session()
+            .map(|session| session.location.directory.clone());
+        let items = super::media::collect_media_at(self.store.messages(sid), directory.as_deref());
+        if items.is_empty() {
+            self.toast(super::Toast::new("info", "No session media to view"));
+            return true;
+        }
+        let mut dialog = Dialog::new(
+            "session-media",
+            Body::Media(Box::new(super::media::MediaViewer::new(items, 0))),
+        );
+        dialog.size = Size::Large;
+        self.open_dialog(dialog);
         true
     }
 

@@ -12,6 +12,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value as Json, json};
 
 use super::{WarmHandle, compress, decompress};
+#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+use oc_codemode::repl::BunReplSession;
 
 // ---------------------------------------------------------------------------
 // Tracked store (staged writes flushed inside the save transaction)
@@ -174,6 +176,155 @@ pub(super) fn load_row_db(db: &Database, session_id: &str) -> Option<SessionRow>
     .flatten()
 }
 
+/// Durable continuation snapshot for a live Bun Code Mode cell. The snapshot contains the in-flight
+/// psychoscript run(s); one row per run ID lets restart replay each original execute call independently.
+#[derive(Clone, Debug)]
+pub struct SuspendedRun {
+    pub session_id: String,
+    pub run_id: String,
+    pub snapshot: Vec<u8>,
+    pub mode_key: String,
+    pub build: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct RunContext {
+    pub session_id: String,
+    pub run_id: String,
+    pub tool_call_id: String,
+    pub message_id: String,
+    pub code: String,
+}
+
+pub(super) fn run_context_db(db: &Database, session_id: &str, run_id: &str) -> Option<RunContext> {
+    db.with(|c| {
+        c.query_row(
+            "SELECT session_id, run_id, tool_call_id, message_id, code FROM codemode_repl_run_context WHERE session_id = ?1 AND run_id = ?2",
+            params![session_id, run_id],
+            |r| Ok(RunContext { session_id: r.get(0)?, run_id: r.get(1)?, tool_call_id: r.get(2)?, message_id: r.get(3)?, code: r.get(4)? }),
+        ).optional()
+    }).ok().flatten()
+}
+
+pub(super) fn save_run_context_in_tx(
+    conn: &Connection,
+    session_id: &str,
+    run_id: &str,
+    tool_call_id: &str,
+    message_id: &str,
+    code: &str,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO codemode_repl_run_context (session_id, run_id, tool_call_id, message_id, code) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(session_id, run_id) DO UPDATE SET tool_call_id = excluded.tool_call_id, message_id = excluded.message_id, code = excluded.code",
+        params![session_id, run_id, tool_call_id, message_id, code],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub(super) fn delete_run_context_in_tx(
+    conn: &Connection,
+    session_id: &str,
+    run_id: &str,
+) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM codemode_repl_run_context WHERE session_id = ?1 AND run_id = ?2",
+        params![session_id, run_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub(super) fn delete_run_context_session_in_tx(
+    conn: &Connection,
+    session_id: &str,
+) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM codemode_repl_run_context WHERE session_id = ?1",
+        params![session_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub(super) fn suspended_run_db(
+    db: &Database,
+    session_id: &str,
+    run_id: &str,
+) -> Option<SuspendedRun> {
+    db.with(|c| {
+        c.query_row(
+            "SELECT session_id, run_id, snapshot, mode_key, build FROM codemode_repl_suspended_run WHERE session_id = ?1 AND run_id = ?2",
+            params![session_id, run_id],
+            |r| Ok(SuspendedRun {
+                session_id: r.get(0)?,
+                run_id: r.get(1)?,
+                snapshot: r.get(2)?,
+                mode_key: r.get(3)?,
+                build: r.get(4)?,
+            }),
+        ).optional()
+    }).ok().flatten()
+}
+
+pub(super) fn suspended_runs_for_session_db(db: &Database, session_id: &str) -> Vec<SuspendedRun> {
+    db.with(|c| {
+        let mut statement = c.prepare(
+            "SELECT session_id, run_id, snapshot, mode_key, build FROM codemode_repl_suspended_run WHERE session_id = ?1",
+        )?;
+        statement.query_map(params![session_id], |r| Ok(SuspendedRun {
+            session_id: r.get(0)?, run_id: r.get(1)?, snapshot: r.get(2)?, mode_key: r.get(3)?, build: r.get(4)?,
+        }))?.collect::<Result<Vec<_>, _>>()
+    }).unwrap_or_default()
+}
+
+// Only the Bun-backend suspend path writes suspended runs; kept in other builds for symmetry.
+#[cfg_attr(
+    not(all(feature = "bun-prototype", target_os = "macos")),
+    allow(dead_code)
+)]
+pub(super) fn save_suspended_runs_in_tx(
+    conn: &Connection,
+    session_id: &str,
+    run_ids: &[String],
+    snapshot: &[u8],
+    mode_key: &str,
+    build: &str,
+    now: i64,
+) -> Result<(), String> {
+    for run_id in run_ids {
+        conn.execute(
+            "INSERT INTO codemode_repl_suspended_run (session_id, run_id, snapshot, mode_key, build, time_updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(session_id, run_id) DO UPDATE SET snapshot = excluded.snapshot, mode_key = excluded.mode_key, build = excluded.build, time_updated = excluded.time_updated",
+            params![session_id, run_id, snapshot, mode_key, build, now],
+        ).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub(super) fn delete_suspended_run_in_tx(
+    conn: &Connection,
+    session_id: &str,
+    run_id: &str,
+) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM codemode_repl_suspended_run WHERE session_id = ?1 AND run_id = ?2",
+        params![session_id, run_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub(super) fn delete_suspended_session_in_tx(
+    conn: &Connection,
+    session_id: &str,
+) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM codemode_repl_suspended_run WHERE session_id = ?1",
+        params![session_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub(super) fn delete_orphan_blobs(conn: &Connection, hashes: &[String]) -> Result<(), String> {
     for hash in hashes {
         conn.execute(
@@ -188,6 +339,8 @@ pub(super) fn delete_orphan_blobs(conn: &Connection, hashes: &[String]) -> Resul
 /// Deletes the session row, its blob refs, and exclusively-owned blobs.
 /// Caller must already hold a transaction if atomicity with other writes matters.
 pub fn delete_persisted_in_tx(conn: &Connection, session_id: &str) -> Result<(), String> {
+    delete_suspended_session_in_tx(conn, session_id)?;
+    delete_run_context_session_in_tx(conn, session_id)?;
     conn.execute(
         "DELETE FROM codemode_repl_session WHERE session_id = ?1",
         params![session_id],
@@ -286,9 +439,13 @@ pub(super) fn save_row_in_tx(
 }
 
 /// Tears down a warm handle of either backend, given the entry cancel flag.
-pub(super) fn forget_handle(handle: WarmHandle, _cancelled: Arc<std::sync::atomic::AtomicBool>) {
-    match handle {
-        WarmHandle::Rust(handle) => handle.forget(),
+pub(super) fn forget_handle(
+    handle: Arc<WarmHandle>,
+    _cancelled: Arc<std::sync::atomic::AtomicBool>,
+) {
+    match handle.as_ref() {
+        // Dropping the final Arc disconnects and joins the actor off-thread.
+        WarmHandle::Rust(_) => {}
         #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
         WarmHandle::Bun(session) => {
             let _ = session.forget(_cancelled);

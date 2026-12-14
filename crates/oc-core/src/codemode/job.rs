@@ -27,6 +27,8 @@ pub const FOREGROUND: std::time::Duration = std::time::Duration::from_secs(120);
 pub struct Options {
     pub timeout_ms: Option<u64>,
     pub background: bool,
+    /// Existing durable notification ID when recovering a planned handoff.
+    pub notification_id: Option<String>,
     /// Persistent REPL service to mark this job background in (leaf-1.2.2).
     pub repl: Option<Arc<crate::codemode::repl::ReplService>>,
 }
@@ -185,13 +187,32 @@ pub async fn run(
         job_ctx
     };
     let run_output = output.clone();
+    let parked_repl = options.repl.clone();
+    let parked_session = session_id.clone();
+    let parked_id = id.clone();
     let run = Box::pin(async move {
         let cancel = job_ctx.cancel.clone();
         let _interrupt = cancel.clone().drop_guard();
         match execute(job_ctx).await {
             Err(error) => {
+                // A planned PTY handoff stores a resumable cell snapshot before the execute future is interrupted.
+                // Keep this job (and its durable Running row) parked while that snapshot exists. Parking only
+                // returns when a failed handoff released the job: no next server will report this script, so it
+                // settles as failed rather than leaving its notice to a restart (#68400).
+                let mut parked = false;
+                if error.kind == ToolErrorKind::Interrupted
+                    && let Some(repl) = parked_repl
+                    && repl.has_suspended_run(&parked_session, &parked_id)
+                {
+                    parked = true;
+                    while repl.has_suspended_run(&parked_session, &parked_id) {
+                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                    }
+                }
                 let _ = result_tx.send(Some(Err(error.clone())));
-                if error.kind == ToolErrorKind::Interrupted {
+                if parked {
+                    Err("Interrupted by server restart.".into())
+                } else if error.kind == ToolErrorKind::Interrupted {
                     Err(error.message)
                 } else {
                     Err(run_output.truncate(error.model_message()))
@@ -227,7 +248,7 @@ pub async fn run(
             session_id: session_id.clone(),
             job_id: id.clone(),
         }),
-        notification_id: None,
+        notification_id: options.notification_id.clone(),
         background: false,
         run,
     });
@@ -247,10 +268,15 @@ pub async fn run(
             }
         }
     };
-    if let Some(JobBlockResult::Finished(_)) = &blocked {
+    if let Some(JobBlockResult::Finished(info)) = &blocked {
         cancel_job.armed = false;
         if let Some(repl) = &options.repl {
             repl.unmark_background(&id);
+        }
+        // A cancelled job's run ends interrupted, so waiting on its result would deadlock when the
+        // stop came from inside a child agent (#68387): the call ends interrupted at once.
+        if info.status == JobStatus::Cancelled {
+            return Err(ToolError::interrupted());
         }
         // A job cancelled before its script settled has no result: the call ends interrupted.
         let settled = result_rx
@@ -295,16 +321,25 @@ async fn report(
     let Some(info) = app.jobs.wait(&id).await else {
         return;
     };
-    // Session removal cancels the job and removes its outbox row.
-    if info.status == JobStatus::Cancelled {
+    // Session removal or worker teardown cancels the job and removes its outbox row: silent. A caller
+    // cancel is reported like any other outcome (#68400).
+    let caller_cancelled =
+        info.status == JobStatus::Cancelled && app.jobs.is_cancelled_by_caller(&id);
+    if info.status == JobStatus::Cancelled && !caller_cancelled {
         return;
     }
     // Synthetic messages carry text: the script's file results are saved instead of put in its inbox as base64.
-    let exit = result
-        .wait_for(Option::is_some)
-        .await
-        .ok()
-        .and_then(|exit| exit.clone());
+    // A caller-cancelled run may never send its result (its future is dropped with the cancel), so the
+    // cancelled notice is built from the job info alone.
+    let exit = if caller_cancelled {
+        None
+    } else {
+        result
+            .wait_for(Option::is_some)
+            .await
+            .ok()
+            .and_then(|exit| exit.clone())
+    };
     let files: Vec<(String, String)> = match &exit {
         Some(Ok(result)) => result
             .content
@@ -399,6 +434,7 @@ async fn deliver(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn single_text_result_uses_the_bounding_fast_path_only_when_not_already_truncated() {
@@ -458,5 +494,296 @@ mod tests {
             json!({ "jobID": "cm_5" })
         );
         assert!(id().starts_with("cm_"));
+    }
+
+    #[tokio::test]
+    async fn recovered_job_keeps_its_job_and_notification_ids_in_background() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut global = oc_util::Global::resolve();
+        global.data = temp.path().join("data");
+        std::fs::create_dir_all(&global.data).unwrap();
+        let db =
+            oc_storage::Database::open(&global.data.join("opencode.db"), &global.data).unwrap();
+        let app = App::new(global, db, "test");
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let host = Arc::new(crate::host::CoreHost {
+            app: app.clone(),
+            skills: Arc::new(Vec::new()),
+            mcp_skill_entries: Arc::new(parking_lot::RwLock::new(Default::default())),
+            mcp: None,
+            location: None,
+            engine: None,
+            blocking_parent: None,
+            opencode_api_enabled: false,
+        });
+        let ctx = ToolContext {
+            automation_id: None,
+            session_id: "ses_recovered".into(),
+            message_id: "msg_original".into(),
+            call_id: "call_original".into(),
+            agent: "build".into(),
+            directory: PathBuf::from("/tmp"),
+            worktree: PathBuf::from("/tmp"),
+            project_id: "global".into(),
+            workspace_id: None,
+            global: app.global.clone(),
+            cancel: CancellationToken::new(),
+            stop: oc_tools::Stop::none(),
+            progress: Arc::new(|_| {}),
+            config: Arc::new(oc_tools::tool::ToolConfig::default()),
+            host,
+            codemode: false,
+        };
+        let job_id = "cm_recovered".to_string();
+        let notification_id = "msg_recovered_notification".to_string();
+        let execute: Execute = Box::new(move |_| {
+            Box::pin(async move {
+                let _ = release_rx.await;
+                Ok(ToolResult::text("continued"))
+            })
+        });
+        let result = run(
+            app.clone(),
+            job_id.clone(),
+            ctx,
+            Output {
+                max_lines: 100,
+                max_bytes: 10_000,
+                data: temp.path().to_path_buf(),
+            },
+            execute,
+            Options {
+                background: true,
+                notification_id: Some(notification_id.clone()),
+                ..Options::default()
+            },
+        )
+        .await
+        .expect("background recovery returns the normal receipt");
+        assert_eq!(result.metadata.unwrap().get("jobID"), Some(&json!(job_id)));
+        let row = app
+            .jobs
+            .pending_background()
+            .into_iter()
+            .find(|row| row["id"] == job_id)
+            .expect("recovered job remains pending");
+        assert_eq!(row["notificationID"], notification_id);
+        assert_eq!(row["recovery"]["jobID"], job_id);
+        assert_eq!(row["status"], "running");
+        let _ = release_tx.send(());
+        let _ = app.jobs.wait("cm_recovered").await;
+    }
+
+    #[tokio::test]
+    async fn cancelled_foreground_job_settles_the_call_without_waiting_for_its_result() {
+        // #68387: a job stopped from inside a child agent settles cancelled while its run
+        // future is still in flight (and will never send a result). The blocked call must
+        // end interrupted instead of waiting on that result forever.
+        let temp = tempfile::tempdir().unwrap();
+        let mut global = oc_util::Global::resolve();
+        global.data = temp.path().join("data");
+        std::fs::create_dir_all(&global.data).unwrap();
+        let db =
+            oc_storage::Database::open(&global.data.join("opencode.db"), &global.data).unwrap();
+        let app = App::new(global, db, "test");
+        let host = Arc::new(crate::host::CoreHost {
+            app: app.clone(),
+            skills: Arc::new(Vec::new()),
+            mcp_skill_entries: Arc::new(parking_lot::RwLock::new(Default::default())),
+            mcp: None,
+            location: None,
+            engine: None,
+            blocking_parent: None,
+            opencode_api_enabled: false,
+        });
+        let ctx = ToolContext {
+            automation_id: None,
+            session_id: "ses_child_stop".into(),
+            message_id: "msg_child_stop".into(),
+            call_id: "call_child_stop".into(),
+            agent: "build".into(),
+            directory: PathBuf::from("/tmp"),
+            worktree: PathBuf::from("/tmp"),
+            project_id: "global".into(),
+            workspace_id: None,
+            global: app.global.clone(),
+            cancel: CancellationToken::new(),
+            stop: oc_tools::Stop::none(),
+            progress: Arc::new(|_| {}),
+            config: Arc::new(oc_tools::tool::ToolConfig::default()),
+            host,
+            codemode: false,
+        };
+        let job_id = "cm_child_stop".to_string();
+        let execute: Execute = Box::new(move |_| Box::pin(std::future::pending::<Exit>()));
+        let run_app = app.clone();
+        let run_job_id = job_id.clone();
+        let call = tokio::spawn(async move {
+            run(
+                run_app,
+                run_job_id,
+                ctx,
+                Output {
+                    max_lines: 100,
+                    max_bytes: 10_000,
+                    data: temp.path().to_path_buf(),
+                },
+                execute,
+                Options {
+                    background: false,
+                    timeout_ms: Some(60_000),
+                    ..Options::default()
+                },
+            )
+            .await
+        });
+        // Let the call start and block on its job, then stop the job as a child agent would.
+        while app.jobs.get(&job_id).is_none() {
+            tokio::task::yield_now().await;
+        }
+        app.jobs.cancel(&job_id);
+        let exit = tokio::time::timeout(std::time::Duration::from_secs(5), call)
+            .await
+            .expect("cancelled foreground call settles instead of deadlocking")
+            .unwrap();
+        assert_eq!(exit.unwrap_err().kind, ToolErrorKind::Interrupted);
+    }
+
+    fn bg_test_app() -> (tempfile::TempDir, Arc<App>) {
+        let temp = tempfile::tempdir().unwrap();
+        let mut global = oc_util::Global::resolve();
+        global.data = temp.path().join("data");
+        std::fs::create_dir_all(&global.data).unwrap();
+        let db =
+            oc_storage::Database::open(&global.data.join("opencode.db"), &global.data).unwrap();
+        let app = App::new(global, db, "test");
+        (temp, app)
+    }
+
+    fn seed_session(app: &App, session_id: &str) {
+        app.db
+            .with(|c| {
+                c.execute_batch(
+                    "INSERT OR IGNORE INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('global', '/project', 0, 0, '[]');",
+                )?;
+                c.execute(
+                    "INSERT OR IGNORE INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated) VALUES (?1, 'global', ?1, '/project', 'test', 0, 0)",
+                    rusqlite::params![session_id],
+                )?;
+                Ok(())
+            })
+            .expect("seed session");
+    }
+
+    fn bg_ctx(app: &Arc<App>, session_id: &str) -> ToolContext {
+        ToolContext {
+            automation_id: None,
+            session_id: session_id.into(),
+            message_id: format!("msg_{session_id}"),
+            call_id: format!("call_{session_id}"),
+            agent: "build".into(),
+            directory: PathBuf::from("/tmp"),
+            worktree: PathBuf::from("/tmp"),
+            project_id: "global".into(),
+            workspace_id: None,
+            global: app.global.clone(),
+            cancel: CancellationToken::new(),
+            stop: oc_tools::Stop::none(),
+            progress: Arc::new(|_| {}),
+            config: Arc::new(oc_tools::tool::ToolConfig::default()),
+            host: Arc::new(crate::host::CoreHost {
+                app: app.clone(),
+                skills: Arc::new(Vec::new()),
+                mcp_skill_entries: Arc::new(parking_lot::RwLock::new(Default::default())),
+                mcp: None,
+                location: None,
+                engine: None,
+                blocking_parent: None,
+                opencode_api_enabled: false,
+            }),
+            codemode: false,
+        }
+    }
+
+    async fn start_pending_background(
+        app: &Arc<App>,
+        temp: &tempfile::TempDir,
+        session_id: &str,
+    ) -> String {
+        seed_session(app, session_id);
+        let execute: Execute = Box::new(move |_| Box::pin(std::future::pending::<Exit>()));
+        let receipt = run(
+            app.clone(),
+            format!("cm_{session_id}"),
+            bg_ctx(app, session_id),
+            Output {
+                max_lines: 100,
+                max_bytes: 10_000,
+                data: temp.path().to_path_buf(),
+            },
+            execute,
+            Options {
+                background: true,
+                ..Options::default()
+            },
+        )
+        .await
+        .expect("background script starts");
+        receipt
+            .metadata
+            .and_then(|m| m.get("jobID").cloned())
+            .and_then(|v| v.as_str().map(str::to_string))
+            .expect("receipt carries the job id")
+    }
+
+    fn synthetic_notices(app: &App, session_id: &str) -> Vec<crate::inbox::InboxRow> {
+        crate::inbox::list(&app.bus, session_id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|row| row.kind == "synthetic")
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn caller_cancel_of_background_script_delivers_cancelled_notice() {
+        let (temp, app) = bg_test_app();
+        let job_id = start_pending_background(&app, &temp, "ses_bg_cancel").await;
+        app.jobs.cancel(&job_id);
+        // The cancelled notice is admitted and the outbox row acknowledged.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let notices = synthetic_notices(&app, "ses_bg_cancel");
+            if !notices.is_empty() {
+                let metadata = &notices[0].payload["metadata"];
+                assert_eq!(metadata["jobID"], job_id);
+                assert_eq!(metadata["state"], "cancelled");
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "cancelled notice never arrived"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(
+            app.jobs
+                .pending_background()
+                .iter()
+                .all(|row| row["id"] != job_id),
+            "outbox row completed after delivery"
+        );
+    }
+
+    #[tokio::test]
+    async fn teardown_cancel_of_background_script_stays_silent() {
+        let (temp, app) = bg_test_app();
+        let job_id = start_pending_background(&app, &temp, "ses_bg_teardown").await;
+        app.jobs.cancel_session("ses_bg_teardown");
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert!(
+            synthetic_notices(&app, "ses_bg_teardown").is_empty(),
+            "teardown cancel must not wake the session it interrupted"
+        );
+        assert!(app.jobs.get(&job_id).is_none());
     }
 }

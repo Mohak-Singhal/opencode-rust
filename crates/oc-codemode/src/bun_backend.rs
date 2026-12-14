@@ -40,6 +40,17 @@ pub(crate) struct PinnedWorker {
     /// routes its result back here.
     suspend_waiters:
         std::collections::HashMap<String, std::sync::mpsc::Sender<Result<Json, String>>>,
+    /// Cell requests deposited while a sibling cell has the worker checked out: the
+    /// in-flight loop forwards each line to the same worker so co-active cells share
+    /// one psychoscript session instead of splitting onto a second worker.
+    forward_waiters: Vec<ForwardWaiter>,
+}
+
+/// A deposited cell request awaiting forwarding by the in-flight loop.
+pub(crate) struct ForwardWaiter {
+    pub(crate) req_id: u64,
+    pub(crate) line: Json,
+    pub(crate) reply: std::sync::mpsc::Sender<Result<Json, String>>,
 }
 
 impl PinnedWorker {

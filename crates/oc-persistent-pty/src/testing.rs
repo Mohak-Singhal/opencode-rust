@@ -122,7 +122,22 @@ fn exited(info: &Value) -> Value {
 impl FakeDaemon {
     /// Starts a fake registered in `directory` (`service.json`), with no processes.
     pub async fn start(directory: PathBuf) -> Arc<FakeDaemon> {
-        let socket = std::env::temp_dir().join(format!("ocpty-fake-{}.sock", uuid::Uuid::new_v4()));
+        // Short name on purpose: a UUID suffix under a long TMPDIR exceeds the
+        // 104-byte SUN_LEN limit on macOS and bind() fails with InvalidInput.
+        // Fall back to /tmp when even the short name would not fit.
+        static NEXT_SOCKET: AtomicUsize = AtomicUsize::new(0);
+        let name = format!(
+            "ocpty-fake-{}-{}.sock",
+            std::process::id(),
+            NEXT_SOCKET.fetch_add(1, Ordering::Relaxed)
+        );
+        let dir = std::env::temp_dir();
+        let dir = if dir.join(&name).as_os_str().len() >= 100 {
+            PathBuf::from("/tmp")
+        } else {
+            dir
+        };
+        let socket = dir.join(name);
         let listener = UnixListener::bind(&socket).expect("bind fake daemon socket");
         let fake = Arc::new(FakeDaemon {
             directory,

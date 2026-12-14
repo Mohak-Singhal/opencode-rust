@@ -13,6 +13,8 @@ use super::text::{Click, SLine, Seg};
 pub struct Strip {
     /// Every image of the strip (the preview dialog pages through them all).
     pub uris: Vec<String>,
+    /// Which boxes contain a video source (so the app can draw an extracted frame).
+    pub videos: Vec<bool>,
     /// `(x, width)` of the visible images' boxes.
     pub boxes: Vec<(u16, u16)>,
     /// `(x, width, label)` of the `+N more` box.
@@ -74,6 +76,7 @@ pub fn strip(uris: Vec<String>, height: u16, avail: u16, more_opens: bool) -> St
         (x, w, format!("+{} more", uris.len() - visible))
     });
     Strip {
+        videos: uris.iter().map(|uri| video_uri(uri)).collect(),
         uris,
         boxes,
         more,
@@ -81,6 +84,14 @@ pub fn strip(uris: Vec<String>, height: u16, avail: u16, more_opens: bool) -> St
         more_opens,
         mentions: vec![],
     }
+}
+
+fn video_uri(uri: &str) -> bool {
+    let lower = uri.to_ascii_lowercase();
+    lower.starts_with("data:video/")
+        || [".mp4", ".mov", ".m4v"]
+            .iter()
+            .any(|ext| lower.ends_with(ext))
 }
 
 /// `SessionImages`: `paddingTop 1`, the boxes, `paddingBottom 1`, every row starting with `prefix` and the boxes
@@ -94,10 +105,29 @@ pub fn session_lines(
     bg: Option<ratatui::style::Color>,
     click: Option<Click>,
 ) -> Vec<SLine> {
+    session_lines_typed(uris, vec![], height, left, avail, prefix, bg, click)
+}
+
+/// Like [`session_lines`], with explicit media-kind flags for `media:` refs whose URI hides the MIME type.
+// reason: each parameter is an independent input; a parameter struct would only rename them.
+#[allow(clippy::too_many_arguments)]
+pub fn session_lines_typed(
+    uris: Vec<String>,
+    videos: Vec<bool>,
+    height: u16,
+    left: u16,
+    avail: u16,
+    prefix: &[Seg],
+    bg: Option<ratatui::style::Color>,
+    click: Option<Click>,
+) -> Vec<SLine> {
     if uris.is_empty() {
         return vec![];
     }
     let mut s = strip(uris, height, avail, false);
+    if videos.len() == s.uris.len() {
+        s.videos = videos;
+    }
     for b in &mut s.boxes {
         b.0 += left;
     }

@@ -741,6 +741,26 @@ pub static DEFINITIONS: &[Definition] = &[
         description: "View image attachments",
     },
     Definition {
+        name: "session.media.view",
+        default: DefaultBinding::Str("<leader>i"),
+        description: "View session media",
+    },
+    Definition {
+        name: "media.pip.toggle",
+        default: DefaultBinding::Str("<leader>p"),
+        description: "Play or pause the picture-in-picture video",
+    },
+    Definition {
+        name: "media.pip.expand",
+        default: DefaultBinding::Str("<leader>o"),
+        description: "Open the picture-in-picture video in the media viewer",
+    },
+    Definition {
+        name: "media.pip.close",
+        default: DefaultBinding::Str("none"),
+        description: "Close the picture-in-picture video",
+    },
+    Definition {
         name: "prompt.skills",
         default: DefaultBinding::Str("none"),
         description: "Open skill selector",

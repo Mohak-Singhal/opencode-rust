@@ -13,8 +13,13 @@ const MAX_LENGTH: usize = 4_096;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Reach {
-    Url { url: String },
-    Iroh,
+    Url {
+        url: String,
+    },
+    Iroh {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relays: Option<Vec<String>>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,7 +99,7 @@ mod tests {
                 Reach::Url {
                     url: "http://127.0.0.1:4096".into(),
                 },
-                Reach::Iroh,
+                Reach::Iroh { relays: None },
             ],
         };
         let encoded = encode(&value);
@@ -116,6 +121,9 @@ mod tests {
                 .unwrap()
             )
         );
-        assert_eq!(decode(&with_unknown).unwrap().reach, vec![Reach::Iroh]);
+        assert_eq!(
+            decode(&with_unknown).unwrap().reach,
+            vec![Reach::Iroh { relays: None }]
+        );
     }
 }

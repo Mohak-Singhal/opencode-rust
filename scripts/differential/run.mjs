@@ -181,8 +181,22 @@ async function waitForLocationReady(baseUrl, password, locationDir, timeoutMs = 
           "x-opencode-directory": encodeURIComponent(locationDir),
         },
       });
-      if (res.ok) return;
-      lastErr = new Error(`GET /api/agent -> ${res.status}`);
+      if (res.ok) {
+        // Ready means fully activated, not just HTTP-ok: upstream answers with an
+        // empty agent list while its location plugins are still activating, and
+        // the browser plugin's agent transform (which appends its deny rules)
+        // lands after the built-in agents appear. Returning at the first ok
+        // made the agent cases race that activation (5 upstream rules vs the
+        // port's 7). Wait until the default agent carries the browser deny.
+        const body = await res.json().catch(() => null);
+        const agents = Array.isArray(body?.data) ? body.data : [];
+        const build = agents.find((agent) => agent?.id === "build");
+        const activated = agents.length > 0 && build?.permissions?.some((rule) => rule?.action === "browser");
+        if (activated) return;
+        lastErr = new Error("GET /api/agent ok but location activation incomplete");
+      } else {
+        lastErr = new Error(`GET /api/agent -> ${res.status}`);
+      }
     } catch (err) {
       lastErr = err;
     }

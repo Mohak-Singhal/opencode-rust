@@ -116,6 +116,8 @@ pub enum Body {
     Choice(Box<super::choice::ChoiceField>),
     /// `DialogImagePreview`: the app draws the image over the blank rows.
     Image(Box<super::images::ImagePreview>),
+    /// Session media gallery: images and playable video items with seek/play/PiP state.
+    Media(Box<crate::app::media::MediaViewer>),
 }
 
 /// One dialog on the host stack.

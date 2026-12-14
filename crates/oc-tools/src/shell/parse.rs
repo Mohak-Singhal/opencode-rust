@@ -66,7 +66,7 @@ const CWD: &[&str] = &[
 
 static POWERSHELL_PATH_FLAG_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^-(?:p(?:ath|at|a)?|lp|l(?:i(?:t(?:e(?:r(?:a(?:l(?:p(?:a(?:t(?:h)?)?)?)?)?)?)?)?)?)?|psp(?:a(?:t(?:h)?)?)?):?$")
-        .unwrap()
+        .expect("constant regex")
 });
 static POWERSHELL_LITERAL_FLAG_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^-(?:lp|l(?:i(?:t(?:e(?:r(?:a(?:l(?:p(?:a(?:t(?:h)?)?)?)?)?)?)?)?)?)?|psp(?:a(?:t(?:h)?)?)?):?$").expect("constant regex")
@@ -228,7 +228,7 @@ pub fn scan(command: &str, shell: &str, cwd: &str, home: &Path) -> Result<ScanRe
                         Regex::new(&format!(
                             "^[{JS_SPACE}]+(?:`(?:\\r\\n|\\r|\\n)[{JS_SPACE}]*)?"
                         ))
-                        .unwrap()
+                        .expect("constant regex")
                     });
                     let rest = resource.get(boundary..).unwrap_or("");
                     let separator = SEPARATOR.find(rest).map(|m| m.as_str()).unwrap_or(" ");
