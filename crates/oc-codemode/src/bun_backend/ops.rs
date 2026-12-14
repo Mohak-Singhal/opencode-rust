@@ -58,8 +58,6 @@ pub(crate) fn execute(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-
 /// Runs one session op and returns the worker's raw ExecResult. Unlike
 /// `execute`, session-op results are NOT pooled back when they carry a
 /// suspended snapshot (the worker session must stay resident for resume);
@@ -93,6 +91,7 @@ pub(crate) fn execute_op_raw(
     )
 }
 
+// reason: many independent inputs; kept as a flat parameter list like its callers.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_op(
     code: &str,
@@ -260,14 +259,14 @@ fn await_checked_out_suspend(sop: &SessionOp) -> Option<ExecResult> {
     if sop.op.as_deref() == Some("suspend") {
         if let Some(skey) = &sop.session_id {
             let checked_out = {
-                let sessions = pool_sessions().lock().unwrap();
+                let sessions = pool_sessions().lock();
                 sessions.get(skey).is_some_and(|pin| pin.inner.is_none())
             };
             if checked_out {
                 let run = sop.run_id.clone().unwrap_or_default();
                 let (tx, rx) = std::sync::mpsc::channel::<Result<Json, String>>();
                 {
-                    let mut sessions = pool_sessions().lock().unwrap();
+                    let mut sessions = pool_sessions().lock();
                     sessions
                         .entry(skey.clone())
                         .or_insert_with(|| PinnedWorker {
@@ -321,7 +320,7 @@ fn locate_worker() -> Result<(PathBuf, OsString), ExecResult> {
 fn take_pinned_worker(session_key: &Option<String>) -> Option<PooledWorker> {
     let mut pinned_taken: Option<PooledWorker> = None;
     if let Some(skey) = session_key {
-        let mut sessions = pool_sessions().lock().unwrap();
+        let mut sessions = pool_sessions().lock();
         let alive = sessions
             .get(skey)
             .map(|pin| pin.is_alive())

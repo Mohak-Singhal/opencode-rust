@@ -25,7 +25,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, mpsc};
+use parking_lot::Mutex;
+use std::sync::{Arc, mpsc};
 
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
@@ -64,10 +65,10 @@ impl MemorySessionStore {
         MemorySessionStore::default()
     }
     pub fn len(&self) -> usize {
-        self.map.lock().unwrap().len()
+        self.map.lock().len()
     }
     pub fn is_empty(&self) -> bool {
-        self.map.lock().unwrap().is_empty()
+        self.map.lock().is_empty()
     }
 }
 
@@ -76,7 +77,6 @@ impl SessionStore for MemorySessionStore {
         let hash = repl_hash(bytes);
         self.map
             .lock()
-            .unwrap()
             .entry(hash.clone())
             .or_insert_with(|| bytes.to_vec());
         hash
@@ -84,7 +84,6 @@ impl SessionStore for MemorySessionStore {
     fn get(&self, hash: &str) -> Result<Vec<u8>, String> {
         self.map
             .lock()
-            .unwrap()
             .get(hash)
             .cloned()
             .ok_or_else(|| format!("Missing REPL blob {hash}."))
@@ -636,7 +635,7 @@ impl BunReplSession {
         cancelled: Arc<AtomicBool>,
     ) -> Result<ExecResult, String> {
         let hash = repl_hash(snapshot);
-        if self.consumed.lock().unwrap().contains(&hash) {
+        if self.consumed.lock().contains(&hash) {
             return Err(format!(
                 "Suspended session snapshot for run {run_id} was already consumed."
             ));
@@ -649,7 +648,7 @@ impl BunReplSession {
             Some(snapshot.to_vec()),
             None,
         );
-        self.consumed.lock().unwrap().insert(hash);
+        self.consumed.lock().insert(hash);
         match result {
             Ok(v) => Ok(v),
             Err(e) => Err(e),
@@ -666,10 +665,9 @@ impl BunReplSession {
         if let Some(bytes) = snapshot {
             if is_suspended_session(bytes) {
                 let hash = repl_hash(bytes);
-                if !self.consumed.lock().unwrap().contains(&hash) {
+                if !self.consumed.lock().contains(&hash) {
                     self.dropped
                         .lock()
-                        .unwrap()
                         .entry(hash)
                         .or_default()
                         .insert(run_id.to_string());

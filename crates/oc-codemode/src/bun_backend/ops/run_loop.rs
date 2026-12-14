@@ -184,7 +184,7 @@ impl RunLoop<'_> {
             return;
         };
         let waiters: Vec<(String, SuspendReply)> = {
-            let mut sessions = pool_sessions().lock().unwrap();
+            let mut sessions = pool_sessions().lock();
             match sessions.get_mut(skey) {
                 Some(pin) => pin.suspend_waiters.drain().collect::<Vec<_>>(),
                 None => Vec::new(),
@@ -425,7 +425,7 @@ impl RunLoop<'_> {
             // session across ops. `forget` releases it.
             if forget {
                 if let Some(skey) = &session_key {
-                    pool_sessions().lock().unwrap().remove(skey);
+                    pool_sessions().lock().remove(skey);
                 }
                 worker.terminate();
             } else if let Some(skey) = &session_key {
@@ -453,7 +453,7 @@ impl RunLoop<'_> {
 
 /// Keeps `worker` resident as the pin for session `skey`.
 fn pin(skey: &str, worker: PooledWorker) {
-    let mut sessions = pool_sessions().lock().unwrap();
+    let mut sessions = pool_sessions().lock();
     sessions
         .entry(skey.to_string())
         .or_insert_with(|| PinnedWorker {

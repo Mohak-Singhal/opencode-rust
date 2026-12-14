@@ -5,7 +5,8 @@ use serde::Serialize;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ChildStdin;
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use parking_lot::Mutex;
+use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -51,6 +52,7 @@ impl PinnedWorker {
     fn is_alive(&self) -> bool {
         match &self.inner {
             // kill(pid, 0): exists (zombies included; reaped lazily on take).
+            // SAFETY: `kill` with signal 0 only checks that the pid exists and touches no memory.
             Some(w) => unsafe { libc::kill(w.child.id() as libc::pid_t, 0) == 0 },
             None => false,
         }

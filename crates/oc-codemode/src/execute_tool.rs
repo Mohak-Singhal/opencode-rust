@@ -1,7 +1,7 @@
 //! The `execute` tool as the agent sees it: name, description, input schema, result formatting, and progress
 //! rows. Port of `packages/core/src/codemode/tool.ts` (the parts that do not depend on core's tool registry).
 
-use std::sync::Mutex;
+use parking_lot::Mutex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json, json};
@@ -318,14 +318,14 @@ impl ProgressRows {
         Self::default()
     }
     fn start(&self, id: u64, entry: ExecuteCall) -> Vec<ExecuteCall> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let index = inner.0.len();
         inner.1.push((id, index));
         inner.0.push(entry);
         inner.0.clone()
     }
     fn settle(&self, id: u64, result: &CallResult) -> Option<Vec<ExecuteCall>> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let index = inner
             .1
             .iter()
@@ -356,7 +356,7 @@ impl ProgressRows {
     /// The execution was interrupted: calls still running settle as errors, as their `tool.after` would see the
     /// interruption. Returns whether a row changed.
     pub fn interrupt_running(&self) -> bool {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let mut changed = false;
         for row in inner
             .0
@@ -383,7 +383,7 @@ impl ProgressRows {
         }
     }
     pub fn rows(&self) -> Vec<ExecuteCall> {
-        self.inner.lock().unwrap().0.clone()
+        self.inner.lock().0.clone()
     }
 }
 
