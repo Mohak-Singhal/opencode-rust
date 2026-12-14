@@ -1,3 +1,5 @@
+//! Unit tests for `artifact`.
+
 use super::*;
 
 // ---- test service scaffolding -----------------------------------------------------------

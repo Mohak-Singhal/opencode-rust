@@ -1,0 +1,222 @@
+//! Per-location integrations: registration of the built-ins, ChatGPT credential migration, and OpenAI sign-in.
+
+use super::*;
+
+impl Models {
+    pub(super) fn location_integrations(&self, key: &str) -> Arc<LocationIntegrations> {
+        let mut created = false;
+        let state = self
+            .by_location
+            .lock()
+            .entry(key.to_string())
+            .or_insert_with(|| {
+                created = true;
+                let integrations = Integrations::new(self.store.clone());
+                integrations.set_lock_root(self.lock_root.lock().clone());
+                LocationIntegrations::new(integrations)
+            })
+            .clone();
+        if created && let Some(plugins) = self.plugins.read().as_ref() {
+            plugins.azure.register(key, state.integrations.clone());
+            plugins.local.register(key, state.integrations.clone());
+        }
+        state
+    }
+
+    /// The integration registry of location `key` (`None`: the location-less one).
+    pub fn integrations_for(&self, key: Option<&str>) -> Arc<Integrations> {
+        match key {
+            Some(key) => self.location_integrations(key).integrations.clone(),
+            None => self.integrations.clone(),
+        }
+    }
+
+    /// Drops the registry of a closed location (its attempts end with it, like upstream's scope).
+    pub fn close_location(&self, key: &str) {
+        self.by_location.lock().remove(key);
+        if let Some(plugins) = self.plugins.read().as_ref() {
+            plugins.openai.remove(key);
+            plugins.azure.remove(key);
+            plugins.local.unregister(key);
+            plugins.warming.close(key);
+            plugins.set_catalog(key, None);
+        }
+    }
+
+    /// How many times the catalog of location `key` (`None`: the default location) was built (a
+    /// cached catalog is reused until one of its inputs changes).
+    pub fn catalog_builds(&self, key: Option<&str>) -> u64 {
+        let state = match key {
+            Some(k) => self.by_location.lock().get(k).cloned(),
+            None => Some(self.default_location.clone()),
+        };
+        state.map_or(0, |s| s.builds.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Runs plugin `provider`/`model` transforms in catalog builds of plugin locations.
+    pub fn set_plugins(&self, plugins: Arc<crate::plugins::Plugins>) {
+        *self.plugins.write() = Some(plugins.clone());
+        plugins.local.set_models_dev(self.models_dev.clone());
+        for (key, state) in self.by_location.lock().iter() {
+            plugins.azure.register(key, state.integrations.clone());
+            plugins.local.register(key, state.integrations.clone());
+        }
+    }
+
+    /// Location `key`'s integration registry with the models.dev and built-in plugin registrations (methods and
+    /// OAuth implementations) applied, so its connections resolve before the location's catalog is built.
+    pub async fn prepared_integrations(&self, key: &str) -> Arc<Integrations> {
+        let state = self.location_integrations(key);
+        if let Ok(snapshots) = self.models_dev.get().await {
+            for spec in catalog::models_dev::integrations(&snapshots) {
+                if let Some(name) = &spec.name {
+                    state
+                        .integrations
+                        .update(&spec.id, |r| r.name = name.clone());
+                }
+                for m in &spec.methods {
+                    state.integrations.register_method(&spec.id, method(m));
+                }
+            }
+            self.register_builtin_integrations(&state, &snapshots, &[]);
+        }
+        state.integrations.clone()
+    }
+
+    /// The provider and web-search plugins' integration registrations (crate::integrations), replayed after the
+    /// models.dev ones on every catalog build, like upstream's integration State rebuild.
+    pub(super) fn register_builtin_integrations(
+        &self,
+        state: &Arc<LocationIntegrations>,
+        snapshots: &[catalog::models_dev::Snapshot],
+        sections: &[Value],
+    ) {
+        let integrations = &state.integrations;
+        let initial = snapshots.iter().filter_map(|s| {
+            s.info
+                .settings
+                .clone()
+                .map(|settings| (s.info.id.clone(), settings))
+        });
+        let environment = crate::integrations::Environment {
+            env: oc_ai::credentials::process_env(),
+            home: crate::integrations::global_home(),
+            settings: crate::integrations::settings(initial, sections),
+            azure_cli: which::which("az").is_ok(),
+        };
+        crate::integrations::register(integrations, &environment);
+        state.oauth.call_once(|| {
+            // chatgpt.ts:218-237: the saved client of the `openai` integration's active connection.
+            let chatgpt_client_id = oc_ai::credentials::flows::chatgpt::active_connection_client_id(
+                Arc::downgrade(integrations),
+            );
+            crate::integrations::register_oauth(
+                integrations,
+                crate::integrations::OAuthDeps {
+                    ctx: oc_ai::credentials::http::FlowContext::new(self.user_agent.clone()),
+                    env: oc_ai::credentials::process_env(),
+                    chatgpt_storage: Arc::new(PluginKv::new(
+                        self.db.clone(),
+                        "opencode.provider.chatgpt",
+                    )),
+                    chatgpt_client_id,
+                },
+            );
+        });
+    }
+
+    /// The ChatGPT plugin's startup migration (chatgpt.ts): token-sharing credentials saved under
+    /// the `chatgpt-browser` method move to `chatgpt-token-sharing`, and the models they carried move
+    /// to the plugin's storage unless it already has a valid copy. Runs once.
+    pub(super) async fn migrate_chatgpt_credentials(&self) {
+        use catalog::openai::{
+            INTEGRATION_ID, legacy_token_sharing, model_cache_key, remote_models,
+        };
+        self.chatgpt_migrated
+            .get_or_init(|| async {
+                let storage = PluginKv::new(self.db.clone(), catalog::openai::CHATGPT_PLUGIN_ID);
+                let Ok(saved) = self.store.list(INTEGRATION_ID).await else {
+                    return;
+                };
+                for credential in saved {
+                    let CredentialValue::Oauth {
+                        method_id,
+                        refresh,
+                        access,
+                        expires,
+                        metadata,
+                    } = &credential.value
+                    else {
+                        continue;
+                    };
+                    let Some((client_id, models, rest)) =
+                        legacy_token_sharing(method_id, metadata.as_ref())
+                    else {
+                        continue;
+                    };
+                    let key = model_cache_key(&client_id);
+                    let cached = oc_ai::credentials::KvStore::get(&storage, &key)
+                        .await
+                        .ok()
+                        .flatten();
+                    if let Some(models) = models
+                        && !remote_models(cached.as_ref())
+                    {
+                        let _ = oc_ai::credentials::KvStore::set(&storage, &key, models).await;
+                    }
+                    let value = CredentialValue::Oauth {
+                        method_id: oc_ai::credentials::flows::chatgpt::METHOD_ID.into(),
+                        refresh: refresh.clone(),
+                        access: access.clone(),
+                        expires: *expires,
+                        metadata: Some(rest),
+                    };
+                    let update = oc_ai::credentials::store::CredentialUpdate {
+                        label: None,
+                        value: Some(value),
+                    };
+                    if let Err(error) = self.store.update(&credential.id, update).await {
+                        tracing::warn!(%error, "failed to migrate a ChatGPT credential");
+                    }
+                }
+            })
+            .await;
+    }
+
+    /// The OpenAI provider plugins' loaded state for a location: how the `openai` integration's
+    /// active connection signs in, read from its stored credential without resolving it (`storedCredential`),
+    /// so loading never refreshes a token and a token that cannot be refreshed still signs in as its method
+    /// (keeping the token-sharing safeguards). Loaded again only when the active connection changes.
+    pub(super) async fn openai_sign_in(
+        &self,
+        state: &LocationIntegrations,
+    ) -> catalog::openai::SignIn {
+        let integrations = &state.integrations;
+        let connection = integrations
+            .active(catalog::openai::INTEGRATION_ID)
+            .await
+            .ok()
+            .flatten();
+        let key = connection.as_ref().map(|c| c.key());
+        if let Some((loaded, sign_in)) = &*state.openai.lock()
+            && *loaded == key
+        {
+            return sign_in.clone();
+        }
+        let credential = match &connection {
+            Some(oc_ai::credentials::integration::ConnectionInfo::Credential { id, .. }) => {
+                integrations
+                    .store()
+                    .get(id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|stored| stored.value)
+            }
+            _ => None,
+        };
+        let sign_in = catalog::openai::SignIn::from_connection(key.as_deref(), credential.as_ref());
+        *state.openai.lock() = Some((key, sign_in.clone()));
+        sign_in
+    }
+}

@@ -1,0 +1,337 @@
+//! Persisted REPL sessions: the tracked session store, row load/save, orphan blobs, and warm handles.
+
+use super::*;
+
+// ---------------------------------------------------------------------------
+// Tracked store (staged writes flushed inside the save transaction)
+// ---------------------------------------------------------------------------
+
+pub(super) struct TrackedInner {
+    pub(super) pending: HashMap<String, (usize, Vec<u8>)>,
+    pub(super) committed: Option<HashSet<String>>,
+}
+
+/// [`SessionStore`] staging writes in memory; the core flushes them inside the
+/// snapshot-save transaction so cancelled cells never strand orphan blobs
+/// (upstream `makeStore`).
+pub struct TrackedStore {
+    pub(super) db: Database,
+    pub(super) inner: Mutex<TrackedInner>,
+}
+
+impl TrackedStore {
+    pub fn new(db: Database, committed: Option<HashSet<String>>) -> TrackedStore {
+        TrackedStore {
+            db,
+            inner: Mutex::new(TrackedInner {
+                pending: HashMap::new(),
+                committed,
+            }),
+        }
+    }
+
+    pub(super) fn staged_live(&self, live: &HashSet<String>) -> Vec<(String, usize, Vec<u8>)> {
+        self.inner
+            .lock()
+            .unwrap()
+            .pending
+            .iter()
+            .filter(|(hash, _)| live.contains(*hash))
+            .map(|(h, (n, d))| (h.clone(), *n, d.clone()))
+            .collect()
+    }
+
+    pub(super) fn finish_commit(&self, keys: HashSet<String>) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.pending.clear();
+        inner.committed = Some(keys);
+    }
+
+    pub(super) fn discard_pending(&self) {
+        self.inner.lock().unwrap().pending.clear();
+    }
+}
+
+impl SessionStore for TrackedStore {
+    fn put(&self, bytes: &[u8]) -> String {
+        let hash = oc_codemode::repl::repl_hash(bytes);
+        let mut inner = self.inner.lock().unwrap();
+        if inner.pending.contains_key(&hash) {
+            return hash;
+        }
+        if inner
+            .committed
+            .as_ref()
+            .is_some_and(|keys| keys.contains(&hash))
+        {
+            return hash;
+        }
+        inner
+            .pending
+            .insert(hash.clone(), (bytes.len(), compress(bytes)));
+        hash
+    }
+
+    fn get(&self, hash: &str) -> Result<Vec<u8>, String> {
+        {
+            let inner = self.inner.lock().unwrap();
+            if let Some((_, data)) = inner.pending.get(hash) {
+                return decompress(data);
+            }
+        }
+        let row = self
+            .db
+            .with(|c| {
+                c.query_row(
+                    "SELECT data FROM codemode_repl_blob WHERE hash = ?1",
+                    params![hash],
+                    |r| r.get::<_, Vec<u8>>(0),
+                )
+                .optional()
+            })
+            .map_err(|e| e.to_string())?;
+        match row {
+            Some(data) => decompress(&data),
+            None => Err(format!("Missing REPL blob {hash}.")),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SQL (final schema: metadata{mode,build}; no mode_key/binding_names)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct SessionRow {
+    pub visible_seq: i64,
+    pub root_blob: Vec<u8>,
+    pub bytes: i64,
+    pub mode: Option<String>,
+    pub build: Option<String>,
+    pub time_updated: i64,
+}
+
+pub(super) fn load_row(conn: &Connection, session_id: &str) -> Result<Option<SessionRow>, String> {
+    conn.query_row(
+        "SELECT visible_seq, root_blob, bytes, metadata, time_updated FROM codemode_repl_session WHERE session_id = ?1",
+        params![session_id],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        },
+    )
+    .optional()
+    .map(|row| {
+        row.map(|(visible_seq, root_blob, bytes, metadata, time_updated)| {
+            let (mode, build) = metadata
+                .as_deref()
+                .and_then(|text| serde_json::from_str::<Json>(text).ok())
+                .map(|v| {
+                    (
+                        v.get("mode").and_then(|m| m.as_str()).map(String::from),
+                        v.get("build").and_then(|b| b.as_str()).map(String::from),
+                    )
+                })
+                .unwrap_or((None, None));
+            SessionRow {
+                visible_seq,
+                root_blob,
+                bytes,
+                mode,
+                build,
+                time_updated,
+            }
+        })
+    })
+    .map_err(|e| e.to_string())
+}
+
+pub(super) fn load_row_db(db: &Database, session_id: &str) -> Option<SessionRow> {
+    db.with(|c| {
+        load_row(c, session_id)
+            .map_err(|e| {
+                rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(e)))
+            })
+            .map(Some)
+    })
+    .ok()
+    .flatten()
+    .flatten()
+}
+
+pub(super) fn delete_orphan_blobs(conn: &Connection, hashes: &[String]) -> Result<(), String> {
+    for hash in hashes {
+        conn.execute(
+            "DELETE FROM codemode_repl_blob WHERE hash = ?1 AND NOT EXISTS (SELECT 1 FROM codemode_repl_blob_ref WHERE hash = ?1)",
+            params![hash],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Deletes the session row, its blob refs, and exclusively-owned blobs.
+/// Caller must already hold a transaction if atomicity with other writes matters.
+pub fn delete_persisted_in_tx(conn: &Connection, session_id: &str) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM codemode_repl_session WHERE session_id = ?1",
+        params![session_id],
+    )
+    .map_err(|e| e.to_string())?;
+    let mut released: Vec<String> = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT hash FROM codemode_repl_blob_ref WHERE session_id = ?1")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![session_id], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            released.push(row.map_err(|e| e.to_string())?);
+        }
+    }
+    conn.execute(
+        "DELETE FROM codemode_repl_blob_ref WHERE session_id = ?1",
+        params![session_id],
+    )
+    .map_err(|e| e.to_string())?;
+    delete_orphan_blobs(conn, &released)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn save_row_in_tx(
+    conn: &Connection,
+    session_id: &str,
+    visible_seq: i64,
+    raw_root: &[u8],
+    next_keys: &HashSet<String>,
+    store: &TrackedStore,
+    mode_key: &str,
+    build: &str,
+    now: i64,
+) -> Result<(), String> {
+    for (hash, bytes, data) in store.staged_live(next_keys) {
+        conn.execute(
+            "INSERT INTO codemode_repl_blob (hash, bytes, data) VALUES (?1, ?2, ?3) ON CONFLICT(hash) DO NOTHING",
+            params![hash, bytes as i64, data],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let metadata = json!({"mode": mode_key, "build": build}).to_string();
+    conn.execute(
+        "INSERT INTO codemode_repl_session (session_id, visible_seq, root_blob, bytes, metadata, time_updated) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+         ON CONFLICT(session_id) DO UPDATE SET \
+           visible_seq = MAX(codemode_repl_session.visible_seq, excluded.visible_seq), \
+           root_blob = excluded.root_blob, bytes = excluded.bytes, \
+           metadata = excluded.metadata, time_updated = excluded.time_updated",
+        params![
+            session_id,
+            visible_seq,
+            compress(raw_root),
+            raw_root.len() as i64,
+            metadata,
+            now
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    let prev_keys: HashSet<String> = match store.inner.lock().unwrap().committed.clone() {
+        Some(keys) => keys,
+        None => {
+            let mut stmt = conn
+                .prepare("SELECT hash FROM codemode_repl_blob_ref WHERE session_id = ?1")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![session_id], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            let mut keys = HashSet::new();
+            for row in rows {
+                keys.insert(row.map_err(|e| e.to_string())?);
+            }
+            keys
+        }
+    };
+    let removed: Vec<String> = prev_keys.difference(next_keys).cloned().collect();
+    for hash in next_keys.difference(&prev_keys) {
+        conn.execute(
+            "INSERT INTO codemode_repl_blob_ref (session_id, hash) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+            params![session_id, hash],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for hash in &removed {
+        conn.execute(
+            "DELETE FROM codemode_repl_blob_ref WHERE session_id = ?1 AND hash = ?2",
+            params![session_id, hash],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    delete_orphan_blobs(conn, &removed)
+}
+
+/// Tears down a warm handle of either backend, given the entry cancel flag.
+pub(super) fn forget_handle(handle: WarmHandle, _cancelled: Arc<std::sync::atomic::AtomicBool>) {
+    match handle {
+        WarmHandle::Rust(handle) => handle.forget(),
+        #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+        WarmHandle::Bun(session) => {
+            let _ = session.forget(_cancelled);
+        }
+    }
+}
+
+/// True when `bytes` are in the snapshot format `backend` produces
+/// (psychoscript for Bun, the Rust graph format otherwise). Used to refuse
+/// cross-format restores on runtime transfer instead of failing in-worker.
+pub(super) fn format_matches_backend(bytes: &[u8], _backend: ExecutionBackend) -> bool {
+    let psychoscript = oc_codemode::repl::is_psychoscript_snapshot(bytes);
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    let expected = matches!(_backend, ExecutionBackend::BunCodeMode);
+    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+    let expected = false;
+    psychoscript == expected
+}
+
+/// Spawns the warm handle for `runtime`'s backend (leaf-1.2.5): Bun runtimes
+/// get a pinned psychoscript session bridged to `store`; every other backend
+/// keeps the Rust actor thread — except in supported (bun-prototype/macOS)
+/// builds, where Bun is mandatory and a non-Bun backend is an error rather
+/// than a silent divergence in persisted snapshot bytes (Phase 9).
+pub(super) fn spawn_warm_handle(
+    runtime: CodeMode,
+    session_id: &str,
+    restore: Option<(Vec<u8>, Arc<dyn SessionStore>)>,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
+) -> Result<WarmHandle, String> {
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    if !matches!(runtime.backend(), ExecutionBackend::BunCodeMode) {
+        return Err(
+            "Code Mode REPL requires the Bun backend in this build; the Rust snapshot serializer is not supported here"
+                .to_string(),
+        );
+    }
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    if matches!(runtime.backend(), ExecutionBackend::BunCodeMode) {
+        let store = restore
+            .as_ref()
+            .map(|(_, store)| store.clone())
+            .unwrap_or_else(|| {
+                Arc::new(oc_codemode::repl::MemorySessionStore::new()) as Arc<dyn SessionStore>
+            });
+        let runtime = runtime.with_session_store(store);
+        let session = Box::new(BunReplSession::new(runtime, session_id));
+        if let Some((bytes, _)) = &restore {
+            session.restore(bytes, cancelled.clone())?;
+        }
+        return Ok(WarmHandle::Bun(session));
+    }
+    let _ = session_id;
+    Ok(WarmHandle::Rust(ReplSessionHandle::spawn_with_cancel(
+        runtime, restore, cancelled,
+    )?))
+}
