@@ -1,7 +1,8 @@
 //! Unit tests for `crate::compile`.
 
+use super::schema::object_root;
 use super::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn tool_call(id: &str) -> ContentPart {
     ContentPart::ToolCall(ToolCallPart {

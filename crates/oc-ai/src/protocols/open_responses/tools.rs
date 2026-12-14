@@ -1,6 +1,14 @@
 //! Lowering of tool definitions, custom tools and tool choice.
 
-use super::*;
+use super::Adapter;
+use crate::error::AIError;
+use crate::json::Object;
+use crate::protocols::openai_freeform as freeform;
+use crate::protocols::openai_freeform::Custom;
+use crate::protocols::shared::{ToolChoiceMode, match_tool_choice};
+use crate::types::{ToolChoice, ToolDefinition};
+use indexmap::IndexMap;
+use serde_json::{Value, json};
 
 pub fn lower_tool(protocol_name: &str, tool: &ToolDefinition) -> Result<Value, AIError> {
     if tool.native.is_some() {

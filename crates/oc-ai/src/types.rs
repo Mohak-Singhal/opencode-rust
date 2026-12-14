@@ -1,10 +1,7 @@
 //! Normalized request / message / content model (`packages/ai/src/schema/{messages,options}.ts`).
 
 use crate::json::Object;
-use crate::media::MediaAsset;
 use crate::route::LanguageModel;
-use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod content;

@@ -1,6 +1,10 @@
 //! The AWS subject-token source (`AwsClient`): a SigV4-signed `GetCallerIdentity` request.
 
-use super::*;
+use crate::protocols::bedrock_converse::sigv4::encode_uri_component;
+use crate::protocols::gemini::adc::{Ctx, Request, js_string, opt, send};
+use hmac::{Hmac, Mac};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 /// `AwsClient` with `DefaultAwsSecurityCredentialsSupplier`.
 pub(super) struct Aws {

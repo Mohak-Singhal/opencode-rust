@@ -1,6 +1,12 @@
 //! Applying a model's config section (limits, overrides, variants) and folding provider settings.
 
-use super::*;
+use super::{ConfigCost, ConfigCosts, ConfigLimit, ConfigModel};
+use crate::catalog::types::{
+    Cost, CostCache, ModelInfo, ModelTime, Variant, merge_capabilities, merge_headers,
+    merge_overlay,
+};
+use crate::json::Object;
+use serde_json::Value;
 
 /// `{...model.limit, ...config.limit}`.
 pub(super) fn apply_limit(model: &mut ModelInfo, limit: &ConfigLimit) {

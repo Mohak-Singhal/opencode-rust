@@ -1,6 +1,22 @@
 //! Lowering of messages, media, tool results and tool choice into Anthropic content blocks.
 
-use super::*;
+use super::options::is_thinking_off;
+use super::{DEFAULT_EFFORT, MIN_THINKING_BUDGET, NAME, invalid};
+use crate::compile::effort_update;
+use crate::error::AIError;
+use crate::json::{Object, num};
+use crate::protocols::shared;
+use crate::protocols::shared::{
+    Breakpoints, ToolChoiceMode, claude_version, fit_thinking_budget, match_tool_choice,
+    supports_thinking_block_binding, tool_file_media, tool_result_text, unsupported_content,
+    wrapped_system_update,
+};
+use crate::types::{
+    CacheHint, ContentPart, LLMRequest, MediaPart, Message, ProviderMetadata, Role, ToolChoice,
+    ToolContent, ToolResultPart, ToolResultValue,
+};
+use base64::Engine;
+use serde_json::{Value, json};
 
 pub(super) fn cache_control(bp: &mut Breakpoints, cache: Option<&CacheHint>) -> Option<Value> {
     let cache = cache?;

@@ -1,6 +1,7 @@
 //! Public OAuth and command attempt records and their statuses.
 
-use super::*;
+use super::oauth::AttemptMode;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttemptTime {

@@ -1,6 +1,14 @@
 //! [`Client`] compaction calls: the compaction trigger and native compaction.
 
-use super::*;
+use super::Client;
+use crate::compile::prepare_request;
+use crate::error::{AIError, TransportOperation};
+use crate::route::transport;
+use crate::route::transport::{HttpHook, Timeouts};
+use crate::types::{LLMEvent, LLMRequest};
+use futures::StreamExt;
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 impl Client {
     /// Stream a Responses compaction-trigger checkpoint without exposing any generation

@@ -1,6 +1,10 @@
 //! Tool history normalization (`tool-history.ts`): pairing tool calls with results and filling gaps.
 
-use super::*;
+use crate::types::{
+    ContentPart, Message, Role, ToolCallPart, ToolContent, ToolResultPart, ToolResultValue,
+};
+use indexmap::IndexMap;
+use serde_json::Value;
 
 const EMPTY_TOOL_OUTPUT: &str = "(no tool output)";
 const MISSING_TOOL_RESULT: &str = "Tool result missing";

@@ -1,6 +1,8 @@
 //! Stream continuation: the [`Checkpoint`] a stream resumes from and the continuation request body.
 
-use super::*;
+use crate::json::Object;
+use crate::route::framing::Frame;
+use serde_json::{Value, json};
 
 /// What `GoogleInteractions.transport` tracks over one request's frames to decide whether it may continue the
 /// response from a checkpoint.

@@ -1,7 +1,7 @@
 //! Reasoning variants per native package (`packages/core/src/variant.ts`).
 
 use super::types::{ModelInfo, Variant};
-use crate::json::{Object, num};
+use crate::json::num;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -10,9 +10,19 @@ mod chat;
 mod messages;
 mod vendors;
 
-use chat::*;
-use messages::*;
-use vendors::*;
+use chat::{
+    alibaba_chat, baseten_chat, cloudflare_ai_gateway, deepinfra_chat, deepseek_chat,
+    google_interactions, google_interactions_toggle_only, moonshot_chat, open_responses,
+    openai_chat, openai_compatible, openai_responses, venice_chat, vertex_chat, workers_ai_chat,
+    zai_chat,
+};
+use messages::{
+    alibaba_messages, anthropic_messages, minimax_messages, moonshot_messages, zai_messages,
+};
+use vendors::{
+    bedrock_converse, cohere, gemini, gitlab, openrouter, sap_ai_core, vercel_chat, vercel_gateway,
+    vercel_messages, vercel_responses,
+};
 
 /// `Variant.Support` (models.dev `reasoning_options`).
 #[derive(Debug, Clone, PartialEq)]

@@ -1,6 +1,11 @@
 //! The token cache, the [`Client`] enum, and the authorized-user and service-account clients.
 
-use super::*;
+use super::compute::Compute;
+use super::http::{Request, js_string, send};
+use super::impersonated::{ExternalAuthorizedUser, Impersonated};
+use super::{Ctx, DEFAULT_UNIVERSE, EAGER_REFRESH_MS, OAUTH2_TOKEN_URL, SCOPE, external, now_ms};
+use base64::Engine;
+use serde_json::{Value, json};
 
 /// `credentials` of an `OAuth2Client`.
 #[derive(Clone, Debug, Default)]

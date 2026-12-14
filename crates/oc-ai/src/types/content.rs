@@ -1,6 +1,12 @@
 //! Message content: system, text, media, tool, reasoning, compaction and effort parts, and [`Message`].
 
-use super::*;
+use super::ProviderMetadata;
+use super::options::CacheHint;
+use super::tools::ToolEntry;
+use crate::json::Object;
+use crate::media::MediaAsset;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// `Tool.Content`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,6 +1,16 @@
 //! Anthropic and OpenAI packages, including their `-compatible` variants.
 
-use super::*;
+use super::{Defaults, Result, Settings, bearer, compat, model, with_compat};
+use crate::error::ProviderConfigurationError;
+use crate::protocols::anthropic_messages as am;
+use crate::protocols::open_responses as orp;
+use crate::protocols::openai_chat as oc;
+use crate::protocols::openai_responses as oai;
+use crate::route::auth::Credential;
+use crate::route::{Auth, LanguageModel, auth};
+use indexmap::IndexMap;
+use serde_json::json;
+use std::sync::Arc;
 
 fn anthropic_auth(
     provider: &str,

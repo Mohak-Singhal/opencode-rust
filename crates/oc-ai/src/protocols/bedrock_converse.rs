@@ -4,25 +4,12 @@
 pub mod aws;
 pub mod sigv4;
 
-use super::lifecycle::Lifecycle;
-use super::shared::{
-    self, MistralIdNormalizer, THINKING_BINDING_BETA, ToolChoiceMode, fit_thinking_budget,
-    flatten_tool_request, match_tool_choice, supports_thinking_block_binding, tool_file_media,
-    tool_result_text, unsupported_content, wrapped_system_update,
-};
-use super::tool_stream::{PendingTool, ToolStream};
-use super::{Protocol, Step, StreamParser, route_label};
-use crate::error::{AIError, ProviderFailure, classify_provider_failure};
-use crate::json::{Object, encode, num};
-use crate::route::framing::{Frame, Framing};
+use super::{Protocol, StreamParser};
+use crate::error::AIError;
+use crate::route::framing::Framing;
 use crate::route::{Endpoint, Route};
 use crate::types::*;
-use base64::Engine;
-use indexmap::IndexMap;
-use once_cell::sync::Lazy;
-use regex::Regex;
-use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet};
+use serde_json::Value;
 use std::sync::Arc;
 
 pub use aws::{
@@ -36,7 +23,6 @@ mod lower;
 mod stream;
 
 pub use body::body;
-use lower::*;
 pub use stream::Parser;
 
 pub const ADAPTER: &str = "bedrock-converse";

@@ -5,21 +5,16 @@
 //! (`AwsClient`: a signed `GetCallerIdentity` request) or an executable (`PluggableAuthClient`).
 
 use super::{Cached, Ctx, Request, js_string, now_ms, oauth_error, opt, opt_str, send};
-use crate::protocols::bedrock_converse::sigv4::encode_uri_component;
 use base64::Engine;
-use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use std::sync::Arc;
-use std::time::Duration;
 
 mod aws;
 mod certificate;
 mod executable;
 
-use aws::*;
-use certificate::*;
-use executable::*;
+use aws::Aws;
+use certificate::Certificate;
+use executable::Executable;
 
 const DEFAULT_SCOPE: &str = super::SCOPE;
 const STS_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";

@@ -1,18 +1,15 @@
 //! Integrations: methods, connections, credential resolution and connect attempts
 //! (`packages/schema/src/integration.ts`, `packages/core/src/integration.ts`, `integration/connection.ts`).
 
-use super::form::{self, FormAnswer};
-use super::store::{CreateCredential, CredentialStore, CredentialUpdate, unique_label};
-use super::{Clock, Credential, CredentialValue, EnvSource, Metadata, OAuthValue};
-use async_trait::async_trait;
+use super::form::FormAnswer;
+use super::store::{CredentialStore, CredentialUpdate};
+use super::{Clock, Credential, CredentialValue, EnvSource, OAuthValue};
 use indexmap::IndexMap;
 use parking_lot::{Mutex, RwLock};
-use serde::{Deserialize, Serialize, Serializer};
-use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 

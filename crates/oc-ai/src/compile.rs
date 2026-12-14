@@ -2,17 +2,14 @@
 //! `cache-policy.ts`, `protocols/utils/tool-schema.ts`, `utils/gemini-json-schema.ts`).
 
 use crate::error::AIError;
-use crate::json::Object;
 use crate::types::*;
-use indexmap::IndexMap;
-use serde_json::Value;
 
 mod cache;
 mod schema;
 mod tool_history;
 
 pub use cache::{apply_cache_policy, openai_request_ttl, places_markers, request_ttl};
-use schema::*;
+use schema::{dedupe_tools, project_tools, sanitizer_for};
 pub use schema::{gemini_schema, moonshot_schema};
 pub use tool_history::normalize_tool_history;
 

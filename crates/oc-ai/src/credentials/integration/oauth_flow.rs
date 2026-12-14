@@ -1,6 +1,16 @@
 //! [`Integrations`] OAuth attempts: connect, settle, status, completion, cancellation and the scrubber.
 
-use super::*;
+use super::attempts::{Attempt, AttemptStatus, AttemptTime};
+use super::oauth::{AttemptMode, OAuthCallback};
+use super::{
+    ATTEMPT_LIFETIME_MS, CommandAttemptState, FlowError, FlowResult, IntegrationError,
+    Integrations, OAuthAttempt, OAuthConnect, SCRUB_INTERVAL_MS, TERMINAL_RETENTION_MS, Terminal,
+    TerminalStatus,
+};
+use crate::credentials::store::CreateCredential;
+use crate::credentials::{OAuthValue, form};
+use std::sync::{Arc, Weak};
+use tokio_util::sync::CancellationToken;
 
 impl Integrations {
     /// `oauth.connect`: validates the form, runs `authorize`, records a pending attempt and, in `auto` mode,

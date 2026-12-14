@@ -1,7 +1,12 @@
 //! Unit tests for `crate::aisdk`.
 
+use super::stream::StreamState;
 use super::*;
-use crate::types::{MediaPart, TextPart, ToolCallPart};
+use crate::media::{MediaAsset, MediaSource};
+use crate::types::{
+    ContentPart, FinishReason, LLMEvent, LLMRequest, MediaPart, Message, TextPart, ToolCallPart,
+    ToolContent, ToolResultPart, ToolResultValue,
+};
 
 struct NoBridge;
 impl AiSdkBridge for NoBridge {

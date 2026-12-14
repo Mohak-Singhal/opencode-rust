@@ -3,25 +3,17 @@
 
 pub mod adc;
 
-use super::lifecycle::Lifecycle;
-use super::shared::{
-    self, ToolChoiceMode, fit_thinking_budget, flatten_tool_request, match_tool_choice,
-    tool_file_media, tool_result_text, unsupported_content, wrapped_system_update,
-};
-use super::{Protocol, Step, StreamParser, decode_json_frame, route_label};
-use crate::error::{
-    AIError, ProviderConfigurationError, ProviderFailure, classify_provider_failure,
-};
-use crate::json::{Object, encode, num};
+use super::shared::{self, tool_file_media};
+use super::{Protocol, StreamParser};
+use crate::error::AIError;
 use crate::media::{MediaAsset, MediaSource};
-use crate::route::framing::{Frame, Framing};
-use crate::route::{Endpoint, Headers, Route};
+use crate::route::framing::Framing;
+use crate::route::{Endpoint, Route};
 use crate::types::*;
 use indexmap::IndexMap;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::{Value, json};
-use std::collections::HashSet;
 use std::sync::Arc;
 
 mod lower;

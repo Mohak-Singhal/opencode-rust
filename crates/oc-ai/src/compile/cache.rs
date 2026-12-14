@@ -1,6 +1,11 @@
 //! Cache policy (`cache-policy.ts`): policy selection and cache-breakpoint placement on tools and messages.
 
-use super::*;
+use super::effort_update;
+use crate::types::{
+    CacheHint, CacheMessages, CachePolicy, CachePolicyObject, ContentPart, LLMRequest, Message,
+    Role, ToolEntry,
+};
+use serde_json::Value;
 
 const RESPECTS_INLINE_HINTS: &[&str] = &[
     "alibaba-chat",

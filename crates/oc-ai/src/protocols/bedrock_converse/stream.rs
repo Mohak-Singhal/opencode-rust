@@ -1,6 +1,18 @@
 //! Converse stream parsing: finish-reason and usage mapping and the [`Parser`].
 
-use super::*;
+use super::ADAPTER;
+use crate::error::{AIError, ProviderFailure, classify_provider_failure};
+use crate::json::{Object, encode};
+use crate::protocols::lifecycle::Lifecycle;
+use crate::protocols::tool_stream::{PendingTool, ToolStream};
+use crate::protocols::{Step, StreamParser, route_label, shared};
+use crate::route::framing::Frame;
+use crate::types::{
+    FinishReason, FinishReasonDetails, LLMEvent, LLMRequest, ProviderMetadata, Usage,
+};
+use base64::Engine;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 fn map_finish(reason: &str) -> FinishReason {
     match reason {

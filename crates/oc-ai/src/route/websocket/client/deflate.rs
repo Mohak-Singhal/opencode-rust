@@ -1,6 +1,6 @@
 //! permessage-deflate (RFC 7692): the outbound [`Compressor`] and inbound [`Decompressor`].
 
-use super::*;
+use super::DeflateParams;
 
 pub(super) const TRAILER: [u8; 4] = [0x00, 0x00, 0xff, 0xff];
 

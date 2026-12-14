@@ -2,15 +2,11 @@
 //! (`route/client.ts`).
 
 use crate::compile::prepare_request;
-use crate::error::{AIError, HttpContext, TransportOperation};
-use crate::protocols::open_responses_channel::{ChannelOptions, PreparedChannel};
-use crate::protocols::{StreamParser, route_label};
+use crate::error::AIError;
+use crate::protocols::route_label;
 use crate::response::{LLMResponse, ResponseState};
-use crate::route::framing::{Frame, Framer};
-use crate::route::transport::{self, HttpHook, HttpMiddleware, PreparedRequest, Timeouts};
-use crate::route::websocket::{
-    ChannelConnect, ChannelExchange, ChannelExecution, ChannelExecutor, FrameStream,
-};
+use crate::route::transport::{self, HttpHook, HttpMiddleware, PreparedRequest};
+use crate::route::websocket::ChannelExecutor;
 use crate::types::{LLMEvent, LLMRequest};
 use futures::{Stream, StreamExt};
 use std::pin::Pin;
@@ -23,7 +19,6 @@ mod frames;
 mod streams;
 
 pub use driver::StreamDriver;
-use frames::*;
 
 /// Stream of normalized events.
 pub type LLMStream = Pin<Box<dyn Stream<Item = Result<LLMEvent, AIError>> + Send>>;

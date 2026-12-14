@@ -1,6 +1,9 @@
 //! Provider-failure classification (`provider-error.ts`): message patterns, provider codes and [`classify_provider_failure`].
 
-use super::*;
+use super::{AIError, ErrorKind, FailureClassification, HttpContext, HttpRateLimitDetails};
+use once_cell::sync::Lazy;
+use regex::Regex;
+use serde_json::Value;
 
 pub(super) fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("valid regex")

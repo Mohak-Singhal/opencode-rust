@@ -1,6 +1,8 @@
 //! The gaxios-shaped HTTP layer the clients share: requests, responses, errors and JSON accessors.
 
-use super::*;
+use super::{LIBRARY_VERSION, NODE_VERSION};
+use serde_json::Value;
+use std::time::Duration;
 
 /// A gaxios request.
 pub(crate) struct Request {

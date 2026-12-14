@@ -1,6 +1,14 @@
 //! Variants for the Anthropic Messages protocol and its MiniMax, Moonshot, Alibaba and Z.ai derivatives.
 
-use super::*;
+use super::chat::thinking_type;
+use super::{
+    ALIBABA_THINKING_BUDGET_MAX, ANTHROPIC_OUTPUT_TOKEN_MAX, KIMI_K2, MINIMAX_M2, Overlay, Support,
+    Variants, adaptive, budgets, claude_info, efforts, manual_thinking, model_id, settings, strs,
+    toggle,
+};
+use crate::catalog::types::ModelInfo;
+use crate::json::num;
+use serde_json::{Value, json};
 
 fn with_effort(thinking: &Overlay, effort: &str) -> Overlay {
     let mut s = thinking

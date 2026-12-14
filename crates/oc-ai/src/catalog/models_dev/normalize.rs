@@ -1,6 +1,18 @@
 //! Catalog normalization into [`Snapshot`]s (eager and streaming), plus the included-model filters.
 
-use super::*;
+use super::cost::{cost, mode_cost, released};
+use super::decode::{SourceMode, SourceModel, d_mode, d_model, d_provider};
+use super::route::{COMPATIBLE, Route, most_common, route};
+use super::{OPENAI_SUBSCRIPTIONS, Snapshot, TYPES, VoiceEntry};
+use crate::catalog::models_dev_v1::{is_v1, to_v2};
+use crate::catalog::types::{
+    Activation, Capabilities, Cost, HeaderMap, Limit, ModelExperimental, ModelInfo, ModelSpeed,
+    ModelStatus, ModelTime, ProviderInfo, Variant, supports_text,
+};
+use crate::catalog::variant;
+use crate::json::Object;
+use indexmap::{IndexMap, IndexSet};
+use serde_json::{Value, json};
 
 /// v2 lists exact MIME types; opencode's capabilities use the broad kind.
 fn modality(value: &str) -> String {
