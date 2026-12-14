@@ -72,12 +72,15 @@ impl SearchProvider for ExaProvider {
     }
 }
 
-static URL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?mR)^URL:\s*(.+)$").unwrap());
-static TITLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?mR)^Title:\s*(.+)$").unwrap());
+static URL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?mR)^URL:\s*(.+)$").expect("constant regex"));
+static TITLE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?mR)^Title:\s*(.+)$").expect("constant regex"));
 static PUBLISHED_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?mR)^Published:\s*(.+)$").unwrap());
-static CONTENT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^(?:Highlights|Text):\s*\n?([\s\S]*)$").unwrap());
+    LazyLock::new(|| Regex::new(r"(?mR)^Published:\s*(.+)$").expect("constant regex"));
+static CONTENT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^(?:Highlights|Text):\s*\n?([\s\S]*)$").expect("constant regex")
+});
 
 fn js_trim(value: &str) -> &str {
     value.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')

@@ -438,7 +438,7 @@ impl Place {
             }
         }
         let _ = self.pty.terminate_pipe(run.process).await;
-        let _ = std::fs::remove_file(run.file());
+        let _ = tokio::fs::remove_file(run.file()).await;
         run.done.send_if_modified(|done| {
             if done.is_none() {
                 *done = Some(Err(NotFound { id: id.to_string() }));

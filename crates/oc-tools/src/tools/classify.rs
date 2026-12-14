@@ -383,7 +383,7 @@ impl Tool for ClassifyTool {
                 .as_deref()
                 .and_then(|provider| models.iter().find(|model| model.provider_id == provider))
                 .or_else(|| models.first())
-                .expect("non-empty decision model list");
+                .expect("models.is_empty() was rejected above");
             ModelRef {
                 id: selected.id.clone(),
                 provider_id: selected.provider_id.clone(),

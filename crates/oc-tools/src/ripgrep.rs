@@ -351,7 +351,9 @@ impl Ripgrep {
             format!("https://github.com/BurntSushi/ripgrep/releases/download/{VERSION}/{filename}");
         let archive = self.bin.join(&filename);
         tracing::info!(url = %url, "downloading ripgrep");
-        std::fs::create_dir_all(&self.bin).map_err(|e| e.to_string())?;
+        tokio::fs::create_dir_all(&self.bin)
+            .await
+            .map_err(|e| e.to_string())?;
         let mut request = self.http.get(&url);
         for (k, v) in oc_util::trace::headers() {
             request = request.header(k, v);
@@ -368,16 +370,20 @@ impl Ripgrep {
             return Err(format!("failed to download ripgrep from {url}"));
         }
         verify(&bytes, &filename, sha256(platform))?;
-        std::fs::write(&archive, &bytes).map_err(|e| e.to_string())?;
+        tokio::fs::write(&archive, &bytes)
+            .await
+            .map_err(|e| e.to_string())?;
         let dir = self
             .bin
             .join(format!("ripgrep-{}", oc_schema::id::create(false, None)));
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .map_err(|e| e.to_string())?;
         let result = self
             .extract(&archive, &dir, platform, extension, target)
             .await;
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_file(&archive);
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        let _ = tokio::fs::remove_file(&archive).await;
         result.map(|_| target.to_path_buf())
     }
 
@@ -443,11 +449,14 @@ impl Ripgrep {
                 extracted.to_string_lossy()
             ));
         }
-        std::fs::copy(&extracted, target).map_err(|e| e.to_string())?;
+        tokio::fs::copy(&extracted, target)
+            .await
+            .map_err(|e| e.to_string())?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o755))
+            tokio::fs::set_permissions(target, std::fs::Permissions::from_mode(0o755))
+                .await
                 .map_err(|e| e.to_string())?;
         }
         Ok(())

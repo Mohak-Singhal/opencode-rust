@@ -119,7 +119,7 @@ impl Tool for GlobTool {
         )
         .await
         .map_err(super::perm(leaf.clone()))?;
-        match std::fs::metadata(&target.absolute) {
+        match tokio::fs::metadata(&target.absolute).await {
             Ok(m) if m.is_dir() => {}
             Ok(_) => {
                 return Err(ToolError::new(format!(

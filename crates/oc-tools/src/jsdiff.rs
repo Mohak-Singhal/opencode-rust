@@ -158,11 +158,27 @@ fn diff_tokens<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Change<'a>> {
                 continue;
             }
             let mut base = if !can_remove
-                || (can_add && remove_path.unwrap().old_pos < add_path.unwrap().old_pos)
+                || (can_add
+                    && remove_path
+                        .expect("can_remove implies a remove path")
+                        .old_pos
+                        < add_path.expect("can_add implies an add path").old_pos)
             {
-                add_to_path(&mut arena, &add_path.unwrap(), true, false, 0)
+                add_to_path(
+                    &mut arena,
+                    &add_path.expect("can_add implies an add path"),
+                    true,
+                    false,
+                    0,
+                )
             } else {
-                add_to_path(&mut arena, &remove_path.unwrap(), false, true, 1)
+                add_to_path(
+                    &mut arena,
+                    &remove_path.expect("can_remove implies a remove path"),
+                    false,
+                    true,
+                    1,
+                )
             };
             let new_pos = extract_common(&mut arena, &mut base, diagonal);
             if base.old_pos + 1 >= old_len && new_pos + 1 >= new_len {
@@ -385,14 +401,14 @@ pub fn structured_patch(old: &str, new: &str) -> Vec<PatchHunk> {
 }
 
 static HEADER_START: std::sync::LazyLock<regex::Regex> =
-    std::sync::LazyLock::new(|| regex::Regex::new(r"^(---|\+\+\+|@@)\s").unwrap());
+    std::sync::LazyLock::new(|| regex::Regex::new(r"^(---|\+\+\+|@@)\s").expect("constant regex"));
 static FILE_HEADER: std::sync::LazyLock<regex::Regex> =
-    std::sync::LazyLock::new(|| regex::Regex::new(r"^(---|\+\+\+)\s+").unwrap());
+    std::sync::LazyLock::new(|| regex::Regex::new(r"^(---|\+\+\+)\s+").expect("constant regex"));
 static INDEX_END: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new(r"^(Index:\s|diff\s|---\s|\+\+\+\s|===================================================================)").unwrap()
+    regex::Regex::new(r"^(Index:\s|diff\s|---\s|\+\+\+\s|===================================================================)").expect("constant regex")
 });
 static HUNK_HEADER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@").unwrap()
+    regex::Regex::new(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@").expect("constant regex")
 });
 
 /// `parsePatch(uniDiff)` (`diff/libesm/patch/parse.js`): the hunks of every file index in the

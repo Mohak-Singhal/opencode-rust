@@ -161,6 +161,15 @@ pub fn sync_text_bom(path: &Path, bom_wanted: bool) -> Result<String, FileError>
     Ok(text)
 }
 
+/// Runs blocking file I/O off the async runtime threads.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, FileError> + Send + 'static,
+) -> Result<T, FileError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| FileError::Failed(e.to_string()))?
+}
+
 /// `FileMutation.write`.
 pub async fn write(
     absolute: &Path,
@@ -169,8 +178,13 @@ pub async fn write(
 ) -> Result<WriteResult, FileError> {
     let key = absolute.to_string_lossy().into_owned();
     let _guard = lock_for(&TARGET_LOCKS, &key).lock_owned().await;
-    let existed = std::fs::metadata(absolute).is_ok();
-    write_bytes(absolute, content)?;
+    let (path, data) = (absolute.to_path_buf(), content.to_vec());
+    let existed = blocking(move || {
+        let existed = std::fs::metadata(&path).is_ok();
+        write_bytes(&path, &data)?;
+        Ok(existed)
+    })
+    .await?;
     Ok(WriteResult {
         target: key,
         resource: resource.to_string(),
@@ -187,17 +201,22 @@ pub async fn append(
     use std::io::Write;
     let key = absolute.to_string_lossy().into_owned();
     let _guard = lock_for(&TARGET_LOCKS, &key).lock_owned().await;
-    let existed = std::fs::metadata(absolute).is_ok();
-    if let Some(parent) = absolute.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| FileError::Failed(e.to_string()))?;
-    }
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(absolute)
-        .map_err(|e| FileError::from_io(&e, absolute))?;
-    file.write_all(content)
-        .map_err(|e| FileError::from_io(&e, absolute))?;
+    let (path, data) = (absolute.to_path_buf(), content.to_vec());
+    let existed = blocking(move || {
+        let existed = std::fs::metadata(&path).is_ok();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| FileError::Failed(e.to_string()))?;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|e| FileError::from_io(&e, &path))?;
+        file.write_all(&data)
+            .map_err(|e| FileError::from_io(&e, &path))?;
+        Ok(existed)
+    })
+    .await?;
     Ok(WriteResult {
         target: key,
         resource: resource.to_string(),
@@ -213,36 +232,42 @@ pub async fn write_text_preserving_bom(
 ) -> Result<WriteResult, FileError> {
     let key = absolute.to_string_lossy().into_owned();
     let _guard = lock_for(&TARGET_LOCKS, &key).lock_owned().await;
-    let next = bom::split(content);
-    let current: Option<Vec<u8>> = match std::fs::File::open(absolute) {
-        Ok(mut file) => {
-            use std::io::Read;
-            if std::fs::metadata(absolute)
-                .map(|m| m.is_dir())
-                .unwrap_or(false)
-            {
-                return Err(FileError::WrongKind("directory".into()));
-            }
-            let mut buffer = [0u8; 3];
-            let mut read = 0;
-            while read < 3 {
-                match file.read(&mut buffer[read..]) {
-                    Ok(0) => break,
-                    Ok(n) => read += n,
-                    Err(e) => return Err(FileError::from_io(&e, absolute)),
+    let (path, text) = (absolute.to_path_buf(), content.to_string());
+    let existed = blocking(move || {
+        let absolute = path.as_path();
+        let next = bom::split(&text);
+        let current: Option<Vec<u8>> = match std::fs::File::open(absolute) {
+            Ok(mut file) => {
+                use std::io::Read;
+                if std::fs::metadata(absolute)
+                    .map(|m| m.is_dir())
+                    .unwrap_or(false)
+                {
+                    return Err(FileError::WrongKind("directory".into()));
                 }
+                let mut buffer = [0u8; 3];
+                let mut read = 0;
+                while read < 3 {
+                    match file.read(&mut buffer[read..]) {
+                        Ok(0) => break,
+                        Ok(n) => read += n,
+                        Err(e) => return Err(FileError::from_io(&e, absolute)),
+                    }
+                }
+                Some(buffer[..read].to_vec())
             }
-            Some(buffer[..read].to_vec())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(FileError::from_io(&e, absolute)),
-    };
-    let keep = current.as_deref().is_some_and(bom::has) || next.bom;
-    write_bytes(absolute, bom::join(&next.text, keep).as_bytes())?;
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(FileError::from_io(&e, absolute)),
+        };
+        let keep = current.as_deref().is_some_and(bom::has) || next.bom;
+        write_bytes(absolute, bom::join(&next.text, keep).as_bytes())?;
+        Ok(current.is_some())
+    })
+    .await?;
     Ok(WriteResult {
         target: key,
         resource: resource.to_string(),
-        existed: current.is_some(),
+        existed,
     })
 }
 

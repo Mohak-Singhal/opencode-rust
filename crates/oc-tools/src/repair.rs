@@ -119,7 +119,14 @@ fn repair(value: &Value, schema: &Value, root: &Value, depth: usize) -> Value {
             }
             let candidates: Vec<&Value> = branches
                 .iter()
-                .filter(|branch| !type_is(branch.as_object().unwrap(), "null"))
+                .filter(|branch| {
+                    !type_is(
+                        branch
+                            .as_object()
+                            .expect("non-object branches returned early above"),
+                        "null",
+                    )
+                })
                 .collect();
             if candidates.len() == 1 {
                 repair(value, candidates[0], root, depth + 1)

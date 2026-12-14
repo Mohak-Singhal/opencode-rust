@@ -51,7 +51,10 @@ pub(super) fn finish_bash_word(input: &Input, state: &mut BashState, ctx: &mut B
     let redirect_target = state.redirect_target;
     let repeat_header = matches!(state.structure_ref(), Some(s) if s.kind == Kind::Repeat && s.phase == Phase::Header);
     if !redirect_target && repeat_header {
-        state.structure().unwrap().phase = Phase::Do;
+        state
+            .structure()
+            .expect("repeat_header implies a structure is open")
+            .phase = Phase::Do;
     }
     if !redirect_target && !repeat_header {
         if !state.assignment_word && state.command_word_index < 0 {
@@ -198,7 +201,14 @@ fn bash_builtin_index(state: &BashState, ctx: &BashContext) -> isize {
         let precommand = current.to_string();
         name += 1;
         while precommand != "-" && state.word_at(name).is_some_and(|w| w.starts_with('-')) {
-            if precommand == "exec" && test(&RE_EXEC_A, state.word_at(name).unwrap()) {
+            if precommand == "exec"
+                && test(
+                    &RE_EXEC_A,
+                    state
+                        .word_at(name)
+                        .expect("loop condition checked the word exists"),
+                )
+            {
                 name += 1;
             }
             name += 1;
@@ -368,7 +378,7 @@ fn apply_builtin_effects(state: &mut BashState, ctx: &mut BashContext) {
 
 /// Records a command made only of redirections (no command word).
 fn register_redirect_only_command(input: &Input, state: &mut BashState, newline: bool) {
-    let command_start = state.command_start.unwrap();
+    let command_start = state.command_start.unwrap_or(0);
     let raw_span = input.slice(command_start, state.word_end);
     let leading = raw_span.len() - raw_span.trim_start_matches([' ', '\t', '\n']).len();
     let resource = raw_span[leading..]

@@ -146,7 +146,10 @@ fn scan_pattern_phase(
 ) -> R<Option<isize>> {
     let c = input.chars[index];
     if !pattern_started && state.words.is_empty() && c == '(' {
-        state.structure().unwrap().pattern_started = true;
+        state
+            .structure()
+            .ok_or(O::InvalidStructure)?
+            .pattern_started = true;
         return Ok(Some(index as isize));
     }
     if c == '|' {
@@ -154,7 +157,10 @@ fn scan_pattern_phase(
             return Err(O::CompoundCommand);
         }
         finish_bash_word(input, state, ctx);
-        state.structure().unwrap().pattern_started = true;
+        state
+            .structure()
+            .ok_or(O::InvalidStructure)?
+            .pattern_started = true;
         return Ok(Some(index as isize));
     }
     if c == ')' {
@@ -162,7 +168,7 @@ fn scan_pattern_phase(
             return Err(O::CompoundCommand);
         }
         finish_bash_command(input, state, ctx, false, false);
-        let s = state.structure().unwrap();
+        let s = state.structure().ok_or(O::InvalidStructure)?;
         s.phase = Phase::Body;
         s.count = 0;
         return Ok(Some(index as isize));
@@ -191,7 +197,7 @@ fn scan_for_value_list(
     }
     finish_bash_command(input, state, ctx, false, false);
     // Zsh permits a sublist or brace group directly after the value list, without do/done.
-    let s = state.structure().unwrap();
+    let s = state.structure().ok_or(O::InvalidStructure)?;
     s.phase = Phase::Do;
     s.parenthesized = true;
     if input.sticky(&DO_AHEAD_RE, end + 1).is_none() {
@@ -245,7 +251,7 @@ fn scan_arithmetic_command(
                 );
             }
             if for_header {
-                let s = state.structure().unwrap();
+                let s = state.structure().ok_or(O::InvalidStructure)?;
                 s.phase = Phase::Do;
                 s.saw_in = true;
             } else {

@@ -371,7 +371,7 @@ fn collapse_whitespace(value: &str) -> String {
 /// `/[\p{L}\p{N}]/u`.
 fn distinct(value: &str) -> bool {
     static LETTER_OR_NUMBER: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"[\p{L}\p{N}]").unwrap());
+        std::sync::LazyLock::new(|| regex::Regex::new(r"[\p{L}\p{N}]").expect("constant regex"));
     LETTER_OR_NUMBER.is_match(value)
 }
 

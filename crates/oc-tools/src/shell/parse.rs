@@ -69,10 +69,11 @@ static POWERSHELL_PATH_FLAG_RE: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 static POWERSHELL_LITERAL_FLAG_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^-(?:lp|l(?:i(?:t(?:e(?:r(?:a(?:l(?:p(?:a(?:t(?:h)?)?)?)?)?)?)?)?)?)?|psp(?:a(?:t(?:h)?)?)?):?$").unwrap()
+    Regex::new(r"(?i)^-(?:lp|l(?:i(?:t(?:e(?:r(?:a(?:l(?:p(?:a(?:t(?:h)?)?)?)?)?)?)?)?)?)?|psp(?:a(?:t(?:h)?)?)?):?$").expect("constant regex")
 });
-static POWERSHELL_STACK_FLAG_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^-(?:stack(?:name|nam|na|n)?|st):?$").unwrap());
+static POWERSHELL_STACK_FLAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^-(?:stack(?:name|nam|na|n)?|st):?$").expect("constant regex")
+});
 
 /// `ShellSelect.name`
 pub fn shell_name(shell: &str) -> String {
@@ -96,11 +97,13 @@ pub fn is_powershell(shell: &str) -> bool {
 
 fn windows_path(p: &str) -> String {
     static DRIVE_COLON: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^/([a-zA-Z]):(?:[\\/]|$)").unwrap());
-    static DRIVE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/([a-zA-Z])(?:/|$)").unwrap());
+        LazyLock::new(|| Regex::new(r"^/([a-zA-Z]):(?:[\\/]|$)").expect("constant regex"));
+    static DRIVE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^/([a-zA-Z])(?:/|$)").expect("constant regex"));
     static CYGDRIVE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^/cygdrive/([a-zA-Z])(?:/|$)").unwrap());
-    static MNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/mnt/([a-zA-Z])(?:/|$)").unwrap());
+        LazyLock::new(|| Regex::new(r"^/cygdrive/([a-zA-Z])(?:/|$)").expect("constant regex"));
+    static MNT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^/mnt/([a-zA-Z])(?:/|$)").expect("constant regex"));
     let mut out = p.to_string();
     for re in [&*DRIVE_COLON, &*DRIVE, &*CYGDRIVE, &*MNT] {
         out = re

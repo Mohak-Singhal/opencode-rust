@@ -39,7 +39,6 @@ pub(super) fn scan_double_dollar(
 }
 
 /// A Zsh `$name[subscript]` reference; `n` is the length of the `$name` prefix.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn scan_zsh_subscript(
     input: &Input,
     index: usize,
@@ -166,7 +165,6 @@ pub(in super::super) fn scan_bash_subscript(
     Ok(end)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn scan_bash_dollar_or_backtick(
     input: &Input,
     start: usize,

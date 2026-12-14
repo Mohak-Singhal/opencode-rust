@@ -39,7 +39,7 @@ pub(super) fn scan_bash_keyword(
                 return Err(O::CompoundCommand);
             }
             finish_bash_command(input, state, ctx, false, false);
-            let s = state.structure().unwrap();
+            let s = state.structure().ok_or(O::InvalidStructure)?;
             s.phase = Phase::Pattern;
             s.pattern_started = false;
             return Ok(Some(end));
@@ -47,7 +47,7 @@ pub(super) fn scan_bash_keyword(
     }
     if let Some((Kind::For, phase @ (Phase::Header | Phase::Do), false, false, _)) = snap {
         if token == Some("in") && (phase == Phase::Do || !state.words.is_empty()) {
-            let s = state.structure().unwrap();
+            let s = state.structure().ok_or(O::InvalidStructure)?;
             s.saw_in = true;
             s.phase = Phase::Header;
             return Ok(Some(end));
@@ -65,7 +65,7 @@ pub(super) fn scan_bash_keyword(
     if let Some((Kind::For, Phase::Header, false, ..)) = snap {
         if state.words.len() == 1 && !state.has_redirect && token == Some("do") {
             finish_bash_command(input, state, ctx, false, false);
-            state.structure().unwrap().phase = Phase::Do;
+            state.structure().ok_or(O::InvalidStructure)?.phase = Phase::Do;
         }
     }
     let in_header = bash_in_header(state);
@@ -123,7 +123,7 @@ fn scan_reserved_word(
         {
             return Err(O::CompoundCommand);
         }
-        let s = state.structure().unwrap();
+        let s = state.structure().ok_or(O::InvalidStructure)?;
         if tok == "then" {
             if s.kind != Kind::If || s.phase != Phase::Condition || s.count == 0 {
                 return Err(O::CompoundCommand);
