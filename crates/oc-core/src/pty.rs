@@ -30,6 +30,7 @@ fn enable_ctrl_c() -> Result<(), String> {
                 if unsafe { SetConsoleCtrlHandler(None, 0) } == 0 {
                     return Err(format!(
                         "Failed to enable PTY Ctrl+C handling: Windows error {}",
+                        // SAFETY: `GetLastError` only reads the calling thread's last-error value.
                         unsafe { GetLastError() }
                     ));
                 }

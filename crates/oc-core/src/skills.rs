@@ -29,8 +29,11 @@ fn os_type() -> &'static str {
 fn os_release() -> String {
     #[cfg(unix)]
     {
+        // SAFETY: `utsname` is a plain C struct of byte arrays, for which all-zero bytes is a valid value.
         let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
+        // SAFETY: `uts` is a valid, writable `utsname` that lives for the duration of the call.
         if unsafe { libc::uname(&mut uts) } == 0 {
+            // SAFETY: on success `uname` filled `release` with a NUL-terminated string inside `uts`, which outlives the borrow.
             return unsafe { std::ffi::CStr::from_ptr(uts.release.as_ptr()) }
                 .to_string_lossy()
                 .into_owned();
