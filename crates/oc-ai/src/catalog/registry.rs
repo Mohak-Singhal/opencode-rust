@@ -20,13 +20,21 @@ pub(crate) fn ramprof(label: &str) {
     let Some(target) = std::env::var_os("RAMPROF") else {
         return;
     };
+    // SAFETY: the declaration matches libproc's `proc_pid_rusage(pid, flavor, buffer)` on macOS.
     unsafe extern "C" {
         fn proc_pid_rusage(pid: i32, flavor: i32, buf: *mut u8) -> i32;
     }
+    // SAFETY: `buf` is a live 1024-byte stack buffer, larger than the rusage_info_v4 record (flavor 4) the call fills, and the pid is our own. The byte reads stay below offset 248.
     unsafe {
         let mut buf = [0u8; 1024];
         if proc_pid_rusage(std::process::id() as i32, 4, buf.as_mut_ptr()) == 0 {
-            let u = |off: usize| u64::from_le_bytes(buf[off..off + 8].try_into().unwrap());
+            let u = |off: usize| {
+                u64::from_le_bytes(
+                    buf[off..off + 8]
+                        .try_into()
+                        .expect("an 8-byte slice always converts to [u8; 8]"),
+                )
+            };
             let line = format!(
                 "RAMPROF {label} pid={} footprint={:.1}MiB lifetime_max={:.1}MiB\n",
                 std::process::id(),
