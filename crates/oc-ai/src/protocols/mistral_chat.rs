@@ -66,6 +66,145 @@ fn lower_media(part: &MediaPart) -> Result<Value, AIError> {
     )))
 }
 
+fn lower_user_message(message: &Message) -> Result<Value, AIError> {
+    let mut content = vec![];
+    for part in &message.content {
+        match part {
+            ContentPart::Text(t) => content.push(json!({"type": "text", "text": t.text})),
+            ContentPart::Media(m) => content.push(lower_media(m)?),
+            _ => return Err(unsupported_content(NAME, Role::User, &["text", "media"])),
+        }
+    }
+    Ok(
+        if content
+            .iter()
+            .all(|c| c.get("type").and_then(Value::as_str) == Some("text"))
+        {
+            let joined: String = content
+                .iter()
+                .map(|c| c["text"].as_str().unwrap_or("").to_string())
+                .collect();
+            json!({"role": "user", "content": joined})
+        } else {
+            json!({"role": "user", "content": content})
+        },
+    )
+}
+
+/// None when the message has nothing to replay (no text, tool calls or native thinking).
+fn lower_assistant_message(
+    message: &Message,
+    normalizer: &mut MistralIdNormalizer,
+) -> Result<Option<Value>, AIError> {
+    let has_tool_calls = message
+        .content
+        .iter()
+        .any(|p| matches!(p, ContentPart::ToolCall(_)));
+    let has_native = message
+        .content
+        .iter()
+        .any(|p| matches!(p, ContentPart::Reasoning(r) if native_thinking(r).is_some()));
+    let text: String = message
+        .content
+        .iter()
+        .filter_map(|p| match p {
+            ContentPart::Text(t) => Some(t.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    if !has_tool_calls && !has_native && text.trim().is_empty() {
+        return Ok(None);
+    }
+    let structured = has_native;
+    let mut content = vec![];
+    let mut texts: Vec<&str> = vec![];
+    let mut tool_calls = vec![];
+    for part in &message.content {
+        match part {
+            ContentPart::Text(t) => {
+                if structured {
+                    content.push(json!({"type": "text", "text": t.text}));
+                } else {
+                    texts.push(&t.text);
+                }
+            }
+            // Reasoning without native Mistral thinking is not replayed.
+            ContentPart::Reasoning(r) => {
+                if let (true, Some(native)) = (structured, native_thinking(r)) {
+                    content.push(native.clone());
+                }
+            }
+            ContentPart::ToolCall(c) => {
+                tool_calls.push(json!({"id": normalizer.normalize(&c.id), "type": "function", "function": {"name": c.name, "arguments": encode(&c.input)}}));
+            }
+            _ => {
+                return Err(unsupported_content(
+                    NAME,
+                    Role::Assistant,
+                    &["text", "reasoning", "tool-call"],
+                ));
+            }
+        }
+    }
+    let mut o = Object::new();
+    o.insert("role".into(), json!("assistant"));
+    o.insert(
+        "content".into(),
+        if structured {
+            Value::Array(content)
+        } else {
+            json!(texts.concat())
+        },
+    );
+    if !tool_calls.is_empty() {
+        o.insert("tool_calls".into(), Value::Array(tool_calls));
+    }
+    Ok(Some(Value::Object(o)))
+}
+
+fn lower_tool_messages(
+    message: &Message,
+    normalizer: &mut MistralIdNormalizer,
+    messages: &mut Vec<Value>,
+) -> Result<(), AIError> {
+    for part in &message.content {
+        let ContentPart::ToolResult(r) = part else {
+            return Err(unsupported_content(NAME, Role::Tool, &["tool-result"]));
+        };
+        let content = match &r.result {
+            ToolResultValue::Content(items) => {
+                let mut content = vec![];
+                for item in items {
+                    match item {
+                        ToolContent::Text { text } => {
+                            content.push(json!({"type": "text", "text": text}))
+                        }
+                        ToolContent::File { uri, mime, name } => {
+                            content.push(lower_media(&tool_file_media(uri, mime, name.as_deref()))?)
+                        }
+                    }
+                }
+                if content
+                    .iter()
+                    .any(|c| c.get("type").and_then(Value::as_str) != Some("text"))
+                {
+                    Value::Array(content)
+                } else {
+                    json!(
+                        content
+                            .iter()
+                            .map(|c| c["text"].as_str().unwrap_or("").to_string())
+                            .collect::<String>()
+                    )
+                }
+            }
+            other => json!(tool_result_text(other)),
+        };
+        messages.push(json!({"role": "tool", "tool_call_id": normalizer.normalize(&r.id), "name": r.name, "content": content}));
+    }
+    Ok(())
+}
+
 fn lower_messages(request: &LLMRequest) -> Result<Vec<Value>, AIError> {
     let mut normalizer = MistralIdNormalizer::new(request);
     let mut messages = vec![];
@@ -90,130 +229,15 @@ fn lower_messages(request: &LLMRequest) -> Result<Vec<Value>, AIError> {
                 messages.push(json!({"role": "user", "content": update.text}));
             }
             Role::User => {
-                let mut content = vec![];
-                for part in &message.content {
-                    match part {
-                        ContentPart::Text(t) => {
-                            content.push(json!({"type": "text", "text": t.text}))
-                        }
-                        ContentPart::Media(m) => content.push(lower_media(m)?),
-                        _ => return Err(unsupported_content(NAME, Role::User, &["text", "media"])),
-                    }
-                }
-                if content
-                    .iter()
-                    .all(|c| c.get("type").and_then(Value::as_str) == Some("text"))
-                {
-                    let joined: String = content
-                        .iter()
-                        .map(|c| c["text"].as_str().unwrap_or("").to_string())
-                        .collect();
-                    messages.push(json!({"role": "user", "content": joined}));
-                } else {
-                    messages.push(json!({"role": "user", "content": content}));
-                }
+                messages.push(lower_user_message(message)?);
             }
             Role::Assistant => {
-                let has_tool_calls = message
-                    .content
-                    .iter()
-                    .any(|p| matches!(p, ContentPart::ToolCall(_)));
-                let has_native = message.content.iter().any(
-                    |p| matches!(p, ContentPart::Reasoning(r) if native_thinking(r).is_some()),
-                );
-                let text: String = message
-                    .content
-                    .iter()
-                    .filter_map(|p| match p {
-                        ContentPart::Text(t) => Some(t.text.as_str()),
-                        _ => None,
-                    })
-                    .collect();
-                if !has_tool_calls && !has_native && text.trim().is_empty() {
-                    continue;
+                if let Some(assistant) = lower_assistant_message(message, &mut normalizer)? {
+                    messages.push(assistant);
                 }
-                let structured = has_native;
-                let mut content = vec![];
-                let mut texts: Vec<&str> = vec![];
-                let mut tool_calls = vec![];
-                for part in &message.content {
-                    match part {
-                        ContentPart::Text(t) => {
-                            if structured {
-                                content.push(json!({"type": "text", "text": t.text}));
-                            } else {
-                                texts.push(&t.text);
-                            }
-                        }
-                        // Reasoning without native Mistral thinking is not replayed.
-                        ContentPart::Reasoning(r) => {
-                            if let (true, Some(native)) = (structured, native_thinking(r)) {
-                                content.push(native.clone());
-                            }
-                        }
-                        ContentPart::ToolCall(c) => {
-                            tool_calls.push(json!({"id": normalizer.normalize(&c.id), "type": "function", "function": {"name": c.name, "arguments": encode(&c.input)}}));
-                        }
-                        _ => {
-                            return Err(unsupported_content(
-                                NAME,
-                                Role::Assistant,
-                                &["text", "reasoning", "tool-call"],
-                            ));
-                        }
-                    }
-                }
-                let mut o = Object::new();
-                o.insert("role".into(), json!("assistant"));
-                o.insert(
-                    "content".into(),
-                    if structured {
-                        Value::Array(content)
-                    } else {
-                        json!(texts.concat())
-                    },
-                );
-                if !tool_calls.is_empty() {
-                    o.insert("tool_calls".into(), Value::Array(tool_calls));
-                }
-                messages.push(Value::Object(o));
             }
             Role::Tool => {
-                for part in &message.content {
-                    let ContentPart::ToolResult(r) = part else {
-                        return Err(unsupported_content(NAME, Role::Tool, &["tool-result"]));
-                    };
-                    let content = match &r.result {
-                        ToolResultValue::Content(items) => {
-                            let mut content = vec![];
-                            for item in items {
-                                match item {
-                                    ToolContent::Text { text } => {
-                                        content.push(json!({"type": "text", "text": text}))
-                                    }
-                                    ToolContent::File { uri, mime, name } => content.push(
-                                        lower_media(&tool_file_media(uri, mime, name.as_deref()))?,
-                                    ),
-                                }
-                            }
-                            if content
-                                .iter()
-                                .any(|c| c.get("type").and_then(Value::as_str) != Some("text"))
-                            {
-                                Value::Array(content)
-                            } else {
-                                json!(
-                                    content
-                                        .iter()
-                                        .map(|c| c["text"].as_str().unwrap_or("").to_string())
-                                        .collect::<String>()
-                                )
-                            }
-                        }
-                        other => json!(tool_result_text(other)),
-                    };
-                    messages.push(json!({"role": "tool", "tool_call_id": normalizer.normalize(&r.id), "name": r.name, "content": content}));
-                }
+                lower_tool_messages(message, &mut normalizer, &mut messages)?;
             }
         }
     }
