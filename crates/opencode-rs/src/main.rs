@@ -33,6 +33,103 @@ pub const BUILD: Option<&str> = match option_env!("OPENCODE_RS_BUILD_VERSION") {
     _ => None,
 };
 
+/// Starts file logging for the invocation and records the startup line.
+fn init_logging(global: &oc_util::Global, outcome: &Outcome, logged: &str) {
+    let (log_level, print_logs, role) = match outcome {
+        Outcome::Run(inv) => (
+            inv.log_level.as_deref(),
+            inv.print_logs,
+            if inv.name == "serve" { "server" } else { "cli" },
+        ),
+        _ => (None, false, "cli"),
+    };
+    if print_logs {
+        unsafe { std::env::set_var("OPENCODE_PRINT_LOGS", "1") };
+    }
+    oc_util::log::init(&global.log_file(oc_util::version::CHANNEL), role, log_level);
+    oc_util::panic::install();
+    tracing::info!(
+        version = oc_util::version::VERSION,
+        build = BUILD.unwrap_or(""),
+        channel = oc_util::version::CHANNEL,
+        local = oc_util::version::local(),
+        args = %logged,
+        "cli starting"
+    );
+}
+
+/// For `serve`: loads the saved service environment and captures secrets and the PTY handoff.
+fn prepare_serve_environment(global: &oc_util::Global, inv: &cli::Invocation) {
+    // `serve --service` loads the service's saved environment itself (723a2f689): Desktop, systemd and
+    // direct launches start it without the variables a CLI-spawned service inherits. Upstream merges it
+    // after the incumbent check; nothing before that check reads these variables (its probe ignores
+    // proxy settings, and an incumbent ends the process), so merging it here, before the runtime's
+    // threads start, is equivalent.
+    if inv.name == "serve" && inv.input.flag("service") && !inv.input.flag("stdio") {
+        for (key, value) in service::ServiceConfig::new(global)
+            .read()
+            .env
+            .unwrap_or_default()
+        {
+            // SAFETY: single-threaded here except the log-trim thread, which never reads the environment.
+            unsafe { std::env::set_var(key, value) };
+        }
+    }
+
+    // Capture secrets and restart handoff before the runtime starts. Removing them here prevents
+    // unrelated subprocesses from inheriting credentials or a one-time PTY ticket.
+    if inv.name == "serve" {
+        if inv.input.flag("stdio") {
+            connection::capture_env_password();
+        }
+        oc_persistent_pty::handoff::capture_from_env();
+    }
+}
+
+/// Runs the command on a fresh runtime with the stack size the main thread has, and returns its exit code.
+fn run_on_runtime(global: oc_util::Global, inv: cli::Invocation, logged: String) -> i32 {
+    // The runtime's threads poll large futures (a session's turn, a provider call), so they get the stack the main
+    // thread has (8 MiB; see build.rs for Windows) instead of tokio's 2 MiB. Pages are committed only as used.
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(8 << 20)
+        .build()
+        .expect("tokio runtime");
+    // `run` and `serve` cancel their own work on a stop signal and return; any other command is interrupted.
+    let graceful = matches!(inv.name.as_str(), "run" | "serve");
+    let code = rt.block_on(async move {
+        signals::install(!graceful);
+        let dispatched = if graceful {
+            commands::dispatch(&global, &inv).await
+        } else {
+            tokio::select! {
+                r = commands::dispatch(&global, &inv) => r,
+                name = signals::stopped() => Ok(signals::exit_code(name)),
+            }
+        };
+        signals::finish_deferred().await;
+        match dispatched {
+            Ok(code) => code,
+            // A handler that answered with help (`CliError.ShowHelp`) has printed it already.
+            Err(e) if e.downcast_ref::<cli::ShowHelp>().is_some() => {
+                tracing::error!(cause = cli::SHOW_HELP_CAUSE, args = %logged, "cli process failed");
+                1
+            }
+            Err(e) => {
+                tracing::error!(cause = %e, args = %logged, "cli process failed");
+                if e.downcast_ref::<remote_tunnel::Inspected>().is_some() {
+                    term::write_stderr(&format!("{e}\n"));
+                } else {
+                    term::write_stderr(&format!("Error: {e}\n"));
+                }
+                1
+            }
+        }
+    });
+    rt.shutdown_timeout(std::time::Duration::from_millis(100));
+    code
+}
+
 fn main() {
     // Keep requests to the local service off any proxy (`index.ts`): both spellings get the merged list, which every
     // child process inherits.
@@ -90,27 +187,7 @@ fn main() {
     // Every invocation is logged, a parse failure or `--help` too (upstream logs before parsing); `service set`
     // values stay out of the log.
     let logged = serde_json::to_string(&cli::logged_args(&argv)).unwrap_or_default();
-    let (log_level, print_logs, role) = match &outcome {
-        Outcome::Run(inv) => (
-            inv.log_level.as_deref(),
-            inv.print_logs,
-            if inv.name == "serve" { "server" } else { "cli" },
-        ),
-        _ => (None, false, "cli"),
-    };
-    if print_logs {
-        unsafe { std::env::set_var("OPENCODE_PRINT_LOGS", "1") };
-    }
-    oc_util::log::init(&global.log_file(oc_util::version::CHANNEL), role, log_level);
-    oc_util::panic::install();
-    tracing::info!(
-        version = oc_util::version::VERSION,
-        build = BUILD.unwrap_or(""),
-        channel = oc_util::version::CHANNEL,
-        local = oc_util::version::local(),
-        args = %logged,
-        "cli starting"
-    );
+    init_logging(&global, &outcome, &logged);
     let inv = match outcome {
         Outcome::Run(inv) => inv,
         other => {
@@ -123,70 +200,9 @@ fn main() {
         }
     };
 
-    // `serve --service` loads the service's saved environment itself (723a2f689): Desktop, systemd and
-    // direct launches start it without the variables a CLI-spawned service inherits. Upstream merges it
-    // after the incumbent check; nothing before that check reads these variables (its probe ignores
-    // proxy settings, and an incumbent ends the process), so merging it here, before the runtime's
-    // threads start, is equivalent.
-    if inv.name == "serve" && inv.input.flag("service") && !inv.input.flag("stdio") {
-        for (key, value) in service::ServiceConfig::new(&global)
-            .read()
-            .env
-            .unwrap_or_default()
-        {
-            // SAFETY: single-threaded here except the log-trim thread, which never reads the environment.
-            unsafe { std::env::set_var(key, value) };
-        }
-    }
+    prepare_serve_environment(&global, &inv);
 
-    // Capture secrets and restart handoff before the runtime starts. Removing them here prevents
-    // unrelated subprocesses from inheriting credentials or a one-time PTY ticket.
-    if inv.name == "serve" {
-        if inv.input.flag("stdio") {
-            connection::capture_env_password();
-        }
-        oc_persistent_pty::handoff::capture_from_env();
-    }
-
-    // The runtime's threads poll large futures (a session's turn, a provider call), so they get the stack the main
-    // thread has (8 MiB; see build.rs for Windows) instead of tokio's 2 MiB. Pages are committed only as used.
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_stack_size(8 << 20)
-        .build()
-        .expect("tokio runtime");
-    // `run` and `serve` cancel their own work on a stop signal and return; any other command is interrupted.
-    let graceful = matches!(inv.name.as_str(), "run" | "serve");
-    let code = rt.block_on(async move {
-        signals::install(!graceful);
-        let dispatched = if graceful {
-            commands::dispatch(&global, &inv).await
-        } else {
-            tokio::select! {
-                r = commands::dispatch(&global, &inv) => r,
-                name = signals::stopped() => Ok(signals::exit_code(name)),
-            }
-        };
-        signals::finish_deferred().await;
-        match dispatched {
-            Ok(code) => code,
-            // A handler that answered with help (`CliError.ShowHelp`) has printed it already.
-            Err(e) if e.downcast_ref::<cli::ShowHelp>().is_some() => {
-                tracing::error!(cause = cli::SHOW_HELP_CAUSE, args = %logged, "cli process failed");
-                1
-            }
-            Err(e) => {
-                tracing::error!(cause = %e, args = %logged, "cli process failed");
-                if e.downcast_ref::<remote_tunnel::Inspected>().is_some() {
-                    term::write_stderr(&format!("{e}\n"));
-                } else {
-                    term::write_stderr(&format!("Error: {e}\n"));
-                }
-                1
-            }
-        }
-    });
-    rt.shutdown_timeout(std::time::Duration::from_millis(100));
+    let code = run_on_runtime(global, inv, logged);
     // `defaultTeardown`: an interrupted process exits 130, or 143 after a SIGTERM, whatever the command reported.
     let code = signals::received().map(signals::exit_code).unwrap_or(code);
     // process.exit drops output still queued for a pipe; ending the streams waits for it.
