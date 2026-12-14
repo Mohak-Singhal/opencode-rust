@@ -12,6 +12,45 @@ use crate::object;
 use crate::object::{HIDDEN, Obj, ObjKind, define};
 use crate::value::{PropKey, Value};
 
+/// The environment class methods close over: super prototype/constructor and `new.target`.
+fn class_method_env(
+    class_env: &Env,
+    parent_prototype: Option<Obj>,
+    parent_constructor: Option<Obj>,
+    class_fn: &Obj,
+) -> Env {
+    let method_env = new_env(Some(class_env));
+    method_env.set_binding(
+        Rc::from("[[superPrototype]]"),
+        Binding {
+            mutable: false,
+            value: parent_prototype
+                .map(Value::Object)
+                .unwrap_or(Value::Undefined),
+            initialized: true,
+        },
+    );
+    method_env.set_binding(
+        Rc::from("[[superConstructor]]"),
+        Binding {
+            mutable: false,
+            value: parent_constructor
+                .map(Value::Object)
+                .unwrap_or(Value::Undefined),
+            initialized: true,
+        },
+    );
+    method_env.set_binding(
+        Rc::from("[[newTarget]]"),
+        Binding {
+            mutable: false,
+            value: Value::Object(class_fn.clone()),
+            initialized: true,
+        },
+    );
+    method_env
+}
+
 impl Frame {
     pub(super) fn create_function(
         &self,
@@ -73,8 +112,9 @@ impl Frame {
         Value::Object(f)
     }
 
-    pub(super) async fn class_value(&self, env: &Env, class: &Class) -> JsResult<Value> {
-        let parent_constructor = if let Some(parent_expr) = &class.super_class {
+    /// Evaluate the `extends` expression, rejecting non-constructors and unsupported built-in bases.
+    async fn class_parent(&self, env: &Env, class: &Class) -> JsResult<Option<Obj>> {
+        Ok(if let Some(parent_expr) = &class.super_class {
             let Value::Object(parent) = self.eval(env, parent_expr).await? else {
                 return Err(type_error_at(
                     "Class extends value is not a constructor or null.",
@@ -98,123 +138,18 @@ impl Frame {
             Some(parent)
         } else {
             None
-        };
-        let parent_prototype = parent_constructor
-            .as_ref()
-            .map(|p| match object::get_str(p, "prototype")? {
-                Value::Object(proto) => Ok(Some(proto)),
-                _ => Err(type_error_at(
-                    "Class extends value has no object prototype.",
-                    class.loc,
-                )),
-            })
-            .transpose()?
-            .flatten();
+        })
+    }
 
-        let empty = Rc::new(Function {
-            kind: FunctionKind::Expression,
-            id: class.id.clone(),
-            params: Vec::new(),
-            body: FunctionBody::Block(Block {
-                body: Vec::new(),
-                loc: class.loc,
-            }),
-            is_async: false,
-            is_generator: false,
-            loc: class.loc,
-        });
-        let explicit_constructor = class.elements.iter().find_map(|element| {
-            if element.is_constructor
-                && let Some(Expr::Function(f)) = &element.value
-            {
-                return Some(f.clone());
-            }
-            None
-        });
-        let constructor = explicit_constructor.clone().unwrap_or(empty.clone());
-        let name = class.id.as_ref().map(|id| id.name.as_ref());
-        let class_env = new_env(Some(env));
-        let Value::Object(class_fn) = self.create_function(&class_env, &empty, name) else {
-            unreachable!()
-        };
-        if let Some(id) = &class.id {
-            class_env.set_binding(
-                id.name.clone(),
-                Binding {
-                    mutable: false,
-                    value: Value::Object(class_fn.clone()),
-                    initialized: true,
-                },
-            );
-        }
-        if let Some(parent) = &parent_constructor {
-            class_fn.set_proto(Some(parent.clone()));
-        }
-        let prototype = Obj::new(parent_prototype.clone(), ObjKind::Ordinary);
-        define(
-            &class_fn,
-            "prototype",
-            Value::Object(prototype.clone()),
-            HIDDEN,
-        );
-        define(
-            &prototype,
-            "constructor",
-            Value::Object(class_fn.clone()),
-            HIDDEN,
-        );
-        define(&class_fn, "[[classConstructor]]", Value::Bool(true), HIDDEN);
-        define(
-            &class_fn,
-            "[[defaultDerived]]",
-            Value::Bool(explicit_constructor.is_none() && parent_constructor.is_some()),
-            HIDDEN,
-        );
-        define(
-            &class_fn,
-            "[[classParent]]",
-            parent_constructor
-                .clone()
-                .map(Value::Object)
-                .unwrap_or(Value::Undefined),
-            HIDDEN,
-        );
-        let method_env = new_env(Some(&class_env));
-        method_env.set_binding(
-            Rc::from("[[superPrototype]]"),
-            Binding {
-                mutable: false,
-                value: parent_prototype
-                    .map(Value::Object)
-                    .unwrap_or(Value::Undefined),
-                initialized: true,
-            },
-        );
-        method_env.set_binding(
-            Rc::from("[[superConstructor]]"),
-            Binding {
-                mutable: false,
-                value: parent_constructor
-                    .map(Value::Object)
-                    .unwrap_or(Value::Undefined),
-                initialized: true,
-            },
-        );
-        method_env.set_binding(
-            Rc::from("[[newTarget]]"),
-            Binding {
-                mutable: false,
-                value: Value::Object(class_fn.clone()),
-                initialized: true,
-            },
-        );
-        let constructor_body =
-            self.create_function(&method_env, &constructor, Some(name.unwrap_or("")));
-        if let Value::Object(body) = &constructor_body {
-            define(body, "[[classConstructorBody]]", Value::Bool(true), HIDDEN);
-        }
-        define(&class_fn, "[[classBody]]", constructor_body, HIDDEN);
-
+    /// Define methods and accessors, run static initializers, and store the instance field initializer.
+    async fn define_class_elements(
+        &self,
+        env: &Env,
+        class: &Class,
+        class_fn: &Obj,
+        prototype: &Obj,
+        method_env: &Env,
+    ) -> JsResult<()> {
         let mut instance_fields = Vec::new();
         for element in &class.elements {
             if element.static_block.is_some() {
@@ -302,6 +237,102 @@ impl Frame {
                 HIDDEN,
             );
         }
+        Ok(())
+    }
+
+    pub(super) async fn class_value(&self, env: &Env, class: &Class) -> JsResult<Value> {
+        let parent_constructor = self.class_parent(env, class).await?;
+        let parent_prototype = parent_constructor
+            .as_ref()
+            .map(|p| match object::get_str(p, "prototype")? {
+                Value::Object(proto) => Ok(Some(proto)),
+                _ => Err(type_error_at(
+                    "Class extends value has no object prototype.",
+                    class.loc,
+                )),
+            })
+            .transpose()?
+            .flatten();
+
+        let empty = Rc::new(Function {
+            kind: FunctionKind::Expression,
+            id: class.id.clone(),
+            params: Vec::new(),
+            body: FunctionBody::Block(Block {
+                body: Vec::new(),
+                loc: class.loc,
+            }),
+            is_async: false,
+            is_generator: false,
+            loc: class.loc,
+        });
+        let explicit_constructor = class.elements.iter().find_map(|element| {
+            if element.is_constructor
+                && let Some(Expr::Function(f)) = &element.value
+            {
+                return Some(f.clone());
+            }
+            None
+        });
+        let constructor = explicit_constructor.clone().unwrap_or(empty.clone());
+        let name = class.id.as_ref().map(|id| id.name.as_ref());
+        let class_env = new_env(Some(env));
+        let Value::Object(class_fn) = self.create_function(&class_env, &empty, name) else {
+            unreachable!()
+        };
+        if let Some(id) = &class.id {
+            class_env.set_binding(
+                id.name.clone(),
+                Binding {
+                    mutable: false,
+                    value: Value::Object(class_fn.clone()),
+                    initialized: true,
+                },
+            );
+        }
+        if let Some(parent) = &parent_constructor {
+            class_fn.set_proto(Some(parent.clone()));
+        }
+        let prototype = Obj::new(parent_prototype.clone(), ObjKind::Ordinary);
+        define(
+            &class_fn,
+            "prototype",
+            Value::Object(prototype.clone()),
+            HIDDEN,
+        );
+        define(
+            &prototype,
+            "constructor",
+            Value::Object(class_fn.clone()),
+            HIDDEN,
+        );
+        define(&class_fn, "[[classConstructor]]", Value::Bool(true), HIDDEN);
+        define(
+            &class_fn,
+            "[[defaultDerived]]",
+            Value::Bool(explicit_constructor.is_none() && parent_constructor.is_some()),
+            HIDDEN,
+        );
+        define(
+            &class_fn,
+            "[[classParent]]",
+            parent_constructor
+                .clone()
+                .map(Value::Object)
+                .unwrap_or(Value::Undefined),
+            HIDDEN,
+        );
+        let method_env =
+            class_method_env(&class_env, parent_prototype, parent_constructor, &class_fn);
+        let constructor_body =
+            self.create_function(&method_env, &constructor, Some(name.unwrap_or("")));
+        if let Value::Object(body) = &constructor_body {
+            define(body, "[[classConstructorBody]]", Value::Bool(true), HIDDEN);
+        }
+        define(&class_fn, "[[classBody]]", constructor_body, HIDDEN);
+
+        self.define_class_elements(env, class, &class_fn, &prototype, &method_env)
+            .await?;
         Ok(Value::Object(class_fn))
     }
 
