@@ -27,8 +27,8 @@ mod sse;
 mod stream;
 
 use self::headers::{
-    Headers, encode_param_value, header_delete, header_get, header_set, insufficient_scope,
-    media_type, merge_accept,
+    Headers, encode_param_value, header_delete, header_set, insufficient_scope, media_type,
+    merge_accept,
 };
 pub use self::sse::{SseEvent, SseParser};
 use self::stream::SseOptions;

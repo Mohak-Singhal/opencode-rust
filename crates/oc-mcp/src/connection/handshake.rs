@@ -1,6 +1,5 @@
 //! Connecting and the initialize handshake: retries, error mapping and session setup.
 
-use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

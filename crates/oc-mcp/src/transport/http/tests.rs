@@ -1,5 +1,6 @@
 //! Unit tests for `http`.
 
+use super::headers::header_get;
 use super::*;
 
 #[test]

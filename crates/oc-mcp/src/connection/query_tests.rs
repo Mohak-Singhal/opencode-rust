@@ -1,6 +1,9 @@
 //! Unit tests for `connection`.
 
+use super::target::resolve_with_home;
 use super::*;
+use std::path::PathBuf;
+use url::Url;
 
 #[test]
 fn stdio_cwd_expands_the_host_home() {

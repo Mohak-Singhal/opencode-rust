@@ -2,13 +2,12 @@
 //! transient retries, timeouts, session-expiry detection, teardown and result mapping.
 
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::Mutex;
 use serde_json::Value;
-use url::Url;
 
 use crate::config::ServerConfig;
 use crate::error::McpError;
@@ -25,7 +24,6 @@ mod target;
 
 pub use self::handshake::ATTACHED_EXECUTION_TIMEOUT;
 use self::handshake::{Handshake, Opened, connect_error, explain, handshake, initialize, retrying};
-use self::target::resolve_with_home;
 pub use self::target::{file_url, rejects_unknown_query, resolve_cwd};
 
 const TERMINATE_TIMEOUT: Duration = Duration::from_millis(1_000);

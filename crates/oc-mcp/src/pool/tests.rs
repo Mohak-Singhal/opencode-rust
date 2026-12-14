@@ -1,7 +1,7 @@
 //! Unit tests for `pool`.
 
 use super::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn remote(value: Value) -> ServerConfig {
     serde_json::from_value(value).unwrap()
