@@ -18,8 +18,13 @@ use serde_json::{Value, json};
 
 use crate::instructions::{Read, Source};
 
-#[path = "codemode_repl.rs"]
-pub mod codemode_repl;
+pub mod agents;
+pub mod bun;
+pub mod diffs;
+pub mod job;
+pub mod repl;
+
+pub use repl as codemode_repl;
 
 mod check;
 mod execute;

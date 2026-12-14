@@ -53,7 +53,7 @@ pub struct Sessions {
     pub version: String,
     /// Persistent Code Mode REPL service (leaf-1.2.2): warm sessions are
     /// forgotten on revert stage/clear; persisted cleanup rides the projector.
-    pub repl: Option<Arc<crate::codemode::codemode_repl::ReplService>>,
+    pub repl: Option<Arc<crate::codemode::repl::ReplService>>,
 }
 
 /// `path.resolve(base, rel)` (lexical).
@@ -102,7 +102,7 @@ impl Sessions {
     }
 
     /// Attaches the shared REPL service (called by the engine at startup).
-    pub fn with_repl(mut self, repl: Arc<crate::codemode::codemode_repl::ReplService>) -> Sessions {
+    pub fn with_repl(mut self, repl: Arc<crate::codemode::repl::ReplService>) -> Sessions {
         self.repl = Some(repl);
         self
     }

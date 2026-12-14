@@ -26,10 +26,7 @@ use oc_codemode::repl::{BindingInfo, CellOutcome, ReplSessionHandle, SessionStor
 use oc_schema::message::{AssistantContent, CompactionStatus, Message, ToolState};
 use oc_storage::Database;
 
-// `codemode.rs` loads this file with `#[path]`, so its children resolve from `src/` and need explicit paths.
-#[path = "codemode_repl/cells.rs"]
 mod cells;
-#[path = "codemode_repl/store.rs"]
 mod store;
 
 pub use store::{SessionRow, TrackedStore, delete_persisted_in_tx};
@@ -589,5 +586,4 @@ pub fn needs_empty_notice(messages: &[Message]) -> bool {
 }
 
 #[cfg(test)]
-#[path = "codemode_repl/tests.rs"]
 mod tests;

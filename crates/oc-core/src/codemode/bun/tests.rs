@@ -1,4 +1,4 @@
-//! Unit tests for `codemode_bun`.
+//! Unit tests for `codemode::bun`.
 
 use super::glob::{glob_matches_with_dot, walk_glob};
 use super::*;

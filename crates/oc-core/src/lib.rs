@@ -13,10 +13,6 @@ pub mod browser;
 pub mod bus;
 pub mod claude_agent;
 pub mod codemode;
-pub mod codemode_agents;
-pub mod codemode_bun;
-pub mod codemode_diffs;
-pub mod codemode_job;
 pub mod compaction;
 pub mod config_watch;
 pub mod console_artifacts;
@@ -97,6 +93,12 @@ pub mod wildcard;
 pub mod workspace;
 pub mod worktree;
 pub mod yields;
+
+// Old flat module paths, kept working after grouping into directory modules.
+pub use codemode::agents as codemode_agents;
+pub use codemode::bun as codemode_bun;
+pub use codemode::diffs as codemode_diffs;
+pub use codemode::job as codemode_job;
 
 /// Gate H7: provider-stream defect/sibling settlement against upstream `session/runner/step.ts`.
 #[cfg(test)]

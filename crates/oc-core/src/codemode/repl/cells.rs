@@ -13,7 +13,7 @@ use super::{
     Entry, EntryState, ReplService, UNLOAD_AFTER_CELLS, UNLOAD_IMMEDIATE_SIZE_HINT, build_id_for,
     decompress, now_ms,
 };
-use crate::codemode::codemode_repl::store::{
+use crate::codemode::repl::store::{
     TrackedStore, delete_persisted_in_tx, forget_handle, format_matches_backend, load_row_db,
     save_row_in_tx, spawn_warm_handle,
 };

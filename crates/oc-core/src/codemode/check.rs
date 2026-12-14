@@ -155,7 +155,7 @@ pub async fn check(
     let agents = ctx
         .config
         .codemode_agents
-        .then(|| crate::codemode_agents::extension(ctx.clone()));
+        .then(|| crate::codemode::agents::extension(ctx.clone()));
     let host = Arc::new(CheckHost {
         tools,
         ctx,

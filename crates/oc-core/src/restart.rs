@@ -588,7 +588,7 @@ impl Engine {
         let JobRecovery::Codemode { session_id, .. } = &bg.recovery else {
             return;
         };
-        let (description, text, metadata) = crate::codemode_job::notice(
+        let (description, text, metadata) = crate::codemode::job::notice(
             &bg.id,
             bg.status,
             bg.output.as_deref(),

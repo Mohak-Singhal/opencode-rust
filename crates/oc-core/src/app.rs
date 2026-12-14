@@ -231,7 +231,7 @@ impl App {
         );
         // Single shared REPL service: Sessions forgets warm entries on revert,
         // the Engine runs cells through the same instance (leaf-1.2.2).
-        let repl = crate::codemode::codemode_repl::ReplService::new(db.clone());
+        let repl = crate::codemode::repl::ReplService::new(db.clone());
         let updates = bus.clone();
         let sessions = db.clone();
         jobs.on_updated(Arc::new(move |listed, located| {

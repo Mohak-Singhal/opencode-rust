@@ -16,7 +16,7 @@ fn structured_prompt(prompt: &str, schema: Option<&Value>) -> String {
     if schema.is_some() {
         format!(
             "{prompt}\n\nWhen you are done, call `{}` exactly once with your final result. Do not answer in prose.",
-            crate::codemode_agents::OUTPUT_TOOL
+            crate::codemode::agents::OUTPUT_TOOL
         )
     } else {
         prompt.to_string()
@@ -648,13 +648,13 @@ impl ToolHost for CoreHost {
         let child_id = oc_schema::id::session();
         let mut metadata = parent.metadata.clone().unwrap_or_default();
         metadata.insert(
-            crate::codemode_agents::METADATA_KEY.into(),
-            crate::codemode_agents::marker(&child_id, request.schema.as_ref()),
+            crate::codemode::agents::METADATA_KEY.into(),
+            crate::codemode::agents::marker(&child_id, request.schema.as_ref()),
         );
         let mut permissions = parent.permissions.clone().unwrap_or_default();
         if request.schema.is_some() {
             permissions.push(oc_schema::types::PermissionRule {
-                action: crate::codemode_agents::OUTPUT_TOOL.into(),
+                action: crate::codemode::agents::OUTPUT_TOOL.into(),
                 resource: "*".into(),
                 effect: oc_schema::types::Effect::Allow,
             });
@@ -703,14 +703,14 @@ impl ToolHost for CoreHost {
             .session_messages(&child.id)
             .map_err(|e| e.to_string())?;
         if let Some(schema) = request.schema.as_ref()
-            && let Some(output) = crate::codemode_agents::structured_result(&messages, schema)
+            && let Some(output) = crate::codemode::agents::structured_result(&messages, schema)
         {
             return Ok(output);
         }
         if let Some(ref schema) = request.schema {
             let reminder = format!(
                 "You ended without calling {}. Call it now with your final result, and do nothing else.",
-                crate::codemode_agents::OUTPUT_TOOL
+                crate::codemode::agents::OUTPUT_TOOL
             );
             self.app
                 .sessions
@@ -736,7 +736,7 @@ impl ToolHost for CoreHost {
                 .db
                 .session_messages(&child.id)
                 .map_err(|e| e.to_string())?;
-            if let Some(output) = crate::codemode_agents::structured_result(&messages, schema) {
+            if let Some(output) = crate::codemode::agents::structured_result(&messages, schema) {
                 return Ok(output);
             }
             return Err(format!(

@@ -56,7 +56,7 @@ pub(super) struct ExecuteHost {
     pub(super) files: Arc<Mutex<Vec<Collected>>>,
     /// The files the program changes, shown under the call as it runs and when it ends in the foreground. A failed
     /// or stopped one keeps them too, since they really changed (2.4.1, #65002/#65247).
-    pub(super) diffs: Arc<Mutex<crate::codemode_diffs::Diffs>>,
+    pub(super) diffs: Arc<Mutex<crate::codemode::diffs::Diffs>>,
     pub(super) stop: Stopper,
     pub(super) this: std::sync::Weak<ExecuteHost>,
 }
@@ -240,7 +240,7 @@ impl Host for ExecuteHost {
                 .await
                 .map_err(fail)?;
             // The name the program called, so a namespaced tool that happens to be named edit or write records nothing.
-            let changed = crate::codemode_diffs::changes(&name, &called, &executed);
+            let changed = crate::codemode::diffs::changes(&name, &called, &executed);
             if !changed.is_empty() {
                 let mut collector = diffs.lock().unwrap();
                 for change in changed {
@@ -429,7 +429,7 @@ pub async fn execute_env(
         throttle: Mutex::new(Throttle::default()),
         calls: Mutex::new(0),
         files: files.clone(),
-        diffs: Arc::new(Mutex::new(crate::codemode_diffs::Diffs::default())),
+        diffs: Arc::new(Mutex::new(crate::codemode::diffs::Diffs::default())),
         stop: stop.clone(),
         this: this.clone(),
     });
@@ -447,12 +447,12 @@ pub async fn execute_env(
                 host.record(true);
             }
         });
-        crate::codemode_bun::extension(ctx.clone(), record)
+        crate::codemode::bun::extension(ctx.clone(), record)
     });
     let agents = ctx
         .config
         .codemode_agents
-        .then(|| crate::codemode_agents::extension(ctx.clone()));
+        .then(|| crate::codemode::agents::extension(ctx.clone()));
     let runtime = runtime(
         snapshot,
         host.clone(),
