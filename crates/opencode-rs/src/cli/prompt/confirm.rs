@@ -1,6 +1,9 @@
 //! The `Confirm` and `Toggle` yes/no prompts.
 
-use super::*;
+use super::{
+    Action, Handlers, Theme, UserInput, ansi, erase_text, render_prompt, reset_line,
+    separate_symbol,
+};
 
 pub struct Confirm {
     pub message: String,

@@ -1,6 +1,9 @@
 //! The `Int`/`Number` prompt and the JS number formatting and parsing it relies on.
 
-use super::*;
+use super::{
+    Action, Handlers, Theme, UserInput, ansi, clear_output_with_error, render_error, render_prompt,
+    reset_line,
+};
 
 /// JS `String(number)`.
 pub fn js_number(n: f64) -> String {

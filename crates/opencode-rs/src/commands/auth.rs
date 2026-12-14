@@ -1,10 +1,8 @@
 //! `auth list/login/logout/switch/export/import` (`handlers/auth/*.ts`, `form.ts`) and the
 //! OAuth flow shared with `mcp auth`.
 
-use std::time::Duration;
-
 use oc_util::Global;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::{cwd, pretty, report, server_args};
 use crate::cli::parse::Input;
@@ -16,8 +14,9 @@ use crate::ui::{self, Cancelled};
 mod form;
 mod login;
 
-pub use form::*;
-pub use login::*;
+use form::UNDEFINED;
+pub use form::answer_form;
+pub use login::{login, login_flow, oauth_login};
 
 /// A failure inside a clack flow: cancelled prompt (130) or an error (`log.error` + `Failed`, 1).
 pub enum Flow {

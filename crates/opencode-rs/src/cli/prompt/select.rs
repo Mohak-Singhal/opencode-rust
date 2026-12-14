@@ -1,6 +1,8 @@
 //! The `Select` prompt: a scrolling list of choices.
 
-use super::*;
+use super::{
+    Action, Handlers, Theme, UserInput, ansi, erase_text, js_len, render_prompt, reset_line,
+};
 
 #[derive(Clone, Debug, Default)]
 pub struct Choice {

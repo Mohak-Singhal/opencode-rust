@@ -1,6 +1,20 @@
 //! ACP session agent state and request orchestration.
 
-use super::*;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+use tokio::sync::watch;
+
+use super::content::prepare;
+use super::protocol::{
+    Attached, Catalog, Change, R, Selection, available_commands, classify, config_options,
+    directory_rules, find_model, fs_resolve, listed_directories, parse_caps, parse_cwd,
+    parse_directories, resolve_change, s, variant_ids,
+};
+use super::turn::parse_steering;
+use super::{AFTER, AUTH_METHOD_ID, AcpError, Agent, DIRECTORIES_KEY, replay_message};
+use crate::client::{ClientError, Req};
 
 impl Agent {
     pub(super) async fn read_catalog(&self, cwd: &str) -> R<Catalog> {

@@ -1,5 +1,8 @@
 //! Unit tests for the `auth` command helpers.
 
+use super::form::validate_text;
+use super::login::login_choices;
+use super::login::paste_loop;
 use super::*;
 
 #[test]

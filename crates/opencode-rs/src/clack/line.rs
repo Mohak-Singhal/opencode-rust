@@ -1,6 +1,6 @@
 //! The parts of node `readline` line editing that `text` and `password` reach.
 
-use super::*;
+use super::keys::Key;
 
 #[derive(Default, Clone)]
 pub(super) struct Line {

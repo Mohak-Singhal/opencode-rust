@@ -1,7 +1,15 @@
 //! The `run` event consumer: following the event stream for one generation and tracking the tasks it
 //! spawns.
 
-use super::*;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use futures::FutureExt;
+use serde_json::Value;
+
+use super::target::{Phase, interrupt};
+use super::{Shared, terminal_outcome};
+use crate::client::EventStream;
 
 impl Shared {
     pub(super) fn bump(&self) {

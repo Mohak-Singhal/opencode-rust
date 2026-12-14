@@ -1,5 +1,7 @@
 //! Unit tests for `opencode run`.
 
+use super::target::relative;
+use super::tool_display::tool_inline_info;
 use super::*;
 
 // noninteractive.ts (2.3.1, #64343): a cancelled run does not wait on image or Code Mode jobs.

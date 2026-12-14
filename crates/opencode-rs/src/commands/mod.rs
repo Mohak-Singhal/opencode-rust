@@ -14,22 +14,23 @@ mod launch;
 mod pair;
 mod service_cmd;
 
-pub use api::*;
-pub use debug::*;
-use launch::*;
-pub use pair::*;
-use service_cmd::*;
+use api::{api, models, reload};
+pub use debug::wait_for_plugins;
+use debug::{debug_agents, debug_config, debug_heap_dump, debug_paths};
+use launch::{default_command, mini, serve};
+use pair::pair;
+use service_cmd::{
+    restart_service, service_get, service_restart, service_set, service_start, service_status,
+    service_stop, service_unset,
+};
 
 use oc_util::Global;
 use serde_json::Value;
 
 use crate::cli::Invocation;
 use crate::cli::parse::Input;
-use crate::client::{Client, Req};
-use crate::connection::{self, Args, Mismatch};
-use crate::service::{self, Pty, ServiceConfig};
-use crate::term::{EOL, write_stderr, write_stdout};
-use machine::is_loopback;
+use crate::connection::Args;
+use crate::term::{EOL, write_stderr};
 
 /// Server params (`--server`, `--standalone`) of an input.
 pub fn server_args<'a>(input: &Input) -> Args<'a> {

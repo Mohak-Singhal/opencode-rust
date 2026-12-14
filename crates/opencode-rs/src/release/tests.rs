@@ -1,6 +1,16 @@
 //! Unit tests for `release.rs`, against the local GitHub stand-in of `tests/common/releases.rs`.
 
 use super::*;
+use std::path::Path;
+
+use oc_config::schema::UpdatePolicy;
+use oc_util::Global;
+
+use super::archive::{archive_name, binary_entry, checksum_for, download, extract, sha256_hex};
+use super::check::{CheckCache, LOCAL_BUILD, Notice, cache_file, inspect, latest_cached};
+use super::error::format_error;
+use super::github::{CHECK_TITLE, RETRY_NETWORK, tag_of};
+use super::replace::replace;
 
 #[path = "../../tests/common/releases.rs"]
 #[allow(dead_code)]

@@ -2,29 +2,17 @@
 //! client-side discovery contract (`client/src/effect/service.ts`, `service-probe.ts`,
 //! `service-contender.ts`, `pty-handoff.ts`) and termination.
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
-use indexmap::IndexMap;
-use oc_server::service::{Registration, read_registration};
-use oc_util::Global;
-use oc_util::version::{CHANNEL, VERSION};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
-use crate::client::{Client, Endpoint, Req};
+use std::time::Duration;
 
 mod config;
 mod contender;
 mod probe;
 mod pty_handoff;
 
-pub use config::*;
-pub use contender::*;
-pub use probe::*;
-pub use pty_handoff::*;
+pub use config::{EnsureOptions, ServiceConfig, ServiceInfo, default_port, self_exe};
+pub use contender::{OnStart, Pty, StartReason, ensure, signal_name, stop};
+pub use probe::{discover, incumbent};
+pub use pty_handoff::shutdown_persistent_pty;
 
 // ---------------------------------------------------------------------------------------------
 // timing (`service-timing.ts`)
@@ -61,7 +49,7 @@ pub fn process_env<V>(mut env: indexmap::IndexMap<String, V>) -> indexmap::Index
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::config::{decode_info, decode_legacy, version_belongs_to_channel};
 
     #[test]
     fn version_channel() {

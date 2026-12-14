@@ -1,6 +1,11 @@
 //! Unit tests for the shared command handlers.
 
+use super::api::interpolate;
+use super::debug::{heap_join, posix_join, posix_normalize};
+use super::pair::{Consent, ConsentPrompt, remote_consent};
+use super::service_cmd::{disable_remote, js_number};
 use super::*;
+use crate::service::ServiceConfig;
 
 #[test]
 fn interpolates_like_api_ts() {

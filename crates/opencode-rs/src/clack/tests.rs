@@ -1,5 +1,6 @@
 //! Unit tests for the clack prompt port.
 
+use super::text::Validate;
 use super::*;
 use serde_json::{Value, json};
 

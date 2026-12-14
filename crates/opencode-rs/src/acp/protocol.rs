@@ -1,6 +1,16 @@
 //! ACP protocol parsing, catalog selection, and tool/content conversion.
 
-use super::*;
+use std::collections::HashMap;
+use std::io::Write;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+use tokio::sync::{oneshot, watch};
+
+use super::{AcpError, DIRECTORIES_KEY};
+use crate::client::ClientError;
 
 /// `ACPClient.classify`
 pub(super) fn classify(e: ClientError) -> AcpError {

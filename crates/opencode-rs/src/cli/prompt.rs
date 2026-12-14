@@ -12,13 +12,15 @@ mod select;
 mod terminal;
 mod text;
 
-pub use confirm::*;
+pub use confirm::{Confirm, Toggle};
 #[cfg_attr(not(test), allow(unused_imports))]
-pub use date::*;
-pub use number::*;
-pub use select::*;
-pub use terminal::*;
-pub use text::*;
+pub use date::{DatePrompt, Fields, JsDate};
+pub use number::{Number, js_number};
+pub use select::{Choice, Select};
+pub use terminal::TtyTerminal;
+#[cfg(test)]
+pub use terminal::{ScriptTerminal, platform_figures};
+pub use text::{Text, TextKind};
 
 /// `internal/ansi.ts`.
 pub mod ansi {

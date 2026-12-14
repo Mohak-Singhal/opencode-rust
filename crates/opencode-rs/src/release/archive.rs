@@ -1,6 +1,10 @@
 //! This platform's release archive: names, checksums, extraction and downloading.
 
-use super::*;
+use std::time::Duration;
+
+use super::error::{UpgradeError, error_detail};
+use super::github::{RETRY_NETWORK, Release, client};
+use super::version::Version;
 
 /// The release platform this binary was built for. `OPENCODE_RS_RELEASE_PLATFORM` at build time overrides it, so a
 /// variant build (`release-glibc2.17.yml`: `linux-x64-glibc2.17`) upgrades to the same variant.

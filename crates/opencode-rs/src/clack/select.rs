@@ -1,7 +1,11 @@
 //! Options and `limitOptions` (`prompts/src/select.ts`, `limit-options.ts`) and the `select` and
 //! `multiselect` prompts.
 
-use super::*;
+use super::keys::Key;
+use super::{
+    Ctx, Kind, Pc, S_BAR, S_BAR_END, S_CHECKBOX_ACTIVE, S_CHECKBOX_INACTIVE, S_CHECKBOX_SELECTED,
+    S_RADIO_ACTIVE, S_RADIO_INACTIVE, State, symbol,
+};
 
 #[derive(Clone, Debug)]
 pub struct Opt {

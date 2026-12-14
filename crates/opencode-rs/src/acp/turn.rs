@@ -1,7 +1,14 @@
 //! The turn engine (`acp/turn.ts`, `acp/translate.ts`): folding server events into ACP session updates,
 //! routing child-session updates and tracking a prompt turn until it ends.
 
-use super::*;
+use std::collections::{HashMap, HashSet};
+
+use serde_json::{Map, Value, json};
+
+use super::diffs::with_completed_diffs;
+use super::protocol::{Caps, R, s};
+use super::tools::{completed_update, error_update, pending_tool_call, running_update};
+use super::{AcpError, compaction_update, with_update};
 
 #[derive(Clone)]
 pub(super) struct Child {

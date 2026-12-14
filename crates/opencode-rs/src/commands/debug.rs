@@ -1,7 +1,16 @@
 //! `debug paths`, `debug heap-dump`, `debug config` and `debug agents`, plus the node `path` joins the
 //! heap dump path needs.
 
-use super::*;
+use oc_util::Global;
+use serde_json::Value;
+
+use super::{cwd, pretty};
+use crate::cli::parse::Input;
+use crate::client::{Client, Req};
+use crate::connection::Args;
+use crate::service::ServiceConfig;
+use crate::term::{EOL, write_stderr, write_stdout};
+use crate::{connection, service};
 
 pub(super) fn debug_paths(global: &Global, input: &Input) -> anyhow::Result<i32> {
     let db = global.database(oc_util::version::CHANNEL);

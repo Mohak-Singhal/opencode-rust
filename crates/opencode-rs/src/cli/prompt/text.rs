@@ -1,6 +1,9 @@
 //! The `Text` prompt (`String`, `Password` and `Hidden`).
 
-use super::*;
+use super::{
+    Action, Handlers, Theme, UserInput, ansi, clear_output_with_error, js_len, render_error,
+    render_prompt, reset_line,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TextKind {

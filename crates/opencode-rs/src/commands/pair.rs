@@ -1,6 +1,15 @@
 //! `pair`: the pairing QR code and the remote-access consent and URL lookup it needs.
 
-use super::*;
+use oc_util::Global;
+use serde_json::Value;
+
+use super::machine::is_loopback;
+use super::service_cmd::{disable_remote, stop_service};
+use crate::cli::parse::Input;
+use crate::client::{Client, Req};
+use crate::service;
+use crate::service::ServiceConfig;
+use crate::term::{EOL, write_stderr, write_stdout};
 
 /// `uqr.renderUnicodeCompact(data, {border: 2})`: two modules per character (`▀ ▄ █`).
 pub fn qr_compact(data: &str) -> String {

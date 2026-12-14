@@ -1,7 +1,16 @@
 //! CLI-owned service config (`cli/src/services/service-config.ts`): the registration file, its
 //! channel naming and the [`ServiceConfig`] that reads and writes it.
 
-use super::*;
+use std::path::{Path, PathBuf};
+
+use indexmap::IndexMap;
+use oc_server::service::Registration;
+use oc_util::Global;
+use oc_util::version::{CHANNEL, VERSION};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{process_env, retry_rename};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Remote {

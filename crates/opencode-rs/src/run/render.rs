@@ -1,7 +1,12 @@
 //! The renderer: errors, waiting notices, text, tool and step output, per-event rendering and
 //! reconciling the final messages.
 
-use super::*;
+use serde_json::{Map, Value, json};
+
+use super::target::ToolState;
+use super::tool_display::{render_tool, render_tool_error, tool_output_text};
+use super::{Render, Shared, key, part_id, projected_part_id, put, to_millis, truthy, ui};
+use crate::term::{EOL, write_stdout};
 
 impl Shared {
     pub(super) fn error(&self, error: &Value) {

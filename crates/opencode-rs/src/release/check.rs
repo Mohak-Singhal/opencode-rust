@@ -1,7 +1,19 @@
 //! The update check (`updater.run`, `check`, `apply`): the daily cached lookup, the notice and
 //! installing an update.
 
-use super::*;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use oc_config::schema::UpdatePolicy;
+use oc_util::Global;
+use serde::{Deserialize, Serialize};
+
+use super::archive::{PLATFORM, unsupported_platform};
+use super::error::UpgradeError;
+use super::github::fetch;
+use super::replace::install;
+use super::version::{Installed, Version};
+use super::{CHECK_INTERVAL, RETRY_INTERVAL, Source};
 
 /// `OPENCODE_DISABLE_AUTOUPDATE` is `1` or `true`.
 pub fn disabled_by_env() -> bool {

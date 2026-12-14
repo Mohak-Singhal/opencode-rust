@@ -1,7 +1,15 @@
 //! The PTY handoff sidecar (`pty-handoff.ts`): preparing, completing and clearing the persistent
 //! PTY handoff between service generations.
 
-use super::*;
+use std::path::{Path, PathBuf};
+
+use oc_server::service::{Registration, read_registration};
+use serde_json::Value;
+
+use super::PROBE_TIMEOUT;
+use super::config::write_private_new;
+use super::probe::discover;
+use crate::client::{Client, Endpoint, Req};
 
 fn sidecar(file: &Path) -> PathBuf {
     PathBuf::from(format!("{}.pty-handoff", file.display()))

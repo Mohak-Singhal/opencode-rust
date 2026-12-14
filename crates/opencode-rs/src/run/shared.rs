@@ -1,7 +1,18 @@
 //! `Shared` basics: JSON event output, session and form ownership, permission replies, form
 //! cancelling and settling the event stream.
 
-use super::*;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use serde_json::{Map, Value, json};
+
+use super::target::Phase;
+use super::{
+    Format, GLOBAL_FORM_SESSION_ID, PERMISSION_REJECTED_FEEDBACK, QUESTION_CANCELLED_FEEDBACK,
+    Shared, final_error, ui,
+};
+use crate::client::{EventStream, Req};
+use crate::term::{EOL, write_stdout};
 
 impl Shared {
     pub(super) fn emit(&self, ty: &str, timestamp: i64, data: Vec<(&str, Value)>) -> bool {

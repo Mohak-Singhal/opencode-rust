@@ -1,7 +1,7 @@
 //! string-width 5.1.2, strip-ansi 7.1.0 and wrap-ansi 8.1.0: display width and hard wrapping of
 //! ANSI-styled text.
 
-use super::*;
+use std::sync::LazyLock;
 
 static ANSI: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(

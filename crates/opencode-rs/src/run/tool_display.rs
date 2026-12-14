@@ -1,7 +1,9 @@
 //! How `run` shows tool calls: canonical names, read/output text, paths relative to the directory,
 //! the one-line inline summary per tool, and rendering finished or failed tools.
 
-use super::*;
+use serde_json::{Map, Value, json};
+
+use super::ui;
 
 pub fn canonical_tool_name(name: &str) -> &str {
     match name {
