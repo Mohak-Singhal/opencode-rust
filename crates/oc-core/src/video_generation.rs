@@ -457,7 +457,7 @@ impl Engine {
                 let info = tokio::task::spawn_blocking(move || {
                     let info = store.write_file(
                         &temp,
-                        crate::blob_store::WriteOptions {
+                        crate::blob::store::WriteOptions {
                             mime: Some(mime),
                             ..Default::default()
                         },

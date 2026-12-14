@@ -387,7 +387,7 @@ fn blob_count(engine: &Arc<Engine>) -> usize {
     engine
         .app
         .blobs
-        .list(crate::blob_store::ListQuery::default())
+        .list(crate::blob::store::ListQuery::default())
         .unwrap()
         .data
         .len()

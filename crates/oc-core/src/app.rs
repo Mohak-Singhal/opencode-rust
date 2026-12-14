@@ -34,7 +34,7 @@ pub struct App {
         >,
     >,
     /// Content-addressed blob store (uploaded images, generated video, attachments).
-    pub blobs: crate::blob_store::BlobStore,
+    pub blobs: crate::blob::store::BlobStore,
     /// `experimental.space.*`: client-defined state served to the app's database.
     pub spaces: crate::space::SpaceStore,
     /// `Machine` worker registry & remote execution drivers.
@@ -221,7 +221,7 @@ impl App {
         })));
         let jobs = Arc::new(crate::job::Jobs::new(db.clone()));
         let machines = crate::machine::Machines::new(db.clone(), &global.data);
-        let blobs = crate::blob_store::BlobStore::new(db.clone(), &global.data);
+        let blobs = crate::blob::store::BlobStore::new(db.clone(), &global.data);
         let spaces = crate::space::SpaceStore::open(db.clone());
         let workspace_drivers = crate::workspace::WorkspaceDriverRegistry::new();
         let workspaces = crate::workspace::Workspaces::new(

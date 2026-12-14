@@ -7,6 +7,8 @@ use oc_config::sources::{Skill, SkillSource};
 
 use crate::location::Location;
 
+pub mod discovery;
+
 const OPENCODE_CONTENT: &str = include_str!("../../../assets/skill/opencode.md");
 const REPORT_CONTENT: &str = include_str!("../../../assets/skill/report.md");
 /// `BrowserSkill.info.content` (plugin-browser/src/skill.ts), its operation list included.
@@ -241,7 +243,7 @@ pub async fn with_sources(
         let dirs = match source {
             SkillSource::Directory { path } => vec![path],
             SkillSource::Url { url } => {
-                crate::skill_discovery::pull_cached(&global.cache, &url).await
+                crate::skills::discovery::pull_cached(&global.cache, &url).await
             }
         };
         for path in dirs {

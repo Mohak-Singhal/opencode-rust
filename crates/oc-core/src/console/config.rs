@@ -745,7 +745,7 @@ async fn download_skill(
     slug: &str,
     credential: &[(String, String)],
 ) -> Result<ConsoleSkill, String> {
-    if !crate::skill_discovery::is_safe_segment(slug) {
+    if !crate::skills::discovery::is_safe_segment(slug) {
         return Err(format!("unsafe skill slug: {slug}"));
     }
     let url = format!(
@@ -794,7 +794,7 @@ async fn download_skill(
     }
     if let Some((path, _)) = files
         .iter()
-        .find(|(path, _)| !crate::skill_discovery::is_safe_relative_path(path))
+        .find(|(path, _)| !crate::skills::discovery::is_safe_relative_path(path))
     {
         return Err(format!("unsafe skill file path: {path}"));
     }

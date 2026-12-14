@@ -8,7 +8,6 @@ pub mod attachment;
 pub mod automation;
 pub mod azure;
 pub mod blob;
-pub mod blob_store;
 pub mod browser;
 pub mod bus;
 pub mod claude_agent;
@@ -30,7 +29,6 @@ pub mod history;
 pub mod home_memory;
 pub mod host;
 pub mod inbox;
-pub mod instruction_state;
 pub mod instructions;
 pub mod integrations;
 pub mod job;
@@ -66,7 +64,6 @@ pub mod session;
 pub mod session_search;
 pub mod shared_cache;
 pub mod shell_cmd;
-pub mod skill_discovery;
 pub mod skills;
 pub mod space;
 pub mod step;
@@ -89,6 +86,7 @@ pub mod worktree;
 pub mod yields;
 
 // Old flat module paths, kept working after grouping into directory modules.
+pub use blob::store as blob_store;
 pub use codemode::agents as codemode_agents;
 pub use codemode::bun as codemode_bun;
 pub use codemode::diffs as codemode_diffs;
@@ -98,8 +96,10 @@ pub use console::config as console_config;
 pub use console::usage_limits;
 pub use console::watches as console_watches;
 pub use context_usage::classify as context_usage_classify;
+pub use instructions::state as instruction_state;
 pub use mcp::events as mcp_events;
 pub use mcp::skills as mcp_skills;
+pub use skills::discovery as skill_discovery;
 
 /// Gate H7: provider-stream defect/sibling settlement against upstream `session/runner/step.ts`.
 #[cfg(test)]

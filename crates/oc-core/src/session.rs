@@ -558,7 +558,7 @@ impl Sessions {
                 }
             }
         };
-        let instructions = crate::instruction_state::current(&self.bus, session_id)?;
+        let instructions = crate::instructions::state::current(&self.bus, session_id)?;
         let entries: Vec<oc_schema::event::InstructionEntryValue> = self.bus.db().with(|c| {
             let mut s = c.prepare("SELECT key, value, removed FROM instruction_entry WHERE session_id = ? ORDER BY key")?;
 

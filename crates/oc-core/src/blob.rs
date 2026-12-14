@@ -3,6 +3,8 @@
 //! The row's columns are flat; which facts a blob has depends on its type. The API's tagged union
 //! (Blob.Info) is derived from this with the type chosen from the mime type.
 
+pub mod store;
+
 /// A stored blob's ID: blob_ + 12 lowercase hex + 14 base62.
 pub fn is_id(id: &str) -> bool {
     let Some(body) = id.strip_prefix("blob_") else {

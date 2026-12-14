@@ -175,7 +175,7 @@ fn entries_before(
         .map(|(seq, _)| *seq);
     // The instruction baseline covers every update before its epoch. A committed revert that removes an update
     // clears the state, so the next baseline is rendered fresh and covers every surviving update (2.3.0, #63667).
-    let epoch = crate::instruction_state::epoch_start(db, session)?.unwrap_or(i64::MAX);
+    let epoch = crate::instructions::state::epoch_start(db, session)?.unwrap_or(i64::MAX);
     let stale_update = |seq: i64, m: &Message| {
         matches!(m, Message::System { metadata: Some(metadata), .. } if metadata.get("notice").and_then(Value::as_str) == Some("instructions"))
             && seq < epoch
