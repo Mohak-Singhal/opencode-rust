@@ -148,7 +148,13 @@ impl ResponseState {
 
     /// Fold one event (`LLMResponse.reduce`).
     pub fn reduce(&mut self, event: LLMEvent) {
-        match &event {
+        self.record_usage_and_finish(&event);
+        self.apply_event(&event);
+        self.events.push(event);
+    }
+
+    fn record_usage_and_finish(&mut self, event: &LLMEvent) {
+        match event {
             LLMEvent::Finish { usage, reason, .. } => {
                 if usage.is_some() {
                     self.usage = usage.clone();
@@ -166,7 +172,11 @@ impl ResponseState {
                 }
             }
         }
-        match &event {
+    }
+
+    /// Fold the event's content into the assembled message and tool inputs.
+    fn apply_event(&mut self, event: &LLMEvent) {
+        match event {
             LLMEvent::Compaction(part) => self
                 .message
                 .content
@@ -316,7 +326,6 @@ impl ResponseState {
             }
             _ => {}
         }
-        self.events.push(event);
     }
 
     /// Completed response only after a terminal finish or provider error.
