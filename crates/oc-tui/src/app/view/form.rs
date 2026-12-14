@@ -1,6 +1,12 @@
 //! Form prompt lines.
 
-use super::*;
+use super::{pad, s};
+use crate::app::App;
+use crate::theme::Theme;
+use crate::ui::form as F;
+use crate::ui::text::{SLine, Seg, Wrap, bold, fg, wrap};
+use crate::util::locale::{self, width as sw};
+use ratatui::style::Style;
 
 impl App {
     pub(in crate::app) fn form_lines(&self, t: &Theme, width: usize) -> Vec<SLine> {

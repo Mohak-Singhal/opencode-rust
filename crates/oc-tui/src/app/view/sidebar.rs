@@ -1,6 +1,12 @@
 //! The session sidebar.
 
-use super::*;
+use super::s;
+use crate::app::App;
+use crate::theme::Theme;
+use crate::ui::text::{SLine, Seg, Wrap, bold, draw_lines, fg, fill, put, wrap};
+use crate::util::locale::{self, width as sw};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 
 impl App {
     pub(super) fn draw_sidebar(&mut self, buf: &mut Buffer, area: Rect, t: &Theme, sid: &str) {

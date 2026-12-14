@@ -1,6 +1,8 @@
 //! The command list in palette order, with slash names, aliases, and visibility.
 
-use super::*;
+use super::{Cmd, cmd};
+use crate::app::App;
+use crate::util::locale::titlecase;
 
 impl App {
     /// Reachable commands in palette order (session route, prompt, frame, app).

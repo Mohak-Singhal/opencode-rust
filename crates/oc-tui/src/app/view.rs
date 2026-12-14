@@ -2,21 +2,14 @@
 //! permission/form prompts, autocomplete popup and overlays.
 
 use super::{App, Route};
-use crate::api::sse::ConnStatus;
-use crate::api::types::*;
 use crate::theme::{Rgba, Theme, tint};
 use crate::ui::dialog;
-use crate::ui::form as F;
-use crate::ui::prompt::ChipKind;
 use crate::ui::text::*;
-use crate::ui::transcript;
-use crate::util::locale::{self, width as sw};
+use crate::util::locale::width as sw;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
-use serde_json::Value;
-use std::collections::HashSet;
 
 mod form;
 mod home;

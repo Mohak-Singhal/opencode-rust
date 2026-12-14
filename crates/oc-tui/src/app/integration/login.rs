@@ -1,6 +1,10 @@
 //! Login commands, the connected step, and dialog outcome routing.
 
-use super::*;
+use super::{Ctx, Live, PURPOSE, Step, arr, dialog_inner, s, wrapped};
+use crate::app::{App, Toast};
+use crate::ui::dialog::{Body, Dialog, Outcome, Size, TextDialog};
+use crate::ui::text::fg;
+use serde_json::{Value, json};
 
 impl App {
     /// `CommandView`: a large dialog with the command's output in a raised band and a status line.

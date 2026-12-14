@@ -1,6 +1,11 @@
 //! The prompt's metadata row, usage status, and footer line.
 
-use super::*;
+use super::{LIVE_CLICK, knight_rider, pad, s};
+use crate::app::App;
+use crate::theme::{Rgba, Theme};
+use crate::ui::text::{Click, SLine, Seg, bold, clip, fg};
+use crate::util::locale::{self, width as sw};
+use serde_json::Value;
 
 impl App {
     pub(super) fn metadata_segs(&self, t: &Theme, hl: Rgba, muted: bool) -> Vec<Seg> {

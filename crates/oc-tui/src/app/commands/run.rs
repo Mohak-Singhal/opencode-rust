@@ -1,6 +1,10 @@
 //! Command execution: `run_command` dispatch by command id.
 
-use super::*;
+use super::{last_assistant_text, open_url};
+use crate::app::{App, Route, Toast};
+use crate::ui::dialog::{Body, Dialog, Opt, PromptDialog, Select, Size};
+use crate::util::locale;
+use serde_json::json;
 
 impl App {
     /// Run a command by id. Returns false when it did not handle the request.

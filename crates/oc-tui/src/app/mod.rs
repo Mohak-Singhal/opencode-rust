@@ -45,16 +45,15 @@ use crate::api::{Client, error_message};
 use crate::config::Config;
 use crate::keymap::{Keybinds, Stroke};
 use crate::state::{History, KeyedStore, ModelPrefs, SessionPins, Stash};
-use crate::store::{Catalog, Effect, Store};
-use crate::theme::{Mode, Rgba, SyntaxStyle, ThemeManager};
+use crate::store::Store;
+use crate::theme::{Mode, SyntaxStyle, ThemeManager};
 use crate::ui::dialog::Dialog;
 use crate::ui::prompt::Editor;
 use crate::ui::text::Click;
-use crate::util::locale::now_ms;
 use ratatui::layout::Rect;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 /// Options for [`crate::run`].

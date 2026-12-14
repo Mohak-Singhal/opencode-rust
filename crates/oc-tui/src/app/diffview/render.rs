@@ -1,6 +1,13 @@
 //! Drawing the diff viewer frame and its footer.
 
-use super::*;
+use super::{DiffLayout, needs_base, source_label};
+use crate::app::App;
+use crate::theme::{Rgba, Theme};
+use crate::ui::text::{Click, Seg, Wrap, bold, clip, fg, fill, put, put_segs, seg, wrap};
+use crate::util::locale::width as sw;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
 
 impl App {
     /// The full-screen route on the home screen.

@@ -1,6 +1,12 @@
 //! Prompt box text: muted state, highlight color, wrapped prompt lines, and the placeholder.
 
-use super::*;
+use super::{pad, s};
+use crate::app::App;
+use crate::theme::{Rgba, Theme};
+use crate::ui::prompt::ChipKind;
+use crate::ui::text::{SLine, Seg, fg};
+use crate::util::locale;
+use ratatui::style::Style;
 
 impl App {
     /// The prompt reads as muted while a leader key is pending or a side pane has the focus.

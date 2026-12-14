@@ -1,6 +1,11 @@
 //! Form interaction (spec §2.9): field editing, submit, and cancel.
 
-use super::*;
+use crate::api::types::{FormInfo, LocationRef};
+use crate::app::{App, FormUi};
+use crate::keymap::{Match, Stroke};
+use crate::ui::dialog::Body;
+use crate::ui::form as F;
+use serde_json::{Value, json};
 
 impl App {
     pub fn form_state(&mut self) -> Option<(FormInfo, Option<LocationRef>, Vec<Value>)> {

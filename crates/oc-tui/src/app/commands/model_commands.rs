@@ -1,6 +1,10 @@
 //! Model and variant commands, including cycling through recent and favorite models.
 
-use super::*;
+use crate::api::types::{ModelRef, ModelSpeed};
+use crate::app::{App, Toast};
+use crate::state::cycle_variant;
+use crate::ui::dialog::{Dialog, Opt, Select, Size};
+use crate::util::locale::{self, titlecase};
 
 impl App {
     pub(super) fn run_model_command(&mut self, id: &str) -> Option<bool> {

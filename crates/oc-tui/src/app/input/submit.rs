@@ -1,6 +1,8 @@
 //! Prompt submission (spec §4.9).
 
-use super::*;
+use crate::api::types::LocationRef;
+use crate::app::{App, Route, Toast};
+use serde_json::json;
 
 impl App {
     pub fn submit(&mut self, delivery: &str) {

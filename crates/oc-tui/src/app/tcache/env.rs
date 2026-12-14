@@ -1,6 +1,11 @@
 //! `App` accessors that feed the transcript cache: session link labels, render environment and context, sync entry points, and marks.
 
-use super::*;
+use super::{Env, NO_EXPANDED, hash_ser};
+use crate::api::types::{Message, ModelInfo, Rev};
+use crate::app::App;
+use crate::ui::transcript::RCtx;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 impl App {
     /// `labelOf` in `ui/session-link.ts`: the label a session ID links with, or `None` to keep it a

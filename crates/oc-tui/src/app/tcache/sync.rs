@@ -1,6 +1,12 @@
 //! Incremental sync of the cache against the session's rows, within the render budget.
 
-use super::*;
+use super::rows::{Cx, Pool, qualifies};
+use super::{BuildKey, CRow, DepView, Env, NO_EXPANDED, RENDER_BUDGET, TranscriptCache, visible};
+use crate::api::types::{Content, Message};
+use crate::app::App;
+use crate::ui::text::{SLine, Seg, fg};
+use crate::ui::transcript::{self, Entry, Row};
+use std::collections::HashSet;
 
 impl TranscriptCache {
     pub(in crate::app) fn sync(&mut self, app: &App, sid: &str, width: usize, need: Option<usize>) {

@@ -1,6 +1,10 @@
 //! Dialog interaction: keys, selection, text submission, and actions per dialog purpose.
 
-use super::*;
+use crate::api::types::ModelRef;
+use crate::app::{App, Route, Toast};
+use crate::ui::dialog::{self, Body, Outcome};
+use crate::ui::prompt::ChipKind;
+use serde_json::{Value, json};
 
 impl App {
     pub fn close_dialog(&mut self) {

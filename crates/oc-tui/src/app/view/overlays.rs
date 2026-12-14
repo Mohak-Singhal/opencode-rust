@@ -1,6 +1,15 @@
 //! Toasts and the reconnecting overlay.
 
-use super::*;
+use super::{TOAST_CLICK, pad, s};
+use crate::api::sse::ConnStatus;
+use crate::app::App;
+use crate::theme::Theme;
+use crate::ui::text::{
+    Click, SLine, SPINNER_GLYPH, Seg, Wrap, bold, dim, draw_lines, fg, fill, put, wrap,
+};
+use crate::util::locale::{self, width as sw};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 
 impl App {
     /// Draw the toast; returns its box (side borders included).
