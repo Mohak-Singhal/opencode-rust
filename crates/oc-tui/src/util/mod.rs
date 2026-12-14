@@ -1,3 +1,5 @@
+//! Shared utilities (locale, paths, prompt parsing, JSONC edits, usage limits) and identifier generation.
+
 pub mod jsonc_edit;
 pub mod locale;
 pub mod paths;

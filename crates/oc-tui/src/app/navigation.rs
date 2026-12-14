@@ -1,0 +1,153 @@
+//! Route navigation and persisted session tabs.
+
+use super::*;
+
+impl App {
+    pub fn navigate(&mut self, route: Route) {
+        if self.route == route {
+            return;
+        }
+        // Save draft of the current prompt.
+        let key = self.session_id().unwrap_or("").to_string();
+        if !self.editor.is_empty() {
+            self.drafts.insert(key, self.editor.info());
+        }
+        self.editor = Editor::new();
+        self.history.reset();
+        self.autocomplete = None;
+        self.permission_ui = None;
+        self.form_ui = None;
+        self.interrupt = 0;
+        self.route = route;
+        let key = self.session_id().unwrap_or("").to_string();
+        if let Some(d) = self.drafts.remove(&key) {
+            self.editor.set(&d);
+        }
+        self.placeholder = rand::random_range(0..3);
+        self.right_focus = false;
+        self.composer = None;
+        // A panel belongs to its session: another route closes it.
+        if self
+            .panel
+            .as_ref()
+            .is_some_and(|p| Some(p.session_id.as_str()) != self.session_id())
+        {
+            self.close_panel();
+        }
+        if let Route::Session(id) = self.route.clone() {
+            if self.terminals_available {
+                self.refresh_terminals(&id);
+            }
+            self.open_tab(&id);
+            self.sync_session(&id);
+            self.epilogue_update();
+        } else {
+            self.epilogue = None;
+        }
+        self.dirty = true;
+    }
+
+    pub fn epilogue_update(&mut self) {
+        if let Some(s) = self.session() {
+            let title = crate::util::locale::truncate(&s.display_title(), 50);
+            self.epilogue = Some(crate::ui::view_helpers::session_epilogue(&title, &s.id));
+        }
+    }
+
+    // ---- tabs --------------------------------------------------------------
+
+    fn tabs_key(&self) -> String {
+        "tabs".into()
+    }
+
+    pub fn load_tabs(&mut self) {
+        let v = self.keyed.get(&self.tabs_key()).unwrap_or(Value::Null);
+        let state = if self.config.tabs_scope() == "global" {
+            v.get("global").cloned()
+        } else {
+            v.get("cwd")
+                .and_then(|c| c.get(&self.opts.directory))
+                .cloned()
+        };
+        self.tabs = state
+            .and_then(|s| s.get("tabs").cloned())
+            .and_then(|t| t.as_array().cloned())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|t| {
+                        t.get("sessionID")
+                            .and_then(|s| s.as_str())
+                            .map(|s| s.to_string())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+
+    pub fn save_tabs(&self) {
+        let tabs: Vec<Value> = self
+            .tabs
+            .iter()
+            .map(|id| serde_json::json!({ "sessionID": id }))
+            .collect();
+        let global = self.config.tabs_scope() == "global";
+        let dir = self.opts.directory.clone();
+        self.keyed.update(&self.tabs_key(), move |v| {
+            if !v.is_object() {
+                *v = serde_json::json!({});
+            }
+            let state = serde_json::json!({ "tabs": tabs });
+            if global {
+                v["global"] = state;
+            } else {
+                if !v.get("cwd").is_some_and(|c| c.is_object()) {
+                    v["cwd"] = serde_json::json!({});
+                }
+                v["cwd"][dir] = state;
+            }
+        });
+    }
+
+    /// The session the TUI starts on (`--session`) gets its tab at mount, like a session navigated to: upstream's
+    /// tab effect follows the route from the start, not only its changes.
+    pub fn open_initial_tab(&mut self) {
+        if let Route::Session(id) = self.route.clone()
+            && id != "dummy"
+        {
+            self.open_tab(&id);
+        }
+    }
+
+    pub fn open_tab(&mut self, id: &str) {
+        if !self.config.tabs_enabled() {
+            return;
+        }
+        let root = self.store.root(id);
+        if !self.tabs.contains(&root) {
+            self.tabs.push(root);
+            self.save_tabs();
+        }
+    }
+
+    pub fn close_tab(&mut self, id: &str) {
+        let Some(pos) = self.tabs.iter().position(|t| t == id) else {
+            return;
+        };
+        let removed = self.tabs.remove(pos);
+        self.prompt_pulses.remove(&removed);
+        self.closed_tabs.push(removed);
+        self.save_tabs();
+        let current_root = self.session_id().map(|s| self.store.root(s));
+        if current_root.as_deref() == Some(id) {
+            let next = self
+                .tabs
+                .get(pos)
+                .or_else(|| pos.checked_sub(1).and_then(|p| self.tabs.get(p)))
+                .cloned();
+            match next {
+                Some(n) => self.navigate(Route::Session(n)),
+                None => self.navigate(Route::Home),
+            }
+        }
+    }
+}

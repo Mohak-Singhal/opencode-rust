@@ -1,0 +1,189 @@
+//! Model info, favorites and speed accessors, queue and sidebar queries, and small dialog/clipboard helpers.
+
+use super::*;
+
+impl App {
+    pub fn current_model_info(&self) -> Option<ModelInfo> {
+        let m = self.current_model()?;
+        self.model_list()
+            .into_iter()
+            .find(|x| x.provider_id == m.provider_id && x.id == m.id)
+    }
+
+    pub fn standard_model_id(&self, provider: &str, id: &str) -> String {
+        let models = self.model_list();
+        let Some(info) = models
+            .iter()
+            .find(|info| info.provider_id == provider && info.id == id)
+        else {
+            return id.into();
+        };
+        let Some(base) = info
+            .experimental
+            .as_ref()
+            .and_then(|e| e.speed.as_ref())
+            .map(|speed| speed.base.as_str())
+        else {
+            return id.into();
+        };
+        if models
+            .iter()
+            .any(|candidate| candidate.provider_id == provider && candidate.id == base)
+        {
+            base.into()
+        } else {
+            id.into()
+        }
+    }
+
+    pub fn model_is_favorite(&self, provider: &str, id: &str) -> bool {
+        let id = self.standard_model_id(provider, id);
+        self.models.favorite.iter().any(|favorite| {
+            favorite.provider_id == provider
+                && self.standard_model_id(provider, &favorite.model_id) == id
+        })
+    }
+
+    pub fn toggle_model_favorite(&mut self, provider: &str, id: &str) {
+        let standard = self.standard_model_id(provider, id);
+        let enabled = !self.model_is_favorite(provider, &standard);
+        let legacy: Vec<String> = self
+            .models
+            .favorite
+            .iter()
+            .filter(|favorite| {
+                favorite.provider_id == provider
+                    && self.standard_model_id(provider, &favorite.model_id) == standard
+            })
+            .map(|favorite| favorite.model_id.clone())
+            .collect();
+        for favorite in legacy {
+            self.models.set_favorite(provider, &favorite, false);
+        }
+        self.models.set_favorite(provider, &standard, enabled);
+    }
+
+    /// Speeds offered by the current model, ordered slowest-first and paired with relative input price.
+    pub fn model_speeds(&self) -> Vec<(ModelSpeed, Option<f64>)> {
+        let Some(current) = self.current_model_info() else {
+            return Vec::new();
+        };
+        let base = current
+            .experimental
+            .as_ref()
+            .and_then(|e| e.speed.as_ref())
+            .map(|s| s.base.as_str())
+            .unwrap_or(&current.id);
+        let models = self.model_list();
+        let standard = models
+            .iter()
+            .find(|item| item.provider_id == current.provider_id && item.id == base);
+        let base_price = standard
+            .and_then(|item| item.cost.first())
+            .map(|cost| cost.input);
+        let mut speeds: Vec<(ModelSpeed, Option<f64>)> = models
+            .iter()
+            .filter(|item| item.provider_id == current.provider_id)
+            .filter_map(|item| {
+                let speed = item.experimental.as_ref()?.speed.as_ref()?;
+                (speed.base == base).then(|| {
+                    let price = base_price
+                        .filter(|value| *value != 0.0)
+                        .and_then(|value| item.cost.first().map(|cost| cost.input / value));
+                    (speed.clone(), price)
+                })
+            })
+            .collect();
+        speeds.sort_by_key(|(a, _)| a.faster);
+        speeds
+    }
+
+    pub fn current_model_speed(&self) -> Option<String> {
+        let info = self.current_model_info()?;
+        let speed = info.experimental?.speed?;
+        (!speed.base.is_empty()).then_some(speed.id)
+    }
+
+    pub fn set_model_speed(&mut self, value: Option<&str>) {
+        let Some(current) = self.current_model() else {
+            return;
+        };
+        let Some(info) = self.current_model_info() else {
+            return;
+        };
+        let base = info
+            .experimental
+            .as_ref()
+            .and_then(|e| e.speed.as_ref())
+            .map(|s| s.base.clone())
+            .unwrap_or(info.id);
+        let available = self.model_list();
+        let target = match value {
+            Some(speed_id) => available
+                .iter()
+                .find(|item| {
+                    item.provider_id == current.provider_id
+                        && item
+                            .experimental
+                            .as_ref()
+                            .and_then(|e| e.speed.as_ref())
+                            .is_some_and(|speed| speed.base == base && speed.id == speed_id)
+                })
+                .map(|item| item.id.clone()),
+            None => Some(base.clone()),
+        };
+        let Some(target) = target else { return };
+        let key = format!("{}/{}", current.provider_id, base);
+        self.models.set_speed(&key, value);
+        self.set_model(
+            ModelRef {
+                provider_id: current.provider_id,
+                id: target,
+                variant: self.current_variant(),
+            },
+            false,
+        );
+    }
+
+    pub fn queued_prompts(&self) -> Vec<InboxItem> {
+        self.session_id()
+            .and_then(|s| self.store.pending.get(s))
+            .map(|p| {
+                p.iter()
+                    .filter(|i| i.kind == "user" && i.delivery == "queue")
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn sidebar_visible(&self) -> bool {
+        let Some(s) = self.session() else {
+            return false;
+        };
+        if s.parent_id.is_some() {
+            return false;
+        }
+        if let Some(open) = self.views.get(&s.id).and_then(|v| v.sidebar_open) {
+            return open;
+        }
+        let rail = if self.vertical_tabs() {
+            self.rail_width()
+        } else {
+            0
+        };
+        self.config.session_sidebar() == "auto" && self.size.0.saturating_sub(rail) > 120
+    }
+
+    pub fn open_dialog(&mut self, d: Dialog) {
+        self.dialogs.clear();
+        self.dialogs.push(d);
+        self.autocomplete = None;
+        self.dirty = true;
+    }
+
+    pub fn copy(&mut self, text: &str, toast: &str) {
+        crate::clipboard::write(text);
+        self.info(toast);
+    }
+}
