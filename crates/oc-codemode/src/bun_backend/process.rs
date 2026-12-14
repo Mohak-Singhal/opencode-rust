@@ -146,11 +146,13 @@ fn sandbox_policy(executable: &Path) -> String {
     }
 }
 
+// reason: calls an API that its binding crate marks deprecated.
 #[allow(deprecated)]
 fn mach_ticks_to_ns(ticks: u64) -> u64 {
     static TIMEBASE: OnceLock<(u64, u64)> = OnceLock::new();
     let &(numer, denom) = TIMEBASE.get_or_init(|| {
         let mut info = libc::mach_timebase_info { numer: 1, denom: 1 };
+        // SAFETY: `info` is a live local `mach_timebase_info` used as the out-parameter.
         unsafe {
             libc::mach_timebase_info(&mut info);
         }
@@ -161,6 +163,7 @@ fn mach_ticks_to_ns(ticks: u64) -> u64 {
 
 pub(super) fn worker_rusage(pid: u32) -> Option<(u64, u64)> {
     let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
+    // SAFETY: `info` is zeroed storage of the struct `proc_pid_rusage` fills for `RUSAGE_INFO_V2`, and the pointer is valid for the whole call.
     let rc = unsafe {
         libc::proc_pid_rusage(
             pid as libc::c_int,
@@ -171,6 +174,7 @@ pub(super) fn worker_rusage(pid: u32) -> Option<(u64, u64)> {
     if rc != 0 {
         return None;
     }
+    // SAFETY: `rc == 0` above means the kernel filled `info`; the all-zero value it started as is also a valid bit pattern for this plain-integer struct.
     let info = unsafe { info.assume_init() };
     let cpu_ticks = info.ri_user_time.saturating_add(info.ri_system_time);
     Some((info.ri_phys_footprint, mach_ticks_to_ns(cpu_ticks)))
@@ -187,6 +191,7 @@ fn configure_worker_cpu_limit(command: &mut Command, seconds: u64) {
     use std::os::unix::process::CommandExt;
     let soft = seconds.min(libc::rlim_t::MAX as u64) as libc::rlim_t;
     let hard = soft.saturating_add(1);
+    // SAFETY: The `pre_exec` closure runs between fork and exec and only calls `setrlimit`, which is async-signal-safe and does not allocate.
     unsafe {
         command.pre_exec(move || {
             let limit = libc::rlimit {

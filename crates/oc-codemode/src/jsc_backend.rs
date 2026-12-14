@@ -140,8 +140,10 @@ impl Bridge {
         stdout.write_all(b"\n").map_err(|error| error.to_string())?;
         stdout.flush().map_err(|error| error.to_string())?;
 
+        // SAFETY: `context` is the live context passed in by the caller; making a number has no other preconditions.
         let mut argument = unsafe { JSValueMakeNumber(context, id as f64) };
         let mut exception = ptr::null();
+        // SAFETY: `context` is live, `self.pending_creator` and `self.global` are objects of it, `argument` is a live local matching the count of 1, and `exception` is a valid out-pointer.
         let promise = unsafe {
             JSObjectCallAsFunction(
                 context,
@@ -207,16 +209,19 @@ impl Bridge {
         if response.result.get("has_value") == Some(&Json::Bool(true)) {
             json_to_js(context, response.result.get("value").unwrap_or(&Json::Null))
         } else {
+            // SAFETY: `context` is the live context passed in by the caller; making an undefined value has no other preconditions.
             Ok(unsafe { JSValueMakeUndefined(context) })
         }
     }
 
     fn settle(&self, context: JSContextRef, id: u64, result: &Json) -> Result<(), String> {
         let request_id = id;
+        // SAFETY: `context` is the live context passed in by the caller; making a number has no other preconditions.
         let id = unsafe { JSValueMakeNumber(context, request_id as f64) };
         let result = json_to_js(context, result)?;
         let mut arguments = [id, result];
         let mut exception = ptr::null();
+        // SAFETY: `context` is live, `self.promise_settler` and `self.global` are objects of it, `arguments` holds `arguments.len()` initialized refs, and `exception` is a valid out-pointer.
         let value = unsafe {
             JSObjectCallAsFunction(
                 context,

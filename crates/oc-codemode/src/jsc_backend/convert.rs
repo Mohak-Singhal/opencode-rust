@@ -17,6 +17,7 @@ use super::{Bridge, FunctionData, Target};
 use crate::host::{HostKey, HostProperty, HostValue};
 
 pub(super) fn js_to_host(context: JSContextRef, value: JSValueRef) -> Result<HostValue, String> {
+    // SAFETY: `context` is the live context this conversion was called with and `value` belongs to it.
     if unsafe { JSValueIsUndefined(context, value) } {
         return Ok(HostValue::Undefined);
     }
@@ -145,6 +146,7 @@ pub(super) fn host_to_json(value: &HostValue) -> Option<Json> {
 pub(super) fn json_to_js(context: JSContextRef, value: &Json) -> Result<JSValueRef, String> {
     let source = serde_json::to_string(value).map_err(|error| error.to_string())?;
     let source = JsString::new(&source)?;
+    // SAFETY: `context` is the live context this conversion was called with, and `source.0` is a live JsString owned by `source` for the call.
     let result = unsafe { JSValueMakeFromJSONString(context, source.0) };
     if result.is_null() {
         Err("JavaScriptCore could not decode a host result.".into())
@@ -161,14 +163,19 @@ pub(super) fn host_to_js(
     value: HostValue,
 ) -> Result<JSValueRef, String> {
     match value {
+        // SAFETY: `context` is the live context this conversion was called with; making a primitive value has no other preconditions.
         HostValue::Undefined => Ok(unsafe { JSValueMakeUndefined(context) }),
         HostValue::Null => {
+            // SAFETY: `context` is the live context this conversion was called with; the temporary JsString lives until the end of this statement, after the call returns.
             Ok(unsafe { JSValueMakeFromJSONString(context, JsString::new("null")?.0) })
         }
+        // SAFETY: `context` is the live context this conversion was called with; making a primitive value has no other preconditions.
         HostValue::Bool(value) => Ok(unsafe { JSValueMakeBoolean(context, value) }),
+        // SAFETY: `context` is the live context this conversion was called with; making a primitive value has no other preconditions.
         HostValue::Number(value) => Ok(unsafe { JSValueMakeNumber(context, value) }),
         HostValue::String(value) => {
             let value = JsString::new(&value)?;
+            // SAFETY: `context` is the live context this conversion was called with, and `value.0` is a live JsString owned by `value`.
             Ok(unsafe { JSValueMakeString(context, value.0) })
         }
         HostValue::Function(function) => {
@@ -181,12 +188,14 @@ pub(super) fn host_to_js(
                     function,
                 },
             });
+            // SAFETY: `bridge.class` is a live class created for this runtime. The boxed `FunctionData` is leaked into the object as its private data and reclaimed by `finalize_native` when the object is collected.
             let object = unsafe { JSObjectMake(context, bridge.class, Box::into_raw(data).cast()) };
             let object = object as JSValueRef;
             if asynchronous {
                 wrap_promise(
                     context,
                     bridge.promise_wrapper,
+                    // SAFETY: `context` is the live context this conversion was called with; fetching its global object has no other preconditions.
                     unsafe { objc2_javascript_core::JSContextGetGlobalObject(context) },
                     object,
                 )
@@ -195,6 +204,7 @@ pub(super) fn host_to_js(
             }
         }
         HostValue::Object(values) => {
+            // SAFETY: `context` is the live context this conversion was called with; a null class and null private data request a plain object.
             let object = unsafe { JSObjectMake(context, ptr::null_mut(), ptr::null_mut()) };
             for (key, value) in values {
                 let value =
@@ -204,6 +214,7 @@ pub(super) fn host_to_js(
             Ok(object as JSValueRef)
         }
         HostValue::Live(values) => {
+            // SAFETY: `context` is the live context this conversion was called with; a null class and null private data request a plain object.
             let object = unsafe { JSObjectMake(context, ptr::null_mut(), ptr::null_mut()) };
             for (key, property) in values {
                 if let HostKey::String(key) = key {
@@ -224,6 +235,7 @@ pub(super) fn host_to_js(
                 .map(|value| host_to_js(context, bridge, extension, name, value))
                 .collect::<Result<Vec<_>, _>>()?;
             let mut exception = ptr::null();
+            // SAFETY: `context` is the live context this conversion was called with; `values` is a live Vec whose pointer and length describe `values.len()` initialized refs, and `exception` is a valid out-pointer.
             let object = unsafe {
                 JSObjectMakeArray(context, values.len(), values.as_mut_ptr(), &mut exception)
             };
@@ -234,6 +246,7 @@ pub(super) fn host_to_js(
             }
         }
         HostValue::SparseArray { length, entries } => {
+            // SAFETY: `context` is the live context this conversion was called with; making an undefined value has no other preconditions.
             let mut values = vec![unsafe { JSValueMakeUndefined(context) }; length];
             for (index, value) in entries {
                 if index < length {
@@ -241,6 +254,7 @@ pub(super) fn host_to_js(
                 }
             }
             let mut exception = ptr::null();
+            // SAFETY: `context` is the live context this conversion was called with; `values` is a live Vec whose pointer and length describe `values.len()` initialized refs, and `exception` is a valid out-pointer.
             let object = unsafe {
                 JSObjectMakeArray(context, values.len(), values.as_mut_ptr(), &mut exception)
             };
@@ -251,8 +265,10 @@ pub(super) fn host_to_js(
             }
         }
         HostValue::Date(value) => {
+            // SAFETY: `context` is the live context this conversion was called with; making a number has no other preconditions.
             let mut argument = unsafe { JSValueMakeNumber(context, value) };
             let mut exception = ptr::null();
+            // SAFETY: `context` is the live context this conversion was called with; `argument` is a live local and the count passed is 1, matching it; `exception` is a valid out-pointer.
             let object = unsafe { JSObjectMakeDate(context, 1, &mut argument, &mut exception) };
             if object.is_null() || !exception.is_null() {
                 Err("JavaScriptCore could not create a host date.".into())
@@ -263,6 +279,7 @@ pub(super) fn host_to_js(
         HostValue::RegExp { source, flags } => {
             let source = JsString::new(&source)?;
             let flags = JsString::new(&flags)?;
+            // SAFETY: `context` is the live context this conversion was called with; `source.0` and `flags.0` are live JsStrings owned by their bindings.
             let mut arguments = unsafe {
                 [
                     JSValueMakeString(context, source.0),
@@ -271,6 +288,7 @@ pub(super) fn host_to_js(
             };
             let mut exception = ptr::null();
             let object =
+                // SAFETY: `context` is the live context this conversion was called with; `arguments` holds exactly the 2 initialized refs the count says, and `exception` is a valid out-pointer.
                 unsafe { JSObjectMakeRegExp(context, 2, arguments.as_mut_ptr(), &mut exception) };
             if object.is_null() || !exception.is_null() {
                 Err("JavaScriptCore could not create a host regular expression.".into())
@@ -283,12 +301,15 @@ pub(super) fn host_to_js(
             message,
             ..
         } => {
+            // SAFETY: `context` is the live context this conversion was called with; the temporary JsString lives until the end of this statement, after the call returns.
             let mut argument = unsafe { JSValueMakeString(context, JsString::new(&message)?.0) };
             let mut exception = ptr::null();
+            // SAFETY: `context` is the live context this conversion was called with; `argument` is a live local and the count passed is 1, matching it; `exception` is a valid out-pointer.
             let object = unsafe { JSObjectMakeError(context, 1, &mut argument, &mut exception) };
             if object.is_null() || !exception.is_null() {
                 return Err("JavaScriptCore could not create a host error.".into());
             }
+            // SAFETY: `context` is the live context this conversion was called with; the temporary JsString lives until the end of this statement, after the call returns.
             let name_value = unsafe { JSValueMakeString(context, JsString::new(&error_name)?.0) };
             set_property(context, object, "name", name_value, 0)?;
             Ok(object as JSValueRef)
@@ -310,6 +331,7 @@ fn set_property(
 ) -> Result<(), String> {
     let key = JsString::new(key)?;
     let mut exception = ptr::null();
+    // SAFETY: `context` is the live context this conversion was called with, `object` and `value` are JS refs from it, `key.0` is a live JsString, and `exception` is a valid out-pointer.
     unsafe { JSObjectSetProperty(context, object, key.0, value, attributes, &mut exception) };
     if exception.is_null() {
         Ok(())
