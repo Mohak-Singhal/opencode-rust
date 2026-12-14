@@ -151,7 +151,7 @@ fn slug_key(id: &str) -> String {
 fn storage_key(key: &str) -> String {
     format!(
         "{}{key}",
-        oc_plugin::storage::namespace(crate::console_config::PLUGIN_ID)
+        oc_plugin::storage::namespace(crate::console::config::PLUGIN_ID)
     )
 }
 

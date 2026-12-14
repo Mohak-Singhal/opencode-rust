@@ -15,9 +15,7 @@ pub mod claude_agent;
 pub mod codemode;
 pub mod compaction;
 pub mod config_watch;
-pub mod console_artifacts;
-pub mod console_config;
-pub mod console_watches;
+pub mod console;
 pub mod context_usage;
 pub mod context_usage_classify;
 pub mod coordinator;
@@ -80,7 +78,6 @@ pub mod thinking_signature;
 pub mod title;
 pub mod transfer;
 pub mod usage;
-pub mod usage_limits;
 pub mod v1_import;
 pub mod vcs;
 pub mod verbosity;
@@ -99,6 +96,10 @@ pub use codemode::agents as codemode_agents;
 pub use codemode::bun as codemode_bun;
 pub use codemode::diffs as codemode_diffs;
 pub use codemode::job as codemode_job;
+pub use console::artifacts as console_artifacts;
+pub use console::config as console_config;
+pub use console::usage_limits;
+pub use console::watches as console_watches;
 
 /// Gate H7: provider-stream defect/sibling settlement against upstream `session/runner/step.ts`.
 #[cfg(test)]

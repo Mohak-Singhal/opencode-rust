@@ -9,16 +9,17 @@ use once_cell::sync::Lazy;
 use serde_json::{Map, Value, json};
 
 use super::{MAX_DESCRIPTION, Member, NAMESPACE, NAMESPACE_DESCRIPTION, member};
-use crate::console_watches::api::{Failure, call, create, expect_ok, invalid, list, request};
-use crate::console_watches::describe::{js_regex, label};
+use crate::console::watches::api::{Failure, call, create, expect_ok, invalid, list, request};
+use crate::console::watches::describe::{js_regex, label};
 
 // ---- the tools ----------------------------------------------------------------------------------
 
 /// The tools' JSON Schemas as upstream's `definition` emits them (`scripts/console-watch-schemas.ts`).
 pub(super) static SCHEMAS: Lazy<Vec<(String, Value, Value)>> = Lazy::new(|| {
-    let list: Vec<Value> =
-        serde_json::from_str(include_str!("../../../../assets/console/watch-tools.json"))
-            .expect("console watch tool schemas");
+    let list: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../../assets/console/watch-tools.json"
+    ))
+    .expect("console watch tool schemas");
     list.into_iter()
         .map(|v| {
             (
@@ -174,7 +175,7 @@ impl WatchTool {
                 }
                 let path = format!(
                     "/api/event-watches/{}",
-                    crate::console_config::encode_uri_component(&id)
+                    crate::console::config::encode_uri_component(&id)
                 );
                 let response = call(member, reqwest::Method::DELETE, &path, None)
                     .await

@@ -341,7 +341,7 @@ pub fn tool_plugin(tool: &dyn Tool) -> Option<&'static str> {
         {
             crate::mcp_events::PLUGIN_ID
         }
-        _ if crate::console_watches::is_watch_tool(tool) => crate::console_config::PLUGIN_ID,
+        _ if crate::console::watches::is_watch_tool(tool) => crate::console::config::PLUGIN_ID,
         _ if matches!(
             tool.options().namespace.as_deref(),
             Some("opencode" | "opencode.session")

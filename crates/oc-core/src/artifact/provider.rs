@@ -46,8 +46,8 @@ impl Provider {
     /// The OpenCode Console plugin's provider (`opencode-artifacts.ts`), offered with `prompt`.
     pub(super) fn console(prompt: String) -> Self {
         Provider {
-            id: crate::console_artifacts::PROVIDER_ID.into(),
-            name: crate::console_artifacts::NAME.into(),
+            id: crate::console::artifacts::PROVIDER_ID.into(),
+            name: crate::console::artifacts::NAME.into(),
             capabilities: vec!["static".into()],
             audiences: vec!["private".into()],
             default_audience: "private".into(),
@@ -63,7 +63,7 @@ impl Provider {
 
     /// Whether this is the native `console` provider.
     pub(super) fn is_console(&self) -> bool {
-        self.handles.is_none() && self.id == crate::console_artifacts::PROVIDER_ID
+        self.handles.is_none() && self.id == crate::console::artifacts::PROVIDER_ID
     }
 
     pub(super) fn native_json(&self) -> Value {
@@ -213,11 +213,11 @@ pub(super) fn locale_compare(a: &str, b: &str) -> Ordering {
 /// while the Console offers it, then what plugin `artifact` transforms make of them.
 pub async fn providers(plugins: &crate::plugins::Plugins, key: &str) -> Providers {
     let mut native = Providers::default();
-    if plugins.builtin_enabled(key, crate::console_config::PLUGIN_ID)
-        && let Some(prompt) = crate::console_artifacts::offered(key)
+    if plugins.builtin_enabled(key, crate::console::config::PLUGIN_ID)
+        && let Some(prompt) = crate::console::artifacts::offered(key)
     {
         native.list.push(Provider::console(prompt));
-        native.selection = Some(crate::console_artifacts::PROVIDER_ID.into());
+        native.selection = Some(crate::console::artifacts::PROVIDER_ID.into());
     }
     if !plugins.transforms(key, DOMAIN) {
         return native;

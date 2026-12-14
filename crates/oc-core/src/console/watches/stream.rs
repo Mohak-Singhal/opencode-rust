@@ -9,8 +9,8 @@ use super::{
     POLL_RETRY_WEBSOCKET, POLL_WAIT, PROMPT_LIMIT, SILENCE, Synthetic, SyntheticError,
     WINDOW_LIMIT, WINDOW_MS, deleted_key, leader, streak_key,
 };
-use crate::console_watches::api::{call, cancel_session, js_number};
-use crate::console_watches::describe::{sha256, title, wake_text};
+use crate::console::watches::api::{call, cancel_session, js_number};
+use crate::console::watches::describe::{sha256, title, wake_text};
 
 // ---- the event connection -----------------------------------------------------------------------
 

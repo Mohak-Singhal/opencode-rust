@@ -1,4 +1,4 @@
-//! Unit tests for `console_watches`.
+//! Unit tests for `console::watches`.
 
 use super::describe::{NOT_FROM_USER, describe, line};
 use super::tools::short_description;
