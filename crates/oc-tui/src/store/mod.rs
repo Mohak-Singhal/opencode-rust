@@ -9,6 +9,8 @@ mod event_kinds;
 mod events;
 mod jobs;
 mod messages;
+mod run_events;
+mod session_events;
 
 /// Decode a wire payload without cloning its intermediate JSON tree.
 pub(crate) fn decode_event<T: serde::de::DeserializeOwned>(
