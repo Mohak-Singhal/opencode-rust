@@ -13,7 +13,7 @@ fn intersection(members: Vec<String>) -> String {
     let concrete: Vec<String> = members.into_iter().filter(|m| m != "unknown").collect();
     match concrete.len() {
         0 => "unknown".into(),
-        1 => concrete.into_iter().next().unwrap(),
+        1 => concrete.into_iter().next().expect("concrete has exactly one element"),
         _ => concrete
             .iter()
             .map(|m| {

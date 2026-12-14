@@ -199,9 +199,9 @@ pub(crate) fn security_schemes(spec: &Spec) -> Vec<(String, SecurityScheme)> {
     }
     js_ordered(out)
         .into_iter()
-        .map(|(name, _)| {
-            let scheme = parsed.remove(&name).unwrap();
-            (name, scheme)
+        .filter_map(|(name, _)| {
+            let scheme = parsed.remove(&name)?;
+            Some((name, scheme))
         })
         .collect()
 }

@@ -128,10 +128,10 @@ impl ExecResult {
                 map.insert("ok".into(), Json::Bool(true));
                 map.insert("value".into(), value.clone());
                 if let Some(w) = warnings {
-                    map.insert("warnings".into(), serde_json::to_value(w).unwrap());
+                    map.insert("warnings".into(), serde_json::to_value(w).expect("plain data types serialize to JSON"));
                 }
                 if let Some(l) = logs {
-                    map.insert("logs".into(), serde_json::to_value(l).unwrap());
+                    map.insert("logs".into(), serde_json::to_value(l).expect("plain data types serialize to JSON"));
                 }
                 if *truncated {
                     map.insert("truncated".into(), Json::Bool(true));
@@ -144,9 +144,9 @@ impl ExecResult {
                 ..
             } => {
                 map.insert("ok".into(), Json::Bool(false));
-                map.insert("error".into(), serde_json::to_value(error).unwrap());
+                map.insert("error".into(), serde_json::to_value(error).expect("plain data types serialize to JSON"));
                 if let Some(l) = logs {
-                    map.insert("logs".into(), serde_json::to_value(l).unwrap());
+                    map.insert("logs".into(), serde_json::to_value(l).expect("plain data types serialize to JSON"));
                 }
                 if *truncated {
                     map.insert("truncated".into(), Json::Bool(true));

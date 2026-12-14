@@ -123,7 +123,9 @@ impl Parser<'_> {
     /// Escapes shared by atoms and class atoms (after the backslash): built-in classes, control and hex escapes,
     /// octal (Annex B), properties, and identity escapes.
     pub(super) fn character_escape(&mut self, in_class: bool) -> R<ClassAtom> {
-        let c = self.peek().unwrap();
+        let Some(c) = self.peek() else {
+            return Err(ErrorCode::EscapeUnterminated);
+        };
         let letter = char::from_u32(c);
         match letter {
             Some('d' | 'D' | 's' | 'S' | 'w' | 'W') => {

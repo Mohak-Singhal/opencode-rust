@@ -31,7 +31,7 @@ impl Parser<'_> {
             match char::from_u32(c) {
                 Some('|') => {
                     self.i += 1;
-                    let frame = self.frames.last_mut().unwrap();
+                    let frame = self.frames.last_mut().expect("the root name frame is never popped");
                     let current = std::mem::take(&mut frame.current);
                     frame.done.extend(current);
                     last = Token::None;
@@ -124,7 +124,11 @@ impl Parser<'_> {
         if self.frames.iter().any(|f| f.current.contains(&name)) {
             return Err(ErrorCode::DuplicateGroupName);
         }
-        self.frames.last_mut().unwrap().current.push(name.clone());
+        self.frames
+            .last_mut()
+            .expect("the root name frame is never popped")
+            .current
+            .push(name.clone());
         self.names.push(Some(name));
         Ok(())
     }
@@ -175,7 +179,7 @@ impl Parser<'_> {
         let flag = |c: Option<u32>| matches!(c.and_then(char::from_u32), Some('i' | 'm' | 's'));
         let mut add: Vec<u32> = Vec::new();
         while flag(self.peek()) {
-            let c = self.peek().unwrap();
+            let c = self.peek().expect("flag() matched a char");
             if add.contains(&c) {
                 return Err(ErrorCode::InvalidRegularExpressionModifier);
             }
@@ -185,7 +189,7 @@ impl Parser<'_> {
         if self.try_consume('-') {
             let mut remove: Vec<u32> = Vec::new();
             while flag(self.peek()) {
-                let c = self.peek().unwrap();
+                let c = self.peek().expect("flag() matched a char");
                 if remove.contains(&c) || add.contains(&c) {
                     return Err(ErrorCode::InvalidRegularExpressionModifier);
                 }
@@ -210,8 +214,12 @@ impl Parser<'_> {
         let Some(group) = self.stack.pop() else {
             return Err(ErrorCode::ParenthesesUnmatched);
         };
-        let frame = self.frames.pop().unwrap();
-        let parent = self.frames.last_mut().unwrap();
+        let Some(frame) = self.frames.pop() else {
+            return Err(ErrorCode::ParenthesesUnmatched);
+        };
+        let Some(parent) = self.frames.last_mut() else {
+            return Err(ErrorCode::ParenthesesUnmatched);
+        };
         parent.current.extend(frame.done);
         parent.current.extend(frame.current);
         Ok(match group {

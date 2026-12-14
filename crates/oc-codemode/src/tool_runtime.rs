@@ -107,7 +107,7 @@ impl Node {
             return &mut self.children[i].1;
         }
         self.children.push((name.to_string(), Node::default()));
-        &mut self.children.last_mut().unwrap().1
+        &mut self.children.last_mut().expect("a child was just pushed").1
     }
     fn get(&self, name: &str) -> Option<&Node> {
         self.children

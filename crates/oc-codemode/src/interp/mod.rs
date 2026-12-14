@@ -157,7 +157,7 @@ impl Builtins {
     }
 
     pub fn error(&self, t: ErrorType) -> &Obj {
-        &self.errors.iter().find(|(e, _)| *e == t).unwrap().1
+        &self.errors.iter().find(|(e, _)| *e == t).expect("every ErrorType has an entry in errors").1
     }
 
     /// The prototype a primitive reads its methods from without being boxed.

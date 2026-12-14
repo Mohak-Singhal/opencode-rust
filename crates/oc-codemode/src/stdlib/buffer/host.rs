@@ -63,9 +63,9 @@ fn read_number(name: &str, buf: &BytesData, args: &[Arg]) -> JsResult<Value> {
 fn read_le(chunk: &[u8], signed: bool, float: bool) -> f64 {
     if float {
         return if chunk.len() == 4 {
-            f32::from_le_bytes(chunk.try_into().unwrap()) as f64
+            f32::from_le_bytes(chunk.try_into().expect("chunk.len() == 4")) as f64
         } else {
-            f64::from_le_bytes(chunk.try_into().unwrap())
+            f64::from_le_bytes(chunk.try_into().expect("chunk is 8 bytes in the float branch"))
         };
     }
     let mut value: u64 = 0;
@@ -712,7 +712,7 @@ pub(super) fn host_method(name: &str, buf: &BytesData, args: &[Arg]) -> JsResult
         }
         "copy" => copy(buf, args)?,
         "swap16" | "swap32" | "swap64" => {
-            swap(buf, name[4..].parse::<usize>().unwrap() / 8)?;
+            swap(buf, name[4..].parse::<usize>().expect("the name matched swap16, swap32 or swap64") / 8)?;
             return Ok(Out::This);
         }
         n if n.starts_with("read") => read_number(n, buf, args)?,

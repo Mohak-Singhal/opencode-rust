@@ -293,7 +293,7 @@ impl Parser<'_> {
                 if self.at_end() {
                     return Err(ErrorCode::EscapeUnterminated);
                 }
-                let e = self.peek().unwrap();
+                let e = self.peek().expect("at_end was checked just above");
                 if e == ch('b') || char::from_u32(e).is_some_and(|x| "&-!#%,:;<=>@`~".contains(x)) {
                     self.i += 1;
                 } else {
