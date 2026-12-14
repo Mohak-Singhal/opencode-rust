@@ -9,7 +9,7 @@ use crate::protocols::shared::{
     wrapped_system_update,
 };
 use crate::types::{
-    CacheHint, ContentPart, LLMRequest, MediaPart, ProviderMetadata, Role, ToolContent,
+    CacheHint, ContentPart, LLMRequest, MediaPart, Message, ProviderMetadata, Role, ToolContent,
     ToolResultValue,
 };
 use base64::Engine;
@@ -209,6 +209,134 @@ fn append_user(messages: &mut Vec<Value>, content: Vec<Value>) {
     messages.push(json!({"role": "user", "content": content}));
 }
 
+fn lower_user_content(
+    message: &Message,
+    cache: &mut CacheBudget,
+    names: &mut HashSet<String>,
+) -> Result<Vec<Value>, AIError> {
+    let mut content = vec![];
+    for part in &message.content {
+        match part {
+            ContentPart::Text(t) => content.extend(cache.text(&t.text, t.cache.as_ref())),
+            ContentPart::Media(m) => content.extend(lower_media(m, names)?),
+            _ => return Err(unsupported_content(NAME, Role::User, &["text", "media"])),
+        }
+    }
+    Ok(content)
+}
+
+fn lower_assistant_content(
+    message: &Message,
+    cache: &mut CacheBudget,
+    key: &str,
+    normalize: &mut dyn FnMut(&str) -> String,
+) -> Result<Vec<Value>, AIError> {
+    let mut content = vec![];
+    for part in &message.content {
+        match part {
+            ContentPart::Text(t) => content.extend(cache.text(&t.text, t.cache.as_ref())),
+            ContentPart::Reasoning(r) => {
+                let signature = r
+                    .encrypted
+                    .clone()
+                    .or_else(|| meta_str(r.provider_metadata.as_ref(), key, "signature"));
+                let redacted = meta_str(r.provider_metadata.as_ref(), key, "redactedData");
+                if signature.is_none()
+                    && let Some(data) = redacted
+                {
+                    content.push(json!({"reasoningContent": {"redactedContent": data}}));
+                    continue;
+                }
+                match signature.filter(|s| !s.trim().is_empty()) {
+                                // Unsigned reasoning cannot be replayed as reasoningContent.
+                                None => {}
+                                Some(sig) => content.push(json!({"reasoningContent": {"reasoningText": {"text": r.text, "signature": sig}}})),
+                            }
+            }
+            ContentPart::ToolCall(c) => {
+                content.push(json!({"toolUse": {"toolUseId": normalize(&c.id), "name": tool_name(&c.name), "input": remove_empty_keys(&c.input)}}));
+            }
+            _ => {
+                return Err(unsupported_content(
+                    NAME,
+                    Role::Assistant,
+                    &["text", "reasoning", "tool-call"],
+                ));
+            }
+        }
+    }
+    Ok(content)
+}
+
+/// Lower tool results to `toolResult` blocks; images are hoisted into `pending_images` when `hoist` is set.
+fn lower_tool_results(
+    message: &Message,
+    cache: &mut CacheBudget,
+    names: &mut HashSet<String>,
+    normalize: &mut dyn FnMut(&str) -> String,
+    hoist: bool,
+    pending_images: &mut Vec<Value>,
+) -> Result<Vec<Value>, AIError> {
+    let mut content = vec![];
+    for part in &message.content {
+        let ContentPart::ToolResult(r) = part else {
+            return Err(unsupported_content(NAME, Role::Tool, &["tool-result"]));
+        };
+        let items: Vec<Value> = match &r.result {
+            ToolResultValue::Text(_) | ToolResultValue::Error(_) => {
+                vec![json!({"text": tool_result_text(&r.result)})]
+            }
+            ToolResultValue::Json(v) => vec![json!({"json": v})],
+            ToolResultValue::Content(items) => {
+                let mut out = vec![];
+                for item in items {
+                    match item {
+                        ToolContent::Text { text } => out.push(json!({"text": text})),
+                        ToolContent::File { uri, mime, name } => out.extend(lower_media(
+                            &tool_file_media(uri, mime, name.as_deref()),
+                            names,
+                        )?),
+                    }
+                }
+                out
+            }
+        };
+        let status = if matches!(r.result, ToolResultValue::Error(_)) {
+            "error"
+        } else {
+            "success"
+        };
+        let images: Vec<Value> = if hoist {
+            items
+                .iter()
+                .filter(|i| i.get("image").is_some())
+                .cloned()
+                .collect()
+        } else {
+            vec![]
+        };
+        let result_content = if images.is_empty() {
+            items
+        } else {
+            let non_image: Vec<Value> = items
+                .into_iter()
+                .filter(|i| i.get("image").is_none())
+                .collect();
+            if non_image.is_empty() {
+                vec![json!({"text": "See attached image."})]
+            } else {
+                non_image
+            }
+        };
+        content.push(json!({"toolResult": {"toolUseId": normalize(&r.id), "content": result_content, "status": status}}));
+        pending_images.extend(images);
+        if let Some(b) = cache.block(r.cache.as_ref()) {
+            content.push(b);
+        }
+    }
+    Ok(content)
+}
+
 pub(super) fn lower_messages(
     request: &LLMRequest,
     cache: &mut CacheBudget,
@@ -248,120 +376,24 @@ pub(super) fn lower_messages(
                 append_user(&mut messages, content);
             }
             Role::User => {
-                let mut content = vec![];
-                for part in &message.content {
-                    match part {
-                        ContentPart::Text(t) => {
-                            content.extend(cache.text(&t.text, t.cache.as_ref()))
-                        }
-                        ContentPart::Media(m) => content.extend(lower_media(m, &mut names)?),
-                        _ => return Err(unsupported_content(NAME, Role::User, &["text", "media"])),
-                    }
-                }
+                let content = lower_user_content(message, cache, &mut names)?;
                 append_user(&mut messages, content);
             }
             Role::Assistant => {
-                let mut content = vec![];
-                for part in &message.content {
-                    match part {
-                        ContentPart::Text(t) => {
-                            content.extend(cache.text(&t.text, t.cache.as_ref()))
-                        }
-                        ContentPart::Reasoning(r) => {
-                            let signature = r.encrypted.clone().or_else(|| {
-                                meta_str(r.provider_metadata.as_ref(), &key, "signature")
-                            });
-                            let redacted =
-                                meta_str(r.provider_metadata.as_ref(), &key, "redactedData");
-                            if signature.is_none()
-                                && let Some(data) = redacted
-                            {
-                                content
-                                    .push(json!({"reasoningContent": {"redactedContent": data}}));
-                                continue;
-                            }
-                            match signature.filter(|s| !s.trim().is_empty()) {
-                                // Unsigned reasoning cannot be replayed as reasoningContent.
-                                None => {}
-                                Some(sig) => content.push(json!({"reasoningContent": {"reasoningText": {"text": r.text, "signature": sig}}})),
-                            }
-                        }
-                        ContentPart::ToolCall(c) => {
-                            content.push(json!({"toolUse": {"toolUseId": normalize(&c.id), "name": tool_name(&c.name), "input": remove_empty_keys(&c.input)}}));
-                        }
-                        _ => {
-                            return Err(unsupported_content(
-                                NAME,
-                                Role::Assistant,
-                                &["text", "reasoning", "tool-call"],
-                            ));
-                        }
-                    }
-                }
+                let content = lower_assistant_content(message, cache, &key, &mut normalize)?;
                 if !content.is_empty() {
                     messages.push(json!({"role": "assistant", "content": content}));
                 }
             }
             Role::Tool => {
-                let mut content = vec![];
-                for part in &message.content {
-                    let ContentPart::ToolResult(r) = part else {
-                        return Err(unsupported_content(NAME, Role::Tool, &["tool-result"]));
-                    };
-                    let items: Vec<Value> = match &r.result {
-                        ToolResultValue::Text(_) | ToolResultValue::Error(_) => {
-                            vec![json!({"text": tool_result_text(&r.result)})]
-                        }
-                        ToolResultValue::Json(v) => vec![json!({"json": v})],
-                        ToolResultValue::Content(items) => {
-                            let mut out = vec![];
-                            for item in items {
-                                match item {
-                                    ToolContent::Text { text } => out.push(json!({"text": text})),
-                                    ToolContent::File { uri, mime, name } => {
-                                        out.extend(lower_media(
-                                            &tool_file_media(uri, mime, name.as_deref()),
-                                            &mut names,
-                                        )?)
-                                    }
-                                }
-                            }
-                            out
-                        }
-                    };
-                    let status = if matches!(r.result, ToolResultValue::Error(_)) {
-                        "error"
-                    } else {
-                        "success"
-                    };
-                    let images: Vec<Value> = if hoist {
-                        items
-                            .iter()
-                            .filter(|i| i.get("image").is_some())
-                            .cloned()
-                            .collect()
-                    } else {
-                        vec![]
-                    };
-                    let result_content = if images.is_empty() {
-                        items
-                    } else {
-                        let non_image: Vec<Value> = items
-                            .into_iter()
-                            .filter(|i| i.get("image").is_none())
-                            .collect();
-                        if non_image.is_empty() {
-                            vec![json!({"text": "See attached image."})]
-                        } else {
-                            non_image
-                        }
-                    };
-                    content.push(json!({"toolResult": {"toolUseId": normalize(&r.id), "content": result_content, "status": status}}));
-                    pending_images.extend(images);
-                    if let Some(b) = cache.block(r.cache.as_ref()) {
-                        content.push(b);
-                    }
-                }
+                let content = lower_tool_results(
+                    message,
+                    cache,
+                    &mut names,
+                    &mut normalize,
+                    hoist,
+                    &mut pending_images,
+                )?;
                 append_user(&mut messages, content);
             }
         }
