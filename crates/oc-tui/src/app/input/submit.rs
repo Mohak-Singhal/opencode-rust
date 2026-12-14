@@ -122,9 +122,9 @@ impl App {
             revert,
         };
         // The failure toast's title follows the step that failed (`newSession.recover`, `fail`, `attempt`).
-        let phase = std::sync::Arc::new(std::sync::Mutex::new("Failed to send prompt"));
+        let phase = std::sync::Arc::new(parking_lot::Mutex::new("Failed to send prompt"));
         let phase2 = phase.clone();
-        let set = move |title: &'static str| *phase2.lock().unwrap() = title;
+        let set = move |title: &'static str| *phase2.lock() = title;
         self.spawn(send_prompt(plan, set), move |app, r| {
             app.turn_acked(&sid, r.is_ok(), shell);
             if let Err(e) = r {
@@ -135,7 +135,7 @@ impl App {
                         app.navigate(Route::Home);
                     }
                 }
-                let title = *phase.lock().unwrap();
+                let title = *phase.lock();
                 app.toast(Toast::new("error", crate::api::error_message(&e)).title(title));
             }
         });
