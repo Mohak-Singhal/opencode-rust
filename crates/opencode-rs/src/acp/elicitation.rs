@@ -124,11 +124,110 @@ pub(super) fn form_schema(form: &Value, caps: Caps) -> Option<Value> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    if has_unsupported_field(&fields) {
+        return None;
+    }
+    let visible: Vec<&Value> = fields
+        .iter()
+        .filter(|f| f.get("hidden") != Some(&json!(true)))
+        .collect();
+    if has_unsupported_select(&fields, &visible) {
+        return None;
+    }
+    let mut properties = Map::new();
+    for f in &visible {
+        insert_field_property(f, &mut properties);
+    }
+    Some(
+        json!({"type": "object", "properties": properties, "required": visible.iter().filter(|f| f.get("required") == Some(&json!(true))).map(|f| f.get("key")).collect::<Vec<_>>()}),
+    )
+}
+
+fn has_options(f: &Value) -> bool {
+    s(f, "type") == "multiselect" || f.get("options").is_some()
+}
+
+fn clean(v: Value) -> Value {
+    match v {
+        Value::Object(o) => Value::Object(o.into_iter().filter(|(_, v)| !v.is_null()).collect()),
+        v => v,
+    }
+}
+
+/// Adds the schema property (and any `_custom` companion) for one visible form field.
+fn insert_field_property(f: &Value, properties: &mut Map<String, Value>) {
+    let key = s(f, "key").to_string();
+    let required = f.get("required") == Some(&json!(true));
+    let base = |extra: Value| {
+        let mut o = json!({"title": f.get("title"), "description": f.get("description")});
+        if let Value::Object(e) = extra {
+            o.as_object_mut().unwrap().extend(e);
+        }
+        o
+    };
+    let string_constraints = || {
+        let min = f.get("minLength").and_then(Value::as_i64);
+        json!({"format": f.get("format"), "minLength": if required { Some(min.unwrap_or(0).max(1)) } else { min }, "maxLength": f.get("maxLength"), "pattern": f.get("pattern")})
+    };
+    let options = || -> Value {
+        Value::Array(f.get("options").and_then(Value::as_array).cloned().unwrap_or_default().iter().map(|o| clean(json!({"const": o.get("value"), "title": o.get("label"), "description": o.get("description")}))).collect())
+    };
+    let other = |desc: &str| {
+        let mut o = json!({"type": "string", "title": format!("{} (other)", f.get("title").and_then(Value::as_str).unwrap_or(&key)), "description": desc});
+        if s(f, "type") == "string"
+            && let Value::Object(c) = string_constraints()
+        {
+            o.as_object_mut().unwrap().extend(c);
+        }
+        clean(o)
+    };
+    match s(f, "type") {
+        "string" if !has_options(f) => {
+            let mut p = base(json!({"type": "string"}));
+            if let Value::Object(c) = string_constraints() {
+                p.as_object_mut().unwrap().extend(c);
+            }
+            p["default"] = f.get("default").cloned().unwrap_or(Value::Null);
+            properties.insert(key.clone(), clean(reorder_type(p)));
+        }
+        "string" => {
+            let p =
+                base(json!({"type": "string", "oneOf": options(), "default": f.get("default")}));
+            properties.insert(key.clone(), clean(reorder_type(p)));
+            if f.get("custom") == Some(&json!(true)) {
+                properties.insert(format!("{key}_custom"), other("Type your own answer"));
+            }
+        }
+        "multiselect" => {
+            let min = f.get("minItems").and_then(Value::as_i64);
+            let p = base(
+                json!({"type": "array", "items": {"anyOf": options()}, "minItems": if required { Some(min.unwrap_or(0).max(1)) } else { min }, "maxItems": f.get("maxItems"), "default": f.get("default")}),
+            );
+            properties.insert(key.clone(), clean(reorder_type(p)));
+            if f.get("custom") == Some(&json!(true)) {
+                properties.insert(format!("{key}_custom"), other("Add your own answer"));
+            }
+        }
+        "number" | "integer" => {
+            let p = base(
+                json!({"type": s(f, "type"), "minimum": f.get("minimum"), "maximum": f.get("maximum"), "default": f.get("default")}),
+            );
+            properties.insert(key.clone(), clean(reorder_type(p)));
+        }
+        _ => {
+            let p = base(json!({"type": "boolean", "default": f.get("default")}));
+            properties.insert(key.clone(), clean(reorder_type(p)));
+        }
+    }
+}
+
+/// True when any field is credential-like, external, conditional, or hidden-required without a default.
+fn has_unsupported_field(fields: &[Value]) -> bool {
     let credential = regex::Regex::new(
         r"(?i)password|passphrase|secret|token|api[_ -]?key|credential|private[_ -]?key",
     )
     .unwrap();
-    for f in &fields {
+    for f in fields {
         let mut texts = vec![
             s(f, "key").to_string(),
             s(f, "title").to_string(),
@@ -148,29 +247,29 @@ pub(super) fn form_schema(form: &Value, caps: Caps) -> Option<Value> {
             .iter()
             .any(|t| !t.is_empty() && credential.is_match(t))
         {
-            return None;
+            return true;
         }
         if s(f, "type") == "external"
             || f.get("when")
                 .and_then(Value::as_array)
                 .is_some_and(|w| !w.is_empty())
         {
-            return None;
+            return true;
         }
         if f.get("hidden") == Some(&json!(true))
             && f.get("required") == Some(&json!(true))
             && f.get("default").is_none()
         {
-            return None;
+            return true;
         }
     }
+    false
+}
+
+/// True when a select field's defaults or custom answer cannot be expressed in a form schema.
+fn has_unsupported_select(fields: &[Value], visible: &[&Value]) -> bool {
     let keys: HashSet<String> = fields.iter().map(|f| s(f, "key").to_string()).collect();
-    let visible: Vec<&Value> = fields
-        .iter()
-        .filter(|f| f.get("hidden") != Some(&json!(true)))
-        .collect();
-    let has_options = |f: &Value| s(f, "type") == "multiselect" || f.get("options").is_some();
-    for f in &visible {
+    for f in visible {
         if !matches!(s(f, "type"), "string" | "multiselect") || !has_options(f) {
             continue;
         }
@@ -191,99 +290,22 @@ pub(super) fn form_schema(form: &Value, caps: Caps) -> Option<Value> {
             _ => vec![],
         };
         if defaults.iter().any(|d| !values.contains(d)) {
-            return None;
+            return true;
         }
         if f.get("custom") == Some(&json!(true)) {
             if f.get("required") == Some(&json!(true))
                 || keys.contains(&format!("{}_custom", s(f, "key")))
             {
-                return None;
+                return true;
             }
             if s(f, "type") == "multiselect"
                 && (f.get("minItems").is_some() || f.get("maxItems").is_some())
             {
-                return None;
+                return true;
             }
         }
     }
-    let mut properties = Map::new();
-    let clean = |v: Value| -> Value {
-        match v {
-            Value::Object(o) => {
-                Value::Object(o.into_iter().filter(|(_, v)| !v.is_null()).collect())
-            }
-            v => v,
-        }
-    };
-    for f in &visible {
-        let key = s(f, "key").to_string();
-        let required = f.get("required") == Some(&json!(true));
-        let base = |extra: Value| {
-            let mut o = json!({"title": f.get("title"), "description": f.get("description")});
-            if let Value::Object(e) = extra {
-                o.as_object_mut().unwrap().extend(e);
-            }
-            o
-        };
-        let string_constraints = || {
-            let min = f.get("minLength").and_then(Value::as_i64);
-            json!({"format": f.get("format"), "minLength": if required { Some(min.unwrap_or(0).max(1)) } else { min }, "maxLength": f.get("maxLength"), "pattern": f.get("pattern")})
-        };
-        let options = || -> Value {
-            Value::Array(f.get("options").and_then(Value::as_array).cloned().unwrap_or_default().iter().map(|o| clean(json!({"const": o.get("value"), "title": o.get("label"), "description": o.get("description")}))).collect())
-        };
-        let other = |desc: &str| {
-            let mut o = json!({"type": "string", "title": format!("{} (other)", f.get("title").and_then(Value::as_str).unwrap_or(&key)), "description": desc});
-            if s(f, "type") == "string"
-                && let Value::Object(c) = string_constraints()
-            {
-                o.as_object_mut().unwrap().extend(c);
-            }
-            clean(o)
-        };
-        match s(f, "type") {
-            "string" if !has_options(f) => {
-                let mut p = base(json!({"type": "string"}));
-                if let Value::Object(c) = string_constraints() {
-                    p.as_object_mut().unwrap().extend(c);
-                }
-                p["default"] = f.get("default").cloned().unwrap_or(Value::Null);
-                properties.insert(key.clone(), clean(reorder_type(p)));
-            }
-            "string" => {
-                let p = base(
-                    json!({"type": "string", "oneOf": options(), "default": f.get("default")}),
-                );
-                properties.insert(key.clone(), clean(reorder_type(p)));
-                if f.get("custom") == Some(&json!(true)) {
-                    properties.insert(format!("{key}_custom"), other("Type your own answer"));
-                }
-            }
-            "multiselect" => {
-                let min = f.get("minItems").and_then(Value::as_i64);
-                let p = base(
-                    json!({"type": "array", "items": {"anyOf": options()}, "minItems": if required { Some(min.unwrap_or(0).max(1)) } else { min }, "maxItems": f.get("maxItems"), "default": f.get("default")}),
-                );
-                properties.insert(key.clone(), clean(reorder_type(p)));
-                if f.get("custom") == Some(&json!(true)) {
-                    properties.insert(format!("{key}_custom"), other("Add your own answer"));
-                }
-            }
-            "number" | "integer" => {
-                let p = base(
-                    json!({"type": s(f, "type"), "minimum": f.get("minimum"), "maximum": f.get("maximum"), "default": f.get("default")}),
-                );
-                properties.insert(key.clone(), clean(reorder_type(p)));
-            }
-            _ => {
-                let p = base(json!({"type": "boolean", "default": f.get("default")}));
-                properties.insert(key.clone(), clean(reorder_type(p)));
-            }
-        }
-    }
-    Some(
-        json!({"type": "object", "properties": properties, "required": visible.iter().filter(|f| f.get("required") == Some(&json!(true))).map(|f| f.get("key")).collect::<Vec<_>>()}),
-    )
+    false
 }
 
 fn reorder_type(v: Value) -> Value {
