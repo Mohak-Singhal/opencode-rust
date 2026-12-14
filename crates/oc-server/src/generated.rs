@@ -19342,132 +19342,38 @@ pub const OPS: &[OpMeta] = &[
 ///
 /// Return values are the *payload*: the server wraps them in the operation's envelope
 /// (`{location,data}`, `{data}` or bare) as listed on each method.
+///
+/// The methods live in per-domain sub-traits (grouped by each operation's first OpenAPI tag); `Backend` is
+/// implemented automatically for any type implementing all of them.
+pub trait Backend:
+    SessionBackend
+    + ExperimentalBackend
+    + TerminalBackend
+    + IntegrationBackend
+    + WorkspaceBackend
+    + SystemBackend
+    + Send
+    + Sync
+    + 'static
+{
+}
+
+impl<T> Backend for T where
+    T: SessionBackend
+        + ExperimentalBackend
+        + TerminalBackend
+        + IntegrationBackend
+        + WorkspaceBackend
+        + SystemBackend
+        + Send
+        + Sync
+        + 'static
+{
+}
+
+/// The `session` operations of the API (see [`Backend`]).
 #[async_trait::async_trait]
-pub trait Backend: Send + Sync + 'static {
-    /// Install the server's in-process API router for Code Mode `opencode://` requests.
-    fn set_code_mode_api(&self, _api: std::sync::Weak<oc_tools::host::CodeModeApiHandler>) {}
-    /// Why managed policy turns off remote access (`RemoteAccess.make`, v2.4.6 #68919), read from the server's base
-    /// config location as loaded now; `None` allows it.
-    async fn remote_access_denied(&self) -> Result<Option<String>, ApiError> {
-        Ok(None)
-    }
-    /// `GET /api/info` — `server.info`: Get server info.
-    ///
-    /// Return the server identity, connection URLs, paths, and readiness status.
-    ///
-    /// Scope `G`, envelope `Bare`.
-    async fn server_info(
-        &self,
-        ctx: &RequestContext,
-        req: ServerInfoRequest,
-    ) -> Result<ServerInfo, ApiError> {
-        let _ = req;
-        Ok(ctx.server.info(Some(false)))
-    }
-    /// `GET /api/location` — `location.get`: Get location.
-    ///
-    /// Resolve the requested location or the server default location.
-    ///
-    /// Scope `L`, envelope `Bare`.
-    async fn location_get(
-        &self,
-        ctx: &RequestContext,
-        req: LocationGetRequest,
-    ) -> Result<LocationPublicInfo, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("location.get"))
-    }
-    /// `POST /api/location/reload` — `location.reload`: Reload configuration.
-    ///
-    /// Shut down and rebuild every loaded location. Pending permissions and forms are cancelled; running sessions continue with fresh services at the next step boundary. Emits location.shutdown for client recovery and responds once all replacement builds settle.
-    ///
-    /// Scope `G`, envelope `NoContent`.
-    async fn location_reload(
-        &self,
-        ctx: &RequestContext,
-        req: LocationReloadRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("location.reload"))
-    }
-    /// `GET /api/agent` — `agent.list`: List agents.
-    ///
-    /// Retrieve currently registered agents.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn agent_list(
-        &self,
-        ctx: &RequestContext,
-        req: AgentListRequest,
-    ) -> Result<Vec<AgentInfo>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("agent.list"))
-    }
-    /// `GET /api/agent/{agentID}` — `agent.get`: Get agent.
-    ///
-    /// Retrieve a single currently registered agent.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn agent_get(
-        &self,
-        ctx: &RequestContext,
-        req: AgentGetRequest,
-    ) -> Result<AgentInfo, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("agent.get"))
-    }
-    /// `GET /api/plugin` — `plugin.list`: List plugins.
-    ///
-    /// Retrieve enabled server plugins and their current status.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn plugin_list(
-        &self,
-        ctx: &RequestContext,
-        req: PluginListRequest,
-    ) -> Result<Vec<PluginInfo>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("plugin.list"))
-    }
-    /// `GET /api/plugin/gui` — `plugin.gui`: Read plugin GUI bundle.
-    ///
-    /// Read an active plugin's prebuilt CommonJS `./gui-experimental` bundle. Desktop app windows run its default export; the desktop app's main process runs its `main` export. Fails with not found when no active plugin has the id or the plugin exports no `./gui-experimental`.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn plugin_gui(
-        &self,
-        ctx: &RequestContext,
-        req: PluginGuiRequest,
-    ) -> Result<PluginGuiBundle, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("plugin.gui"))
-    }
-    /// `POST /api/plugin/check` — `plugin.check`: Check plugin updates.
-    ///
-    /// Check one or all package plugins for available updates.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn plugin_check(
-        &self,
-        ctx: &RequestContext,
-        req: PluginCheckRequest,
-    ) -> Result<Vec<PluginInfo>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("plugin.check"))
-    }
-    /// `POST /api/plugin/update` — `plugin.update`: Update plugins.
-    ///
-    /// Update package plugins concurrently and notify active locations to reload them. Responds once every update has finished; fails when any update fails.
-    ///
-    /// Scope `L`, envelope `NoContent`.
-    async fn plugin_update(
-        &self,
-        ctx: &RequestContext,
-        req: PluginUpdateRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("plugin.update"))
-    }
+pub trait SessionBackend: Send + Sync + 'static {
     /// `GET /api/session` — `session.list`: List sessions.
     ///
     /// Retrieve sessions in the requested order. Items keep that order across pages; use cursor.next or cursor.previous to move through the ordered list.
@@ -20070,727 +19976,38 @@ pub trait Backend: Send + Sync + 'static {
         let _ = (ctx, req);
         Err(ApiError::not_implemented("session.message.list"))
     }
-    /// `GET /api/model` — `model.list`: List models.
-    ///
-    /// Retrieve the current snapshot of available models of the requested types, chat by default, ordered by release date within each type. The snapshot may precede initial plugin settlement.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn model_list(
+    /// `session.message.list` for a client that opted into `media:` refs (`experimental-media-uri`).
+    async fn session_message_list_media(
         &self,
         ctx: &RequestContext,
-        req: ModelListRequest,
-    ) -> Result<Vec<ModelInfo>, ApiError> {
+        req: crate::backend::SessionMessageListRequest,
+    ) -> Result<Option<Vec<serde_json::Value>>, ApiError> {
         let _ = (ctx, req);
-        Err(ApiError::not_implemented("model.list"))
+        Ok(None)
     }
-    /// `GET /api/model/default` — `model.default`: Get default model.
-    ///
-    /// Retrieve the model used when a session has no explicit model selection.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn model_default(
+    /// `session.message.get` for a client that opted into `media:` refs (`experimental-media-uri`).
+    async fn session_message_get_media(
         &self,
         ctx: &RequestContext,
-        req: ModelDefaultRequest,
-    ) -> Result<Option<ModelInfo>, ApiError> {
+        req: SessionMessageGetRequest,
+    ) -> Result<Option<serde_json::Value>, ApiError> {
         let _ = (ctx, req);
-        Err(ApiError::not_implemented("model.default"))
+        Ok(None)
     }
-    /// `POST /api/experimental/generate/text` — `experimental.generate.text`: Generate text.
-    ///
-    /// Run one stateless model generation using the server's base configuration and return the assistant text. Uses the base configuration's default model when none is specified.
-    ///
-    /// Scope `G`, envelope `Bare`.
-    async fn experimental_generate_text(
+    /// `session.inbox.list` for a client that opted into `media:` refs (`experimental-media-uri`).
+    async fn session_inbox_list_media(
         &self,
         ctx: &RequestContext,
-        req: ExperimentalGenerateTextRequest,
-    ) -> Result<GenerateTextResponse, ApiError> {
+        req: SessionInboxListRequest,
+    ) -> Result<Option<Vec<serde_json::Value>>, ApiError> {
         let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.generate.text"))
+        Ok(None)
     }
-    /// `POST /api/experimental/generate` — `experimental.generate.textLegacy`: Generate text (deprecated path).
-    ///
-    /// Deprecated alias of POST /api/experimental/generate/text.
-    ///
-    /// Scope `G`, envelope `Bare`.
-    async fn experimental_generate_text_legacy(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalGenerateTextLegacyRequest,
-    ) -> Result<GenerateTextResponse, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented(
-            "experimental.generate.textLegacy",
-        ))
-    }
-    /// `POST /api/experimental/generate/image` — `experimental.generate.image`: Generate images.
-    ///
-    /// Generate or edit images with an image model using the server's base configuration and return them as base64. Stateless: nothing is stored.
-    ///
-    /// Scope `G`, envelope `Bare`.
-    async fn experimental_generate_image(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalGenerateImageRequest,
-    ) -> Result<GenerateImageResponse, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.generate.image"))
-    }
-    /// `POST /api/experimental/generate/video` — `experimental.generate.video.create`: Create a video generation.
-    ///
-    /// Submit a video job to a video model using the server's base configuration and return its ID once the provider accepted it. The server polls the job and stores the finished videos as blobs; read the job with GET /api/experimental/generate/video/:id and the video with GET /api/experimental/blob/:blobID/content. Experimental: may change without compatibility guarantees.
-    ///
-    /// Scope `G`, envelope `Bare`.
-    async fn experimental_generate_video_create(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalGenerateVideoCreateRequest,
-    ) -> Result<GenerateVideoCreateResponse, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented(
-            "experimental.generate.video.create",
-        ))
-    }
-    /// `GET /api/experimental/generate/video/{id}` — `experimental.generate.video.get`: Read a video generation.
-    ///
-    /// Read a video job: running, completed with its videos' blobs, or error with a reason. Jobs survive a server restart, which resumes polling running ones. A job is not found 24 hours after it finished, or once none of its blobs remain. Experimental: may change without compatibility guarantees.
-    ///
-    /// Scope `G`, envelope `Bare`.
-    async fn experimental_generate_video_get(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalGenerateVideoGetRequest,
-    ) -> Result<GenerateVideoGetResponse, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.generate.video.get"))
-    }
-    /// `POST /api/experimental/generate/decisions` — `experimental.generate.decisions`: Generate decisions.
-    ///
-    /// Ask a decision model typed predicate, choice and score questions about the input and return one probability-bearing answer per question, in question order. Stateless: nothing is stored.
-    ///
-    /// Scope `G`, envelope `Bare`.
-    async fn experimental_generate_decisions(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalGenerateDecisionsRequest,
-    ) -> Result<GenerateDecisionsResponse, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.generate.decisions"))
-    }
-    /// `GET /api/experimental/voice/models` — `experimental.voice.models`: List voice models.
-    ///
-    /// List supported voice models, their transports, and whether the server has a usable API key for each provider.
-    ///
-    /// Scope `G`, envelope `Bare`.
-    async fn experimental_voice_models(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalVoiceModelsRequest,
-    ) -> Result<VoiceModelsResponse, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.voice.models"))
-    }
-    /// `POST /api/experimental/voice/session` — `experimental.voice.session`: Create voice session.
-    ///
-    /// Create a server-brokered voice session using the server's configured provider credentials and return the WebRTC SDP answer or WebSocket ephemeral token.
-    ///
-    /// Scope `G`, envelope `Bare`.
-    async fn experimental_voice_session(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalVoiceSessionRequest,
-    ) -> Result<VoiceSessionResponse, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.voice.session"))
-    }
-    /// `GET /api/provider` — `provider.list`: List providers.
-    ///
-    /// Retrieve active AI providers so clients can show provider availability and configuration.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn provider_list(
-        &self,
-        ctx: &RequestContext,
-        req: ProviderListRequest,
-    ) -> Result<Vec<ProviderInfo>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("provider.list"))
-    }
-    /// `GET /api/provider/{providerID}` — `provider.get`: Get provider.
-    ///
-    /// Retrieve a single AI provider so clients can inspect its availability and endpoint settings.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn provider_get(
-        &self,
-        ctx: &RequestContext,
-        req: ProviderGetRequest,
-    ) -> Result<ProviderInfo, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("provider.get"))
-    }
-    /// `GET /api/integration` — `integration.list`: List integrations.
-    ///
-    /// Retrieve available integrations and their authentication methods.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn integration_list(
-        &self,
-        ctx: &RequestContext,
-        req: IntegrationListRequest,
-    ) -> Result<Vec<IntegrationInfo>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("integration.list"))
-    }
-    /// `GET /api/integration/{integrationID}` — `integration.get`: Get integration.
-    ///
-    /// Retrieve one integration and its authentication methods.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn integration_get(
-        &self,
-        ctx: &RequestContext,
-        req: IntegrationGetRequest,
-    ) -> Result<IntegrationInfo, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("integration.get"))
-    }
-    /// `POST /api/experimental/integration/wellknown` — `experimental.integration.wellknown.add`: Add wellknown integration.
-    ///
-    /// Discover and persist an experimental wellknown integration source.
-    ///
-    /// Scope `L`, envelope `NoContent`.
-    async fn experimental_integration_wellknown_add(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalIntegrationWellknownAddRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented(
-            "experimental.integration.wellknown.add",
-        ))
-    }
-    /// `POST /api/integration/{integrationID}/connect/key` — `integration.connect.key`: Connect with key.
-    ///
-    /// Run a key authentication method and store the resulting credential.
-    ///
-    /// Scope `L`, envelope `NoContent`.
-    async fn integration_connect_key(
-        &self,
-        ctx: &RequestContext,
-        req: IntegrationConnectKeyRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("integration.connect.key"))
-    }
-    /// `POST /api/integration/{integrationID}/connect/external` — `integration.connect.external`: Connect with external credentials.
-    ///
-    /// Run an external authentication method and store a reference to its credential source.
-    ///
-    /// Scope `L`, envelope `NoContent`.
-    async fn integration_connect_external(
-        &self,
-        ctx: &RequestContext,
-        req: IntegrationConnectExternalRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("integration.connect.external"))
-    }
-    /// `POST /api/integration/{integrationID}/connect/oauth` — `integration.oauth.connect`: Begin OAuth connection.
-    ///
-    /// Start an OAuth attempt and return the authorization details.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn integration_oauth_connect(
-        &self,
-        ctx: &RequestContext,
-        req: IntegrationOauthConnectRequest,
-    ) -> Result<IntegrationAttemptEncoded, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("integration.oauth.connect"))
-    }
-    /// `GET /api/integration/{integrationID}/connect/oauth/{attemptID}` — `integration.oauth.status`: Get OAuth attempt status.
-    ///
-    /// Poll the current status of an OAuth attempt.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn integration_oauth_status(
-        &self,
-        ctx: &RequestContext,
-        req: IntegrationOauthStatusRequest,
-    ) -> Result<IntegrationAttemptStatus, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("integration.oauth.status"))
-    }
-    /// `DELETE /api/integration/{integrationID}/connect/oauth/{attemptID}` — `integration.oauth.cancel`: Cancel OAuth connection.
-    ///
-    /// Cancel an OAuth attempt and release its resources.
-    ///
-    /// Scope `L`, envelope `NoContent`.
-    async fn integration_oauth_cancel(
-        &self,
-        ctx: &RequestContext,
-        req: IntegrationOauthCancelRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("integration.oauth.cancel"))
-    }
-    /// `POST /api/integration/{integrationID}/connect/oauth/{attemptID}/complete` — `integration.oauth.complete`: Complete OAuth connection.
-    ///
-    /// Complete a code-based OAuth attempt and store the resulting credential. For an automatic attempt with `paste`, `code` is the redirect URL copied from the browser, and the result arrives through the attempt status.
-    ///
-    /// Scope `L`, envelope `NoContent`.
-    async fn integration_oauth_complete(
-        &self,
-        ctx: &RequestContext,
-        req: IntegrationOauthCompleteRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("integration.oauth.complete"))
-    }
-    /// `POST /api/integration/{integrationID}/connect/command` — `integration.command.connect`: Begin command connection.
-    ///
-    /// Start a command authentication attempt.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn integration_command_connect(
-        &self,
-        ctx: &RequestContext,
-        req: IntegrationCommandConnectRequest,
-    ) -> Result<IntegrationCommandAttempt, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("integration.command.connect"))
-    }
-    /// `GET /api/integration/{integrationID}/connect/command/{attemptID}` — `integration.command.status`: Get command attempt status.
-    ///
-    /// Poll the current status and output of a command authentication attempt.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn integration_command_status(
-        &self,
-        ctx: &RequestContext,
-        req: IntegrationCommandStatusRequest,
-    ) -> Result<IntegrationCommandAttemptStatus, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("integration.command.status"))
-    }
-    /// `DELETE /api/integration/{integrationID}/connect/command/{attemptID}` — `integration.command.cancel`: Cancel command connection.
-    ///
-    /// Cancel a command authentication attempt and terminate its process.
-    ///
-    /// Scope `L`, envelope `NoContent`.
-    async fn integration_command_cancel(
-        &self,
-        ctx: &RequestContext,
-        req: IntegrationCommandCancelRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("integration.command.cancel"))
-    }
-    /// `GET /api/mcp` — `mcp.list`: List MCP servers.
-    ///
-    /// Retrieve configured MCP servers and their connection status.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn mcp_list(
-        &self,
-        ctx: &RequestContext,
-        req: McpListRequest,
-    ) -> Result<Vec<McpServer>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("mcp.list"))
-    }
-    /// `PUT /api/experimental/mcp/{server}` — `experimental.mcp.add`: Add MCP server.
-    ///
-    /// Add an MCP server at runtime or replace an existing one, connecting it immediately.
-    ///
-    /// Scope `L`, envelope `NoContent`.
-    async fn experimental_mcp_add(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalMcpAddRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.mcp.add"))
-    }
-    /// `DELETE /api/experimental/mcp/{server}` — `experimental.mcp.remove`: Remove MCP server.
-    ///
-    /// Stop an MCP server and remove it from the runtime set until restart.
-    ///
-    /// Scope `L`, envelope `NoContent`.
-    async fn experimental_mcp_remove(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalMcpRemoveRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.mcp.remove"))
-    }
-    /// `POST /api/experimental/mcp/{server}/connect` — `experimental.mcp.connect`: Connect MCP server.
-    ///
-    /// Connect an MCP server at runtime, overriding a disabled configuration until restart.
-    ///
-    /// Scope `L`, envelope `NoContent`.
-    async fn experimental_mcp_connect(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalMcpConnectRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.mcp.connect"))
-    }
-    /// `POST /api/experimental/mcp/{server}/disconnect` — `experimental.mcp.disconnect`: Disconnect MCP server.
-    ///
-    /// Disconnect an MCP server at runtime, removing its tools until reconnected.
-    ///
-    /// Scope `L`, envelope `NoContent`.
-    async fn experimental_mcp_disconnect(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalMcpDisconnectRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.mcp.disconnect"))
-    }
-    /// `GET /api/mcp/resource` — `mcp.resource.catalog`: List MCP resources.
-    ///
-    /// Retrieve resources and resource templates from connected MCP servers.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn mcp_resource_catalog(
-        &self,
-        ctx: &RequestContext,
-        req: McpResourceCatalogRequest,
-    ) -> Result<McpResourceCatalog, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("mcp.resource.catalog"))
-    }
-    /// `GET /api/experimental/client-mcp` — `experimental.mcp.client`: Attach client MCP server.
-    ///
-    /// Upgrade to a WebSocket over which the client hosts an MCP server named after `name`; its tools stay available while the socket is open. One JSON-RPC message per text frame. Experimental: may change without compatibility guarantees.
-    ///
-    /// Scope `H`, envelope `Raw`.
-    async fn experimental_mcp_client(
-        &self,
-        ctx: &RequestContext,
-        req: crate::backend::McpClientAttachRequest,
-    ) -> Result<crate::backend::McpClientAttachment, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.mcp.client"))
-    }
-    /// `GET /api/credential` — `credential.list`: List credentials.
-    ///
-    /// List every stored integration credential, including its secret value.
-    ///
-    /// Scope `G`, envelope `Data`.
-    async fn credential_list(
-        &self,
-        ctx: &RequestContext,
-        req: CredentialListRequest,
-    ) -> Result<Vec<CredentialEntry>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("credential.list"))
-    }
-    /// `POST /api/credential` — `credential.create`: Create credential.
-    ///
-    /// Store an integration credential. It becomes the integration's active credential unless activate is false and the integration already has one. Fails with a conflict when the requested ID already exists, and with an invalid request when an `integration.connect` policy denies the integration.
-    ///
-    /// Scope `G`, envelope `Data`.
-    async fn credential_create(
-        &self,
-        ctx: &RequestContext,
-        req: CredentialCreateRequest,
-    ) -> Result<CredentialEntry, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("credential.create"))
-    }
-    /// `PATCH /api/credential/{credentialID}` — `credential.update`: Update credential.
-    ///
-    /// Update a stored credential label.
-    ///
-    /// Scope `G`, envelope `NoContent`.
-    async fn credential_update(
-        &self,
-        ctx: &RequestContext,
-        req: CredentialUpdateRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("credential.update"))
-    }
-    /// `DELETE /api/credential/{credentialID}` — `credential.remove`: Remove credential.
-    ///
-    /// Remove a stored integration credential.
-    ///
-    /// Scope `G`, envelope `NoContent`.
-    async fn credential_remove(
-        &self,
-        ctx: &RequestContext,
-        req: CredentialRemoveRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("credential.remove"))
-    }
-    /// `POST /api/credential/{credentialID}/activate` — `credential.activate`: Activate credential.
-    ///
-    /// Activate a stored integration credential.
-    ///
-    /// Scope `G`, envelope `NoContent`.
-    async fn credential_activate(
-        &self,
-        ctx: &RequestContext,
-        req: CredentialActivateRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("credential.activate"))
-    }
-    /// `GET /api/project` — `project.list`: List projects.
-    ///
-    /// List known projects. Archived projects are excluded unless archived=true.
-    ///
-    /// Scope `G`, envelope `Bare`.
-    async fn project_list(
-        &self,
-        ctx: &RequestContext,
-        req: ProjectListRequest,
-    ) -> Result<Vec<Project>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("project.list"))
-    }
-    /// `PATCH /api/project/{projectID}` — `project.update`: Update project.
-    ///
-    /// Update the project canonical directory, display metadata, and workspace commands.
-    ///
-    /// Scope `G`, envelope `Bare`.
-    async fn project_update(
-        &self,
-        ctx: &RequestContext,
-        req: ProjectUpdateRequest,
-    ) -> Result<Project, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("project.update"))
-    }
-    /// `GET /api/form` — `form.list`: List pending forms.
-    ///
-    /// Retrieve pending forms for a location.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn form_list(
-        &self,
-        ctx: &RequestContext,
-        req: FormListRequest,
-    ) -> Result<Vec<FormInfo>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("form.list"))
-    }
-    /// `GET /api/permission/request` — `permission.request.list`: List pending permission requests.
-    ///
-    /// Retrieve pending permission requests for a location.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn permission_request_list(
-        &self,
-        ctx: &RequestContext,
-        req: PermissionRequestListRequest,
-    ) -> Result<Vec<PermissionRequest>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("permission.request.list"))
-    }
-    /// `GET /api/permission/saved` — `permission.saved.list`: List saved permissions.
-    ///
-    /// Retrieve saved permissions, optionally filtered by project.
-    ///
-    /// Scope `G`, envelope `Data`.
-    async fn permission_saved_list(
-        &self,
-        ctx: &RequestContext,
-        req: PermissionSavedListRequest,
-    ) -> Result<Vec<PermissionSavedInfo>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("permission.saved.list"))
-    }
-    /// `PATCH /api/permission/saved/{id}` — `permission.saved.update`: Update saved permission.
-    ///
-    /// Change the action or resource of a saved permission. Fails with a conflict when the project already has a saved permission with the same action and resource.
-    ///
-    /// Scope `G`, envelope `Data`.
-    async fn permission_saved_update(
-        &self,
-        ctx: &RequestContext,
-        req: PermissionSavedUpdateRequest,
-    ) -> Result<PermissionSavedInfo, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("permission.saved.update"))
-    }
-    /// `DELETE /api/permission/saved/{id}` — `permission.saved.remove`: Remove saved permission.
-    ///
-    /// Remove a saved permission by ID.
-    ///
-    /// Scope `G`, envelope `NoContent`.
-    async fn permission_saved_remove(
-        &self,
-        ctx: &RequestContext,
-        req: PermissionSavedRemoveRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("permission.saved.remove"))
-    }
-    /// `POST /api/session/{sessionID}/permission` — `session.permission.create`: Create permission request.
-    ///
-    /// Evaluate and, when approval is required, create a permission request for a session.
-    ///
-    /// Scope `S`, envelope `Data`.
-    async fn session_permission_create(
-        &self,
-        ctx: &RequestContext,
-        req: SessionPermissionCreateRequest,
-    ) -> Result<SessionPermissionCreateData, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("session.permission.create"))
-    }
-    /// `GET /api/session/{sessionID}/permission` — `session.permission.list`: List session permission requests.
-    ///
-    /// Retrieve pending permission requests owned by a session.
-    ///
-    /// Scope `H`, envelope `Data`.
-    async fn session_permission_list(
-        &self,
-        ctx: &RequestContext,
-        req: SessionPermissionListRequest,
-    ) -> Result<Vec<PermissionRequest>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("session.permission.list"))
-    }
-    /// `GET /api/session/{sessionID}/permission/{requestID}` — `session.permission.get`: Get permission request.
-    ///
-    /// Retrieve a pending permission request owned by a session.
-    ///
-    /// Scope `S`, envelope `Data`.
-    async fn session_permission_get(
-        &self,
-        ctx: &RequestContext,
-        req: SessionPermissionGetRequest,
-    ) -> Result<PermissionRequest, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("session.permission.get"))
-    }
-    /// `POST /api/session/{sessionID}/permission/{requestID}/reply` — `session.permission.reply`: Reply to pending permission request.
-    ///
-    /// Respond to a pending permission request owned by a session.
-    ///
-    /// Scope `S`, envelope `NoContent`.
-    async fn session_permission_reply(
-        &self,
-        ctx: &RequestContext,
-        req: SessionPermissionReplyRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("session.permission.reply"))
-    }
-    /// `GET /api/fs/read/*` — `fs.read`: Read file.
-    ///
-    /// Stream one file relative to the requested location with ETag, Last-Modified, and single-range HTTP Range support (206 Partial Content, 416 Range Not Satisfiable, and 304 Not Modified; multi-range and malformed Range headers fall back to 200).
-    ///
-    /// Scope `L`, envelope `Raw`.
-    async fn fs_read(
-        &self,
-        ctx: &RequestContext,
-        req: crate::backend::FsReadRequest,
-    ) -> Result<crate::backend::FsFile, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("fs.read"))
-    }
-    /// `GET /api/fs/list` — `fs.list`: List directory.
-    ///
-    /// List direct children using an absolute path or a path relative to the requested location, including parents and siblings outside its directory. Entry paths remain relative to the requested location; listing does not switch locations.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn fs_list(
-        &self,
-        ctx: &RequestContext,
-        req: FsListRequest,
-    ) -> Result<Vec<FileSystemEntry>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("fs.list"))
-    }
-    /// `GET /api/fs/find` — `fs.find`: Find files.
-    ///
-    /// Find recursively ranked filesystem entries relative to the requested location.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn fs_find(
-        &self,
-        ctx: &RequestContext,
-        req: FsFindRequest,
-    ) -> Result<Vec<FileSystemEntry>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("fs.find"))
-    }
-    /// `POST /api/experimental/fs/write` — `experimental.fs.write`: Write file.
-    ///
-    /// Write the raw request body to an absolute path or a path relative to the requested location, creating parent directories, and return the resolved absolute path. Unlike read, the target is not confined to the location. Experimental: may change without compatibility guarantees.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn experimental_fs_write(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalFsWriteRequest,
-    ) -> Result<FileSystemWrite, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.fs.write"))
-    }
-    /// `POST /api/experimental/fs/watch` — `experimental.fs.watch`: Watch file.
-    ///
-    /// Watch one file relative to the requested location for 24 hours, publishing filesystem.changed on that location when it changes. Watching an already watched file resets its expiry. Paths follow read confinement. Experimental: may change without compatibility guarantees.
-    ///
-    /// Scope `L`, envelope `NoContent`.
-    async fn experimental_fs_watch(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalFsWatchRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.fs.watch"))
-    }
-    /// `DELETE /api/experimental/fs/watch` — `experimental.fs.unwatch`: Unwatch file.
-    ///
-    /// Stop watching one file relative to the requested location. Experimental: may change without compatibility guarantees.
-    ///
-    /// Scope `L`, envelope `NoContent`.
-    async fn experimental_fs_unwatch(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalFsUnwatchRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.fs.unwatch"))
-    }
-    /// `GET /api/command` — `command.list`: List commands.
-    ///
-    /// Retrieve currently registered commands.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn command_list(
-        &self,
-        ctx: &RequestContext,
-        req: CommandListRequest,
-    ) -> Result<Vec<CommandInfo>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("command.list"))
-    }
-    /// `GET /api/skill` — `skill.list`: List skills.
-    ///
-    /// Retrieve currently registered skills.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn skill_list(
-        &self,
-        ctx: &RequestContext,
-        req: SkillListRequest,
-    ) -> Result<Vec<SkillInfo>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("skill.list"))
-    }
+}
+
+/// The `experimental` operations of the API (see [`Backend`]).
+#[async_trait::async_trait]
+pub trait ExperimentalBackend: Send + Sync + 'static {
     /// `GET /api/experimental/skill/{skillID}/file/*` — `experimental.skill.file`: Read skill file.
     ///
     /// Read one file of a skill, loading it when the skill serves it on demand. SKILL.md returns the body without frontmatter. Experimental: may change without compatibility guarantees.
@@ -20803,236 +20020,6 @@ pub trait Backend: Send + Sync + 'static {
     ) -> Result<bytes::Bytes, ApiError> {
         let _ = (ctx, req);
         Err(ApiError::not_implemented("experimental.skill.file"))
-    }
-    /// `POST /api/rpc/{rpcID}/{method}` — `rpc.call`: Call a plugin RPC.
-    ///
-    /// Dispatch a method to the currently registered RPC at the requested location.
-    ///
-    /// Scope `L`, envelope `Bare`.
-    async fn rpc_call(
-        &self,
-        ctx: &RequestContext,
-        req: RpcCallRequest,
-    ) -> Result<RpcOutput, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("rpc.call"))
-    }
-    /// `GET /api/event` — `event.subscribe`: Subscribe to events.
-    ///
-    /// Subscribe to native events and plugin RPC events across all server locations. Volatile by contract: a slow consumer overflows and fails the stream, and events during disconnection are missed.
-    ///
-    /// Scope `G`, envelope `Raw`.
-    async fn event_subscribe(
-        &self,
-        ctx: &RequestContext,
-        req: crate::backend::EventSubscribeRequest,
-    ) -> Result<crate::backend::EventSubscription, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("event.subscribe"))
-    }
-    /// `GET /api/pty` — `pty.list`: List PTY sessions.
-    ///
-    /// List PTY sessions for a location, including exited sessions retained until removal.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn pty_list(
-        &self,
-        ctx: &RequestContext,
-        req: PtyListRequest,
-    ) -> Result<Vec<Pty>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("pty.list"))
-    }
-    /// `POST /api/pty` — `pty.create`: Create PTY session.
-    ///
-    /// Create a pseudo-terminal session for a location.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn pty_create(
-        &self,
-        ctx: &RequestContext,
-        req: PtyCreateRequest,
-    ) -> Result<Pty, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("pty.create"))
-    }
-    /// `GET /api/pty/{ptyID}` — `pty.get`: Get PTY session.
-    ///
-    /// Get one PTY session, including its exit code once exited.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn pty_get(&self, ctx: &RequestContext, req: PtyGetRequest) -> Result<Pty, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("pty.get"))
-    }
-    /// `PUT /api/pty/{ptyID}` — `pty.update`: Update PTY session.
-    ///
-    /// Update the title or viewport size of one PTY session.
-    ///
-    /// Scope `L`, envelope `Location`.
-    async fn pty_update(
-        &self,
-        ctx: &RequestContext,
-        req: PtyUpdateRequest,
-    ) -> Result<Pty, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("pty.update"))
-    }
-    /// `DELETE /api/pty/{ptyID}` — `pty.remove`: Remove PTY session.
-    ///
-    /// Terminate and remove one PTY session.
-    ///
-    /// Scope `L`, envelope `NoContent`.
-    async fn pty_remove(
-        &self,
-        ctx: &RequestContext,
-        req: PtyRemoveRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("pty.remove"))
-    }
-    /// `GET /api/pty/{ptyID}/connect` — `pty.connect`: Connect to PTY session.
-    ///
-    /// Establish a WebSocket connection streaming PTY output and accepting terminal input.
-    ///
-    /// Scope `H`, envelope `Raw`.
-    async fn pty_connect(
-        &self,
-        ctx: &RequestContext,
-        req: crate::backend::PtyAttachRequest,
-    ) -> Result<crate::backend::PtyAttachment, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("pty.connect"))
-    }
-    /// `GET /api/experimental/session/{sessionID}/terminal/read` — `experimental.persistentPty.read`: Read the session's most recently controlled terminal.
-    ///
-    /// Read the last physical rows without changing selection or taking control. Omitted lines uses the live terminal height; larger counts include retained history. Blank rows are preserved. Screen dimensions and cursor remain relative to the live screen. Returns null when no current terminal exists. Selection is server-local and resets on restart. Experimental: may change without compatibility guarantees.
-    ///
-    /// Scope `G`, envelope `Data`.
-    async fn experimental_persistent_pty_read(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalPersistentPtyReadRequest,
-    ) -> Result<Option<PersistentPtyReadResult>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.persistentPty.read"))
-    }
-    /// `GET /api/experimental/session/{sessionID}/terminal` — `experimental.persistentPty.list`.
-    ///
-    /// Scope `G`, envelope `Data`.
-    async fn experimental_persistent_pty_list(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalPersistentPtyListRequest,
-    ) -> Result<Vec<PersistentPtyInfo>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.persistentPty.list"))
-    }
-    /// `POST /api/experimental/session/{sessionID}/terminal` — `experimental.persistentPty.create`.
-    ///
-    /// Scope `G`, envelope `Data`.
-    async fn experimental_persistent_pty_create(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalPersistentPtyCreateRequest,
-    ) -> Result<PersistentPtyInfo, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented(
-            "experimental.persistentPty.create",
-        ))
-    }
-    /// `POST /api/experimental/persistent-pty/shutdown` — `experimental.persistentPty.shutdown`.
-    ///
-    /// Scope `G`, envelope `NoContent`.
-    async fn experimental_persistent_pty_shutdown(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalPersistentPtyShutdownRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented(
-            "experimental.persistentPty.shutdown",
-        ))
-    }
-    /// `POST /api/experimental/persistent-pty/handoff` — `experimental.persistentPty.handoff`.
-    ///
-    /// Scope `G`, envelope `Bare`.
-    async fn experimental_persistent_pty_handoff(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalPersistentPtyHandoffRequest,
-    ) -> Result<ExperimentalPersistentPtyHandoffResponse, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented(
-            "experimental.persistentPty.handoff",
-        ))
-    }
-    /// `GET /api/experimental/persistent-pty/{ptyID}` — `experimental.persistentPty.get`.
-    ///
-    /// Scope `G`, envelope `Data`.
-    async fn experimental_persistent_pty_get(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalPersistentPtyGetRequest,
-    ) -> Result<PersistentPtyInfo, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.persistentPty.get"))
-    }
-    /// `PUT /api/experimental/persistent-pty/{ptyID}` — `experimental.persistentPty.update`.
-    ///
-    /// Resize when size is present and rename when title is present; a null title clears the user title so the shell's title shows again. Renaming fails with 501 while the terminal service predates renaming.
-    ///
-    /// Scope `G`, envelope `Data`.
-    async fn experimental_persistent_pty_update(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalPersistentPtyUpdateRequest,
-    ) -> Result<PersistentPtyInfo, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented(
-            "experimental.persistentPty.update",
-        ))
-    }
-    /// `DELETE /api/experimental/persistent-pty/{ptyID}` — `experimental.persistentPty.remove`.
-    ///
-    /// Scope `G`, envelope `NoContent`.
-    async fn experimental_persistent_pty_remove(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalPersistentPtyRemoveRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented(
-            "experimental.persistentPty.remove",
-        ))
-    }
-    /// `GET /api/experimental/persistent-pty/{ptyID}/snapshot` — `experimental.persistentPty.snapshot`.
-    ///
-    /// Scope `G`, envelope `Data`.
-    async fn experimental_persistent_pty_snapshot(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalPersistentPtySnapshotRequest,
-    ) -> Result<PersistentPtySnapshot, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented(
-            "experimental.persistentPty.snapshot",
-        ))
-    }
-    /// `GET /api/experimental/persistent-pty/{ptyID}/connect` — `experimental.persistentPty.connect`: Connect to a persistent PTY.
-    ///
-    /// Stream persistent PTY output through the OpenCode server.
-    ///
-    /// Scope `G`, envelope `Raw`.
-    async fn experimental_persistent_pty_connect(
-        &self,
-        ctx: &RequestContext,
-        req: crate::backend::PersistentPtyAttachRequest,
-    ) -> Result<crate::backend::PersistentPtyAttachment, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented(
-            "experimental.persistentPty.connect",
-        ))
     }
     /// `GET /api/experimental/media/{hash}` — `experimental.media.get`: Read media blob.
     ///
@@ -21649,6 +20636,215 @@ pub trait Backend: Send + Sync + 'static {
         let _ = (ctx, req);
         Err(ApiError::not_implemented("experimental.space.reset"))
     }
+}
+
+/// The `pty, persistentPty, shell` operations of the API (see [`Backend`]).
+#[async_trait::async_trait]
+pub trait TerminalBackend: Send + Sync + 'static {
+    /// `GET /api/pty` — `pty.list`: List PTY sessions.
+    ///
+    /// List PTY sessions for a location, including exited sessions retained until removal.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn pty_list(
+        &self,
+        ctx: &RequestContext,
+        req: PtyListRequest,
+    ) -> Result<Vec<Pty>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("pty.list"))
+    }
+    /// `POST /api/pty` — `pty.create`: Create PTY session.
+    ///
+    /// Create a pseudo-terminal session for a location.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn pty_create(
+        &self,
+        ctx: &RequestContext,
+        req: PtyCreateRequest,
+    ) -> Result<Pty, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("pty.create"))
+    }
+    /// `GET /api/pty/{ptyID}` — `pty.get`: Get PTY session.
+    ///
+    /// Get one PTY session, including its exit code once exited.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn pty_get(&self, ctx: &RequestContext, req: PtyGetRequest) -> Result<Pty, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("pty.get"))
+    }
+    /// `PUT /api/pty/{ptyID}` — `pty.update`: Update PTY session.
+    ///
+    /// Update the title or viewport size of one PTY session.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn pty_update(
+        &self,
+        ctx: &RequestContext,
+        req: PtyUpdateRequest,
+    ) -> Result<Pty, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("pty.update"))
+    }
+    /// `DELETE /api/pty/{ptyID}` — `pty.remove`: Remove PTY session.
+    ///
+    /// Terminate and remove one PTY session.
+    ///
+    /// Scope `L`, envelope `NoContent`.
+    async fn pty_remove(
+        &self,
+        ctx: &RequestContext,
+        req: PtyRemoveRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("pty.remove"))
+    }
+    /// `GET /api/pty/{ptyID}/connect` — `pty.connect`: Connect to PTY session.
+    ///
+    /// Establish a WebSocket connection streaming PTY output and accepting terminal input.
+    ///
+    /// Scope `H`, envelope `Raw`.
+    async fn pty_connect(
+        &self,
+        ctx: &RequestContext,
+        req: crate::backend::PtyAttachRequest,
+    ) -> Result<crate::backend::PtyAttachment, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("pty.connect"))
+    }
+    /// `GET /api/experimental/session/{sessionID}/terminal/read` — `experimental.persistentPty.read`: Read the session's most recently controlled terminal.
+    ///
+    /// Read the last physical rows without changing selection or taking control. Omitted lines uses the live terminal height; larger counts include retained history. Blank rows are preserved. Screen dimensions and cursor remain relative to the live screen. Returns null when no current terminal exists. Selection is server-local and resets on restart. Experimental: may change without compatibility guarantees.
+    ///
+    /// Scope `G`, envelope `Data`.
+    async fn experimental_persistent_pty_read(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalPersistentPtyReadRequest,
+    ) -> Result<Option<PersistentPtyReadResult>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.persistentPty.read"))
+    }
+    /// `GET /api/experimental/session/{sessionID}/terminal` — `experimental.persistentPty.list`.
+    ///
+    /// Scope `G`, envelope `Data`.
+    async fn experimental_persistent_pty_list(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalPersistentPtyListRequest,
+    ) -> Result<Vec<PersistentPtyInfo>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.persistentPty.list"))
+    }
+    /// `POST /api/experimental/session/{sessionID}/terminal` — `experimental.persistentPty.create`.
+    ///
+    /// Scope `G`, envelope `Data`.
+    async fn experimental_persistent_pty_create(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalPersistentPtyCreateRequest,
+    ) -> Result<PersistentPtyInfo, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented(
+            "experimental.persistentPty.create",
+        ))
+    }
+    /// `POST /api/experimental/persistent-pty/shutdown` — `experimental.persistentPty.shutdown`.
+    ///
+    /// Scope `G`, envelope `NoContent`.
+    async fn experimental_persistent_pty_shutdown(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalPersistentPtyShutdownRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented(
+            "experimental.persistentPty.shutdown",
+        ))
+    }
+    /// `POST /api/experimental/persistent-pty/handoff` — `experimental.persistentPty.handoff`.
+    ///
+    /// Scope `G`, envelope `Bare`.
+    async fn experimental_persistent_pty_handoff(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalPersistentPtyHandoffRequest,
+    ) -> Result<ExperimentalPersistentPtyHandoffResponse, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented(
+            "experimental.persistentPty.handoff",
+        ))
+    }
+    /// `GET /api/experimental/persistent-pty/{ptyID}` — `experimental.persistentPty.get`.
+    ///
+    /// Scope `G`, envelope `Data`.
+    async fn experimental_persistent_pty_get(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalPersistentPtyGetRequest,
+    ) -> Result<PersistentPtyInfo, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.persistentPty.get"))
+    }
+    /// `PUT /api/experimental/persistent-pty/{ptyID}` — `experimental.persistentPty.update`.
+    ///
+    /// Resize when size is present and rename when title is present; a null title clears the user title so the shell's title shows again. Renaming fails with 501 while the terminal service predates renaming.
+    ///
+    /// Scope `G`, envelope `Data`.
+    async fn experimental_persistent_pty_update(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalPersistentPtyUpdateRequest,
+    ) -> Result<PersistentPtyInfo, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented(
+            "experimental.persistentPty.update",
+        ))
+    }
+    /// `DELETE /api/experimental/persistent-pty/{ptyID}` — `experimental.persistentPty.remove`.
+    ///
+    /// Scope `G`, envelope `NoContent`.
+    async fn experimental_persistent_pty_remove(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalPersistentPtyRemoveRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented(
+            "experimental.persistentPty.remove",
+        ))
+    }
+    /// `GET /api/experimental/persistent-pty/{ptyID}/snapshot` — `experimental.persistentPty.snapshot`.
+    ///
+    /// Scope `G`, envelope `Data`.
+    async fn experimental_persistent_pty_snapshot(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalPersistentPtySnapshotRequest,
+    ) -> Result<PersistentPtySnapshot, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented(
+            "experimental.persistentPty.snapshot",
+        ))
+    }
+    /// `GET /api/experimental/persistent-pty/{ptyID}/connect` — `experimental.persistentPty.connect`: Connect to a persistent PTY.
+    ///
+    /// Stream persistent PTY output through the OpenCode server.
+    ///
+    /// Scope `G`, envelope `Raw`.
+    async fn experimental_persistent_pty_connect(
+        &self,
+        ctx: &RequestContext,
+        req: crate::backend::PersistentPtyAttachRequest,
+    ) -> Result<crate::backend::PersistentPtyAttachment, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented(
+            "experimental.persistentPty.connect",
+        ))
+    }
     /// `GET /api/shell` — `shell.list`: List running shell commands.
     ///
     /// List currently running shell commands for a location. Exited commands are not included.
@@ -21713,6 +20909,525 @@ pub trait Backend: Send + Sync + 'static {
     ) -> Result<ShellOutputData, ApiError> {
         let _ = (ctx, req);
         Err(ApiError::not_implemented("shell.output"))
+    }
+}
+
+/// The `integration, mcp, plugin, credential, form` operations of the API (see [`Backend`]).
+#[async_trait::async_trait]
+pub trait IntegrationBackend: Send + Sync + 'static {
+    /// `GET /api/plugin` — `plugin.list`: List plugins.
+    ///
+    /// Retrieve enabled server plugins and their current status.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn plugin_list(
+        &self,
+        ctx: &RequestContext,
+        req: PluginListRequest,
+    ) -> Result<Vec<PluginInfo>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("plugin.list"))
+    }
+    /// `GET /api/plugin/gui` — `plugin.gui`: Read plugin GUI bundle.
+    ///
+    /// Read an active plugin's prebuilt CommonJS `./gui-experimental` bundle. Desktop app windows run its default export; the desktop app's main process runs its `main` export. Fails with not found when no active plugin has the id or the plugin exports no `./gui-experimental`.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn plugin_gui(
+        &self,
+        ctx: &RequestContext,
+        req: PluginGuiRequest,
+    ) -> Result<PluginGuiBundle, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("plugin.gui"))
+    }
+    /// `POST /api/plugin/check` — `plugin.check`: Check plugin updates.
+    ///
+    /// Check one or all package plugins for available updates.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn plugin_check(
+        &self,
+        ctx: &RequestContext,
+        req: PluginCheckRequest,
+    ) -> Result<Vec<PluginInfo>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("plugin.check"))
+    }
+    /// `POST /api/plugin/update` — `plugin.update`: Update plugins.
+    ///
+    /// Update package plugins concurrently and notify active locations to reload them. Responds once every update has finished; fails when any update fails.
+    ///
+    /// Scope `L`, envelope `NoContent`.
+    async fn plugin_update(
+        &self,
+        ctx: &RequestContext,
+        req: PluginUpdateRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("plugin.update"))
+    }
+    /// `GET /api/integration` — `integration.list`: List integrations.
+    ///
+    /// Retrieve available integrations and their authentication methods.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn integration_list(
+        &self,
+        ctx: &RequestContext,
+        req: IntegrationListRequest,
+    ) -> Result<Vec<IntegrationInfo>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("integration.list"))
+    }
+    /// `GET /api/integration/{integrationID}` — `integration.get`: Get integration.
+    ///
+    /// Retrieve one integration and its authentication methods.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn integration_get(
+        &self,
+        ctx: &RequestContext,
+        req: IntegrationGetRequest,
+    ) -> Result<IntegrationInfo, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("integration.get"))
+    }
+    /// `POST /api/experimental/integration/wellknown` — `experimental.integration.wellknown.add`: Add wellknown integration.
+    ///
+    /// Discover and persist an experimental wellknown integration source.
+    ///
+    /// Scope `L`, envelope `NoContent`.
+    async fn experimental_integration_wellknown_add(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalIntegrationWellknownAddRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented(
+            "experimental.integration.wellknown.add",
+        ))
+    }
+    /// `POST /api/integration/{integrationID}/connect/key` — `integration.connect.key`: Connect with key.
+    ///
+    /// Run a key authentication method and store the resulting credential.
+    ///
+    /// Scope `L`, envelope `NoContent`.
+    async fn integration_connect_key(
+        &self,
+        ctx: &RequestContext,
+        req: IntegrationConnectKeyRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("integration.connect.key"))
+    }
+    /// `POST /api/integration/{integrationID}/connect/external` — `integration.connect.external`: Connect with external credentials.
+    ///
+    /// Run an external authentication method and store a reference to its credential source.
+    ///
+    /// Scope `L`, envelope `NoContent`.
+    async fn integration_connect_external(
+        &self,
+        ctx: &RequestContext,
+        req: IntegrationConnectExternalRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("integration.connect.external"))
+    }
+    /// `POST /api/integration/{integrationID}/connect/oauth` — `integration.oauth.connect`: Begin OAuth connection.
+    ///
+    /// Start an OAuth attempt and return the authorization details.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn integration_oauth_connect(
+        &self,
+        ctx: &RequestContext,
+        req: IntegrationOauthConnectRequest,
+    ) -> Result<IntegrationAttemptEncoded, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("integration.oauth.connect"))
+    }
+    /// `GET /api/integration/{integrationID}/connect/oauth/{attemptID}` — `integration.oauth.status`: Get OAuth attempt status.
+    ///
+    /// Poll the current status of an OAuth attempt.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn integration_oauth_status(
+        &self,
+        ctx: &RequestContext,
+        req: IntegrationOauthStatusRequest,
+    ) -> Result<IntegrationAttemptStatus, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("integration.oauth.status"))
+    }
+    /// `DELETE /api/integration/{integrationID}/connect/oauth/{attemptID}` — `integration.oauth.cancel`: Cancel OAuth connection.
+    ///
+    /// Cancel an OAuth attempt and release its resources.
+    ///
+    /// Scope `L`, envelope `NoContent`.
+    async fn integration_oauth_cancel(
+        &self,
+        ctx: &RequestContext,
+        req: IntegrationOauthCancelRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("integration.oauth.cancel"))
+    }
+    /// `POST /api/integration/{integrationID}/connect/oauth/{attemptID}/complete` — `integration.oauth.complete`: Complete OAuth connection.
+    ///
+    /// Complete a code-based OAuth attempt and store the resulting credential. For an automatic attempt with `paste`, `code` is the redirect URL copied from the browser, and the result arrives through the attempt status.
+    ///
+    /// Scope `L`, envelope `NoContent`.
+    async fn integration_oauth_complete(
+        &self,
+        ctx: &RequestContext,
+        req: IntegrationOauthCompleteRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("integration.oauth.complete"))
+    }
+    /// `POST /api/integration/{integrationID}/connect/command` — `integration.command.connect`: Begin command connection.
+    ///
+    /// Start a command authentication attempt.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn integration_command_connect(
+        &self,
+        ctx: &RequestContext,
+        req: IntegrationCommandConnectRequest,
+    ) -> Result<IntegrationCommandAttempt, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("integration.command.connect"))
+    }
+    /// `GET /api/integration/{integrationID}/connect/command/{attemptID}` — `integration.command.status`: Get command attempt status.
+    ///
+    /// Poll the current status and output of a command authentication attempt.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn integration_command_status(
+        &self,
+        ctx: &RequestContext,
+        req: IntegrationCommandStatusRequest,
+    ) -> Result<IntegrationCommandAttemptStatus, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("integration.command.status"))
+    }
+    /// `DELETE /api/integration/{integrationID}/connect/command/{attemptID}` — `integration.command.cancel`: Cancel command connection.
+    ///
+    /// Cancel a command authentication attempt and terminate its process.
+    ///
+    /// Scope `L`, envelope `NoContent`.
+    async fn integration_command_cancel(
+        &self,
+        ctx: &RequestContext,
+        req: IntegrationCommandCancelRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("integration.command.cancel"))
+    }
+    /// `GET /api/mcp` — `mcp.list`: List MCP servers.
+    ///
+    /// Retrieve configured MCP servers and their connection status.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn mcp_list(
+        &self,
+        ctx: &RequestContext,
+        req: McpListRequest,
+    ) -> Result<Vec<McpServer>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("mcp.list"))
+    }
+    /// `PUT /api/experimental/mcp/{server}` — `experimental.mcp.add`: Add MCP server.
+    ///
+    /// Add an MCP server at runtime or replace an existing one, connecting it immediately.
+    ///
+    /// Scope `L`, envelope `NoContent`.
+    async fn experimental_mcp_add(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalMcpAddRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.mcp.add"))
+    }
+    /// `DELETE /api/experimental/mcp/{server}` — `experimental.mcp.remove`: Remove MCP server.
+    ///
+    /// Stop an MCP server and remove it from the runtime set until restart.
+    ///
+    /// Scope `L`, envelope `NoContent`.
+    async fn experimental_mcp_remove(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalMcpRemoveRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.mcp.remove"))
+    }
+    /// `POST /api/experimental/mcp/{server}/connect` — `experimental.mcp.connect`: Connect MCP server.
+    ///
+    /// Connect an MCP server at runtime, overriding a disabled configuration until restart.
+    ///
+    /// Scope `L`, envelope `NoContent`.
+    async fn experimental_mcp_connect(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalMcpConnectRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.mcp.connect"))
+    }
+    /// `POST /api/experimental/mcp/{server}/disconnect` — `experimental.mcp.disconnect`: Disconnect MCP server.
+    ///
+    /// Disconnect an MCP server at runtime, removing its tools until reconnected.
+    ///
+    /// Scope `L`, envelope `NoContent`.
+    async fn experimental_mcp_disconnect(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalMcpDisconnectRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.mcp.disconnect"))
+    }
+    /// `GET /api/mcp/resource` — `mcp.resource.catalog`: List MCP resources.
+    ///
+    /// Retrieve resources and resource templates from connected MCP servers.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn mcp_resource_catalog(
+        &self,
+        ctx: &RequestContext,
+        req: McpResourceCatalogRequest,
+    ) -> Result<McpResourceCatalog, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("mcp.resource.catalog"))
+    }
+    /// `GET /api/experimental/client-mcp` — `experimental.mcp.client`: Attach client MCP server.
+    ///
+    /// Upgrade to a WebSocket over which the client hosts an MCP server named after `name`; its tools stay available while the socket is open. One JSON-RPC message per text frame. Experimental: may change without compatibility guarantees.
+    ///
+    /// Scope `H`, envelope `Raw`.
+    async fn experimental_mcp_client(
+        &self,
+        ctx: &RequestContext,
+        req: crate::backend::McpClientAttachRequest,
+    ) -> Result<crate::backend::McpClientAttachment, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.mcp.client"))
+    }
+    /// `GET /api/credential` — `credential.list`: List credentials.
+    ///
+    /// List every stored integration credential, including its secret value.
+    ///
+    /// Scope `G`, envelope `Data`.
+    async fn credential_list(
+        &self,
+        ctx: &RequestContext,
+        req: CredentialListRequest,
+    ) -> Result<Vec<CredentialEntry>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("credential.list"))
+    }
+    /// `POST /api/credential` — `credential.create`: Create credential.
+    ///
+    /// Store an integration credential. It becomes the integration's active credential unless activate is false and the integration already has one. Fails with a conflict when the requested ID already exists, and with an invalid request when an `integration.connect` policy denies the integration.
+    ///
+    /// Scope `G`, envelope `Data`.
+    async fn credential_create(
+        &self,
+        ctx: &RequestContext,
+        req: CredentialCreateRequest,
+    ) -> Result<CredentialEntry, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("credential.create"))
+    }
+    /// `PATCH /api/credential/{credentialID}` — `credential.update`: Update credential.
+    ///
+    /// Update a stored credential label.
+    ///
+    /// Scope `G`, envelope `NoContent`.
+    async fn credential_update(
+        &self,
+        ctx: &RequestContext,
+        req: CredentialUpdateRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("credential.update"))
+    }
+    /// `DELETE /api/credential/{credentialID}` — `credential.remove`: Remove credential.
+    ///
+    /// Remove a stored integration credential.
+    ///
+    /// Scope `G`, envelope `NoContent`.
+    async fn credential_remove(
+        &self,
+        ctx: &RequestContext,
+        req: CredentialRemoveRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("credential.remove"))
+    }
+    /// `POST /api/credential/{credentialID}/activate` — `credential.activate`: Activate credential.
+    ///
+    /// Activate a stored integration credential.
+    ///
+    /// Scope `G`, envelope `NoContent`.
+    async fn credential_activate(
+        &self,
+        ctx: &RequestContext,
+        req: CredentialActivateRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("credential.activate"))
+    }
+    /// `GET /api/form` — `form.list`: List pending forms.
+    ///
+    /// Retrieve pending forms for a location.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn form_list(
+        &self,
+        ctx: &RequestContext,
+        req: FormListRequest,
+    ) -> Result<Vec<FormInfo>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("form.list"))
+    }
+}
+
+/// The `filesystem, vcs, worktree, project, location, reference` operations of the API (see [`Backend`]).
+#[async_trait::async_trait]
+pub trait WorkspaceBackend: Send + Sync + 'static {
+    /// `GET /api/location` — `location.get`: Get location.
+    ///
+    /// Resolve the requested location or the server default location.
+    ///
+    /// Scope `L`, envelope `Bare`.
+    async fn location_get(
+        &self,
+        ctx: &RequestContext,
+        req: LocationGetRequest,
+    ) -> Result<LocationPublicInfo, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("location.get"))
+    }
+    /// `POST /api/location/reload` — `location.reload`: Reload configuration.
+    ///
+    /// Shut down and rebuild every loaded location. Pending permissions and forms are cancelled; running sessions continue with fresh services at the next step boundary. Emits location.shutdown for client recovery and responds once all replacement builds settle.
+    ///
+    /// Scope `G`, envelope `NoContent`.
+    async fn location_reload(
+        &self,
+        ctx: &RequestContext,
+        req: LocationReloadRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("location.reload"))
+    }
+    /// `GET /api/project` — `project.list`: List projects.
+    ///
+    /// List known projects. Archived projects are excluded unless archived=true.
+    ///
+    /// Scope `G`, envelope `Bare`.
+    async fn project_list(
+        &self,
+        ctx: &RequestContext,
+        req: ProjectListRequest,
+    ) -> Result<Vec<Project>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("project.list"))
+    }
+    /// `PATCH /api/project/{projectID}` — `project.update`: Update project.
+    ///
+    /// Update the project canonical directory, display metadata, and workspace commands.
+    ///
+    /// Scope `G`, envelope `Bare`.
+    async fn project_update(
+        &self,
+        ctx: &RequestContext,
+        req: ProjectUpdateRequest,
+    ) -> Result<Project, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("project.update"))
+    }
+    /// `GET /api/fs/read/*` — `fs.read`: Read file.
+    ///
+    /// Stream one file relative to the requested location with ETag, Last-Modified, and single-range HTTP Range support (206 Partial Content, 416 Range Not Satisfiable, and 304 Not Modified; multi-range and malformed Range headers fall back to 200).
+    ///
+    /// Scope `L`, envelope `Raw`.
+    async fn fs_read(
+        &self,
+        ctx: &RequestContext,
+        req: crate::backend::FsReadRequest,
+    ) -> Result<crate::backend::FsFile, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("fs.read"))
+    }
+    /// `GET /api/fs/list` — `fs.list`: List directory.
+    ///
+    /// List direct children using an absolute path or a path relative to the requested location, including parents and siblings outside its directory. Entry paths remain relative to the requested location; listing does not switch locations.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn fs_list(
+        &self,
+        ctx: &RequestContext,
+        req: FsListRequest,
+    ) -> Result<Vec<FileSystemEntry>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("fs.list"))
+    }
+    /// `GET /api/fs/find` — `fs.find`: Find files.
+    ///
+    /// Find recursively ranked filesystem entries relative to the requested location.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn fs_find(
+        &self,
+        ctx: &RequestContext,
+        req: FsFindRequest,
+    ) -> Result<Vec<FileSystemEntry>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("fs.find"))
+    }
+    /// `POST /api/experimental/fs/write` — `experimental.fs.write`: Write file.
+    ///
+    /// Write the raw request body to an absolute path or a path relative to the requested location, creating parent directories, and return the resolved absolute path. Unlike read, the target is not confined to the location. Experimental: may change without compatibility guarantees.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn experimental_fs_write(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalFsWriteRequest,
+    ) -> Result<FileSystemWrite, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.fs.write"))
+    }
+    /// `POST /api/experimental/fs/watch` — `experimental.fs.watch`: Watch file.
+    ///
+    /// Watch one file relative to the requested location for 24 hours, publishing filesystem.changed on that location when it changes. Watching an already watched file resets its expiry. Paths follow read confinement. Experimental: may change without compatibility guarantees.
+    ///
+    /// Scope `L`, envelope `NoContent`.
+    async fn experimental_fs_watch(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalFsWatchRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.fs.watch"))
+    }
+    /// `DELETE /api/experimental/fs/watch` — `experimental.fs.unwatch`: Unwatch file.
+    ///
+    /// Stop watching one file relative to the requested location. Experimental: may change without compatibility guarantees.
+    ///
+    /// Scope `L`, envelope `NoContent`.
+    async fn experimental_fs_unwatch(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalFsUnwatchRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.fs.unwatch"))
     }
     /// `GET /api/reference` — `reference.list`: List references.
     ///
@@ -21848,6 +21563,373 @@ pub trait Backend: Send + Sync + 'static {
     ) -> Result<Vec<FileDiffInfo>, ApiError> {
         let _ = (ctx, req);
         Err(ApiError::not_implemented("vcs.diff"))
+    }
+}
+
+/// The `remaining` operations of the API (see [`Backend`]).
+#[async_trait::async_trait]
+pub trait SystemBackend: Send + Sync + 'static {
+    /// Install the server's in-process API router for Code Mode `opencode://` requests.
+    fn set_code_mode_api(&self, _api: std::sync::Weak<oc_tools::host::CodeModeApiHandler>) {}
+    /// Why managed policy turns off remote access (`RemoteAccess.make`, v2.4.6 #68919), read from the server's base
+    /// config location as loaded now; `None` allows it.
+    async fn remote_access_denied(&self) -> Result<Option<String>, ApiError> {
+        Ok(None)
+    }
+    /// `GET /api/info` — `server.info`: Get server info.
+    ///
+    /// Return the server identity, connection URLs, paths, and readiness status.
+    ///
+    /// Scope `G`, envelope `Bare`.
+    async fn server_info(
+        &self,
+        ctx: &RequestContext,
+        req: ServerInfoRequest,
+    ) -> Result<ServerInfo, ApiError> {
+        let _ = req;
+        Ok(ctx.server.info(Some(false)))
+    }
+    /// `GET /api/agent` — `agent.list`: List agents.
+    ///
+    /// Retrieve currently registered agents.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn agent_list(
+        &self,
+        ctx: &RequestContext,
+        req: AgentListRequest,
+    ) -> Result<Vec<AgentInfo>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("agent.list"))
+    }
+    /// `GET /api/agent/{agentID}` — `agent.get`: Get agent.
+    ///
+    /// Retrieve a single currently registered agent.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn agent_get(
+        &self,
+        ctx: &RequestContext,
+        req: AgentGetRequest,
+    ) -> Result<AgentInfo, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("agent.get"))
+    }
+    /// `GET /api/model` — `model.list`: List models.
+    ///
+    /// Retrieve the current snapshot of available models of the requested types, chat by default, ordered by release date within each type. The snapshot may precede initial plugin settlement.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn model_list(
+        &self,
+        ctx: &RequestContext,
+        req: ModelListRequest,
+    ) -> Result<Vec<ModelInfo>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("model.list"))
+    }
+    /// `GET /api/model/default` — `model.default`: Get default model.
+    ///
+    /// Retrieve the model used when a session has no explicit model selection.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn model_default(
+        &self,
+        ctx: &RequestContext,
+        req: ModelDefaultRequest,
+    ) -> Result<Option<ModelInfo>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("model.default"))
+    }
+    /// `POST /api/experimental/generate/text` — `experimental.generate.text`: Generate text.
+    ///
+    /// Run one stateless model generation using the server's base configuration and return the assistant text. Uses the base configuration's default model when none is specified.
+    ///
+    /// Scope `G`, envelope `Bare`.
+    async fn experimental_generate_text(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalGenerateTextRequest,
+    ) -> Result<GenerateTextResponse, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.generate.text"))
+    }
+    /// `POST /api/experimental/generate` — `experimental.generate.textLegacy`: Generate text (deprecated path).
+    ///
+    /// Deprecated alias of POST /api/experimental/generate/text.
+    ///
+    /// Scope `G`, envelope `Bare`.
+    async fn experimental_generate_text_legacy(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalGenerateTextLegacyRequest,
+    ) -> Result<GenerateTextResponse, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented(
+            "experimental.generate.textLegacy",
+        ))
+    }
+    /// `POST /api/experimental/generate/image` — `experimental.generate.image`: Generate images.
+    ///
+    /// Generate or edit images with an image model using the server's base configuration and return them as base64. Stateless: nothing is stored.
+    ///
+    /// Scope `G`, envelope `Bare`.
+    async fn experimental_generate_image(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalGenerateImageRequest,
+    ) -> Result<GenerateImageResponse, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.generate.image"))
+    }
+    /// `POST /api/experimental/generate/video` — `experimental.generate.video.create`: Create a video generation.
+    ///
+    /// Submit a video job to a video model using the server's base configuration and return its ID once the provider accepted it. The server polls the job and stores the finished videos as blobs; read the job with GET /api/experimental/generate/video/:id and the video with GET /api/experimental/blob/:blobID/content. Experimental: may change without compatibility guarantees.
+    ///
+    /// Scope `G`, envelope `Bare`.
+    async fn experimental_generate_video_create(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalGenerateVideoCreateRequest,
+    ) -> Result<GenerateVideoCreateResponse, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented(
+            "experimental.generate.video.create",
+        ))
+    }
+    /// `GET /api/experimental/generate/video/{id}` — `experimental.generate.video.get`: Read a video generation.
+    ///
+    /// Read a video job: running, completed with its videos' blobs, or error with a reason. Jobs survive a server restart, which resumes polling running ones. A job is not found 24 hours after it finished, or once none of its blobs remain. Experimental: may change without compatibility guarantees.
+    ///
+    /// Scope `G`, envelope `Bare`.
+    async fn experimental_generate_video_get(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalGenerateVideoGetRequest,
+    ) -> Result<GenerateVideoGetResponse, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.generate.video.get"))
+    }
+    /// `POST /api/experimental/generate/decisions` — `experimental.generate.decisions`: Generate decisions.
+    ///
+    /// Ask a decision model typed predicate, choice and score questions about the input and return one probability-bearing answer per question, in question order. Stateless: nothing is stored.
+    ///
+    /// Scope `G`, envelope `Bare`.
+    async fn experimental_generate_decisions(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalGenerateDecisionsRequest,
+    ) -> Result<GenerateDecisionsResponse, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.generate.decisions"))
+    }
+    /// `GET /api/experimental/voice/models` — `experimental.voice.models`: List voice models.
+    ///
+    /// List supported voice models, their transports, and whether the server has a usable API key for each provider.
+    ///
+    /// Scope `G`, envelope `Bare`.
+    async fn experimental_voice_models(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalVoiceModelsRequest,
+    ) -> Result<VoiceModelsResponse, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.voice.models"))
+    }
+    /// `POST /api/experimental/voice/session` — `experimental.voice.session`: Create voice session.
+    ///
+    /// Create a server-brokered voice session using the server's configured provider credentials and return the WebRTC SDP answer or WebSocket ephemeral token.
+    ///
+    /// Scope `G`, envelope `Bare`.
+    async fn experimental_voice_session(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalVoiceSessionRequest,
+    ) -> Result<VoiceSessionResponse, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.voice.session"))
+    }
+    /// `GET /api/provider` — `provider.list`: List providers.
+    ///
+    /// Retrieve active AI providers so clients can show provider availability and configuration.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn provider_list(
+        &self,
+        ctx: &RequestContext,
+        req: ProviderListRequest,
+    ) -> Result<Vec<ProviderInfo>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("provider.list"))
+    }
+    /// `GET /api/provider/{providerID}` — `provider.get`: Get provider.
+    ///
+    /// Retrieve a single AI provider so clients can inspect its availability and endpoint settings.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn provider_get(
+        &self,
+        ctx: &RequestContext,
+        req: ProviderGetRequest,
+    ) -> Result<ProviderInfo, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("provider.get"))
+    }
+    /// `GET /api/permission/request` — `permission.request.list`: List pending permission requests.
+    ///
+    /// Retrieve pending permission requests for a location.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn permission_request_list(
+        &self,
+        ctx: &RequestContext,
+        req: PermissionRequestListRequest,
+    ) -> Result<Vec<PermissionRequest>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("permission.request.list"))
+    }
+    /// `GET /api/permission/saved` — `permission.saved.list`: List saved permissions.
+    ///
+    /// Retrieve saved permissions, optionally filtered by project.
+    ///
+    /// Scope `G`, envelope `Data`.
+    async fn permission_saved_list(
+        &self,
+        ctx: &RequestContext,
+        req: PermissionSavedListRequest,
+    ) -> Result<Vec<PermissionSavedInfo>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("permission.saved.list"))
+    }
+    /// `PATCH /api/permission/saved/{id}` — `permission.saved.update`: Update saved permission.
+    ///
+    /// Change the action or resource of a saved permission. Fails with a conflict when the project already has a saved permission with the same action and resource.
+    ///
+    /// Scope `G`, envelope `Data`.
+    async fn permission_saved_update(
+        &self,
+        ctx: &RequestContext,
+        req: PermissionSavedUpdateRequest,
+    ) -> Result<PermissionSavedInfo, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("permission.saved.update"))
+    }
+    /// `DELETE /api/permission/saved/{id}` — `permission.saved.remove`: Remove saved permission.
+    ///
+    /// Remove a saved permission by ID.
+    ///
+    /// Scope `G`, envelope `NoContent`.
+    async fn permission_saved_remove(
+        &self,
+        ctx: &RequestContext,
+        req: PermissionSavedRemoveRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("permission.saved.remove"))
+    }
+    /// `POST /api/session/{sessionID}/permission` — `session.permission.create`: Create permission request.
+    ///
+    /// Evaluate and, when approval is required, create a permission request for a session.
+    ///
+    /// Scope `S`, envelope `Data`.
+    async fn session_permission_create(
+        &self,
+        ctx: &RequestContext,
+        req: SessionPermissionCreateRequest,
+    ) -> Result<SessionPermissionCreateData, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("session.permission.create"))
+    }
+    /// `GET /api/session/{sessionID}/permission` — `session.permission.list`: List session permission requests.
+    ///
+    /// Retrieve pending permission requests owned by a session.
+    ///
+    /// Scope `H`, envelope `Data`.
+    async fn session_permission_list(
+        &self,
+        ctx: &RequestContext,
+        req: SessionPermissionListRequest,
+    ) -> Result<Vec<PermissionRequest>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("session.permission.list"))
+    }
+    /// `GET /api/session/{sessionID}/permission/{requestID}` — `session.permission.get`: Get permission request.
+    ///
+    /// Retrieve a pending permission request owned by a session.
+    ///
+    /// Scope `S`, envelope `Data`.
+    async fn session_permission_get(
+        &self,
+        ctx: &RequestContext,
+        req: SessionPermissionGetRequest,
+    ) -> Result<PermissionRequest, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("session.permission.get"))
+    }
+    /// `POST /api/session/{sessionID}/permission/{requestID}/reply` — `session.permission.reply`: Reply to pending permission request.
+    ///
+    /// Respond to a pending permission request owned by a session.
+    ///
+    /// Scope `S`, envelope `NoContent`.
+    async fn session_permission_reply(
+        &self,
+        ctx: &RequestContext,
+        req: SessionPermissionReplyRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("session.permission.reply"))
+    }
+    /// `GET /api/command` — `command.list`: List commands.
+    ///
+    /// Retrieve currently registered commands.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn command_list(
+        &self,
+        ctx: &RequestContext,
+        req: CommandListRequest,
+    ) -> Result<Vec<CommandInfo>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("command.list"))
+    }
+    /// `GET /api/skill` — `skill.list`: List skills.
+    ///
+    /// Retrieve currently registered skills.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn skill_list(
+        &self,
+        ctx: &RequestContext,
+        req: SkillListRequest,
+    ) -> Result<Vec<SkillInfo>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("skill.list"))
+    }
+    /// `POST /api/rpc/{rpcID}/{method}` — `rpc.call`: Call a plugin RPC.
+    ///
+    /// Dispatch a method to the currently registered RPC at the requested location.
+    ///
+    /// Scope `L`, envelope `Bare`.
+    async fn rpc_call(
+        &self,
+        ctx: &RequestContext,
+        req: RpcCallRequest,
+    ) -> Result<RpcOutput, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("rpc.call"))
+    }
+    /// `GET /api/event` — `event.subscribe`: Subscribe to events.
+    ///
+    /// Subscribe to native events and plugin RPC events across all server locations. Volatile by contract: a slow consumer overflows and fails the stream, and events during disconnection are missed.
+    ///
+    /// Scope `G`, envelope `Raw`.
+    async fn event_subscribe(
+        &self,
+        ctx: &RequestContext,
+        req: crate::backend::EventSubscribeRequest,
+    ) -> Result<crate::backend::EventSubscription, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("event.subscribe"))
     }
     /// `POST /api/debug/heap-dump` — `debug.heapDump`: Write a heap snapshot.
     ///
@@ -21993,33 +22075,6 @@ pub trait Backend: Send + Sync + 'static {
     ) -> Result<(), ApiError> {
         let _ = (ctx, req);
         Err(ApiError::not_implemented("experimental.config.update"))
-    }
-    /// `session.message.list` for a client that opted into `media:` refs (`experimental-media-uri`).
-    async fn session_message_list_media(
-        &self,
-        ctx: &RequestContext,
-        req: crate::backend::SessionMessageListRequest,
-    ) -> Result<Option<Vec<serde_json::Value>>, ApiError> {
-        let _ = (ctx, req);
-        Ok(None)
-    }
-    /// `session.message.get` for a client that opted into `media:` refs (`experimental-media-uri`).
-    async fn session_message_get_media(
-        &self,
-        ctx: &RequestContext,
-        req: SessionMessageGetRequest,
-    ) -> Result<Option<serde_json::Value>, ApiError> {
-        let _ = (ctx, req);
-        Ok(None)
-    }
-    /// `session.inbox.list` for a client that opted into `media:` refs (`experimental-media-uri`).
-    async fn session_inbox_list_media(
-        &self,
-        ctx: &RequestContext,
-        req: SessionInboxListRequest,
-    ) -> Result<Option<Vec<serde_json::Value>>, ApiError> {
-        let _ = (ctx, req);
-        Ok(None)
     }
 }
 

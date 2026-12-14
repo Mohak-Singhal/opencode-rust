@@ -16,12 +16,15 @@ use oc_core::environment::{
     SpawnSpec,
 };
 use oc_core::workspace::{SaveBindingFn, WorkspaceDriver, WorkspaceError};
-use oc_server::Backend as _;
 use oc_server::RequestContext;
 use oc_server::generated::{
     ExperimentalMachineAddRequest, ExperimentalMachineFileListRequest,
     ExperimentalMachineFileReadRequest, ExperimentalMachineListRequest,
     ExperimentalMachineRemoveRequest, MachineAddPayload, MachineReach,
+};
+use oc_server::{
+    ExperimentalBackend as _, IntegrationBackend as _, SessionBackend as _, SystemBackend as _,
+    TerminalBackend as _, WorkspaceBackend as _,
 };
 
 // ---- a local-filesystem environment driver (test-only) ----

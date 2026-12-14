@@ -12,7 +12,7 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 use crate::auth::{Auth, session_cookie_name};
-use crate::backend::{ApiError, Backend, MachineLinkSession, RequestContext};
+use crate::backend::{ApiError, MachineLinkSession, RequestContext};
 use crate::server::{ServerOptions, router};
 
 const MESSAGE: &str = "Blocked by configuration policy: remote access is turned off";
@@ -22,16 +22,31 @@ struct PolicyBackend {
 }
 
 #[async_trait::async_trait]
-impl Backend for PolicyBackend {
-    async fn remote_access_denied(&self) -> Result<Option<String>, ApiError> {
-        Ok(self.denied.clone())
-    }
+impl crate::generated::SessionBackend for PolicyBackend {}
 
+#[async_trait::async_trait]
+impl crate::generated::ExperimentalBackend for PolicyBackend {
     async fn experimental_machine_link_ws(
         &self,
         _ctx: &RequestContext,
     ) -> Result<Box<dyn MachineLinkSession>, ApiError> {
         panic!("not used")
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::generated::TerminalBackend for PolicyBackend {}
+
+#[async_trait::async_trait]
+impl crate::generated::IntegrationBackend for PolicyBackend {}
+
+#[async_trait::async_trait]
+impl crate::generated::WorkspaceBackend for PolicyBackend {}
+
+#[async_trait::async_trait]
+impl crate::generated::SystemBackend for PolicyBackend {
+    async fn remote_access_denied(&self) -> Result<Option<String>, ApiError> {
+        Ok(self.denied.clone())
     }
 }
 

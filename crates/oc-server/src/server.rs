@@ -572,7 +572,7 @@ mod tests {
     struct NoopBackend;
 
     #[async_trait::async_trait]
-    impl Backend for NoopBackend {
+    impl crate::generated::ExperimentalBackend for NoopBackend {
         async fn experimental_machine_link_ws(
             &self,
             _ctx: &crate::context::RequestContext,
@@ -580,6 +580,21 @@ mod tests {
             panic!("machine-link WebSocket is not used by NoopBackend tests")
         }
     }
+
+    #[async_trait::async_trait]
+    impl crate::generated::SessionBackend for NoopBackend {}
+
+    #[async_trait::async_trait]
+    impl crate::generated::TerminalBackend for NoopBackend {}
+
+    #[async_trait::async_trait]
+    impl crate::generated::IntegrationBackend for NoopBackend {}
+
+    #[async_trait::async_trait]
+    impl crate::generated::WorkspaceBackend for NoopBackend {}
+
+    #[async_trait::async_trait]
+    impl crate::generated::SystemBackend for NoopBackend {}
 
     #[test]
     fn unauthenticated_binding_requires_literal_loopback_ip() {

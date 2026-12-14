@@ -156,7 +156,7 @@ struct FakeBackend {
 }
 
 #[async_trait::async_trait]
-impl crate::backend::Backend for FakeBackend {
+impl crate::generated::SessionBackend for FakeBackend {
     async fn session_list(
         &self,
         _ctx: &crate::context::RequestContext,
@@ -200,15 +200,10 @@ impl crate::backend::Backend for FakeBackend {
         })
         .boxed())
     }
+}
 
-    async fn event_subscribe(
-        &self,
-        _ctx: &crate::context::RequestContext,
-        _req: crate::backend::EventSubscribeRequest,
-    ) -> Result<EventSubscription, ApiError> {
-        Ok(EventSubscription::Broadcast(self.events.subscribe()))
-    }
-
+#[async_trait::async_trait]
+impl crate::generated::ExperimentalBackend for FakeBackend {
     async fn experimental_machine_file_read(
         &self,
         _ctx: &crate::context::RequestContext,
@@ -275,20 +270,10 @@ impl crate::backend::Backend for FakeBackend {
     ) -> Result<bytes::Bytes, ApiError> {
         Ok(bytes::Bytes::from_static(b"skill-bytes"))
     }
+}
 
-    async fn fs_read(
-        &self,
-        _ctx: &crate::context::RequestContext,
-        _req: crate::backend::FsReadRequest,
-    ) -> Result<FsFile, ApiError> {
-        Ok(FsFile {
-            size: 5,
-            mtime_ms: Some(1_760_000_000_000),
-            mime: "text/plain".into(),
-            source: FsSource::Bytes(bytes::Bytes::from_static(b"hello")),
-        })
-    }
-
+#[async_trait::async_trait]
+impl crate::generated::TerminalBackend for FakeBackend {
     async fn pty_get(
         &self,
         _ctx: &crate::context::RequestContext,
@@ -326,6 +311,36 @@ impl crate::backend::Backend for FakeBackend {
             size: PersistentPtyInfoSize::default(),
             output: PersistentPtyInfoOutput::default(),
         })
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::generated::IntegrationBackend for FakeBackend {}
+
+#[async_trait::async_trait]
+impl crate::generated::WorkspaceBackend for FakeBackend {
+    async fn fs_read(
+        &self,
+        _ctx: &crate::context::RequestContext,
+        _req: crate::backend::FsReadRequest,
+    ) -> Result<FsFile, ApiError> {
+        Ok(FsFile {
+            size: 5,
+            mtime_ms: Some(1_760_000_000_000),
+            mime: "text/plain".into(),
+            source: FsSource::Bytes(bytes::Bytes::from_static(b"hello")),
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::generated::SystemBackend for FakeBackend {
+    async fn event_subscribe(
+        &self,
+        _ctx: &crate::context::RequestContext,
+        _req: crate::backend::EventSubscribeRequest,
+    ) -> Result<EventSubscription, ApiError> {
+        Ok(EventSubscription::Broadcast(self.events.subscribe()))
     }
 }
 
