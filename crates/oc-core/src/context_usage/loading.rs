@@ -12,13 +12,13 @@ use super::{
     PromptSource, RawInfo, RawInput, RawPart, RawRole, RawSlot, Result, Window,
 };
 use crate::context_usage::attribution::{ResolvedPrompt, Slice, attribute_epoch, tools_len};
+use crate::context_usage::classify::{
+    BucketID, GlobalPaths, bucket_for_source, estimate_tokens, is_global_agents_path, js_len,
+    prompt_chars_per_token,
+};
 use crate::context_usage::wire::{
     BlobMeta, EpochItem, RawDraft, RowMsg, is_native_compaction, is_tool_file_ref, non_neg,
     project_messages, ref_hash, safe_json, same_model, str_at, to_model_ref,
-};
-use crate::context_usage_classify::{
-    BucketID, GlobalPaths, bucket_for_source, estimate_tokens, is_global_agents_path, js_len,
-    prompt_chars_per_token,
 };
 
 fn optimize_base(model: &ModelRef, model_name: &str, tools: &[String]) -> String {

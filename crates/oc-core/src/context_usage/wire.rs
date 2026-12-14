@@ -4,7 +4,7 @@ use oc_schema::types::ModelRef;
 use serde_json::Value;
 
 use super::{ItemRef, MediaDim, RawRole, RawSlot};
-use crate::context_usage_classify::BucketID;
+use crate::context_usage::classify::BucketID;
 
 mod attachments;
 mod messages;

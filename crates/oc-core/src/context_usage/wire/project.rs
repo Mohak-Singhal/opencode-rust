@@ -10,15 +10,15 @@ use super::{
     estimate_media, is_media_mime, is_native_compaction, is_tool_file_ref, msg_ref, non_neg,
     prompt_tokens, ref_hash, safe_json, snip, str_at,
 };
+use crate::context_usage::classify::{
+    BucketID, GlobalPaths, classify_synthetic, classify_tool_call, estimate_tokens, js_len,
+    route_system_update,
+};
 use crate::context_usage::wire::attachments::mention_text;
 use crate::context_usage::wire::messages::{
     estimate_part_wire, part_chars, to_role, wire_messages,
 };
 use crate::context_usage::{ItemRef, ItemRefKind, MediaDim, RawRole, RawSlot};
-use crate::context_usage_classify::{
-    BucketID, GlobalPaths, classify_synthetic, classify_tool_call, estimate_tokens, js_len,
-    route_system_update,
-};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_wire(

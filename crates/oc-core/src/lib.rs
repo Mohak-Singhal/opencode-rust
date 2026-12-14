@@ -17,7 +17,6 @@ pub mod compaction;
 pub mod config_watch;
 pub mod console;
 pub mod context_usage;
-pub mod context_usage_classify;
 pub mod coordinator;
 pub mod copilot;
 pub mod discovery;
@@ -100,6 +99,7 @@ pub use console::artifacts as console_artifacts;
 pub use console::config as console_config;
 pub use console::usage_limits;
 pub use console::watches as console_watches;
+pub use context_usage::classify as context_usage_classify;
 
 /// Gate H7: provider-stream defect/sibling settlement against upstream `session/runner/step.ts`.
 #[cfg(test)]
