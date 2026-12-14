@@ -239,8 +239,8 @@ impl Parser {
         if ch == 123 {
             self.pos += 1;
             let code_pos = self.pos;
-            let len =
-                super::chars::find(&self.input, &[b'}' as u16], self.pos).map(|end| end - self.pos);
+            let len = crate::parser::chars::find(&self.input, &[b'}' as u16], self.pos)
+                .map(|end| end - self.pos);
             // `indexOf` returning -1 makes the requested length negative: no digit is read and the escape is bad.
             let code = self.read_hex_char(len.unwrap_or(0), len.is_none())?;
             self.pos += 1;

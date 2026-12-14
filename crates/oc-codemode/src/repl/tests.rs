@@ -111,10 +111,10 @@ fn repl_bun_sequential_inner() {
             })
         }
     }
-    let tools = vec![ToolEntry::Tool(
+    let tools = vec![ToolEntry::Tool(Box::new(
         ToolDef::new("ping", "ping", json!({"type": "object", "properties": {}}))
             .with_output(json!({"type": "object", "properties": {"out": {"type": "number"}}})),
-    )];
+    ))];
     let cm = CodeMode::new(
         tools,
         Arc::new(Ping),
@@ -188,7 +188,7 @@ fn repl_bun_suspend_resume_inner() {
         return;
     }
     let store = Arc::new(MemorySessionStore::new());
-    let mut host_tools = vec![ToolEntry::Tool(
+    let mut host_tools = vec![ToolEntry::Tool(Box::new(
         ToolDef::new(
             "waitNum",
             "wait",
@@ -196,7 +196,7 @@ fn repl_bun_suspend_resume_inner() {
         )
         .with_output(json!({"type": "object", "properties": {"value": {"type": "number"}}}))
         .with_idempotent(true),
-    )];
+    ))];
     let _ = &mut host_tools;
     let cell_started = Arc::new(AtomicBool::new(false));
     struct WaitHost {

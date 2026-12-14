@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use super::{Compiled, Flags, RegExpData, sticky};
+use super::{Compiled, RegExpData, sticky};
 use crate::data::quote_units;
 use crate::interp::Rt;
 use crate::interp::coerce::coerce_to_string;

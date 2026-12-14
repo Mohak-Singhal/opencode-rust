@@ -1,7 +1,9 @@
 //! Unit tests for `context_usage`.
 
+use super::wire::{ceil_div, estimate_media};
 use super::*;
 use oc_storage::Database;
+use serde_json::json;
 
 const T0: i64 = 1_700_000_000_000;
 const CLAUDE: &str = r#"{"id":"claude-sonnet-4","providerID":"anthropic"}"#;

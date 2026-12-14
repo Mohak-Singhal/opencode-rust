@@ -14,7 +14,7 @@ mod security;
 
 pub(crate) use directional::Direction;
 use directional::{DirectionCache, contains_directional};
-pub(crate) use paths::{input_schema, operation_path, with_definitions};
+pub(crate) use paths::{input_schema, operation_path};
 pub(crate) use security::{
     operation_security_requirements, security_requirements, security_schemes, spec_server_url,
     validate_base_url,

@@ -16,6 +16,7 @@ mod parse;
 mod program;
 mod repl_entry;
 
+#[cfg(all(feature = "jsc-prototype", target_os = "macos"))]
 pub(crate) use output::bound_output;
 pub(crate) use parse::parse_program;
 

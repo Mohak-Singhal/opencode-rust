@@ -16,7 +16,7 @@ use crate::interp::function::{
     Method, NResult, NativeFn, arg, constructor, method, methods, prototype_from, receiver,
 };
 use crate::interp::{Rt, Site};
-use crate::object::{Obj, ObjKind, get};
+use crate::object::{Obj, ObjKind};
 use crate::stdlib::number::to_number;
 use crate::value::Value;
 
