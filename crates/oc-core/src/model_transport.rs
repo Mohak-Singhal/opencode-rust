@@ -19,22 +19,23 @@ use oc_ai::AIError;
 use oc_ai::error::TransportOperation;
 use oc_ai::route::Headers;
 use oc_ai::route::websocket::{
-    ChannelExchange, ChannelExecution, ChannelExecutor, ChannelMode, ChannelObservation,
-    WebSocketConnector, WsError, WsMessage, annotate, transport_error,
+    ChannelExchange, ChannelExecution, ChannelExecutor, ChannelMode, WebSocketConnector, WsError,
+    WsMessage, annotate, transport_error,
 };
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
 mod channel;
+mod frames;
 
 pub use channel::SessionModelTransport;
 use channel::{
     Active, Budget, Channel, ChannelState, CloseOnDrop, Control, DATA_QUEUE_CAPACITY,
-    ExchangeGuard, Owner, OwnerState, PROVIDER_OBSERVED, Received, SEND_ATTEMPTED, Started,
-    TERMINAL, accepted, affinity, budget_bytes, close_channel, error_code, error_delivery,
-    error_phase, fallback, next_channel_item, poison, release_channel, same, stream_failure,
-    too_large,
+    ExchangeGuard, Owner, OwnerState, PROVIDER_OBSERVED, SEND_ATTEMPTED, Started, accepted,
+    affinity, budget_bytes, close_channel, error_code, error_delivery, error_phase, fallback,
+    poison, release_channel, same, stream_failure,
 };
+use frames::{ExchangeFrames, exchange_frames};
 
 const ROTATE_AFTER_MS: u64 = 55 * 60 * 1000;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -340,72 +341,17 @@ impl SessionModelTransport {
         interceptor: Option<Arc<dyn Interceptor>>,
         idle: IdleTimeout,
     ) -> Result<Started, AIError> {
-        {
-            let o = owner.state.lock();
-            if o.closed {
-                return Err(transport_error(
-                    "Session WebSocket owner is closed",
-                    TransportOperation::Request,
-                    WsError {
-                        code: Some("owner-closed"),
-                        phase: Some("queue"),
-                        delivery: Some("not-sent"),
-                        ..Default::default()
-                    },
-                ));
-            }
-            if o.http_fallback {
-                drop(o);
-                return Ok(fallback(exchange));
-            }
+        if owner_pinned_to_http(owner)? {
+            return Ok(fallback(exchange));
         }
         if let Some(i) = &interceptor {
-            let (url, headers) = i
-                .handshake(
-                    exchange.connect.url.clone(),
-                    exchange.connect.headers.clone(),
-                )
-                .await
-                .map_err(|m| {
-                    transport_error(
-                        m,
-                        TransportOperation::Request,
-                        WsError {
-                            phase: Some("connect"),
-                            delivery: Some("not-sent"),
-                            ..Default::default()
-                        },
-                    )
-                })?;
-            exchange.connect.url = url;
-            exchange.connect.headers = headers
-                .into_iter()
-                .map(|(k, v)| (k.to_ascii_lowercase(), v))
-                .collect();
+            intercept_handshake(i, &mut exchange).await?;
         }
         let url = exchange.connect.url.clone();
         let key = affinity(&url, &exchange.connect.headers);
-        let current = owner.state.lock().channel.clone();
         let rotate_after =
             Duration::from_millis(exchange.connect.rotate_after_ms.unwrap_or(ROTATE_AFTER_MS));
-        if let Some(current) = &current {
-            let rotation = if current.affinity != key {
-                Some("affinity")
-            } else if current.opened_at.elapsed() >= rotate_after {
-                Some("age")
-            } else {
-                None
-            };
-            if let Some(reason) = rotation {
-                tracing::debug!(
-                    sessionTransport = "websocket",
-                    phase = "connect",
-                    reason,
-                    "session websocket rotating"
-                );
-                close_channel(owner, current);
-            }
-        }
+        rotate_stale_channel(owner, &key, rotate_after);
         let existing = owner.state.lock().channel.clone();
         let channel = match existing {
             Some(channel) => {
@@ -508,101 +454,22 @@ impl SessionModelTransport {
         };
         let ChannelExchange {
             fallback: http_fallback,
-            mut driver,
+            driver,
             ..
         } = exchange;
-        let (frame_owner, frame_channel) = (owner.clone(), channel.clone());
-        let frames = async_stream::stream! {
-            let mut guard = guard;
-            let mut http_fallback = Some(http_fallback);
-            let (owner, channel) = (frame_owner, frame_channel);
-            loop {
-                let next = match idle.duration() {
-                    Some(limit) => {
-                        tokio::time::timeout(limit, next_channel_item(&mut guard))
-                            .await
-                            .ok()
-                    }
-                    None => Some(next_channel_item(&mut guard).await),
-                };
-                let item = match next {
-                    None => Err(transport_error(
-                        "Timed out waiting for WebSocket data",
-                        TransportOperation::Read,
-                        WsError {
-                            url: Some(&url),
-                            code: Some("idle-timeout"),
-                            phase: Some("receive"),
-                            delivery: Some(if delivery.load(Ordering::SeqCst) == PROVIDER_OBSERVED { "accepted" } else { "ambiguous" }),
-                            ..Default::default()
-                        },
-                    )),
-                    Some(Received::Closed) => break,
-                    // Out-of-band close/poison errors are delivered as a terminal error.
-                    Some(Received::Control(item)) => item,
-                    Some(Received::Data(text)) => {
-                        guard.budget.release(text.len());
-                        Ok(text)
-                    }
-                };
-                let frame = match item {
-                    Ok(frame) => match &interceptor {
-                        Some(i) => i.receive(frame).await.map_err(|m| transport_error(m, TransportOperation::Read, WsError { phase: Some("receive"), ..Default::default() })),
-                        None => Ok(frame),
-                    },
-                    Err(error) => Err(error),
-                };
-                let observation = frame.and_then(|frame| driver.observe(&create, &frame));
-                let observation = match observation {
-                    Ok(observation) => observation,
-                    Err(error) => {
-                        guard.ensure();
-                        if too_large(&error) {
-                            owner.state.lock().http_fallback = true;
-                            tracing::warn!(sessionTransport = "websocket", phase = "close", delivery = "rejected", "session websocket request too large; using http");
-                            if let Some(f) = http_fallback.take() {
-                                let mut frames = f();
-                                while let Some(item) = frames.next().await {
-                                    yield item;
-                                }
-                            }
-                            return;
-                        }
-                        yield Err(error);
-                        return;
-                    }
-                };
-                let terminal = observation.is_terminal();
-                if terminal {
-                    guard.terminal = Some(observation.type_name());
-                    delivery.store(TERMINAL, Ordering::SeqCst);
-                    let staged = match &observation {
-                        ChannelObservation::Completed { checkpoint: Some(checkpoint), .. } => Some(checkpoint.clone()),
-                        _ => None,
-                    };
-                    let mut c = channel.state.lock();
-                    match staged {
-                        Some(checkpoint) => c.pending = Some((token, checkpoint)),
-                        None => c.checkpoint = None,
-                    }
-                }
-                match observation.into_frame() {
-                    Ok(frame) => {
-                        yield Ok(frame);
-                        if terminal {
-                            guard.ensure();
-                            return;
-                        }
-                    }
-                    Err(error) => {
-                        guard.ensure();
-                        yield Err(error);
-                        return;
-                    }
-                }
-            }
-            guard.ensure();
-        };
+        let frames = exchange_frames(ExchangeFrames {
+            guard,
+            http_fallback,
+            owner: owner.clone(),
+            channel: channel.clone(),
+            idle,
+            url,
+            delivery,
+            interceptor,
+            driver,
+            create,
+            token,
+        });
         let (done_owner, done_channel) = (owner.clone(), channel.clone());
         let complete = Box::new(move || {
             let o = done_owner.state.lock();
@@ -614,10 +481,78 @@ impl SessionModelTransport {
                 c.checkpoint = c.pending.take().map(|(_, checkpoint)| checkpoint);
             }
         });
-        Ok(Started {
-            frames: Box::pin(frames),
-            complete,
-        })
+        Ok(Started { frames, complete })
+    }
+}
+
+/// Fails when the session's owner is closed; `true` when the session is pinned to HTTP.
+fn owner_pinned_to_http(owner: &Owner) -> Result<bool, AIError> {
+    let o = owner.state.lock();
+    if o.closed {
+        return Err(transport_error(
+            "Session WebSocket owner is closed",
+            TransportOperation::Request,
+            WsError {
+                code: Some("owner-closed"),
+                phase: Some("queue"),
+                delivery: Some("not-sent"),
+                ..Default::default()
+            },
+        ));
+    }
+    Ok(o.http_fallback)
+}
+
+/// Runs the interceptor's `handshake` on the exchange's URL and headers (header names lowercased).
+async fn intercept_handshake(
+    i: &Arc<dyn Interceptor>,
+    exchange: &mut ChannelExchange,
+) -> Result<(), AIError> {
+    let (url, headers) = i
+        .handshake(
+            exchange.connect.url.clone(),
+            exchange.connect.headers.clone(),
+        )
+        .await
+        .map_err(|m| {
+            transport_error(
+                m,
+                TransportOperation::Request,
+                WsError {
+                    phase: Some("connect"),
+                    delivery: Some("not-sent"),
+                    ..Default::default()
+                },
+            )
+        })?;
+    exchange.connect.url = url;
+    exchange.connect.headers = headers
+        .into_iter()
+        .map(|(k, v)| (k.to_ascii_lowercase(), v))
+        .collect();
+    Ok(())
+}
+
+/// Closes the session's socket when its handshake no longer matches `key` or it is older than `rotate_after`.
+fn rotate_stale_channel(owner: &Arc<Owner>, key: &str, rotate_after: Duration) {
+    let current = owner.state.lock().channel.clone();
+    if let Some(current) = &current {
+        let rotation = if current.affinity != key {
+            Some("affinity")
+        } else if current.opened_at.elapsed() >= rotate_after {
+            Some("age")
+        } else {
+            None
+        };
+        if let Some(reason) = rotation {
+            tracing::debug!(
+                sessionTransport = "websocket",
+                phase = "connect",
+                reason,
+                "session websocket rotating"
+            );
+            close_channel(owner, current);
+        }
     }
 }
 
