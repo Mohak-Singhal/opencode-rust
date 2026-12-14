@@ -78,7 +78,9 @@ impl CliError {
                 };
                 let list: Vec<String> = arguments
                     .iter()
-                    .map(|a| serde_json::to_string(a).unwrap())
+                    .map(|a| {
+                        serde_json::to_string(a).expect("serializing a JSON value cannot fail")
+                    })
                     .collect();
                 format!("Unexpected positional {label}: {}", list.join(", "))
             }

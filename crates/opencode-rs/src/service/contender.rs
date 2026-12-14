@@ -3,11 +3,12 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
 use oc_server::service::{Registration, read_registration};
+use parking_lot::Mutex;
 
 use super::config::EnsureOptions;
 use super::probe::{State, matches_version, registered};
@@ -69,6 +70,8 @@ impl Contender {
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
+            // SAFETY: the `pre_exec` closure runs between fork and exec and only calls `setsid`, which is async-signal-safe,
+            // allocates nothing and takes no locks.
             unsafe {
                 cmd.pre_exec(|| {
                     libc::setsid();
@@ -98,7 +101,7 @@ impl Contender {
                     if n == 0 {
                         break;
                     }
-                    let mut b = buf.lock().unwrap();
+                    let mut b = buf.lock();
                     b.extend_from_slice(&chunk[..n]);
                     if b.len() > STDERR_LIMIT {
                         let cut = b.len() - STDERR_LIMIT;
@@ -135,7 +138,7 @@ impl Contender {
     }
 
     fn stderr_text(&self) -> String {
-        String::from_utf8_lossy(&self.stderr.lock().unwrap())
+        String::from_utf8_lossy(&self.stderr.lock())
             .trim()
             .to_string()
     }
@@ -391,6 +394,7 @@ pub async fn stop(file: &Path, pty: Pty) -> anyhow::Result<()> {
 
 fn alive(pid: u32) -> bool {
     #[cfg(unix)]
+    // SAFETY: kill(2) with signal 0 only checks that the process exists; it touches no Rust memory.
     unsafe {
         libc::kill(pid as i32, 0) == 0
     }
@@ -403,6 +407,7 @@ fn alive(pid: u32) -> bool {
 
 fn signal(pid: u32, sig: i32) {
     #[cfg(unix)]
+    // SAFETY: kill(2) takes plain integers and touches no Rust memory.
     unsafe {
         libc::kill(pid as i32, sig);
     }
@@ -436,6 +441,6 @@ pub async fn terminate(info: &Registration, file: &Path) {
     if let Some(latest) = read_registration(file)
         && latest.same_instance(info)
     {
-        let _ = std::fs::remove_file(file);
+        let _ = tokio::fs::remove_file(file).await;
     }
 }

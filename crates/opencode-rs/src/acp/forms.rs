@@ -80,7 +80,7 @@ impl Agent {
         result
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // reason: mirrors the upstream call shape; a parameter struct would touch every caller
     pub(super) async fn run_turn(
         self: Arc<Self>,
         id: &str,
@@ -466,7 +466,7 @@ impl Agent {
 
     /// Answers queued asks one at a time. `cancelled` is the turn's cancellation, or for a background follower the
     /// session's scope: closing it answers the ask in progress with its fallback and drops the rest.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // reason: mirrors the upstream call shape; a parameter struct would touch every caller
     pub(super) async fn ask_worker(
         self: Arc<Self>,
         root: String,

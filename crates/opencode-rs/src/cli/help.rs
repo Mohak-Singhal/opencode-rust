@@ -35,7 +35,7 @@ impl Colors {
 
 pub(crate) fn strip_ansi(s: &str) -> String {
     static RE: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new("\x1b\\[[0-9;]*m").unwrap());
+        std::sync::LazyLock::new(|| regex::Regex::new("\x1b\\[[0-9;]*m").expect("constant regex"));
     RE.replace_all(s, "").into_owned()
 }
 

@@ -86,7 +86,7 @@ pub fn version_belongs_to_channel(version: Option<&str>, channel: &str, installe
         return false;
     };
     static RE: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"^\d+(?:\.\d+)?$").unwrap());
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^\d+(?:\.\d+)?$").expect("constant regex"));
     RE.is_match(rest)
 }
 

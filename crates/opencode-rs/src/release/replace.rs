@@ -145,7 +145,9 @@ async fn sanity_check(bin: &Path, version: &Version) -> Result<(), String> {
     ));
     let result = async {
         for d in ["home", "config", "data", "state", "cache"] {
-            std::fs::create_dir_all(root.join(d)).map_err(|e| e.to_string())?;
+            tokio::fs::create_dir_all(root.join(d))
+                .await
+                .map_err(|e| e.to_string())?;
         }
         let mut cmd = tokio::process::Command::new(bin);
         cmd.arg("--version")
@@ -185,7 +187,7 @@ async fn sanity_check(bin: &Path, version: &Version) -> Result<(), String> {
         Ok(())
     }
     .await;
-    let _ = std::fs::remove_dir_all(&root);
+    let _ = tokio::fs::remove_dir_all(&root).await;
     result
 }
 
@@ -214,21 +216,23 @@ fn swap(staged: &Path, exe: &Path) -> std::io::Result<()> {
 pub async fn replace(exe: &Path, binary: &[u8], version: &Version) -> Result<(), UpgradeError> {
     let staged = staging_path(exe);
     let retry = "Run opencode-rs upgrade again.";
-    let write = || -> std::io::Result<()> {
-        std::fs::write(&staged, binary)?;
+    let write = async {
+        tokio::fs::write(&staged, binary).await?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(exe)
+            let mode = tokio::fs::metadata(exe)
+                .await
                 .map(|m| m.permissions().mode())
                 .unwrap_or(0o755)
                 | 0o100;
-            std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(mode & 0o7777))?;
+            tokio::fs::set_permissions(&staged, std::fs::Permissions::from_mode(mode & 0o7777))
+                .await?;
         }
-        Ok(())
+        Ok::<(), std::io::Error>(())
     };
-    if let Err(e) = write() {
-        let _ = std::fs::remove_file(&staged);
+    if let Err(e) = write.await {
+        let _ = tokio::fs::remove_file(&staged).await;
         return Err(UpgradeError::new(
             format!("Could not write {}", staged.display()),
             e.to_string(),
@@ -236,7 +240,7 @@ pub async fn replace(exe: &Path, binary: &[u8], version: &Version) -> Result<(),
         ));
     }
     if let Err(e) = sanity_check(&staged, version).await {
-        let _ = std::fs::remove_file(&staged);
+        let _ = tokio::fs::remove_file(&staged).await;
         return Err(UpgradeError::new(
             format!("The downloaded opencode-rs {version} does not run on this system"),
             format!("{e}. Nothing was replaced."),
@@ -244,7 +248,7 @@ pub async fn replace(exe: &Path, binary: &[u8], version: &Version) -> Result<(),
         ));
     }
     if let Err(e) = swap(&staged, exe) {
-        let _ = std::fs::remove_file(&staged);
+        let _ = tokio::fs::remove_file(&staged).await;
         return Err(UpgradeError::new(
             format!("Could not replace {}", exe.display()),
             e.to_string(),

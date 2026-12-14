@@ -4,6 +4,7 @@ pub const EOL: &str = if cfg!(windows) { "\r\n" } else { "\n" };
 
 #[cfg(unix)]
 fn isatty(fd: i32) -> bool {
+    // SAFETY: isatty only inspects the descriptor number and tolerates invalid descriptors.
     unsafe { libc::isatty(fd) == 1 }
 }
 
@@ -23,6 +24,7 @@ pub fn stdout_is_tty() -> bool {
 /// `process.stdout.columns` (None when not a TTY).
 pub fn columns() -> Option<usize> {
     #[cfg(unix)]
+    // SAFETY: `ws` is a zeroed plain-C struct that TIOCGWINSZ fills in; fd 1 is only queried.
     unsafe {
         if !stdout_is_tty() {
             return None;
@@ -40,6 +42,7 @@ pub fn columns() -> Option<usize> {
 /// `process.stdout.rows` (None when not a TTY).
 pub fn rows() -> Option<usize> {
     #[cfg(unix)]
+    // SAFETY: `ws` is a zeroed plain-C struct that TIOCGWINSZ fills in; fd 1 is only queried.
     unsafe {
         if !stdout_is_tty() {
             return None;

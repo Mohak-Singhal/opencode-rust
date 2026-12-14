@@ -308,7 +308,10 @@ pub fn resolve(root: &Cmd, args: &[String]) -> Outcome {
     // effect 4.1.0: a global flag's own parse error (a bad value, a repeated flag) is shown with the help
     // (`toShowHelp`), like any other parse error.
     let decode = |name: &str| -> Result<V, CliError> {
-        let def: &FlagDef = globals.iter().find(|f| f.name == name).unwrap();
+        let def: &FlagDef = globals
+            .iter()
+            .find(|f| f.name == name)
+            .expect("decode is only called with declared global flag names");
         parse::decode_global(def, scan.flags.get(name).map(Vec::as_slice).unwrap_or(&[]))
     };
     // action flags, first present wins: help, version, wizard, completions

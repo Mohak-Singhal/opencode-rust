@@ -64,7 +64,7 @@ impl Tok {
 
 fn negative_number(arg: &str) -> bool {
     static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^-(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$").unwrap()
+        regex::Regex::new(r"^-(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$").expect("constant regex")
     });
     RE.is_match(arg)
 }

@@ -44,6 +44,8 @@ fn init_logging(global: &oc_util::Global, outcome: &Outcome, logged: &str) {
         _ => (None, false, "cli"),
     };
     if print_logs {
+        // SAFETY: `init_logging` runs from `main` before the Tokio runtime starts and before the logger spawns its threads,
+        // so no other thread reads the environment concurrently.
         unsafe { std::env::set_var("OPENCODE_PRINT_LOGS", "1") };
     }
     oc_util::log::init(&global.log_file(oc_util::version::CHANNEL), role, log_level);

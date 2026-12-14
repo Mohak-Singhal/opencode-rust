@@ -204,7 +204,7 @@ async fn wait_for_free_port(
 }
 
 /// Starts the server, retrying while the port is taken. `Ok(None)` means a compatible service took it.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // reason: mirrors the upstream call shape; a parameter struct would touch every caller
 async fn serve_when_free(
     rt: &crate::runtime::Runtime,
     hostname: &str,

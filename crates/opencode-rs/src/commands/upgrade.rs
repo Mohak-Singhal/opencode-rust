@@ -49,7 +49,7 @@ const WINGET_ARGS: &[&str] = &[
 /// `installedWinget`: WinGet extracts portable packages into a directory named after the package identifier.
 fn installed_winget(executable: &Path) -> bool {
     regex::Regex::new(r"(?i)[\\/]winget[\\/]packages[\\/]anomaly\.opencode_")
-        .unwrap()
+        .expect("constant regex")
         .is_match(&executable.to_string_lossy())
 }
 
@@ -72,7 +72,7 @@ fn installed_package() -> Option<String> {
     let pkg = real.parent()?.parent()?.join("package.json");
     let v: Value = serde_json::from_str(&std::fs::read_to_string(&pkg).ok()?).ok()?;
     let name = v.get("name")?.as_str()?.to_string();
-    let re = regex::Regex::new(r"^@opencode(?:-ai)?/cli(?:-node)?$").unwrap();
+    let re = regex::Regex::new(r"^@opencode(?:-ai)?/cli(?:-node)?$").expect("constant regex");
     if !re.is_match(&name) {
         return None;
     }
@@ -383,7 +383,7 @@ pub async fn uninstall(global: &Global, input: &Input) -> anyhow::Result<i32> {
             let remove_cmd = removal(method.as_deref());
             let services: Vec<PathBuf> = std::fs::read_dir(&global.state)
                 .map(|rd| {
-                    let re = regex::Regex::new(r"^service(?:-.*)?\.json$").unwrap();
+                    let re = regex::Regex::new(r"^service(?:-.*)?\.json$").expect("constant regex");
                     let mut v: Vec<PathBuf> = rd
                         .filter_map(|e| e.ok())
                         .filter(|e| re.is_match(&e.file_name().to_string_lossy()))
@@ -444,7 +444,7 @@ pub async fn uninstall(global: &Global, input: &Input) -> anyhow::Result<i32> {
             sp.stop("Background services stopped", 0);
             let mut errors = vec![];
             let sp = ui::Spinner::start("Removing Cache...");
-            match std::fs::remove_dir_all(&global.cache) {
+            match tokio::fs::remove_dir_all(&global.cache).await {
                 Ok(()) => sp.stop("Removed Cache", 0),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => sp.stop("Removed Cache", 0),
                 Err(e) => {
@@ -453,7 +453,12 @@ pub async fn uninstall(global: &Global, input: &Input) -> anyhow::Result<i32> {
                 }
             }
             for f in &shells {
-                if let Err(e) = std::fs::read_to_string(f).and_then(|t| std::fs::write(f, clean_shell_config(&t))) {
+                if let Err(e) = async {
+                    let t = tokio::fs::read_to_string(f).await?;
+                    tokio::fs::write(f, clean_shell_config(&t)).await
+                }
+                .await
+                {
                     errors.push(format!("Shell config {}: {e}", f.display()));
                 }
             }

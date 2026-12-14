@@ -25,12 +25,15 @@ fn ordinal(ms: i64) -> i64 {
         .earliest()
         .unwrap_or_else(Local::now);
     let d = t.date_naive();
-    d.signed_duration_since(NaiveDate::from_ymd_opt(1970, 1, 1).unwrap())
-        .num_days()
+    d.signed_duration_since(
+        NaiveDate::from_ymd_opt(1970, 1, 1).expect("1970-01-01 is a valid date"),
+    )
+    .num_days()
 }
 
 fn date_of(ordinal: i64) -> NaiveDate {
-    NaiveDate::from_ymd_opt(1970, 1, 1).unwrap() + chrono::Duration::days(ordinal)
+    NaiveDate::from_ymd_opt(1970, 1, 1).expect("1970-01-01 is a valid date")
+        + chrono::Duration::days(ordinal)
 }
 
 /// `activityCalendar({activity, from, to, maxWeeks})`
