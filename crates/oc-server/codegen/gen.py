@@ -1050,6 +1050,11 @@ w("#[async_trait::async_trait]")
 w("pub trait Backend: Send + Sync + 'static {")
 w("    /// Install the server's in-process API router for Code Mode `opencode://` requests.")
 w("    fn set_code_mode_api(&self, _api: std::sync::Weak<oc_tools::host::CodeModeApiHandler>) {}")
+w("    /// Why managed policy turns off remote access (`RemoteAccess.make`, v2.4.6 #68919), read from the server's base")
+w("    /// config location as loaded now; `None` allows it.")
+w("    async fn remote_access_denied(&self) -> Result<Option<String>, ApiError> {")
+w("        Ok(None)")
+w("    }")
 for info in op_infos:
     oid = info["id"]
     if oid in SERVER_OWNED:
