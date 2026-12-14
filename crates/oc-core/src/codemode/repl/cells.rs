@@ -163,7 +163,7 @@ impl ReplService {
         bindings: &[(String, Json)],
         cancel: Option<CancellationToken>,
     ) -> ExecResult {
-        let mut st = entry.state.lock().unwrap();
+        let mut st = entry.state.lock();
         st.busy = true;
         st.active_runs.insert(run_id.to_string());
         if location_key.is_some() {
