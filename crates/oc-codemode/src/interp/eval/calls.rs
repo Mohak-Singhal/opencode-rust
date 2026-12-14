@@ -5,7 +5,7 @@ use std::rc::Rc;
 use futures::future::LocalBoxFuture;
 
 use super::analysis::{pattern_names, uses_arguments};
-use super::{Completion, Frame, callee_description, located, tool_call};
+use super::{Completion, Frame, Rt, callee_description, located, tool_call};
 use crate::ast::{Expr, ExprOrSpread, Function, FunctionBody, FunctionKind, Loc, Pat};
 use crate::interp::errors::{JsResult, Thrown, locate, range_error, type_error, type_error_at};
 use crate::interp::function::Closure;
@@ -14,6 +14,64 @@ use crate::interp::{Binding, Env, iteration, new_env};
 use crate::object;
 use crate::object::{HIDDEN, Obj, ObjKind, define};
 use crate::value::Value;
+
+fn function_display_name(fn_obj: &Obj) -> String {
+    object::get_str(&fn_obj, "name")
+        .ok()
+        .and_then(|value| match value {
+            Value::String(name) => Some(name.to_rust()),
+            _ => None,
+        })
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "<anonymous>".into())
+}
+
+/// Bind the parameters of a call (inside the promise for async functions, at the call otherwise).
+async fn bind_parameters(
+    invocation: Rc<Frame>,
+    param_env: Env,
+    func: Rc<Function>,
+    rt: Rt,
+    args: Vec<Value>,
+) -> Result<(), Thrown> {
+    let simple: Vec<Option<Rc<str>>> = func
+        .params
+        .iter()
+        .map(|p| {
+            if let Pat::Ident(i) = p {
+                Some(i.name.clone())
+            } else {
+                None
+            }
+        })
+        .collect();
+    for (index, p) in func.params.iter().enumerate() {
+        if let Pat::Rest { argument, loc } = p {
+            let rest = Obj::array(
+                &rt.builtins.array,
+                args.get(index..).map(|s| s.to_vec()).unwrap_or_default(),
+            );
+            invocation
+                .declare_pattern(&param_env, argument, Value::Object(rest), true, *loc, true)
+                .await?;
+            break;
+        }
+        // A sloppy simple parameter list may repeat a name; the last occurrence wins, as in JS.
+        if let Pat::Ident(i) = p {
+            let last = simple
+                .iter()
+                .rposition(|n| n.as_ref().map(|n| n == &i.name).unwrap_or(false));
+            if last != Some(index) {
+                continue;
+            }
+        }
+        let value = args.get(index).cloned().unwrap_or(Value::Undefined);
+        invocation
+            .declare_pattern(&param_env, p, value, true, p.loc(), true)
+            .await?;
+    }
+    Ok::<(), Thrown>(())
+}
 
 impl Frame {
     /// The single dispatch for every invocation: call expressions and callbacks share it.
@@ -146,119 +204,22 @@ impl Frame {
             .clone()
             .unwrap_or_else(|| new_env(None));
         let callsite = self.site(node);
-        let function_name = object::get_str(&fn_obj, "name")
-            .ok()
-            .and_then(|value| match value {
-                Value::String(name) => Some(name.to_rust()),
-                _ => None,
-            })
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "<anonymous>".into());
+        let function_name = function_display_name(&fn_obj);
         let stack_id = self
             .rt
             .push_error_frame(callsite.stack_id, function_name, callsite.node);
         let invocation = Rc::new(Frame::new(self.rt.clone(), depth, callsite));
         invocation.error_stack_id.set(stack_id);
         let param_env = new_env(Some(&captured));
-        let arrow = func.kind == FunctionKind::Arrow;
-        if !arrow {
-            param_env.set_binding(
-                Rc::from("this"),
-                Binding {
-                    mutable: false,
-                    value: this,
-                    initialized: true,
-                },
-            );
-        }
-        if !arrow && self.uses_arguments(&func) {
-            let arguments = Obj::new(Some(self.rt.builtins.object.clone()), ObjKind::Arguments);
-            for (i, a) in args.iter().enumerate() {
-                define(&arguments, i.to_string().as_str(), a.clone(), object::DATA);
-            }
-            define(
-                &arguments,
-                "length",
-                Value::Number(args.len() as f64),
-                HIDDEN,
-            );
-            param_env.set_binding(
-                Rc::from("arguments"),
-                Binding {
-                    mutable: true,
-                    value: Value::Object(arguments),
-                    initialized: true,
-                },
-            );
-        }
-        // Seed all parameters first so defaults cannot fall through to same-named outer bindings.
-        for p in &func.params {
-            for name in pattern_names(p) {
-                param_env.set_binding(
-                    name,
-                    Binding {
-                        mutable: true,
-                        value: Value::Undefined,
-                        initialized: false,
-                    },
-                );
-            }
-        }
+        self.seed_parameter_env(&param_env, &func, this, &args);
         // Bind parameters (inside the promise for async functions, at the call otherwise).
-        let bind = {
-            let (invocation, param_env, func, rt) = (
-                invocation.clone(),
-                param_env.clone(),
-                func.clone(),
-                self.rt.clone(),
-            );
-            async move {
-                let simple: Vec<Option<Rc<str>>> = func
-                    .params
-                    .iter()
-                    .map(|p| {
-                        if let Pat::Ident(i) = p {
-                            Some(i.name.clone())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                for (index, p) in func.params.iter().enumerate() {
-                    if let Pat::Rest { argument, loc } = p {
-                        let rest = Obj::array(
-                            &rt.builtins.array,
-                            args.get(index..).map(|s| s.to_vec()).unwrap_or_default(),
-                        );
-                        invocation
-                            .declare_pattern(
-                                &param_env,
-                                argument,
-                                Value::Object(rest),
-                                true,
-                                *loc,
-                                true,
-                            )
-                            .await?;
-                        break;
-                    }
-                    // A sloppy simple parameter list may repeat a name; the last occurrence wins, as in JS.
-                    if let Pat::Ident(i) = p {
-                        let last = simple
-                            .iter()
-                            .rposition(|n| n.as_ref().map(|n| n == &i.name).unwrap_or(false));
-                        if last != Some(index) {
-                            continue;
-                        }
-                    }
-                    let value = args.get(index).cloned().unwrap_or(Value::Undefined);
-                    invocation
-                        .declare_pattern(&param_env, p, value, true, p.loc(), true)
-                        .await?;
-                }
-                Ok::<(), Thrown>(())
-            }
-        };
+        let bind = bind_parameters(
+            invocation.clone(),
+            param_env.clone(),
+            func.clone(),
+            self.rt.clone(),
+            args,
+        );
         let body_frame = invocation.clone();
         let body_env = param_env.clone();
         let body_func = func.clone();
@@ -307,6 +268,60 @@ impl Frame {
         };
         self.rt.runner.spawn_async(Box::pin(task), &promise);
         Ok(Value::Object(promise))
+    }
+
+    /// Bind `this` and `arguments` (non-arrow functions) and seed every parameter as uninitialized.
+    fn seed_parameter_env(
+        &self,
+        param_env: &Env,
+        func: &Rc<Function>,
+        this: Value,
+        args: &[Value],
+    ) {
+        let arrow = func.kind == FunctionKind::Arrow;
+        if !arrow {
+            param_env.set_binding(
+                Rc::from("this"),
+                Binding {
+                    mutable: false,
+                    value: this,
+                    initialized: true,
+                },
+            );
+        }
+        if !arrow && self.uses_arguments(&func) {
+            let arguments = Obj::new(Some(self.rt.builtins.object.clone()), ObjKind::Arguments);
+            for (i, a) in args.iter().enumerate() {
+                define(&arguments, i.to_string().as_str(), a.clone(), object::DATA);
+            }
+            define(
+                &arguments,
+                "length",
+                Value::Number(args.len() as f64),
+                HIDDEN,
+            );
+            param_env.set_binding(
+                Rc::from("arguments"),
+                Binding {
+                    mutable: true,
+                    value: Value::Object(arguments),
+                    initialized: true,
+                },
+            );
+        }
+        // Seed all parameters first so defaults cannot fall through to same-named outer bindings.
+        for p in &func.params {
+            for name in pattern_names(p) {
+                param_env.set_binding(
+                    name,
+                    Binding {
+                        mutable: true,
+                        value: Value::Undefined,
+                        initialized: false,
+                    },
+                );
+            }
+        }
     }
 
     fn uses_arguments(&self, func: &Rc<Function>) -> bool {
