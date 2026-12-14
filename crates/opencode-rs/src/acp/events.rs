@@ -81,6 +81,15 @@ pub(super) async fn watch_events(agent: Arc<Agent>) {
                     }
                 }
             }
+            "session.renamed" | super::goal_events::GOAL_CHANGED => {
+                let sid = s(&data, "sessionID").to_string();
+                if !agent.sessions.lock().contains_key(&sid) {
+                    continue;
+                }
+                if let Some(update) = super::goal_events::info_update(&ty, &data) {
+                    agent.conn.update(&sid, update);
+                }
+            }
             _ => {}
         }
     }

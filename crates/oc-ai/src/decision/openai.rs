@@ -122,6 +122,9 @@ impl DecisionProtocol for OpenAIDecisions {
             json!([{ "role": "user", "content": content }]),
         );
         let questions = request.questions.iter().map(|question| {
+            if question.get("type").and_then(Value::as_str) == Some("choice") {
+                return Value::Object(choice_with_descriptions(question));
+            }
             if question.get("type").and_then(Value::as_str) != Some("predicate") {
                 return Value::Object(question.clone());
             }
@@ -301,4 +304,20 @@ pub fn route() -> DecisionRoute {
         Arc::new(OpenAIDecisions),
         MediaEndpoint::new(Some(DEFAULT_BASE_URL), PATH),
     )
+}
+
+/// Some hosts (Parallel) reject a choice option without a description; an empty one answers the same
+/// (v2.4.6 `openai-decisions.ts:70-75`, #68743).
+pub(crate) fn choice_with_descriptions(question: &Object) -> Object {
+    let mut out = question.clone();
+    if let Some(Value::Array(choices)) = out.get_mut("choices") {
+        for choice in choices.iter_mut() {
+            if let Value::Object(choice) = choice
+                && choice.get("description").is_none_or(Value::is_null)
+            {
+                choice.insert("description".into(), json!(""));
+            }
+        }
+    }
+    out
 }

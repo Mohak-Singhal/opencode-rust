@@ -533,7 +533,7 @@ async fn production_handoff_interrupted_sibling_does_not_stop_the_rest() {
     }
 }
 
-/// End-to-end H7 proof using a local OpenAI-compatible SSE endpoint and the real attempt pipeline.
+/// End-to-end provider-stream run: a defect that lands after its sibling completed.
 #[tokio::test]
 async fn provider_stream_defect_is_reported_after_sibling_completion() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -620,15 +620,23 @@ async fn provider_stream_defect_is_reported_after_sibling_completion() {
         http_hook: None,
         web_socket: None,
         recover_overflow: Box::new(|| async { false }.boxed()),
+        recover_media: None,
         recover_signature: Box::new(|| async { false }.boxed()),
         sends_empty_signature: false,
     })
     .await;
 
     server.await.unwrap();
+    // Upstream v2.4.6 step.ts:418-424: a defect that interrupted no sibling fails its own call and the
+    // step completes (see `step_settlement_tests` for the exact event order).
     assert!(
-        matches!(result, Err(StepError::Defect(_))),
-        "expected streamed defect, got {}",
+        matches!(
+            result,
+            Ok(Outcome::Completed {
+                needs_continuation: true
+            })
+        ),
+        "expected a completed step, got {}",
         if result.is_ok() { "Ok" } else { "Err" }
     );
     let mut started = runner.started.lock().unwrap().clone();

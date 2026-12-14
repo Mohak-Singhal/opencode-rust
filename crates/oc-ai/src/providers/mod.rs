@@ -5,6 +5,8 @@
 //! (`apiKey`, `baseURL`, `headers`, `body`, plus provider-specific keys like `region`, `project`,
 //! `resourceName`) and everything else becomes provider options for the route's protocol.
 
+#[cfg(test)]
+mod google_env_tests;
 pub mod media;
 pub mod wrappers;
 
@@ -33,6 +35,7 @@ use azure::{azure, azure_messages};
 use bedrock::{amazon_bedrock, mantle};
 use first_party::{anthropic, anthropic_compatible, openai, openai_compatible};
 use gateways::{cloudflare_gateway, cloudflare_workers, vercel};
+pub use google::GOOGLE_API_KEY_ENV;
 use google::{
     google, vertex_gemini, vertex_interactions, vertex_messages, vertex_mistral, vertex_openapi,
 };

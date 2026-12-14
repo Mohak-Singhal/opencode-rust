@@ -12,6 +12,14 @@ use crate::route::framing::Framing;
 use crate::route::{Endpoint, EndpointPath, LanguageModel, Route, auth};
 use std::sync::Arc;
 
+/// The Google provider's API-key environment variables, in lookup order (v2.4.6 `providers/google.ts:27`,
+/// `fix(ai): read GEMINI_API_KEY for Google`, #68544). Every Google API shares the provider's auth.
+pub const GOOGLE_API_KEY_ENV: &[&str] = &[
+    "GOOGLE_GENERATIVE_AI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+];
+
 pub(super) fn google(
     model_id: &str,
     s: &mut Settings,
@@ -21,8 +29,7 @@ pub(super) fn google(
     let base = s.string("baseURL");
     let mut d = Defaults::from(s);
     d.provider_options = std::mem::take(&mut s.rest);
-    let credential = Credential::optional(api_key, "apiKey")
-        .or_else(Credential::env("GOOGLE_GENERATIVE_AI_API_KEY"));
+    let credential = crate::route::auth::key_credential(api_key, GOOGLE_API_KEY_ENV);
     let base_route = if interactions {
         gi::route()
     } else {

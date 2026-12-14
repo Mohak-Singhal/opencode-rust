@@ -44,6 +44,7 @@ impl Run<'_> {
                         None => return Err(failure("provider.error", &message)),
                         Some("context-overflow") => Some(FailureClassification::ContextOverflow),
                         Some("payload-too-large") => Some(FailureClassification::PayloadTooLarge),
+                        Some("media-limit") => Some(FailureClassification::MediaLimit),
                         Some(_) => None,
                     };
                     return Err(Fail::Ai(AIError::new(
@@ -284,7 +285,9 @@ impl Run<'_> {
             };
             let error = crate::errors::from_ai(&cause);
             let too_large = cause.classification() == Some(FailureClassification::PayloadTooLarge);
-            if too_large && unchanged {
+            // v2.4.6 compaction.ts:713-716: a media-count rejection of the unchanged request also retries as text.
+            let media_limit = cause.classification() == Some(FailureClassification::MediaLimit);
+            if (too_large || media_limit) && unchanged {
                 as_text = true;
                 continue;
             }

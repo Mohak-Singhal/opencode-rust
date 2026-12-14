@@ -167,7 +167,12 @@ impl Engine {
                         }
                         .await;
                         match result {
-                            Ok(_) => {}
+                            Ok(outcome) => {
+                                // v2.4.6 llm.ts:174: a completed manual compaction clears learned media caps.
+                                if matches!(outcome, crate::compaction::CompactOutcome::Completed) {
+                                    crate::media_limit::MEDIA_LIMITS.clear_session(session_id);
+                                }
+                            }
                             Err(e)
                                 if e.downcast_ref::<crate::compaction::Interrupted>().is_some()
                                     || cancel.is_cancelled() =>

@@ -131,6 +131,8 @@ impl Engine {
         let mut recover_continuation = true;
         let mut recover_overflow = true;
         let mut recover_signature = true;
+        // `MAX_MEDIA_RECOVERIES` (v2.4.6 llm.ts:47).
+        let mut media_recoveries: u32 = 4;
         let mut retry_attempt: Option<u32> = None;
         loop {
             let loaded = match initial.take() {
@@ -148,6 +150,7 @@ impl Engine {
                     return Err(DrainError::Failed(crate::errors::StepFailed(e).into()));
                 }
                 Ok(crate::compaction::CompactOutcome::Completed) => {
+                    crate::media_limit::MEDIA_LIMITS.clear_session(&session_id);
                     assistant = oc_schema::id::message();
                     continue;
                 }
@@ -178,7 +181,23 @@ impl Engine {
                 &loaded.resolved.capabilities().input,
                 &loaded.resolved.model.provider_id,
             );
-            crate::prompt::bound_images(&mut request.messages);
+            // v2.4.6 `boundMedia(..., mediaLimits.bounds(session, model))`: default image and audio/video budgets
+            // plus what earlier media-limit / payload-too-large rejections taught this (session, route).
+            let media_route = {
+                let model = loaded.resolved.model_ref();
+                crate::media_limit::route_key(
+                    &model.provider_id,
+                    &model.id,
+                    &attempt_request.base_url(),
+                )
+            };
+            crate::media_limit::bound_media(
+                &mut request.messages,
+                crate::media_limit::MEDIA_LIMITS
+                    .bounds(&session_id, &media_route)
+                    .as_ref(),
+            );
+            let sent_media = crate::media_limit::measure_media(&request.messages);
             let key = loaded.sel.location.key.clone();
             // `webSocket: "session"` + `model.transport === "websocket"` (model-request.ts): the session's socket
             // carries the step when the route offers one; HTTP hooks still wrap any HTTP fallback.
@@ -303,6 +322,34 @@ impl Engine {
                     })
                 },
                 sends_empty_signature: empty_signature,
+                recover_media: {
+                    let enabled = media_recoveries > 0;
+                    let session = session_id.clone();
+                    let route = media_route;
+                    let (counts, bytes) = sent_media;
+                    Some(Box::new(move |failure: oc_ai::AIError| {
+                        Box::pin(async move {
+                            if !enabled {
+                                return false;
+                            }
+                            let limits = &crate::media_limit::MEDIA_LIMITS;
+                            if failure.classification()
+                                == Some(oc_ai::error::FailureClassification::MediaLimit)
+                            {
+                                let detail =
+                                    [Some(failure.message.as_str()), failure.body.as_deref()]
+                                        .into_iter()
+                                        .flatten()
+                                        .filter(|v| !v.is_empty())
+                                        .collect::<Vec<_>>()
+                                        .join("\n");
+                                return limits
+                                    .record_count_failure(&session, &route, &detail, counts);
+                            }
+                            limits.record_payload_failure(&session, &route, bytes)
+                        })
+                    }))
+                },
                 recover_signature: {
                     let signatures = self.signatures.clone();
                     let enabled = recover_signature;
@@ -378,7 +425,12 @@ impl Engine {
                 }
                 Ok(Outcome::Compacted) => {
                     recover_overflow = false;
+                    crate::media_limit::MEDIA_LIMITS.clear_session(&session_id);
                     assistant = oc_schema::id::message();
+                    retry_attempt = None;
+                }
+                Ok(Outcome::TrimMedia) => {
+                    media_recoveries = media_recoveries.saturating_sub(1);
                     retry_attempt = None;
                 }
                 Ok(Outcome::RecoverFull) => {

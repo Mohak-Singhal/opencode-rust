@@ -30,12 +30,24 @@ pub(super) fn json_encode(v: &Value) -> String {
     oc_ai::json::encode(v)
 }
 
-pub(super) fn estimate_media(mime: &str) -> u64 {
+/// Gemini spends about 300 tokens a second on video and 32 on audio, so each token is about 500 or 650 base64
+/// characters (v2.4.6 compaction.ts, #68645).
+const VIDEO_BASE64_PER_TOKEN: u64 = 500;
+const AUDIO_BASE64_PER_TOKEN: u64 = 650;
+
+/// `estimateMedia(mime, base64Length)`: audio and video are counted by their size; a video costs at least what one
+/// frame, an image, does.
+pub(crate) fn estimate_media(mime: &str, base64_len: usize) -> u64 {
     let t = mime.to_lowercase();
+    let len = base64_len as u64;
     if t.starts_with("image/") {
         IMAGE_TOKEN_ESTIMATE
     } else if t == "application/pdf" {
         PDF_TOKEN_ESTIMATE
+    } else if t.starts_with("video/") {
+        IMAGE_TOKEN_ESTIMATE.max(len.div_ceil(VIDEO_BASE64_PER_TOKEN))
+    } else if t.starts_with("audio/") {
+        len.div_ceil(AUDIO_BASE64_PER_TOKEN)
     } else {
         0
     }
@@ -50,14 +62,16 @@ pub fn estimate_part(part: &ContentPart) -> u64 {
         ContentPart::Effort(_) => 0,
         ContentPart::Text(t) => token_estimate(&t.text),
         ContentPart::Reasoning(r) => token_estimate(&r.text),
-        ContentPart::Media(m) => estimate_media(&m.media.media_type()),
+        ContentPart::Media(m) => {
+            estimate_media(&m.media.media_type(), crate::prompt::encoded_len(&m.media))
+        }
         ContentPart::ToolCall(c) => token_estimate(&format!("{}{}", c.name, json_encode(&c.input))),
         ContentPart::ToolResult(r) => match &r.result {
             ToolResultValue::Content(items) => items
                 .iter()
                 .map(|c| match c {
                     LlmToolContent::Text { text } => token_estimate(text),
-                    LlmToolContent::File { mime, .. } => estimate_media(mime),
+                    LlmToolContent::File { mime, uri, .. } => estimate_media(mime, uri.len()),
                 })
                 .sum(),
             ToolResultValue::Json(v) | ToolResultValue::Text(v) | ToolResultValue::Error(v) => {

@@ -563,12 +563,22 @@ fn comparable(value: &Value) -> Value {
 }
 
 /// `invariant`: everything except the type tag, the input and the continuation pointer.
+///
+/// `max_output_tokens` bounds this response, not the chain, so its value may change; its presence is chain state (a
+/// delta that omits it inherits the checkpoint value, so removing it needs a full request). v2.4.6
+/// `open-responses-continuation.ts:101-112` (#68610).
 fn invariant(request: &Object) -> Value {
     Value::Object(
         request
             .iter()
             .filter(|(k, _)| !matches!(k.as_str(), "type" | "input" | "previous_response_id"))
-            .map(|(k, v)| (k.clone(), v.clone()))
+            .map(|(k, v)| {
+                if k == "max_output_tokens" {
+                    (k.clone(), Value::Bool(true))
+                } else {
+                    (k.clone(), v.clone())
+                }
+            })
             .collect(),
     )
 }
@@ -797,6 +807,10 @@ pub fn xai_continuation(request: &Object) -> Option<Object> {
     }
     Some(rest)
 }
+
+#[cfg(test)]
+#[path = "open_responses_channel_budget_tests.rs"]
+mod budget_tests;
 
 #[cfg(test)]
 mod tests {

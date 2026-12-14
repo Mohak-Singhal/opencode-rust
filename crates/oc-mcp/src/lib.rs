@@ -32,3 +32,6 @@ pub use pool::McpPool;
 pub use protocol::ElicitationHandler;
 pub use skills::{McpSkill, SkillEntry, SkillFile, SkillResource, SkillResources};
 pub use types::*;
+
+#[cfg(test)]
+mod dropbox_query_tests;

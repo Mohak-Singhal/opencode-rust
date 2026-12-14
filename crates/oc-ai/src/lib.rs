@@ -35,3 +35,6 @@ pub mod providers;
 pub mod retry;
 #[doc(hidden)]
 pub mod testing;
+
+#[cfg(test)]
+mod error_media_limit_tests;

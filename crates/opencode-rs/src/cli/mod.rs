@@ -512,6 +512,9 @@ pub fn emit(root: &Cmd, outcome: &Outcome) -> i32 {
 }
 
 #[cfg(test)]
+mod server_url_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

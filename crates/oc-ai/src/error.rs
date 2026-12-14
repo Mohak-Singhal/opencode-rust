@@ -9,8 +9,8 @@ mod classify;
 mod http;
 
 pub use classify::{
-    ProviderFailure, classify_provider_failure, is_context_overflow, is_payload_too_large,
-    provider_error_message,
+    ProviderFailure, classify_provider_failure, is_context_overflow, is_media_limit,
+    is_payload_too_large, provider_error_message,
 };
 pub use http::{http_failure, http_status_message, rate_limit_details, retry_after_ms};
 
@@ -20,6 +20,9 @@ pub use http::{http_failure, http_status_message, rate_limit_details, retry_afte
 pub enum FailureClassification {
     ContextOverflow,
     PayloadTooLarge,
+    /// The request carries more images, PDFs, audio or video attachments than the provider allows (`media-limit`,
+    /// v2.4.6 #68824).
+    MediaLimit,
     /// The provider rejected reasoning state sent back to it, such as a thinking signature (`invalid-reasoning`).
     InvalidReasoning,
 }
@@ -29,6 +32,7 @@ impl FailureClassification {
         match self {
             Self::ContextOverflow => "context-overflow",
             Self::PayloadTooLarge => "payload-too-large",
+            Self::MediaLimit => "media-limit",
             Self::InvalidReasoning => "invalid-reasoning",
         }
     }

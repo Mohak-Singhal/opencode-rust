@@ -411,3 +411,6 @@ fn answers_match(questions: &[Object], answers: &[Object]) -> bool {
 pub(crate) fn identity(id: &str, name: &str, provider: &str) -> media::Identity {
     media::Identity::new(id, name, provider)
 }
+
+#[cfg(test)]
+mod choice_description_tests;

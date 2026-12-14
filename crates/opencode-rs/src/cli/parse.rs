@@ -15,9 +15,9 @@ pub use error::CliError;
 pub use input::{Input, V, decode, decode_global};
 pub(crate) use input::{parse_arg, parse_flag};
 use prim::is_bool_literal;
-#[cfg(test)]
-pub use prim::parse_server_url;
 pub use prim::{choice_keys, type_name};
+#[cfg(test)]
+pub use prim::{infer_server_url, parse_server_url};
 
 // ---------------------------------------------------------------------------------------------
 // lexer

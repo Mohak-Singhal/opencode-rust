@@ -2374,6 +2374,7 @@ dependencies = [
  "chrono",
  "crc32fast",
  "dirs",
+ "fancy-regex 0.16.2",
  "flate2",
  "futures",
  "hex",

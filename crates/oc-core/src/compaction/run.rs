@@ -468,7 +468,11 @@ impl Run<'_> {
                     event: SessionEvent::CompactionEnded {
                         session_id: self.session_id.clone(),
                         reason: self.trigger.reason(),
-                        model: Some(self.model.model_ref()),
+                        model: Some(stamped_model(
+                            res.native.is_some(),
+                            self.model,
+                            &self.loaded.resolved,
+                        )),
                         native: res.native,
                         text: res.text,
                         cost,
@@ -480,5 +484,19 @@ impl Run<'_> {
                 Ok(CompactOutcome::Completed)
             }
         }
+    }
+}
+
+/// A window replays only on the model it is stamped with. One a hook supplied for a summary was not written by the
+/// compaction agent's model, so it belongs to the session's model (v2.4.6 compaction.ts:343-346, #68836).
+fn stamped_model(
+    native: bool,
+    compaction: &ResolvedModel,
+    session: &ResolvedModel,
+) -> oc_schema::types::ModelRef {
+    if native {
+        session.model_ref()
+    } else {
+        compaction.model_ref()
     }
 }

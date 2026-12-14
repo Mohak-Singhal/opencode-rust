@@ -936,6 +936,10 @@ pub fn rejects_unknown_query(url: &Url) -> bool {
     if ZOHO.is_match(&host) {
         return true;
     }
+    // Dropbox MCP returns 429, which the configured-URL retry does not cover (v2.4.6 mcp/target.ts:92, #68582).
+    if host == "mcp.dropbox.com" {
+        return true;
+    }
     // Loopback servers run on this machine (Figma Desktop's Dev Mode MCP returns 404), so they are not
     // hosted Code Mode servers.
     static LOOPBACK: std::sync::LazyLock<regex::Regex> =

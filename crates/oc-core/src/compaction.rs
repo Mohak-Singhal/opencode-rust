@@ -29,6 +29,8 @@ mod stream;
 mod subagents;
 
 pub use engine::recent_user_messages;
+#[cfg(test)]
+pub(crate) use estimate::estimate_media;
 pub use estimate::{
     PromptView, calculate_ceiling, estimate_message, estimate_part, estimate_prompt_view,
     estimate_request, estimate_tool, has_measured_prompt, oldest_to_drop, previous_compaction,

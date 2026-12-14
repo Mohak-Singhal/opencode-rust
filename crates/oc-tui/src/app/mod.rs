@@ -681,6 +681,8 @@ mod location_tests;
 #[cfg(test)]
 mod media_tests;
 #[cfg(test)]
+mod paging_golden_tests;
+#[cfg(test)]
 mod panel_tests;
 #[cfg(test)]
 mod perf;
