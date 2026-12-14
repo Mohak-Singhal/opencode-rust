@@ -197,6 +197,81 @@ pub fn path_globals(root: &Cmd, path: &[String]) -> Vec<FlagDef> {
     out
 }
 
+/// The outcome of the first present action flag: help, version, wizard or completions.
+fn action_outcome(action: &str, value: V, path: Vec<String>) -> Outcome {
+    match action {
+        "help" => Outcome::Help {
+            path,
+            errors: vec![],
+            requested: true,
+        },
+        "version" => Outcome::Version,
+        "wizard" => Outcome::Wizard { path },
+        _ => match value {
+            V::Some(v) => match *v {
+                V::Str(s) => Outcome::Completions(match s.as_str() {
+                    "zsh" => COMPLETIONS_ZSH,
+                    "fish" => COMPLETIONS_FISH,
+                    "powershell" | "pwsh" => COMPLETIONS_POWERSHELL,
+                    _ => COMPLETIONS_BASH,
+                }),
+                _ => Outcome::Fatal("Error: invalid completions value".into()),
+            },
+            _ => Outcome::Fatal("Error: invalid completions value".into()),
+        },
+    }
+}
+
+/// Decodes the log level, print-logs flag and the server settings the command declares.
+fn run_settings(
+    active: &[FlagDef],
+    setting: &dyn Fn(&str) -> Result<V, CliError>,
+) -> Result<(Option<String>, bool, Settings), CliError> {
+    let log_level = match setting("log-level") {
+        Ok(V::Some(v)) => match *v {
+            V::Str(s) => Some(s),
+            _ => None,
+        },
+        Ok(_) => None,
+        Err(e) => {
+            return Err(e);
+        }
+    };
+    let print_logs = match setting("print-logs") {
+        Ok(V::Bool(b)) => b,
+        Ok(_) => false,
+        Err(e) => {
+            return Err(e);
+        }
+    };
+    // The server settings the command declares (`Effect.serviceOption(Server|Standalone)`).
+    let mut settings = Settings::default();
+    // In declaration order (`withGlobalFlags([Standalone, Server])`): the first failing one is reported.
+    if active.iter().any(|f| f.name == "standalone") {
+        match setting("standalone") {
+            Ok(V::Bool(b)) => settings.standalone = Some(b),
+            Ok(_) => {}
+            Err(e) => {
+                return Err(e);
+            }
+        }
+    }
+    if active.iter().any(|f| f.name == "server") {
+        match setting("server") {
+            Ok(V::Some(v)) => {
+                if let V::Str(s) = *v {
+                    settings.server = Some(s);
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                return Err(e);
+            }
+        }
+    }
+    Ok((log_level, print_logs, settings))
+}
+
 /// `Command.runWith(...)(args)`, up to (not including) running the handler.
 pub fn resolve(root: &Cmd, args: &[String]) -> Outcome {
     let globals = tree_globals(root);
@@ -251,27 +326,7 @@ pub fn resolve(root: &Cmd, args: &[String]) -> Outcome {
                 };
             }
         };
-        return match action {
-            "help" => Outcome::Help {
-                path,
-                errors: vec![],
-                requested: true,
-            },
-            "version" => Outcome::Version,
-            "wizard" => Outcome::Wizard { path },
-            _ => match value {
-                V::Some(v) => match *v {
-                    V::Str(s) => Outcome::Completions(match s.as_str() {
-                        "zsh" => COMPLETIONS_ZSH,
-                        "fish" => COMPLETIONS_FISH,
-                        "powershell" | "pwsh" => COMPLETIONS_POWERSHELL,
-                        _ => COMPLETIONS_BASH,
-                    }),
-                    _ => Outcome::Fatal("Error: invalid completions value".into()),
-                },
-                _ => Outcome::Fatal("Error: invalid completions value".into()),
-            },
-        };
+        return action_outcome(action, value, path);
     }
 
     if !parsed.errors.is_empty() {
@@ -309,13 +364,8 @@ pub fn resolve(root: &Cmd, args: &[String]) -> Outcome {
         };
     }
 
-    let setting = decode;
-    let log_level = match setting("log-level") {
-        Ok(V::Some(v)) => match *v {
-            V::Str(s) => Some(s),
-            _ => None,
-        },
-        Ok(_) => None,
+    let (log_level, print_logs, settings) = match run_settings(&active, &decode) {
+        Ok(parsed) => parsed,
         Err(e) => {
             return Outcome::Help {
                 path,
@@ -324,50 +374,6 @@ pub fn resolve(root: &Cmd, args: &[String]) -> Outcome {
             };
         }
     };
-    let print_logs = match setting("print-logs") {
-        Ok(V::Bool(b)) => b,
-        Ok(_) => false,
-        Err(e) => {
-            return Outcome::Help {
-                path,
-                errors: vec![e],
-                requested: false,
-            };
-        }
-    };
-    // The server settings the command declares (`Effect.serviceOption(Server|Standalone)`).
-    let mut settings = Settings::default();
-    // In declaration order (`withGlobalFlags([Standalone, Server])`): the first failing one is reported.
-    if active.iter().any(|f| f.name == "standalone") {
-        match setting("standalone") {
-            Ok(V::Bool(b)) => settings.standalone = Some(b),
-            Ok(_) => {}
-            Err(e) => {
-                return Outcome::Help {
-                    path,
-                    errors: vec![e],
-                    requested: false,
-                };
-            }
-        }
-    }
-    if active.iter().any(|f| f.name == "server") {
-        match setting("server") {
-            Ok(V::Some(v)) => {
-                if let V::Str(s) = *v {
-                    settings.server = Some(s);
-                }
-            }
-            Ok(_) => {}
-            Err(e) => {
-                return Outcome::Help {
-                    path,
-                    errors: vec![e],
-                    requested: false,
-                };
-            }
-        }
-    }
     let name = path[1..].join(" ");
     Outcome::Run(Invocation {
         path,
