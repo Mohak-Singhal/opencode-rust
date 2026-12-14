@@ -209,35 +209,68 @@ fn event_session(event: &Value) -> Option<String> {
     None
 }
 
-/// `fold(state, event)` → outputs and an optional terminal.
-pub(super) fn fold(
+type Folded = (Vec<Out>, Option<&'static str>);
+
+/// A `session.created` event: tracks a child session that descends from the turn's session.
+fn fold_session_created(st: &mut TurnState, data: &Value, ctx: &Ctx) -> Folded {
+    let Some(parent) = data.get("parentID").and_then(Value::as_str) else {
+        return (vec![], None);
+    };
+    let parent_child = st.children.get(parent).cloned();
+    if parent_child.is_none() && parent != ctx.session {
+        return (vec![], None);
+    }
+    let c = Child {
+        id: s(data, "sessionID").into(),
+        parent: parent.into(),
+        depth: parent_child.as_ref().map(|p| p.depth + 1).unwrap_or(1),
+        title: data.get("title").and_then(Value::as_str).map(String::from),
+        turn_id: match &parent_child {
+            Some(p) => p.turn_id.clone(),
+            None => ctx.start.clone(),
+        },
+    };
+    st.children.insert(c.id.clone(), c.clone());
+    st.open_children.insert(c.id.clone());
+    return (child_status(ctx, &c, "created", None), None);
+}
+
+/// An event of a child session: status changes for its execution, anything else becomes session output.
+fn fold_child_event(
     st: &mut TurnState,
+    c: &Child,
+    ty: &str,
+    data: &Value,
     event: &Value,
     ctx: &Ctx,
-) -> (Vec<Out>, Option<&'static str>) {
+) -> Folded {
+    match ty {
+        "session.execution.started" => {
+            st.open_children.insert(c.id.clone());
+            (child_status(ctx, c, "running", None), None)
+        }
+        "session.execution.succeeded" => {
+            st.open_children.remove(&c.id);
+            (child_status(ctx, c, "completed", None), None)
+        }
+        "session.execution.interrupted" => {
+            st.open_children.remove(&c.id);
+            (child_status(ctx, c, "interrupted", None), None)
+        }
+        "session.execution.failed" => {
+            st.open_children.remove(&c.id);
+            (child_status(ctx, c, "failed", data.get("error")), None)
+        }
+        _ => (session_event(st, ty, data, event, ctx, Some(c)), None),
+    }
+}
+
+/// `fold(state, event)` → outputs and an optional terminal.
+pub(super) fn fold(st: &mut TurnState, event: &Value, ctx: &Ctx) -> Folded {
     let ty = s(event, "type");
     let data = event.get("data").cloned().unwrap_or(Value::Null);
     if ty == "session.created" {
-        let Some(parent) = data.get("parentID").and_then(Value::as_str) else {
-            return (vec![], None);
-        };
-        let parent_child = st.children.get(parent).cloned();
-        if parent_child.is_none() && parent != ctx.session {
-            return (vec![], None);
-        }
-        let c = Child {
-            id: s(&data, "sessionID").into(),
-            parent: parent.into(),
-            depth: parent_child.as_ref().map(|p| p.depth + 1).unwrap_or(1),
-            title: data.get("title").and_then(Value::as_str).map(String::from),
-            turn_id: match &parent_child {
-                Some(p) => p.turn_id.clone(),
-                None => ctx.start.clone(),
-            },
-        };
-        st.children.insert(c.id.clone(), c.clone());
-        st.open_children.insert(c.id.clone());
-        return (child_status(ctx, &c, "created", None), None);
+        return fold_session_created(st, &data, ctx);
     }
     let sid = event_session(event);
     let child = sid.as_ref().and_then(|s| st.children.get(s)).cloned();
@@ -312,30 +345,17 @@ pub(super) fn fold(
         return (vec![], None);
     }
     if let Some(c) = &child {
-        return match ty {
-            "session.execution.started" => {
-                st.open_children.insert(c.id.clone());
-                (child_status(ctx, c, "running", None), None)
-            }
-            "session.execution.succeeded" => {
-                st.open_children.remove(&c.id);
-                (child_status(ctx, c, "completed", None), None)
-            }
-            "session.execution.interrupted" => {
-                st.open_children.remove(&c.id);
-                (child_status(ctx, c, "interrupted", None), None)
-            }
-            "session.execution.failed" => {
-                st.open_children.remove(&c.id);
-                (child_status(ctx, c, "failed", data.get("error")), None)
-            }
-            _ => (session_event(st, ty, &data, event, ctx, Some(c)), None),
-        };
+        return fold_child_event(st, c, ty, &data, event, ctx);
     }
+    fold_root_event(st, ty, &data, event, ctx)
+}
+
+/// An event of the turn's own session: step bookkeeping and the terminal execution events.
+fn fold_root_event(st: &mut TurnState, ty: &str, data: &Value, event: &Value, ctx: &Ctx) -> Folded {
     match ty {
         "session.step.started" => {
             st.step_error = None;
-            (session_event(st, ty, &data, event, ctx, None), None)
+            (session_event(st, ty, data, event, ctx, None), None)
         }
         "session.step.ended" => {
             record(st, data.get("tokens"));
@@ -363,7 +383,7 @@ pub(super) fn fold(
             st.execution_error = data.get("error").cloned();
             (vec![], Some("failed"))
         }
-        _ => (session_event(st, ty, &data, event, ctx, None), None),
+        _ => (session_event(st, ty, data, event, ctx, None), None),
     }
 }
 
