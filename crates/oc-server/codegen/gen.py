@@ -1046,8 +1046,47 @@ w("/// so implementations can grow incrementally.")
 w("///")
 w("/// Return values are the *payload*: the server wraps them in the operation's envelope")
 w("/// (`{location,data}`, `{data}` or bare) as listed on each method.")
-w("#[async_trait::async_trait]")
-w("pub trait Backend: Send + Sync + 'static {")
+w("///")
+w("/// The methods live in per-domain sub-traits (grouped by each operation's first OpenAPI tag); `Backend` is")
+w("/// implemented automatically for any type implementing all of them.")
+w("pub trait Backend:")
+w("    SessionBackend")
+w("    + ExperimentalBackend")
+w("    + TerminalBackend")
+w("    + IntegrationBackend")
+w("    + WorkspaceBackend")
+w("    + SystemBackend")
+w("    + Send")
+w("    + Sync")
+w("    + 'static")
+w("{")
+w("}")
+w("")
+w("impl<T> Backend for T where")
+w("    T: SessionBackend")
+w("        + ExperimentalBackend")
+w("        + TerminalBackend")
+w("        + IntegrationBackend")
+w("        + WorkspaceBackend")
+w("        + SystemBackend")
+w("        + Send")
+w("        + Sync")
+w("        + 'static")
+w("{")
+w("}")
+w("")
+BACKEND_GROUPS = {
+    "Session": ["session"],
+    "Experimental": ["experimental"],
+    "Terminal": ["pty", "persistentPty", "shell"],
+    "Integration": ["integration", "mcp", "plugin", "credential", "form"],
+    "Workspace": ["filesystem", "vcs", "worktree", "project", "location", "reference"],
+    "System": [],
+}
+TAG_GROUP = {t: g for g, ts in BACKEND_GROUPS.items() for t in ts}
+group_lines = {g: [] for g in BACKEND_GROUPS}
+main_out = w
+w = group_lines["System"].append
 w("    /// Install the server's in-process API router for Code Mode `opencode://` requests.")
 w("    fn set_code_mode_api(&self, _api: std::sync::Weak<oc_tools::host::CodeModeApiHandler>) {}")
 w("    /// Why managed policy turns off remote access (`RemoteAccess.make`, v2.4.6 #68919), read from the server's base")
@@ -1059,6 +1098,7 @@ for info in op_infos:
     oid = info["id"]
     if oid in SERVER_OWNED:
         continue
+    w = group_lines[TAG_GROUP.get((info["op"].get("tags") or [""])[0], "System")].append
     P = info["pascal"]
     sp = SPECIAL.get(oid)
     if sp:
@@ -1105,13 +1145,20 @@ for oid, req_ty, resp_ty in [
     ("session.inbox.list", "SessionInboxListRequest", "Option<Vec<serde_json::Value>>"),
 ]:
     snake = oid.replace(".", "_")
+    w = group_lines["Session"].append
     w(f"    /// `{oid}` for a client that opted into `media:` refs (`experimental-media-uri`).")
     w(f"    async fn {snake}_media(&self, ctx: &RequestContext, req: {req_ty}) -> Result<{resp_ty}, ApiError> {{")
     w("        let _ = (ctx, req);")
     w("        Ok(None)")
     w("    }")
-w("}")
-w("")
+w = main_out
+for group in BACKEND_GROUPS:
+    w(f"/// The `{', '.join(BACKEND_GROUPS[group]) or 'remaining'}` operations of the API (see [`Backend`]).")
+    w("#[async_trait::async_trait]")
+    w(f"pub trait {group}Backend: Send + Sync + 'static {{")
+    out.extend(group_lines[group])
+    w("}")
+    w("")
 
 # Dispatcher
 w("// ---- generic dispatcher -------------------------------------------------------------------")

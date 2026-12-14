@@ -32,7 +32,10 @@ pub use app::Status;
 pub use backend::*;
 pub use context::{LocationRef, RequestContext, ServerMeta};
 pub use error::ApiError;
-pub use generated::{Backend, Envelope, OPS, Op, OpMeta, Scope};
+pub use generated::{
+    Backend, Envelope, ExperimentalBackend, IntegrationBackend, OPS, Op, OpMeta, Scope,
+    SessionBackend, SystemBackend, TerminalBackend, WorkspaceBackend,
+};
 pub use server::{RouterHandle, RunningServer, ServerOptions, router, serve};
 
 /// The OpenAPI document served at `/openapi.json`.

@@ -33,7 +33,10 @@ pub trait MachineLinkSession: Send + Sync {
 
 pub use crate::context::{LocationRef, RequestContext};
 pub use crate::error::ApiError;
-pub use crate::generated::Backend;
+pub use crate::generated::{
+    Backend, ExperimentalBackend, IntegrationBackend, SessionBackend, SystemBackend,
+    TerminalBackend, WorkspaceBackend,
+};
 
 impl<T: Backend + ?Sized> Spaces for T {}
 
