@@ -425,7 +425,7 @@ pub fn render(stats: &Value, o: &Options) -> String {
         l
     };
     if o.cost {
-        push_cost_section(&mut lines, stats, o);
+        push_cost_section(&mut lines, stats);
     }
 
     if o.models {
@@ -439,7 +439,7 @@ pub fn render(stats: &Value, o: &Options) -> String {
     lines.join(EOL)
 }
 
-fn push_cost_section(lines: &mut Vec<String>, stats: &Value, o: &Options) {
+fn push_cost_section(lines: &mut Vec<String>, stats: &Value) {
     lines.push(String::new());
     let input = n(stats, "/tokens/input")
         + n(stats, "/tokens/cache/read")
