@@ -199,7 +199,7 @@ impl GeminiParser {
         }
     }
 
-    fn handle(&mut self, event: &Value) -> Result<Vec<LLMEvent>, AIError> {
+    fn check_error_event(&self, event: &Value) -> Result<(), AIError> {
         if let Some(error) = event.get("error") {
             if let Some(e) = error.as_object() {
                 let message = e
@@ -230,6 +230,147 @@ impl GeminiParser {
             )
             .with_body(encode(event)));
         }
+        Ok(())
+    }
+
+    /// Reject finish reasons that map to no normalized reason.
+    fn check_finish(&self, finish: &Option<String>, event: &Value) -> Result<(), AIError> {
+        if let Some(f) = finish
+            && map_finish(Some(f), self.has_tool_calls).is_none()
+        {
+            // Gemini sporadically ends a valid request with a malformed response or call; continuing or
+            // resending it recovers, so those are retryable incomplete streams.
+            let message = format!("Gemini stopped with {f}");
+            let error = if RECOVERABLE_FINISH_REASONS.contains(&f.as_str()) {
+                AIError::incomplete_stream(&self.route, message)
+            } else {
+                AIError::invalid_output(&self.route, message)
+            };
+            return Err(error.with_body(encode(event)));
+        }
+        Ok(())
+    }
+
+    /// Handle one entry of `content.parts`.
+    fn handle_part(
+        &mut self,
+        event: &Value,
+        part: &Value,
+        events: &mut Vec<LLMEvent>,
+    ) -> Result<(), AIError> {
+        let Some(obj) = part.as_object() else {
+            return Err(AIError::invalid_output(
+                ADAPTER,
+                format!("Invalid {} stream event", self.route),
+            )
+            .with_body(encode(event)));
+        };
+        if !["text", "inlineData", "functionCall", "functionResponse"]
+            .iter()
+            .any(|k| obj.contains_key(*k))
+        {
+            return Ok(());
+        }
+        let sig = obj
+            .get("thoughtSignature")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let thought = obj.get("thought").and_then(Value::as_bool).unwrap_or(false);
+        let is_text = obj.get("text").map(Value::is_string).unwrap_or(false);
+        if let Some(s) = &sig {
+            if thought && is_text {
+                self.reasoning_sig = Some(s.clone());
+            } else if is_text {
+                self.text_sig = Some(s.clone());
+            }
+        }
+        if let Some(inline) = obj.get("inlineData").filter(|_| !is_text) {
+            let (Some(mime), Some(data)) = (
+                inline.get("mimeType").and_then(Value::as_str),
+                inline.get("data").and_then(Value::as_str),
+            ) else {
+                return Err(AIError::invalid_output(
+                    ADAPTER,
+                    format!("Invalid {} stream event", self.route),
+                )
+                .with_body(encode(event)));
+            };
+            self.lifecycle.step_start(events);
+            let meta = self.sig_meta(&sig);
+            events.push(LLMEvent::Media {
+                media: MediaAsset::base64(data, mime),
+                provider_metadata: meta,
+            });
+            return Ok(());
+        }
+        if is_text {
+            let text = obj["text"].as_str().unwrap();
+            if text.is_empty() {
+                return Ok(());
+            }
+            if thought {
+                self.close_text(events);
+                if self.reasoning_id.is_none() {
+                    self.reasoning_id = Some(format!("reasoning-{}", self.next_reasoning));
+                    self.next_reasoning += 1;
+                }
+                let id = self.reasoning_id.clone().unwrap();
+                let meta = self.sig_meta(&sig);
+                self.lifecycle.reasoning_delta(events, &id, text, meta);
+                return Ok(());
+            }
+            self.close_reasoning(events);
+            if self.text_id.is_none() {
+                self.text_id = Some(format!("text-{}", self.next_text));
+                self.next_text += 1;
+            }
+            let id = self.text_id.clone().unwrap();
+            let meta = self.sig_meta(&self.text_sig);
+            self.lifecycle.text_delta(events, &id, text, meta);
+            self.text_sig = None;
+            return Ok(());
+        }
+        if let Some(call) = obj.get("functionCall") {
+            let Some(name) = call.get("name").and_then(Value::as_str) else {
+                return Err(AIError::invalid_output(
+                    ADAPTER,
+                    format!("Invalid {} stream event", self.route),
+                )
+                .with_body(encode(event)));
+            };
+            let input = call.get("args").cloned().unwrap_or_else(|| json!({}));
+            let supplied = call.get("id").and_then(Value::as_str).map(String::from);
+            let duplicate = supplied
+                .as_ref()
+                .map(|s| self.seen_call_ids.contains(s))
+                .unwrap_or(false);
+            if let Some(s) = &supplied {
+                self.seen_call_ids.insert(s.clone());
+            }
+            let id = match supplied {
+                Some(s) if !duplicate => s,
+                _ => format!("tool_{}", uuid::Uuid::new_v4().simple()),
+            };
+            self.close_reasoning(events);
+            self.close_text(events);
+            self.lifecycle.step_start(events);
+            let meta = self.sig_meta(&sig);
+            events.push(LLMEvent::ToolCall {
+                id,
+                name: name.into(),
+                namespace: None,
+                input,
+                provider_executed: None,
+                provider_metadata: meta,
+            });
+            self.has_tool_calls = true;
+        }
+        Ok(())
+    }
+
+    fn handle(&mut self, event: &Value) -> Result<Vec<LLMEvent>, AIError> {
+        self.check_error_event(event)?;
         if let Some(pf) = event.get("promptFeedback").filter(|v| !v.is_null()) {
             self.prompt_feedback = Some(pf.clone());
         }
@@ -246,19 +387,7 @@ impl GeminiParser {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty() && *s != "FINISH_REASON_UNSPECIFIED")
             .map(String::from);
-        if let Some(f) = &finish
-            && map_finish(Some(f), self.has_tool_calls).is_none()
-        {
-            // Gemini sporadically ends a valid request with a malformed response or call; continuing or
-            // resending it recovers, so those are retryable incomplete streams.
-            let message = format!("Gemini stopped with {f}");
-            let error = if RECOVERABLE_FINISH_REASONS.contains(&f.as_str()) {
-                AIError::incomplete_stream(&self.route, message)
-            } else {
-                AIError::invalid_output(&self.route, message)
-            };
-            return Err(error.with_body(encode(event)));
-        }
+        self.check_finish(&finish, event)?;
         let mut events = vec![];
         let content = candidate
             .and_then(|c| c.get("content"))
@@ -270,114 +399,7 @@ impl GeminiParser {
                 .cloned()
                 .unwrap_or_default()
             {
-                let Some(obj) = part.as_object() else {
-                    return Err(AIError::invalid_output(
-                        ADAPTER,
-                        format!("Invalid {} stream event", self.route),
-                    )
-                    .with_body(encode(event)));
-                };
-                if !["text", "inlineData", "functionCall", "functionResponse"]
-                    .iter()
-                    .any(|k| obj.contains_key(*k))
-                {
-                    continue;
-                }
-                let sig = obj
-                    .get("thoughtSignature")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(String::from);
-                let thought = obj.get("thought").and_then(Value::as_bool).unwrap_or(false);
-                let is_text = obj.get("text").map(Value::is_string).unwrap_or(false);
-                if let Some(s) = &sig {
-                    if thought && is_text {
-                        self.reasoning_sig = Some(s.clone());
-                    } else if is_text {
-                        self.text_sig = Some(s.clone());
-                    }
-                }
-                if let Some(inline) = obj.get("inlineData").filter(|_| !is_text) {
-                    let (Some(mime), Some(data)) = (
-                        inline.get("mimeType").and_then(Value::as_str),
-                        inline.get("data").and_then(Value::as_str),
-                    ) else {
-                        return Err(AIError::invalid_output(
-                            ADAPTER,
-                            format!("Invalid {} stream event", self.route),
-                        )
-                        .with_body(encode(event)));
-                    };
-                    self.lifecycle.step_start(&mut events);
-                    let meta = self.sig_meta(&sig);
-                    events.push(LLMEvent::Media {
-                        media: MediaAsset::base64(data, mime),
-                        provider_metadata: meta,
-                    });
-                    continue;
-                }
-                if is_text {
-                    let text = obj["text"].as_str().unwrap();
-                    if text.is_empty() {
-                        continue;
-                    }
-                    if thought {
-                        self.close_text(&mut events);
-                        if self.reasoning_id.is_none() {
-                            self.reasoning_id = Some(format!("reasoning-{}", self.next_reasoning));
-                            self.next_reasoning += 1;
-                        }
-                        let id = self.reasoning_id.clone().unwrap();
-                        let meta = self.sig_meta(&sig);
-                        self.lifecycle.reasoning_delta(&mut events, &id, text, meta);
-                        continue;
-                    }
-                    self.close_reasoning(&mut events);
-                    if self.text_id.is_none() {
-                        self.text_id = Some(format!("text-{}", self.next_text));
-                        self.next_text += 1;
-                    }
-                    let id = self.text_id.clone().unwrap();
-                    let meta = self.sig_meta(&self.text_sig);
-                    self.lifecycle.text_delta(&mut events, &id, text, meta);
-                    self.text_sig = None;
-                    continue;
-                }
-                if let Some(call) = obj.get("functionCall") {
-                    let Some(name) = call.get("name").and_then(Value::as_str) else {
-                        return Err(AIError::invalid_output(
-                            ADAPTER,
-                            format!("Invalid {} stream event", self.route),
-                        )
-                        .with_body(encode(event)));
-                    };
-                    let input = call.get("args").cloned().unwrap_or_else(|| json!({}));
-                    let supplied = call.get("id").and_then(Value::as_str).map(String::from);
-                    let duplicate = supplied
-                        .as_ref()
-                        .map(|s| self.seen_call_ids.contains(s))
-                        .unwrap_or(false);
-                    if let Some(s) = &supplied {
-                        self.seen_call_ids.insert(s.clone());
-                    }
-                    let id = match supplied {
-                        Some(s) if !duplicate => s,
-                        _ => format!("tool_{}", uuid::Uuid::new_v4().simple()),
-                    };
-                    self.close_reasoning(&mut events);
-                    self.close_text(&mut events);
-                    self.lifecycle.step_start(&mut events);
-                    let meta = self.sig_meta(&sig);
-                    events.push(LLMEvent::ToolCall {
-                        id,
-                        name: name.into(),
-                        namespace: None,
-                        input,
-                        provider_executed: None,
-                        provider_metadata: meta,
-                    });
-                    self.has_tool_calls = true;
-                }
+                self.handle_part(event, &part, &mut events)?;
             }
         }
         if finish.is_some() {
