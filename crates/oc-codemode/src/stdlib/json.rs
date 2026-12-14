@@ -448,7 +448,6 @@ fn stringify(rt: &Rt, site: Site, args: Vec<Value>) -> NResult {
     })
 }
 
-#[allow(dead_code)]
 fn _q(s: &str) -> String {
     quote(s)
 }

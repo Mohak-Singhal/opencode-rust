@@ -272,6 +272,7 @@ impl Parser {
         })
     }
 
+    // reason: many independent inputs; kept as a flat parameter list like its callers.
     #[allow(clippy::too_many_arguments)]
     fn parse_class_method(
         &mut self,

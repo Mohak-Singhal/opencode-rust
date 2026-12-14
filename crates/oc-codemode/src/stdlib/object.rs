@@ -525,5 +525,4 @@ pub fn object_global(rt: &Rt) -> Value {
     Value::Object(object)
 }
 
-#[allow(dead_code)]
 fn _sym(_: Sym, _: JsStr) {}

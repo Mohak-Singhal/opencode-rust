@@ -221,6 +221,7 @@ enum ComponentWidth {
     TwoDigit,
 }
 
+// reason: many independent inputs; kept as a flat parameter list like its callers.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pad_us_two_digit_components(
     text: String,
