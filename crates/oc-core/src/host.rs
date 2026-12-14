@@ -282,7 +282,7 @@ impl ToolHost for CoreHost {
         if let Some(skill) = self.skills.iter().find(|s| s.id == id).cloned() {
             return Ok(Some(skill));
         }
-        let Some((server, uri)) = crate::mcp_skills::address(id) else {
+        let Some((server, uri)) = crate::mcp::skills::address(id) else {
             return Ok(None);
         };
         let Some(mcp) = &self.mcp else {
@@ -301,7 +301,7 @@ impl ToolHost for CoreHost {
         ) {
             return Ok(None);
         }
-        let Some(resolved_id) = crate::mcp_skills::confirmed_id(&server, &uri) else {
+        let Some(resolved_id) = crate::mcp::skills::confirmed_id(&server, &uri) else {
             return Ok(None);
         };
         let remote = self
@@ -1278,7 +1278,7 @@ fn resolve_posix_path(base: &str, raw: &str, home: &str) -> String {
 }
 
 fn skill_info(id: &str, remote: &oc_mcp::skills::McpSkill) -> Result<SkillInfo, String> {
-    let (mut registered, _) = crate::mcp_skills::register(std::slice::from_ref(remote));
+    let (mut registered, _) = crate::mcp::skills::register(std::slice::from_ref(remote));
     let mut skill = registered
         .pop()
         .ok_or_else(|| format!("MCP skill {id} is not manifest-backed"))?;

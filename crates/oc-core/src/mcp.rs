@@ -17,6 +17,9 @@ use crate::form::{Forms, State};
 
 use crate::location::Location;
 
+pub mod events;
+pub mod skills;
+
 /// MCP OAuth credentials over core's credential store (`Credential.Service`), so a login an MCP connection drops
 /// publishes `credential.updated`/`credential.switched` like any other removal, plus the `<state>/locks` directory
 /// its `credential-refresh:<id>` locks live in.

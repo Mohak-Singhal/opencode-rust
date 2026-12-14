@@ -40,8 +40,6 @@ pub mod location;
 pub mod lower;
 pub mod machine;
 pub mod mcp;
-pub mod mcp_events;
-pub mod mcp_skills;
 pub mod media_limit;
 pub mod model_transport;
 pub mod models;
@@ -100,6 +98,8 @@ pub use console::config as console_config;
 pub use console::usage_limits;
 pub use console::watches as console_watches;
 pub use context_usage::classify as context_usage_classify;
+pub use mcp::events as mcp_events;
+pub use mcp::skills as mcp_skills;
 
 /// Gate H7: provider-stream defect/sibling settlement against upstream `session/runner/step.ts`.
 #[cfg(test)]
