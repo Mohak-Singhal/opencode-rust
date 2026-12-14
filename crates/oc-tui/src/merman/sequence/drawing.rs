@@ -239,6 +239,7 @@ fn render_fragment(
     }
 }
 
+// reason: many independent inputs; kept as a flat parameter list like its callers.
 #[allow(clippy::too_many_arguments)]
 fn render_self_message(
     grid: &mut SequenceGrid,

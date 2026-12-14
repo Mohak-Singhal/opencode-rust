@@ -233,6 +233,7 @@ fn text_header(td: &TextDialog, t: &Theme, w: usize, new_designs: bool) -> SLine
     SLine::new(segs).on_click(Some(Click::Custom("esc".into())))
 }
 
+// reason: many independent inputs; kept as a flat parameter list like its callers.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn select_lines(
     sel: &mut Select,

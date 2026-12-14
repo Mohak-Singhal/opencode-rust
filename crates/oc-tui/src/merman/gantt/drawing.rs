@@ -179,6 +179,7 @@ fn tick_step(span: i64) -> i64 {
         .unwrap_or(*STEPS.last().unwrap())
 }
 
+// reason: many independent inputs; kept as a flat parameter list like its callers.
 #[allow(clippy::too_many_arguments)]
 fn draw_task(
     grid: &mut GanttGrid,
