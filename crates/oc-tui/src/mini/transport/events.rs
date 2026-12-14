@@ -41,27 +41,7 @@ impl Transport {
         if source == Some("global")
             && matches!(kind, "form.created" | "form.replied" | "form.cancelled")
         {
-            let same = event
-                .location
-                .as_ref()
-                .is_some_and(|l| Some(l.directory.as_str()) == location);
-            if !same {
-                return;
-            }
-            if kind == "form.created" {
-                if let Ok(form) = decode_event::<FormInfo>(data.get("form").unwrap_or(&Value::Null))
-                    && !self.global_forms.iter().any(|f| f.form.id == form.id)
-                {
-                    self.global_forms.push(MiniForm {
-                        form,
-                        location: location.map(str::to_string),
-                    });
-                }
-            } else {
-                let id = data_str(data, "id").to_string();
-                self.global_forms.retain(|f| f.form.id != id);
-            }
-            self.sync_blockers();
+            self.apply_global_form_event(event, location);
             return;
         }
         if source != Some(self.session_id.as_str()) {
@@ -85,100 +65,10 @@ impl Transport {
                 });
                 self.patch(Some(FooterPhase::Running), Some("assistant responding"));
             }
-            "session.skill.activated" => {
-                let mid = message_id_from_event(&event.id);
-                if self.wait.as_ref().is_some_and(|w| w.message_id == mid) {
-                    self.promote_wait(true, None);
-                }
-                if self.skill_messages.contains(&mid) {
-                    return;
-                }
-                self.skill_messages.insert(mid.clone());
-                if self.show_tools() {
-                    let name = data_str(data, "name").to_string();
-                    self.write(vec![skill_commit(&mid, &name, &mid)], None);
-                }
-            }
+            "session.skill.activated" => self.apply_skill_activated(event),
             kind if kind.starts_with("session.compaction.") => self.apply_compaction_event(event),
-            "session.shell.started" => {
-                let shell = data.get("shell").cloned().unwrap_or(Value::Null);
-                let sid = data_str(&shell, "id").to_string();
-                let command = data_str(&shell, "command").to_string();
-                self.shell_commands.insert(sid.clone(), command.clone());
-                if let Some(w) = self.shell_wait.as_mut()
-                    && w.event_id == event.id
-                {
-                    w.id = Some(sid.clone());
-                }
-                if self.shell_started.contains(&sid) {
-                    return;
-                }
-                self.shell_started.insert(sid.clone());
-                self.write(
-                    vec![shell_commit(
-                        &sid,
-                        &command,
-                        "running shell",
-                        Phase::Start,
-                        ToolStateKind::Running,
-                        None,
-                    )],
-                    Some(FooterPatch {
-                        phase: Some(FooterPhase::Running),
-                        status: Some("running shell".into()),
-                        ..Default::default()
-                    }),
-                );
-            }
-            "session.shell.ended" => {
-                let shell = data.get("shell").cloned().unwrap_or(Value::Null);
-                let sid = data_str(&shell, "id").to_string();
-                let command = self
-                    .shell_commands
-                    .get(&sid)
-                    .cloned()
-                    .unwrap_or(data_str(&shell, "command").to_string());
-                let mut commits = Vec::new();
-                if !self.shell_started.contains(&sid) {
-                    self.shell_started.insert(sid.clone());
-                    if !command.is_empty() {
-                        commits.push(shell_commit(
-                            &sid,
-                            &command,
-                            "running shell",
-                            Phase::Start,
-                            ToolStateKind::Running,
-                            None,
-                        ));
-                    }
-                }
-                if !self.shell_ended.contains(&sid) {
-                    self.shell_ended.insert(sid.clone());
-                    commits.extend(shell_terminal(
-                        &sid,
-                        &command,
-                        &shell,
-                        data.get("output").unwrap_or(&Value::Null),
-                    ));
-                }
-                let owned = self
-                    .shell_wait
-                    .as_ref()
-                    .is_some_and(|w| w.id.as_deref() == Some(&sid));
-                let patch = if owned || self.wait.is_some() || self.shell_wait.is_some() {
-                    None
-                } else {
-                    Some(FooterPatch {
-                        phase: Some(FooterPhase::Idle),
-                        status: Some(String::new()),
-                        ..Default::default()
-                    })
-                };
-                self.write(commits, patch);
-                if owned && let Some(w) = self.shell_wait.as_mut() {
-                    w.resolved = true;
-                }
-            }
+            "session.shell.started" => self.apply_shell_started(event),
+            "session.shell.ended" => self.apply_shell_ended(event),
             kind if kind.starts_with("session.text.")
                 || kind.starts_with("session.reasoning.")
                 || kind.starts_with("session.tool.") =>
@@ -188,70 +78,8 @@ impl Transport {
             kind if kind.starts_with("permission.") || kind.starts_with("form.") => {
                 self.apply_prompt_event(event)
             }
-            "session.step.ended" => {
-                let t = data.get("tokens").cloned().unwrap_or(Value::Null);
-                let n = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
-                let total = n(&t, "input")
-                    + n(&t, "output")
-                    + n(&t, "reasoning")
-                    + t.get("cache")
-                        .map(|c| n(c, "read") + n(c, "write"))
-                        .unwrap_or(0.0);
-                let limit = self.step_model.take().and_then(|m| {
-                    self.context_limits
-                        .get(&key(&m.provider_id, &m.model_id))
-                        .copied()
-                });
-                if !self.show_tools() {
-                    self.flush_quiet_text(&am);
-                }
-                let cost = data
-                    .get("cost")
-                    .and_then(|c| c.as_f64())
-                    .filter(|c| *c != 0.0);
-                let usage = if total > 0.0 || cost.is_some() {
-                    Some(Usage {
-                        tokens: total,
-                        percent: limit.map(|l| ((total / l) * 100.0).round() as i64),
-                        cost,
-                    })
-                } else {
-                    None
-                };
-                self.write(
-                    vec![],
-                    Some(FooterPatch {
-                        usage: Some(usage),
-                        ..Default::default()
-                    }),
-                );
-            }
-            "session.step.failed" => {
-                self.step_model = None;
-                if !self.show_tools() {
-                    self.flush_quiet_text(&am);
-                }
-                let rendered = self.errors.contains(&am);
-                self.errors.insert(am.clone());
-                if let Some(w) = self.wait.as_mut() {
-                    w.failure_rendered = true;
-                }
-                if rendered {
-                    return;
-                }
-                let err = data.get("error").cloned().unwrap_or(Value::Null);
-                self.write(
-                    vec![StreamCommit {
-                        kind: EntryKind::Error,
-                        source: Source::System,
-                        text: error_message(&err),
-                        phase: Phase::Start,
-                        message_id: Some(am),
-                        ..Default::default()
-                    }],
-                    None,
-                );
-            }
+            "session.step.ended" => self.apply_step_ended(event, &am),
+            "session.step.failed" => self.apply_step_failed(event, am),
             "session.execution.started" => {
                 self.execution_epoch += 1;
                 self.root_active = true;
@@ -265,35 +93,228 @@ impl Transport {
             }
             "session.execution.succeeded"
             | "session.execution.failed"
-            | "session.execution.interrupted" => {
-                self.execution_epoch += 1;
-                if !self.show_tools() {
-                    let ids: Vec<String> = self.quiet_text.keys().cloned().collect();
-                    for id in ids {
-                        self.flush_quiet_text(&id);
-                    }
-                }
-                self.paint_idle("");
-                let Some(w) = self.wait.as_mut() else { return };
-                if w.interrupted
-                    && kind == "session.execution.interrupted"
-                    && data_str(data, "reason") == "user"
-                {
-                    return;
-                }
-                if kind == "session.execution.failed" {
-                    if !w.failure_rendered {
-                        w.terminal_error =
-                            Some(error_message(data.get("error").unwrap_or(&Value::Null)));
-                    }
-                    return;
-                }
-                if kind == "session.execution.interrupted" {
-                    w.terminal_error =
-                        Some(format!("Session interrupted: {}", data_str(data, "reason")));
-                }
-            }
+            | "session.execution.interrupted" => self.apply_execution_ended(event),
             _ => {}
+        }
+    }
+
+    /// `form.*` events of the global (location-level) session; only those for this location apply.
+    fn apply_global_form_event(&mut self, event: &Event, location: Option<&str>) {
+        let (kind, data) = (event.kind.as_str(), &event.data);
+        let same = event
+            .location
+            .as_ref()
+            .is_some_and(|l| Some(l.directory.as_str()) == location);
+        if !same {
+            return;
+        }
+        if kind == "form.created" {
+            if let Ok(form) = decode_event::<FormInfo>(data.get("form").unwrap_or(&Value::Null))
+                && !self.global_forms.iter().any(|f| f.form.id == form.id)
+            {
+                self.global_forms.push(MiniForm {
+                    form,
+                    location: location.map(str::to_string),
+                });
+            }
+        } else {
+            let id = data_str(data, "id").to_string();
+            self.global_forms.retain(|f| f.form.id != id);
+        }
+        self.sync_blockers();
+    }
+
+    fn apply_skill_activated(&mut self, event: &Event) {
+        let mid = message_id_from_event(&event.id);
+        if self.wait.as_ref().is_some_and(|w| w.message_id == mid) {
+            self.promote_wait(true, None);
+        }
+        if self.skill_messages.contains(&mid) {
+            return;
+        }
+        self.skill_messages.insert(mid.clone());
+        if self.show_tools() {
+            let name = data_str(&event.data, "name").to_string();
+            self.write(vec![skill_commit(&mid, &name, &mid)], None);
+        }
+    }
+
+    fn apply_shell_started(&mut self, event: &Event) {
+        let shell = event.data.get("shell").cloned().unwrap_or(Value::Null);
+        let sid = data_str(&shell, "id").to_string();
+        let command = data_str(&shell, "command").to_string();
+        self.shell_commands.insert(sid.clone(), command.clone());
+        if let Some(w) = self.shell_wait.as_mut()
+            && w.event_id == event.id
+        {
+            w.id = Some(sid.clone());
+        }
+        if self.shell_started.contains(&sid) {
+            return;
+        }
+        self.shell_started.insert(sid.clone());
+        self.write(
+            vec![shell_commit(
+                &sid,
+                &command,
+                "running shell",
+                Phase::Start,
+                ToolStateKind::Running,
+                None,
+            )],
+            Some(FooterPatch {
+                phase: Some(FooterPhase::Running),
+                status: Some("running shell".into()),
+                ..Default::default()
+            }),
+        );
+    }
+
+    fn apply_shell_ended(&mut self, event: &Event) {
+        let data = &event.data;
+        let shell = data.get("shell").cloned().unwrap_or(Value::Null);
+        let sid = data_str(&shell, "id").to_string();
+        let command = self
+            .shell_commands
+            .get(&sid)
+            .cloned()
+            .unwrap_or(data_str(&shell, "command").to_string());
+        let mut commits = Vec::new();
+        if !self.shell_started.contains(&sid) {
+            self.shell_started.insert(sid.clone());
+            if !command.is_empty() {
+                commits.push(shell_commit(
+                    &sid,
+                    &command,
+                    "running shell",
+                    Phase::Start,
+                    ToolStateKind::Running,
+                    None,
+                ));
+            }
+        }
+        if !self.shell_ended.contains(&sid) {
+            self.shell_ended.insert(sid.clone());
+            commits.extend(shell_terminal(
+                &sid,
+                &command,
+                &shell,
+                data.get("output").unwrap_or(&Value::Null),
+            ));
+        }
+        let owned = self
+            .shell_wait
+            .as_ref()
+            .is_some_and(|w| w.id.as_deref() == Some(&sid));
+        let patch = if owned || self.wait.is_some() || self.shell_wait.is_some() {
+            None
+        } else {
+            Some(FooterPatch {
+                phase: Some(FooterPhase::Idle),
+                status: Some(String::new()),
+                ..Default::default()
+            })
+        };
+        self.write(commits, patch);
+        if owned && let Some(w) = self.shell_wait.as_mut() {
+            w.resolved = true;
+        }
+    }
+
+    /// `session.step.ended`: the step's token usage (and context percentage) goes to the footer.
+    fn apply_step_ended(&mut self, event: &Event, am: &str) {
+        let data = &event.data;
+        let t = data.get("tokens").cloned().unwrap_or(Value::Null);
+        let n = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
+        let total = n(&t, "input")
+            + n(&t, "output")
+            + n(&t, "reasoning")
+            + t.get("cache")
+                .map(|c| n(c, "read") + n(c, "write"))
+                .unwrap_or(0.0);
+        let limit = self.step_model.take().and_then(|m| {
+            self.context_limits
+                .get(&key(&m.provider_id, &m.model_id))
+                .copied()
+        });
+        if !self.show_tools() {
+            self.flush_quiet_text(am);
+        }
+        let cost = data
+            .get("cost")
+            .and_then(|c| c.as_f64())
+            .filter(|c| *c != 0.0);
+        let usage = if total > 0.0 || cost.is_some() {
+            Some(Usage {
+                tokens: total,
+                percent: limit.map(|l| ((total / l) * 100.0).round() as i64),
+                cost,
+            })
+        } else {
+            None
+        };
+        self.write(
+            vec![],
+            Some(FooterPatch {
+                usage: Some(usage),
+                ..Default::default()
+            }),
+        );
+    }
+
+    fn apply_step_failed(&mut self, event: &Event, am: String) {
+        self.step_model = None;
+        if !self.show_tools() {
+            self.flush_quiet_text(&am);
+        }
+        let rendered = self.errors.contains(&am);
+        self.errors.insert(am.clone());
+        if let Some(w) = self.wait.as_mut() {
+            w.failure_rendered = true;
+        }
+        if rendered {
+            return;
+        }
+        let err = event.data.get("error").cloned().unwrap_or(Value::Null);
+        self.write(
+            vec![StreamCommit {
+                kind: EntryKind::Error,
+                source: Source::System,
+                text: error_message(&err),
+                phase: Phase::Start,
+                message_id: Some(am),
+                ..Default::default()
+            }],
+            None,
+        );
+    }
+
+    /// `session.execution.succeeded`/`failed`/`interrupted`: go idle and record the turn's terminal error.
+    fn apply_execution_ended(&mut self, event: &Event) {
+        let (kind, data) = (event.kind.as_str(), &event.data);
+        self.execution_epoch += 1;
+        if !self.show_tools() {
+            let ids: Vec<String> = self.quiet_text.keys().cloned().collect();
+            for id in ids {
+                self.flush_quiet_text(&id);
+            }
+        }
+        self.paint_idle("");
+        let Some(w) = self.wait.as_mut() else { return };
+        if w.interrupted
+            && kind == "session.execution.interrupted"
+            && data_str(data, "reason") == "user"
+        {
+            return;
+        }
+        if kind == "session.execution.failed" {
+            if !w.failure_rendered {
+                w.terminal_error = Some(error_message(data.get("error").unwrap_or(&Value::Null)));
+            }
+            return;
+        }
+        if kind == "session.execution.interrupted" {
+            w.terminal_error = Some(format!("Session interrupted: {}", data_str(data, "reason")));
         }
     }
 
