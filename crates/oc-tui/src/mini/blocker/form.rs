@@ -12,6 +12,7 @@ use crate::mini::types::MiniForm;
 use crate::ui::form as uf;
 use serde_json::Value;
 
+mod blocks;
 mod render;
 
 pub enum FormOutcome {
