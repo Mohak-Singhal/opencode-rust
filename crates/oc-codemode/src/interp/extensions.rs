@@ -129,69 +129,8 @@ fn to_host_with(
     let result = (|| -> JsResult<HostValue> {
         let mut next = |item: &Value| to_host_with(item, label, depth + 1, seen, waiting, back);
         Ok(match o.kind() {
-            ObjKind::Error(_) => {
-                let name = coerce_to_string(&get(&o, &PropKey::str("name"))?).to_rust();
-                let message = match get(&o, &PropKey::str("message"))? {
-                    Value::Undefined => String::new(),
-                    m => coerce_to_string(&m).to_rust(),
-                };
-                let mut cause = None;
-                let mut fields = Vec::new();
-                let mut names: Vec<String> = vec!["cause".into()];
-                for k in keys(&o) {
-                    let k = k.to_rust();
-                    if !names.contains(&k) {
-                        names.push(k);
-                    }
-                }
-                for key in names {
-                    if UNCROSSED.contains(&key.as_str())
-                        || key == "message"
-                        || !has(&o, &PropKey::str(&key))
-                    {
-                        continue;
-                    }
-                    let item = match next(&get(&o, &PropKey::str(&key))?) {
-                        Ok(Some(v)) => v,
-                        Ok(None) | Err(Thrown::Pending(_)) => continue,
-                        Err(e) => return Err(e),
-                    };
-                    if key == "cause" {
-                        cause = Some(Box::new(item));
-                    } else {
-                        fields.push((key, item));
-                    }
-                }
-                HostValue::Error {
-                    name,
-                    message,
-                    cause,
-                    fields,
-                }
-            }
-            ObjKind::Array(_) => {
-                let elements = o.array_data().expect("array").borrow().items.clone();
-                if elements.iter().any(Option::is_none) {
-                    let length = elements.len();
-                    let mut entries = Vec::new();
-                    for (index, item) in elements.iter().enumerate() {
-                        if let Some(item) = item {
-                            entries.push((index, next(item)?.unwrap_or(HostValue::Null)));
-                        }
-                    }
-                    HostValue::SparseArray { length, entries }
-                } else {
-                    HostValue::Array(
-                        elements
-                            .iter()
-                            .map(|v| {
-                                Ok(next(v.as_ref().expect("checked dense"))?
-                                    .unwrap_or(HostValue::Null))
-                            })
-                            .collect::<JsResult<_>>()?,
-                    )
-                }
-            }
+            ObjKind::Error(_) => error_to_host(&o, &mut next)?,
+            ObjKind::Array(_) => array_to_host(&o, &mut next)?,
             ObjKind::Date(t) => HostValue::Date(t.get()),
             ObjKind::RegExp(r) => HostValue::RegExp {
                 source: r.source(),
@@ -220,23 +159,104 @@ fn to_host_with(
                         .collect::<JsResult<_>>()?,
                 )
             }
-            _ => {
-                let mut fields = Vec::new();
-                for key in keys(&o) {
-                    if key.eq_str("__proto__") {
-                        continue;
-                    }
-                    let item = get(&o, &PropKey::Str(key.clone()))?;
-                    if let Some(item) = next(&item)? {
-                        fields.push((key.to_rust(), item));
-                    }
-                }
-                HostValue::Object(fields)
-            }
+            _ => object_to_host(&o, &mut next)?,
         })
     })();
     seen.remove(&o.addr());
     result.map(Some)
+}
+
+fn error_to_host(
+    o: &Obj,
+    next: &mut dyn FnMut(&Value) -> JsResult<Option<HostValue>>,
+) -> JsResult<HostValue> {
+    Ok({
+        let name = coerce_to_string(&get(&o, &PropKey::str("name"))?).to_rust();
+        let message = match get(&o, &PropKey::str("message"))? {
+            Value::Undefined => String::new(),
+            m => coerce_to_string(&m).to_rust(),
+        };
+        let mut cause = None;
+        let mut fields = Vec::new();
+        let mut names: Vec<String> = vec!["cause".into()];
+        for k in keys(&o) {
+            let k = k.to_rust();
+            if !names.contains(&k) {
+                names.push(k);
+            }
+        }
+        for key in names {
+            if UNCROSSED.contains(&key.as_str())
+                || key == "message"
+                || !has(&o, &PropKey::str(&key))
+            {
+                continue;
+            }
+            let item = match next(&get(&o, &PropKey::str(&key))?) {
+                Ok(Some(v)) => v,
+                Ok(None) | Err(Thrown::Pending(_)) => continue,
+                Err(e) => return Err(e),
+            };
+            if key == "cause" {
+                cause = Some(Box::new(item));
+            } else {
+                fields.push((key, item));
+            }
+        }
+        HostValue::Error {
+            name,
+            message,
+            cause,
+            fields,
+        }
+    })
+}
+
+fn array_to_host(
+    o: &Obj,
+    next: &mut dyn FnMut(&Value) -> JsResult<Option<HostValue>>,
+) -> JsResult<HostValue> {
+    Ok({
+        let elements = o.array_data().expect("array").borrow().items.clone();
+        if elements.iter().any(Option::is_none) {
+            let length = elements.len();
+            let mut entries = Vec::new();
+            for (index, item) in elements.iter().enumerate() {
+                if let Some(item) = item {
+                    entries.push((index, next(item)?.unwrap_or(HostValue::Null)));
+                }
+            }
+            HostValue::SparseArray { length, entries }
+        } else {
+            HostValue::Array(
+                elements
+                    .iter()
+                    .map(|v| {
+                        Ok(next(v.as_ref().expect("checked dense"))?.unwrap_or(HostValue::Null))
+                    })
+                    .collect::<JsResult<_>>()?,
+            )
+        }
+    })
+}
+
+fn object_to_host(
+    o: &Obj,
+    next: &mut dyn FnMut(&Value) -> JsResult<Option<HostValue>>,
+) -> JsResult<HostValue> {
+    Ok({
+        let mut fields = Vec::new();
+        for key in keys(&o) {
+            if key.eq_str("__proto__") {
+                continue;
+            }
+            let item = get(&o, &PropKey::Str(key.clone()))?;
+            if let Some(item) = next(&item)? {
+                fields.push((key.to_rust(), item));
+            }
+        }
+        HostValue::Object(fields)
+    })
 }
 
 /// A host value as program values.
@@ -299,32 +319,7 @@ fn from_host_with(
             message,
             cause,
             fields,
-        } => {
-            let t = ErrorType::from_name(name).unwrap_or(ErrorType::Error);
-            let copied = create_error_value(b.error(t), Some(message));
-            if let Some(c) = cause
-                && let Ok(v) = next(c, &format!("{label}.cause"))
-            {
-                define(&copied, "cause", v, HIDDEN);
-            }
-            for (k, v) in fields {
-                if UNCROSSED.contains(&k.as_str()) || matches!(v, HostValue::Function(_)) {
-                    continue;
-                }
-                match next(v, &format!("{label}.{k}")) {
-                    Ok(v) => define_data(&copied, k.as_str(), v),
-                    Err(Thrown::Pending(_)) => continue,
-                    Err(e) => return Err(e),
-                }
-            }
-            // v2.4.2 host Error copies expose plain Error: message stack text, including
-            // the nested cause. This is non-enumerable, as the original host stack is.
-            if rt.compatibility == crate::codemode::CompatibilityProfile::OpenCodeV242 {
-                let stack = error_to_string(&copied);
-                define(&copied, "stack", Value::str(&stack), HIDDEN);
-            }
-            Value::Object(copied)
-        }
+        } => error_from_host(rt, label, name, message, cause, fields, &next)?,
         HostValue::Url(href) => crate::stdlib::url::url_value(rt, href)?,
         HostValue::SearchParams(pairs) => {
             crate::stdlib::url::search_params_value(rt, pairs.clone())
@@ -351,35 +346,9 @@ fn from_host_with(
                 ObjKind::Set(std::cell::RefCell::new(data)),
             ))
         }
-        HostValue::Array(items) => {
-            if items.len() > MAX_ARRAY_LENGTH {
-                return Err(range_error(format!(
-                    "{label} produced an array of {} items; at most {MAX_ARRAY_LENGTH} can cross.",
-                    items.len()
-                )));
-            }
-            let mut out = Vec::with_capacity(items.len());
-            for (i, item) in items.iter().enumerate() {
-                out.push(next(item, &format!("{label}[{i}]"))?);
-            }
-            Value::Object(Obj::array(&b.array, out))
-        }
+        HostValue::Array(items) => array_from_host(rt, label, items, &next)?,
         HostValue::SparseArray { length, entries } => {
-            if *length > MAX_ARRAY_LENGTH {
-                return Err(range_error(format!(
-                    "{label} produced an array of {length} items; at most {MAX_ARRAY_LENGTH} can cross."
-                )));
-            }
-            let mut out = vec![None; *length];
-            for (i, item) in entries {
-                if *i >= *length {
-                    return Err(type_error(format!(
-                        "{label} produced an invalid sparse array index {i}."
-                    )));
-                }
-                out[*i] = Some(next(item, &format!("{label}[{i}]"))?);
-            }
-            Value::Object(Obj::array_holes(&b.array, out))
+            sparse_array_from_host(rt, label, *length, entries, &next)?
         }
         HostValue::GetterThrows(thrown) => {
             // Copying an object field invokes the host getter. Preserve the
@@ -396,28 +365,125 @@ fn from_host_with(
             }
             Value::Object(copied)
         }
-        HostValue::Live(props) => {
-            let copied = Obj::ordinary(&b.object);
-            for (key, property) in props {
-                let (key, path): (PropKey, String) = match key {
-                    HostKey::String(k) => (PropKey::str(k), format!("{label}.{k}")),
-                    HostKey::AsyncIterator => (
-                        PropKey::Sym(Sym::AsyncIterator),
-                        format!("{label}[Symbol.asyncIterator]"),
-                    ),
-                };
-                match property {
-                    HostProperty::Value(v) => define_data(&copied, key, next(v, &path)?),
-                    HostProperty::Getter(read) => {
-                        let read = read.clone();
-                        let getter: Getter =
-                            std::rc::Rc::new(move |_| from_host(&super::rt(), &read(), &path, 0));
-                        define_accessor(&copied, key, Some(getter), None);
-                    }
+        HostValue::Live(props) => live_from_host(rt, label, props, &next)?,
+    })
+}
+
+fn error_from_host(
+    rt: &Rt,
+    label: &str,
+    name: &str,
+    message: &str,
+    cause: &Option<Box<HostValue>>,
+    fields: &[(String, HostValue)],
+    next: &dyn Fn(&HostValue, &str) -> JsResult<Value>,
+) -> JsResult<Value> {
+    let b = &rt.builtins;
+    Ok({
+        let t = ErrorType::from_name(name).unwrap_or(ErrorType::Error);
+        let copied = create_error_value(b.error(t), Some(message));
+        if let Some(c) = cause
+            && let Ok(v) = next(c, &format!("{label}.cause"))
+        {
+            define(&copied, "cause", v, HIDDEN);
+        }
+        for (k, v) in fields {
+            if UNCROSSED.contains(&k.as_str()) || matches!(v, HostValue::Function(_)) {
+                continue;
+            }
+            match next(v, &format!("{label}.{k}")) {
+                Ok(v) => define_data(&copied, k.as_str(), v),
+                Err(Thrown::Pending(_)) => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        // v2.4.2 host Error copies expose plain Error: message stack text, including
+        // the nested cause. This is non-enumerable, as the original host stack is.
+        if rt.compatibility == crate::codemode::CompatibilityProfile::OpenCodeV242 {
+            let stack = error_to_string(&copied);
+            define(&copied, "stack", Value::str(&stack), HIDDEN);
+        }
+        Value::Object(copied)
+    })
+}
+
+fn array_from_host(
+    rt: &Rt,
+    label: &str,
+    items: &[HostValue],
+    next: &dyn Fn(&HostValue, &str) -> JsResult<Value>,
+) -> JsResult<Value> {
+    let b = &rt.builtins;
+    Ok({
+        if items.len() > MAX_ARRAY_LENGTH {
+            return Err(range_error(format!(
+                "{label} produced an array of {} items; at most {MAX_ARRAY_LENGTH} can cross.",
+                items.len()
+            )));
+        }
+        let mut out = Vec::with_capacity(items.len());
+        for (i, item) in items.iter().enumerate() {
+            out.push(next(item, &format!("{label}[{i}]"))?);
+        }
+        Value::Object(Obj::array(&b.array, out))
+    })
+}
+
+fn sparse_array_from_host(
+    rt: &Rt,
+    label: &str,
+    length: usize,
+    entries: &[(usize, HostValue)],
+    next: &dyn Fn(&HostValue, &str) -> JsResult<Value>,
+) -> JsResult<Value> {
+    let b = &rt.builtins;
+    Ok({
+        if length > MAX_ARRAY_LENGTH {
+            return Err(range_error(format!(
+                "{label} produced an array of {length} items; at most {MAX_ARRAY_LENGTH} can cross."
+            )));
+        }
+        let mut out = vec![None; length];
+        for (i, item) in entries {
+            if *i >= length {
+                return Err(type_error(format!(
+                    "{label} produced an invalid sparse array index {i}."
+                )));
+            }
+            out[*i] = Some(next(item, &format!("{label}[{i}]"))?);
+        }
+        Value::Object(Obj::array_holes(&b.array, out))
+    })
+}
+
+fn live_from_host(
+    rt: &Rt,
+    label: &str,
+    props: &[(HostKey, HostProperty)],
+    next: &dyn Fn(&HostValue, &str) -> JsResult<Value>,
+) -> JsResult<Value> {
+    let b = &rt.builtins;
+    Ok({
+        let copied = Obj::ordinary(&b.object);
+        for (key, property) in props {
+            let (key, path): (PropKey, String) = match key {
+                HostKey::String(k) => (PropKey::str(k), format!("{label}.{k}")),
+                HostKey::AsyncIterator => (
+                    PropKey::Sym(Sym::AsyncIterator),
+                    format!("{label}[Symbol.asyncIterator]"),
+                ),
+            };
+            match property {
+                HostProperty::Value(v) => define_data(&copied, key, next(v, &path)?),
+                HostProperty::Getter(read) => {
+                    let read = read.clone();
+                    let getter: Getter =
+                        std::rc::Rc::new(move |_| from_host(&super::rt(), &read(), &path, 0));
+                    define_accessor(&copied, key, Some(getter), None);
                 }
             }
-            Value::Object(copied)
         }
+        Value::Object(copied)
     })
 }
 

@@ -12,8 +12,73 @@ use crate::protocols::shared::{
     CacheControl, ToolChoiceMode, flatten_tool_request, match_tool_choice, prompt_cache_key,
 };
 use crate::protocols::{options, shared};
-use crate::types::LLMRequest;
+use crate::types::{LLMRequest, ToolDefinition};
 use serde_json::{Value, json};
+
+fn lower_tool_definitions(
+    tools_flat: &[ToolDefinition],
+    has_history: bool,
+    supports_strict: bool,
+    l: &mut Lowering<'_>,
+) -> Option<Value> {
+    if tools_flat.is_empty() {
+        if has_history { Some(json!([])) } else { None }
+    } else {
+        Some(Value::Array(
+            tools_flat
+                .iter()
+                .map(|t| {
+                    if let Some(custom) = l.custom.get(&t.name).cloned() {
+                        let format = match freeform::grammar_for(&custom) {
+                            Some(grammar) => json!({"type": "grammar", "grammar": grammar}),
+                            None => json!({"type": "text"}),
+                        };
+                        let mut o = Object::new();
+                        o.insert("type".into(), json!("custom"));
+                        o.insert("custom".into(), json!({"name": t.name, "description": freeform::description(t, &custom), "format": format}));
+                        if let Some(cc) = l.cache(t.cache.as_ref()) {
+                            o.insert("cache_control".into(), cc);
+                        }
+                        return Value::Object(o);
+                    }
+                    let mut f = Object::new();
+                    f.insert("name".into(), json!(t.name));
+                    f.insert("description".into(), json!(t.description));
+                    f.insert("parameters".into(), Value::Object(t.input_schema.clone()));
+                    if supports_strict {
+                        f.insert("strict".into(), json!(false));
+                    }
+                    let mut o = Object::new();
+                    o.insert("type".into(), json!("function"));
+                    o.insert("function".into(), Value::Object(f));
+                    if let Some(cc) = l.cache(t.cache.as_ref()) {
+                        o.insert("cache_control".into(), cc);
+                    }
+                    Value::Object(o)
+                })
+                .collect(),
+        ))
+    }
+}
+
+fn lower_tool_choice(
+    request: &LLMRequest,
+    active: bool,
+    l: &Lowering<'_>,
+) -> Result<Option<Value>, AIError> {
+    Ok(match (&request.tool_choice, active) {
+        (Some(choice), true) => Some(match match_tool_choice(NAME, choice)? {
+            ToolChoiceMode::Auto => json!("auto"),
+            ToolChoiceMode::None => json!("none"),
+            ToolChoiceMode::Required => json!("required"),
+            ToolChoiceMode::Tool(name) if l.custom.contains_key(&name) => {
+                json!({"type": "custom", "custom": {"name": name}})
+            }
+            ToolChoiceMode::Tool(name) => json!({"type": "function", "function": {"name": name}}),
+        }),
+        _ => None,
+    })
+}
 
 /// Build the ordered OpenAI Chat body fields.
 pub fn body_fields(request: &LLMRequest, opts: &ChatOptions) -> Result<Fields, AIError> {
@@ -64,56 +129,8 @@ pub fn body_fields(request: &LLMRequest, opts: &ChatOptions) -> Result<Fields, A
         request,
     };
     let messages = lower_messages(&flattened, &mut l, opts.assistant.as_ref())?;
-    let tools = if tools_flat.is_empty() {
-        if has_history { Some(json!([])) } else { None }
-    } else {
-        Some(Value::Array(
-            tools_flat
-                .iter()
-                .map(|t| {
-                    if let Some(custom) = l.custom.get(&t.name).cloned() {
-                        let format = match freeform::grammar_for(&custom) {
-                            Some(grammar) => json!({"type": "grammar", "grammar": grammar}),
-                            None => json!({"type": "text"}),
-                        };
-                        let mut o = Object::new();
-                        o.insert("type".into(), json!("custom"));
-                        o.insert("custom".into(), json!({"name": t.name, "description": freeform::description(t, &custom), "format": format}));
-                        if let Some(cc) = l.cache(t.cache.as_ref()) {
-                            o.insert("cache_control".into(), cc);
-                        }
-                        return Value::Object(o);
-                    }
-                    let mut f = Object::new();
-                    f.insert("name".into(), json!(t.name));
-                    f.insert("description".into(), json!(t.description));
-                    f.insert("parameters".into(), Value::Object(t.input_schema.clone()));
-                    if supports_strict {
-                        f.insert("strict".into(), json!(false));
-                    }
-                    let mut o = Object::new();
-                    o.insert("type".into(), json!("function"));
-                    o.insert("function".into(), Value::Object(f));
-                    if let Some(cc) = l.cache(t.cache.as_ref()) {
-                        o.insert("cache_control".into(), cc);
-                    }
-                    Value::Object(o)
-                })
-                .collect(),
-        ))
-    };
-    let tool_choice = match (&request.tool_choice, active) {
-        (Some(choice), true) => Some(match match_tool_choice(NAME, choice)? {
-            ToolChoiceMode::Auto => json!("auto"),
-            ToolChoiceMode::None => json!("none"),
-            ToolChoiceMode::Required => json!("required"),
-            ToolChoiceMode::Tool(name) if l.custom.contains_key(&name) => {
-                json!({"type": "custom", "custom": {"name": name}})
-            }
-            ToolChoiceMode::Tool(name) => json!({"type": "function", "function": {"name": name}}),
-        }),
-        _ => None,
-    };
+    let tools = lower_tool_definitions(&tools_flat, has_history, supports_strict, &mut l);
+    let tool_choice = lower_tool_choice(request, active, &l)?;
     let mut f = Fields::new();
     f.insert("model".into(), Some(json!(request.model.id)));
     f.insert("messages".into(), Some(Value::Array(messages)));

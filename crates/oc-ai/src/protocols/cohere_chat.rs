@@ -24,11 +24,11 @@ fn invalid_option() -> AIError {
     AIError::invalid_request("Invalid Cohere Chat provider option `thinking`")
 }
 
-pub fn body(request: &LLMRequest) -> Result<Value, AIError> {
-    // Upstream `Protocol.make` flattens tool namespaces once before `body.from` for protocols without native ones.
-    let flat_request = shared::flatten_request(request);
-    let request = &flat_request;
-    let thinking_opt = match request.po("thinking") {
+/// Decode the `thinking` provider option into (type, token budget).
+fn decode_thinking_option(
+    request: &LLMRequest,
+) -> Result<Option<(Option<String>, Option<f64>)>, AIError> {
+    Ok(match request.po("thinking") {
         None => None,
         Some(v) => {
             let o = v.as_object().ok_or_else(invalid_option)?;
@@ -47,8 +47,37 @@ pub fn body(request: &LLMRequest) -> Result<Value, AIError> {
             };
             Some((kind, budget))
         }
+    })
+}
+
+/// The tools to send: all of them, or only the one a `tool` choice names.
+fn select_tools<'a>(
+    request: &LLMRequest,
+    tools_flat: &'a [ToolDefinition],
+) -> Result<Vec<&'a ToolDefinition>, AIError> {
+    let selected = request
+        .tool_choice
+        .as_ref()
+        .filter(|c| c.kind == ToolChoiceType::Tool)
+        .and_then(|c| c.name.clone());
+    let tools: Vec<&ToolDefinition> = match &selected {
+        None => tools_flat.iter().collect(),
+        Some(name) => tools_flat.iter().filter(|t| &t.name == name).collect(),
     };
-    let (tools_flat, flattened) = flatten_tool_request(request);
+    if selected.is_some() && tools.is_empty() {
+        return Err(AIError::invalid_request(
+            "Cohere Chat tool choice must name an available tool",
+        ));
+    }
+    if tools.iter().any(|t| t.native.is_some()) {
+        return Err(AIError::invalid_request(
+            "Cohere Chat does not support provider-defined tools",
+        ));
+    }
+    Ok(tools)
+}
+
+fn lower_messages(request: &LLMRequest, flattened: &LLMRequest) -> Result<Vec<Value>, AIError> {
     let mut messages = vec![];
     if !request.system.is_empty() {
         let content = if request.system.len() == 1 {
@@ -85,85 +114,76 @@ pub fn body(request: &LLMRequest) -> Result<Value, AIError> {
                     messages.push(json!({"role": "tool", "tool_call_id": r.id, "content": tool_result_text(&r.result)}));
                 }
             }
-            Role::User | Role::Assistant => {
-                let mut content = vec![];
-                let mut calls = vec![];
-                let mut plans: Vec<String> = vec![];
-                for part in &message.content {
-                    match part {
-                        ContentPart::Text(t) => {
-                            content.push(json!({"type": "text", "text": t.text}))
-                        }
-                        ContentPart::Reasoning(r) if message.role == Role::Assistant => {
-                            let tool_plan = r
-                                .provider_metadata
-                                .as_ref()
-                                .and_then(|pm| pm.get("cohere"))
-                                .and_then(|c| c.get("toolPlan"))
-                                == Some(&json!(true));
-                            if tool_plan {
-                                plans.push(r.text.clone());
-                            } else {
-                                content.push(json!({"type": "thinking", "thinking": r.text}));
-                            }
-                        }
-                        ContentPart::ToolCall(c) if message.role == Role::Assistant => {
-                            calls.push(json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": encode(&c.input)}}));
-                        }
-                        ContentPart::Media(m)
-                            if message.role == Role::User
-                                && m.media.media_type().starts_with("image/") =>
-                        {
-                            let url = match m.media.url_value() {
-                                Some(u) => u.to_string(),
-                                None => shared::require_inline_media(NAME, &m.media)?.data_url,
-                            };
-                            content.push(json!({"type": "image_url", "image_url": {"url": url}}));
-                        }
-                        _ => {
-                            let types: &[&str] = if message.role == Role::User {
-                                &["text", "media"]
-                            } else {
-                                &["text", "reasoning", "tool-call"]
-                            };
-                            return Err(unsupported_content(NAME, message.role, types));
-                        }
-                    }
+            Role::User | Role::Assistant => messages.push(lower_user_or_assistant(message)?),
+        }
+    }
+    Ok(messages)
+}
+
+fn lower_user_or_assistant(message: &Message) -> Result<Value, AIError> {
+    let mut content = vec![];
+    let mut calls = vec![];
+    let mut plans: Vec<String> = vec![];
+    for part in &message.content {
+        match part {
+            ContentPart::Text(t) => content.push(json!({"type": "text", "text": t.text})),
+            ContentPart::Reasoning(r) if message.role == Role::Assistant => {
+                let tool_plan = r
+                    .provider_metadata
+                    .as_ref()
+                    .and_then(|pm| pm.get("cohere"))
+                    .and_then(|c| c.get("toolPlan"))
+                    == Some(&json!(true));
+                if tool_plan {
+                    plans.push(r.text.clone());
+                } else {
+                    content.push(json!({"type": "thinking", "thinking": r.text}));
                 }
-                let mut o = Object::new();
-                o.insert("role".into(), json!(message.role.as_str()));
-                if !content.is_empty() {
-                    o.insert("content".into(), Value::Array(content));
-                }
-                if !calls.is_empty() {
-                    o.insert("tool_calls".into(), Value::Array(calls));
-                }
-                if !plans.is_empty() {
-                    o.insert("tool_plan".into(), json!(plans.concat()));
-                }
-                messages.push(Value::Object(o));
+            }
+            ContentPart::ToolCall(c) if message.role == Role::Assistant => {
+                calls.push(json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": encode(&c.input)}}));
+            }
+            ContentPart::Media(m)
+                if message.role == Role::User && m.media.media_type().starts_with("image/") =>
+            {
+                let url = match m.media.url_value() {
+                    Some(u) => u.to_string(),
+                    None => shared::require_inline_media(NAME, &m.media)?.data_url,
+                };
+                content.push(json!({"type": "image_url", "image_url": {"url": url}}));
+            }
+            _ => {
+                let types: &[&str] = if message.role == Role::User {
+                    &["text", "media"]
+                } else {
+                    &["text", "reasoning", "tool-call"]
+                };
+                return Err(unsupported_content(NAME, message.role, types));
             }
         }
     }
-    let selected = request
-        .tool_choice
-        .as_ref()
-        .filter(|c| c.kind == ToolChoiceType::Tool)
-        .and_then(|c| c.name.clone());
-    let tools: Vec<&ToolDefinition> = match &selected {
-        None => tools_flat.iter().collect(),
-        Some(name) => tools_flat.iter().filter(|t| &t.name == name).collect(),
-    };
-    if selected.is_some() && tools.is_empty() {
-        return Err(AIError::invalid_request(
-            "Cohere Chat tool choice must name an available tool",
-        ));
+    let mut o = Object::new();
+    o.insert("role".into(), json!(message.role.as_str()));
+    if !content.is_empty() {
+        o.insert("content".into(), Value::Array(content));
     }
-    if tools.iter().any(|t| t.native.is_some()) {
-        return Err(AIError::invalid_request(
-            "Cohere Chat does not support provider-defined tools",
-        ));
+    if !calls.is_empty() {
+        o.insert("tool_calls".into(), Value::Array(calls));
     }
+    if !plans.is_empty() {
+        o.insert("tool_plan".into(), json!(plans.concat()));
+    }
+    Ok(Value::Object(o))
+}
+
+pub fn body(request: &LLMRequest) -> Result<Value, AIError> {
+    // Upstream `Protocol.make` flattens tool namespaces once before `body.from` for protocols without native ones.
+    let flat_request = shared::flatten_request(request);
+    let request = &flat_request;
+    let thinking_opt = decode_thinking_option(request)?;
+    let (tools_flat, flattened) = flatten_tool_request(request);
+    let messages = lower_messages(request, &flattened)?;
+    let tools = select_tools(request, &tools_flat)?;
     let tool_choice = match request.tool_choice.as_ref().map(|c| c.kind) {
         Some(ToolChoiceType::None) => Some(json!("NONE")),
         Some(ToolChoiceType::Required | ToolChoiceType::Tool) => Some(json!("REQUIRED")),

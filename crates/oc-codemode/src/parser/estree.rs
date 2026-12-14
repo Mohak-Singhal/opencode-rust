@@ -117,25 +117,7 @@ fn stmt(s: &Stmt) -> Value {
             discriminant,
             cases,
             loc,
-        } => {
-            let mut n = node("SwitchStatement", *loc);
-            n.insert("discriminant".into(), expr(discriminant));
-            n.insert(
-                "cases".into(),
-                Value::Array(
-                    cases
-                        .iter()
-                        .map(|c| {
-                            let mut n = node("SwitchCase", c.loc);
-                            n.insert("consequent".into(), stmts(&c.consequent));
-                            n.insert("test".into(), opt(&c.test, expr));
-                            Value::Object(n)
-                        })
-                        .collect(),
-                ),
-            );
-            n
-        }
+        } => switch_stmt(discriminant, cases, *loc),
         Stmt::Throw { argument, loc } => {
             let mut n = node("ThrowStatement", *loc);
             n.insert("argument".into(), expr(argument));
@@ -146,21 +128,7 @@ fn stmt(s: &Stmt) -> Value {
             handler,
             finalizer,
             loc,
-        } => {
-            let mut n = node("TryStatement", *loc);
-            n.insert("block".into(), block(b));
-            n.insert(
-                "handler".into(),
-                opt(handler, |h| {
-                    let mut n = node("CatchClause", h.loc);
-                    n.insert("param".into(), opt(&h.param, pat));
-                    n.insert("body".into(), block(&h.body));
-                    Value::Object(n)
-                }),
-            );
-            n.insert("finalizer".into(), opt(finalizer, block));
-            n
-        }
+        } => try_stmt(b, handler, finalizer, *loc),
         Stmt::While { test, body, loc } => {
             let mut n = node("WhileStatement", *loc);
             n.insert("test".into(), expr(test));
@@ -179,20 +147,7 @@ fn stmt(s: &Stmt) -> Value {
             update,
             body,
             loc,
-        } => {
-            let mut n = node("ForStatement", *loc);
-            n.insert(
-                "init".into(),
-                opt(init, |i| match i {
-                    ForInit::Var(v) => var_decl(v),
-                    ForInit::Expr(e) => expr(e),
-                }),
-            );
-            n.insert("test".into(), opt(test, expr));
-            n.insert("update".into(), opt(update, expr));
-            n.insert("body".into(), stmt(body));
-            n
-        }
+        } => for_stmt(init, test, update, body, *loc),
         Stmt::ForIn {
             left,
             right,
@@ -222,71 +177,139 @@ fn stmt(s: &Stmt) -> Value {
         Stmt::FunctionDecl(f) => return function(f),
         Stmt::ClassDecl(c) => return class(c, "ClassDeclaration"),
         Stmt::VarDecl(v) => return var_decl(v),
-        Stmt::Import(i) => {
-            let mut n = node("ImportDeclaration", i.loc);
-            n.insert(
-                "specifiers".into(),
-                Value::Array(i.specifiers.iter().map(import_spec).collect()),
-            );
-            n.insert("source".into(), lit(&i.source));
-            n.insert("attributes".into(), attributes(&i.attributes));
-            n
-        }
-        Stmt::Export(e) => match &**e {
-            ExportDecl::Named {
-                declaration,
-                specifiers,
-                source,
-                attributes: attrs,
-                loc,
-            } => {
-                let mut n = node("ExportNamedDeclaration", *loc);
-                n.insert("declaration".into(), opt(declaration, stmt));
-                n.insert(
-                    "specifiers".into(),
-                    Value::Array(
-                        specifiers
-                            .iter()
-                            .map(|s| {
-                                let mut n = node("ExportSpecifier", s.loc);
-                                n.insert("local".into(), module_name(&s.local));
-                                n.insert("exported".into(), module_name(&s.exported));
-                                Value::Object(n)
-                            })
-                            .collect(),
-                    ),
-                );
-                n.insert("source".into(), opt(source, lit));
-                n.insert("attributes".into(), attributes(attrs));
-                n
-            }
-            ExportDecl::Default { declaration, loc } => {
-                let mut n = node("ExportDefaultDeclaration", *loc);
-                n.insert(
-                    "declaration".into(),
-                    match declaration {
-                        ExportDefault::Decl(s) => stmt(s),
-                        ExportDefault::Expr(e) => expr(e),
-                    },
-                );
-                n
-            }
-            ExportDecl::All {
-                exported,
-                source,
-                attributes: attrs,
-                loc,
-            } => {
-                let mut n = node("ExportAllDeclaration", *loc);
-                n.insert("exported".into(), opt(exported, module_name));
-                n.insert("source".into(), lit(source));
-                n.insert("attributes".into(), attributes(attrs));
-                n
-            }
-        },
+        Stmt::Import(i) => import_decl(i),
+        Stmt::Export(e) => export_decl(e),
         Stmt::Unsupported { kind, loc } => node(kind, *loc),
     };
     Value::Object(n)
+}
+
+fn switch_stmt(discriminant: &Expr, cases: &[SwitchCase], loc: Loc) -> Map<String, Value> {
+    let mut n = node("SwitchStatement", loc);
+    n.insert("discriminant".into(), expr(discriminant));
+    n.insert(
+        "cases".into(),
+        Value::Array(
+            cases
+                .iter()
+                .map(|c| {
+                    let mut n = node("SwitchCase", c.loc);
+                    n.insert("consequent".into(), stmts(&c.consequent));
+                    n.insert("test".into(), opt(&c.test, expr));
+                    Value::Object(n)
+                })
+                .collect(),
+        ),
+    );
+    n
+}
+
+fn try_stmt(
+    b: &Block,
+    handler: &Option<CatchClause>,
+    finalizer: &Option<Block>,
+    loc: Loc,
+) -> Map<String, Value> {
+    let mut n = node("TryStatement", loc);
+    n.insert("block".into(), block(b));
+    n.insert(
+        "handler".into(),
+        opt(handler, |h| {
+            let mut n = node("CatchClause", h.loc);
+            n.insert("param".into(), opt(&h.param, pat));
+            n.insert("body".into(), block(&h.body));
+            Value::Object(n)
+        }),
+    );
+    n.insert("finalizer".into(), opt(finalizer, block));
+    n
+}
+
+fn for_stmt(
+    init: &Option<ForInit>,
+    test: &Option<Expr>,
+    update: &Option<Expr>,
+    body: &Stmt,
+    loc: Loc,
+) -> Map<String, Value> {
+    let mut n = node("ForStatement", loc);
+    n.insert(
+        "init".into(),
+        opt(init, |i| match i {
+            ForInit::Var(v) => var_decl(v),
+            ForInit::Expr(e) => expr(e),
+        }),
+    );
+    n.insert("test".into(), opt(test, expr));
+    n.insert("update".into(), opt(update, expr));
+    n.insert("body".into(), stmt(body));
+    n
+}
+
+fn import_decl(i: &ImportDecl) -> Map<String, Value> {
+    let mut n = node("ImportDeclaration", i.loc);
+    n.insert(
+        "specifiers".into(),
+        Value::Array(i.specifiers.iter().map(import_spec).collect()),
+    );
+    n.insert("source".into(), lit(&i.source));
+    n.insert("attributes".into(), attributes(&i.attributes));
+    n
+}
+
+fn export_decl(e: &ExportDecl) -> Map<String, Value> {
+    match e {
+        ExportDecl::Named {
+            declaration,
+            specifiers,
+            source,
+            attributes: attrs,
+            loc,
+        } => {
+            let mut n = node("ExportNamedDeclaration", *loc);
+            n.insert("declaration".into(), opt(declaration, stmt));
+            n.insert(
+                "specifiers".into(),
+                Value::Array(
+                    specifiers
+                        .iter()
+                        .map(|s| {
+                            let mut n = node("ExportSpecifier", s.loc);
+                            n.insert("local".into(), module_name(&s.local));
+                            n.insert("exported".into(), module_name(&s.exported));
+                            Value::Object(n)
+                        })
+                        .collect(),
+                ),
+            );
+            n.insert("source".into(), opt(source, lit));
+            n.insert("attributes".into(), attributes(attrs));
+            n
+        }
+        ExportDecl::Default { declaration, loc } => {
+            let mut n = node("ExportDefaultDeclaration", *loc);
+            n.insert(
+                "declaration".into(),
+                match declaration {
+                    ExportDefault::Decl(s) => stmt(s),
+                    ExportDefault::Expr(e) => expr(e),
+                },
+            );
+            n
+        }
+        ExportDecl::All {
+            exported,
+            source,
+            attributes: attrs,
+            loc,
+        } => {
+            let mut n = node("ExportAllDeclaration", *loc);
+            n.insert("exported".into(), opt(exported, module_name));
+            n.insert("source".into(), lit(source));
+            n.insert("attributes".into(), attributes(attrs));
+            n
+        }
+    }
 }
 
 fn module_name(m: &ModuleName) -> Value {
@@ -591,39 +614,7 @@ fn expr(e: &Expr) -> Value {
             );
             n
         }
-        Expr::Object { properties, loc } => {
-            let mut n = node("ObjectExpression", *loc);
-            n.insert(
-                "properties".into(),
-                Value::Array(
-                    properties
-                        .iter()
-                        .map(|p| match p {
-                            ObjectMember::Prop(p) => {
-                                let mut n = node("Property", p.loc);
-                                let (computed, key) = prop_key(&p.key);
-                                n.insert("method".into(), json!(p.method));
-                                n.insert("shorthand".into(), json!(p.shorthand));
-                                n.insert("computed".into(), json!(computed));
-                                n.insert("key".into(), key);
-                                n.insert("value".into(), expr(&p.value));
-                                n.insert(
-                                    "kind".into(),
-                                    json!(match p.kind {
-                                        PropKind::Init => "init",
-                                        PropKind::Get => "get",
-                                        PropKind::Set => "set",
-                                    }),
-                                );
-                                Value::Object(n)
-                            }
-                            ObjectMember::Spread { argument, loc } => spread(expr(argument), *loc),
-                        })
-                        .collect(),
-                ),
-            );
-            n
-        }
+        Expr::Object { properties, loc } => object_expr(properties, *loc),
         Expr::Function(f) => return function(f),
         Expr::Class(c) => return class(c, "ClassExpression"),
         Expr::Template(t) => return template(t),
@@ -662,19 +653,7 @@ fn expr(e: &Expr) -> Value {
             prefix,
             argument,
             loc,
-        } => {
-            let mut n = node("UpdateExpression", *loc);
-            n.insert(
-                "operator".into(),
-                json!(match op {
-                    UpdateOp::Increment => "++",
-                    UpdateOp::Decrement => "--",
-                }),
-            );
-            n.insert("prefix".into(), json!(prefix));
-            n.insert("argument".into(), expr(argument));
-            n
-        }
+        } => update_expr(op, *prefix, argument, *loc),
         Expr::Await { argument, loc } => {
             let mut n = node("AwaitExpression", *loc);
             n.insert("argument".into(), expr(argument));
@@ -772,6 +751,54 @@ fn expr(e: &Expr) -> Value {
         Expr::Unsupported { kind, loc } => node(kind, *loc),
     };
     Value::Object(n)
+}
+
+fn object_expr(properties: &[ObjectMember], loc: Loc) -> Map<String, Value> {
+    let mut n = node("ObjectExpression", loc);
+    n.insert(
+        "properties".into(),
+        Value::Array(
+            properties
+                .iter()
+                .map(|p| match p {
+                    ObjectMember::Prop(p) => {
+                        let mut n = node("Property", p.loc);
+                        let (computed, key) = prop_key(&p.key);
+                        n.insert("method".into(), json!(p.method));
+                        n.insert("shorthand".into(), json!(p.shorthand));
+                        n.insert("computed".into(), json!(computed));
+                        n.insert("key".into(), key);
+                        n.insert("value".into(), expr(&p.value));
+                        n.insert(
+                            "kind".into(),
+                            json!(match p.kind {
+                                PropKind::Init => "init",
+                                PropKind::Get => "get",
+                                PropKind::Set => "set",
+                            }),
+                        );
+                        Value::Object(n)
+                    }
+                    ObjectMember::Spread { argument, loc } => spread(expr(argument), loc),
+                })
+                .collect(),
+        ),
+    );
+    n
+}
+
+fn update_expr(op: &UpdateOp, prefix: bool, argument: &Expr, loc: Loc) -> Map<String, Value> {
+    let mut n = node("UpdateExpression", loc);
+    n.insert(
+        "operator".into(),
+        json!(match op {
+            UpdateOp::Increment => "++",
+            UpdateOp::Decrement => "--",
+        }),
+    );
+    n.insert("prefix".into(), json!(prefix));
+    n.insert("argument".into(), expr(argument));
+    n
 }
 
 fn pat(p: &Pat) -> Value {

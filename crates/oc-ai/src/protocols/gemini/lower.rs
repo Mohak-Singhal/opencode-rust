@@ -11,7 +11,7 @@ use crate::protocols::shared::{
     ToolChoiceMode, fit_thinking_budget, flatten_tool_request, match_tool_choice, tool_result_text,
     unsupported_content, wrapped_system_update,
 };
-use crate::types::{ContentPart, LLMRequest, ProviderMetadata, Role, ToolResultValue};
+use crate::types::{ContentPart, LLMRequest, Message, ProviderMetadata, Role, ToolResultValue};
 use serde_json::{Value, json};
 
 fn signature(pm: Option<&ProviderMetadata>, key: &str) -> Option<String> {
@@ -37,6 +37,168 @@ fn has_function_response(content: &Value) -> bool {
         .unwrap_or(false)
 }
 
+fn push_pending_media(contents: &mut Vec<Value>, media: Vec<Value>) {
+    let mut parts = vec![json!({"text": "Attached media from tool result:"})];
+    parts.extend(media);
+    contents.push(json!({"role": "user", "parts": parts}));
+}
+
+/// A system update becomes user text, merged into a preceding plain user turn.
+fn lower_system_update(contents: &mut Vec<Value>, message: &Message) -> Result<(), AIError> {
+    let part = wrapped_system_update("Gemini", message)?;
+    let merge = contents
+        .last()
+        .map(|c| c.get("role").and_then(Value::as_str) == Some("user") && !has_function_response(c))
+        .unwrap_or(false);
+    if merge {
+        let last = contents.last_mut().unwrap();
+        match last.get_mut("parts").and_then(Value::as_array_mut) {
+            Some(parts) => parts.push(json!({"text": part.text})),
+            None => *last = json!({"role": "user", "parts": [{"text": part.text}]}),
+        }
+    } else {
+        contents.push(json!({"role": "user", "parts": [{"text": part.text}]}));
+    }
+    Ok(())
+}
+
+fn lower_user_message(message: &Message) -> Result<Value, AIError> {
+    let mut parts = vec![];
+    for part in &message.content {
+        match part {
+            ContentPart::Text(t) => parts.push(json!({"text": t.text})),
+            ContentPart::Media(m) => parts.push(media_part("Gemini", &m.media)?),
+            _ => {
+                return Err(unsupported_content(
+                    "Gemini",
+                    Role::User,
+                    &["text", "media"],
+                ));
+            }
+        }
+    }
+    Ok(json!({"role": "user", "parts": parts}))
+}
+
+fn lower_model_message(message: &Message, key: &str, omit_ids: bool) -> Result<Value, AIError> {
+    let mut parts = vec![];
+    let mut has_signed = false;
+    for part in &message.content {
+        match part {
+            ContentPart::Text(t) => {
+                let mut o = Object::new();
+                o.insert("text".into(), json!(t.text));
+                parts.push(with_sig(o, signature(t.provider_metadata.as_ref(), key)));
+            }
+            ContentPart::Media(m) => {
+                let lowered = media_part("Gemini", &m.media)?;
+                parts.push(with_sig(
+                    lowered.as_object().unwrap().clone(),
+                    signature(m.provider_metadata.as_ref(), key),
+                ));
+            }
+            ContentPart::Reasoning(r) => {
+                let mut o = Object::new();
+                o.insert("text".into(), json!(r.text));
+                o.insert("thought".into(), json!(true));
+                parts.push(with_sig(o, signature(r.provider_metadata.as_ref(), key)));
+            }
+            ContentPart::ToolCall(c) => {
+                let mut call = Object::new();
+                if !omit_ids {
+                    call.insert("id".into(), json!(c.id));
+                }
+                call.insert("name".into(), json!(c.name));
+                if !c.input.is_null() {
+                    call.insert("args".into(), c.input.clone());
+                }
+                let sig = signature(c.provider_metadata.as_ref(), key);
+                let resolved = sig.clone().or_else(|| {
+                    (!has_signed).then(|| SKIP_THOUGHT_SIGNATURE_VALIDATOR.to_string())
+                });
+                let mut o = Object::new();
+                o.insert("functionCall".into(), Value::Object(call));
+                parts.push(with_sig(o, resolved));
+                if sig.is_some() {
+                    has_signed = true;
+                }
+            }
+            _ => {
+                return Err(unsupported_content(
+                    "Gemini",
+                    Role::Assistant,
+                    &["text", "reasoning", "tool-call", "media"],
+                ));
+            }
+        }
+    }
+    Ok(json!({"role": "model", "parts": parts}))
+}
+
+/// Lower tool results to `functionResponse` parts, deferring media that cannot nest into `pending_media`.
+fn lower_tool_results(
+    message: &Message,
+    omit_ids: bool,
+    legacy: bool,
+    pending_media: &mut Option<Vec<Value>>,
+    contents: &mut Vec<Value>,
+) -> Result<(), AIError> {
+    let mut parts = vec![];
+    for part in &message.content {
+        let ContentPart::ToolResult(r) = part else {
+            return Err(unsupported_content("Gemini", Role::Tool, &["tool-result"]));
+        };
+        let mut response = Object::new();
+        if !omit_ids {
+            response.insert("id".into(), json!(r.id));
+        }
+        response.insert("name".into(), json!(r.name));
+        match &r.result {
+            ToolResultValue::Content(items) => {
+                let (texts, files) = shared::content_text_and_files(items);
+                let mut media = vec![];
+                for (uri, mime, name) in files {
+                    let value = media_part("Gemini", &tool_media(uri, mime, name))?;
+                    // Nested fileData can be accepted without the model seeing the video, even on
+                    // newer Gemini models.
+                    if legacy || value.get("fileData").is_some() {
+                        pending_media.get_or_insert_with(Vec::new).push(value);
+                    } else {
+                        media.push(value);
+                    }
+                }
+                response.insert(
+                    "response".into(),
+                    json!({"name": r.name, "content": texts.join("\n")}),
+                );
+                if !media.is_empty() {
+                    response.insert("parts".into(), Value::Array(media));
+                }
+            }
+            other => {
+                response.insert(
+                    "response".into(),
+                    json!({"name": r.name, "content": tool_result_text(other)}),
+                );
+            }
+        }
+        parts.push(json!({"functionResponse": response}));
+    }
+    let merge = contents
+        .last()
+        .map(|c| c.get("role").and_then(Value::as_str) == Some("user") && has_function_response(c))
+        .unwrap_or(false);
+    if merge {
+        contents.last_mut().unwrap()["parts"]
+            .as_array_mut()
+            .unwrap()
+            .extend(parts);
+    } else {
+        contents.push(json!({"role": "user", "parts": parts}));
+    }
+    Ok(())
+}
+
 fn lower_messages(request: &LLMRequest) -> Result<Vec<Value>, AIError> {
     let mut contents: Vec<Value> = vec![];
     let key = request.metadata_key();
@@ -48,165 +210,25 @@ fn lower_messages(request: &LLMRequest) -> Result<Vec<Value>, AIError> {
         if message.role != Role::Tool
             && let Some(media) = pending_media.take()
         {
-            let mut parts = vec![json!({"text": "Attached media from tool result:"})];
-            parts.extend(media);
-            contents.push(json!({"role": "user", "parts": parts}));
+            push_pending_media(&mut contents, media);
         }
         match message.role {
             Role::System => {
-                let part = wrapped_system_update("Gemini", message)?;
-                let merge = contents
-                    .last()
-                    .map(|c| {
-                        c.get("role").and_then(Value::as_str) == Some("user")
-                            && !has_function_response(c)
-                    })
-                    .unwrap_or(false);
-                if merge {
-                    let last = contents.last_mut().unwrap();
-                    match last.get_mut("parts").and_then(Value::as_array_mut) {
-                        Some(parts) => parts.push(json!({"text": part.text})),
-                        None => *last = json!({"role": "user", "parts": [{"text": part.text}]}),
-                    }
-                } else {
-                    contents.push(json!({"role": "user", "parts": [{"text": part.text}]}));
-                }
+                lower_system_update(&mut contents, message)?;
             }
             Role::User => {
-                let mut parts = vec![];
-                for part in &message.content {
-                    match part {
-                        ContentPart::Text(t) => parts.push(json!({"text": t.text})),
-                        ContentPart::Media(m) => parts.push(media_part("Gemini", &m.media)?),
-                        _ => {
-                            return Err(unsupported_content(
-                                "Gemini",
-                                Role::User,
-                                &["text", "media"],
-                            ));
-                        }
-                    }
-                }
-                contents.push(json!({"role": "user", "parts": parts}));
+                contents.push(lower_user_message(message)?);
             }
             Role::Assistant => {
-                let mut parts = vec![];
-                let mut has_signed = false;
-                for part in &message.content {
-                    match part {
-                        ContentPart::Text(t) => {
-                            let mut o = Object::new();
-                            o.insert("text".into(), json!(t.text));
-                            parts.push(with_sig(o, signature(t.provider_metadata.as_ref(), &key)));
-                        }
-                        ContentPart::Media(m) => {
-                            let lowered = media_part("Gemini", &m.media)?;
-                            parts.push(with_sig(
-                                lowered.as_object().unwrap().clone(),
-                                signature(m.provider_metadata.as_ref(), &key),
-                            ));
-                        }
-                        ContentPart::Reasoning(r) => {
-                            let mut o = Object::new();
-                            o.insert("text".into(), json!(r.text));
-                            o.insert("thought".into(), json!(true));
-                            parts.push(with_sig(o, signature(r.provider_metadata.as_ref(), &key)));
-                        }
-                        ContentPart::ToolCall(c) => {
-                            let mut call = Object::new();
-                            if !omit_ids {
-                                call.insert("id".into(), json!(c.id));
-                            }
-                            call.insert("name".into(), json!(c.name));
-                            if !c.input.is_null() {
-                                call.insert("args".into(), c.input.clone());
-                            }
-                            let sig = signature(c.provider_metadata.as_ref(), &key);
-                            let resolved = sig.clone().or_else(|| {
-                                (!has_signed).then(|| SKIP_THOUGHT_SIGNATURE_VALIDATOR.to_string())
-                            });
-                            let mut o = Object::new();
-                            o.insert("functionCall".into(), Value::Object(call));
-                            parts.push(with_sig(o, resolved));
-                            if sig.is_some() {
-                                has_signed = true;
-                            }
-                        }
-                        _ => {
-                            return Err(unsupported_content(
-                                "Gemini",
-                                Role::Assistant,
-                                &["text", "reasoning", "tool-call", "media"],
-                            ));
-                        }
-                    }
-                }
-                contents.push(json!({"role": "model", "parts": parts}));
+                contents.push(lower_model_message(message, &key, omit_ids)?);
             }
             Role::Tool => {
-                let mut parts = vec![];
-                for part in &message.content {
-                    let ContentPart::ToolResult(r) = part else {
-                        return Err(unsupported_content("Gemini", Role::Tool, &["tool-result"]));
-                    };
-                    let mut response = Object::new();
-                    if !omit_ids {
-                        response.insert("id".into(), json!(r.id));
-                    }
-                    response.insert("name".into(), json!(r.name));
-                    match &r.result {
-                        ToolResultValue::Content(items) => {
-                            let (texts, files) = shared::content_text_and_files(items);
-                            let mut media = vec![];
-                            for (uri, mime, name) in files {
-                                let value = media_part("Gemini", &tool_media(uri, mime, name))?;
-                                // Nested fileData can be accepted without the model seeing the video, even on
-                                // newer Gemini models.
-                                if legacy || value.get("fileData").is_some() {
-                                    pending_media.get_or_insert_with(Vec::new).push(value);
-                                } else {
-                                    media.push(value);
-                                }
-                            }
-                            response.insert(
-                                "response".into(),
-                                json!({"name": r.name, "content": texts.join("\n")}),
-                            );
-                            if !media.is_empty() {
-                                response.insert("parts".into(), Value::Array(media));
-                            }
-                        }
-                        other => {
-                            response.insert(
-                                "response".into(),
-                                json!({"name": r.name, "content": tool_result_text(other)}),
-                            );
-                        }
-                    }
-                    parts.push(json!({"functionResponse": response}));
-                }
-                let merge = contents
-                    .last()
-                    .map(|c| {
-                        c.get("role").and_then(Value::as_str) == Some("user")
-                            && has_function_response(c)
-                    })
-                    .unwrap_or(false);
-                if merge {
-                    contents.last_mut().unwrap()["parts"]
-                        .as_array_mut()
-                        .unwrap()
-                        .extend(parts);
-                } else {
-                    contents.push(json!({"role": "user", "parts": parts}));
-                }
+                lower_tool_results(message, omit_ids, legacy, &mut pending_media, &mut contents)?;
             }
         }
     }
     if let Some(media) = pending_media.take() {
-        let mut parts = vec![json!({"text": "Attached media from tool result:"})];
-        parts.extend(media);
-        contents.push(json!({"role": "user", "parts": parts}));
+        push_pending_media(&mut contents, media);
     }
     Ok(contents)
 }

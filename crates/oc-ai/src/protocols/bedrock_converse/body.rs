@@ -9,7 +9,7 @@ use crate::protocols::shared::{
     THINKING_BINDING_BETA, ToolChoiceMode, fit_thinking_budget, flatten_tool_request,
     match_tool_choice, supports_thinking_block_binding,
 };
-use crate::types::LLMRequest;
+use crate::types::{GenerationOptions, LLMRequest, ToolDefinition};
 use indexmap::IndexMap;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -159,40 +159,12 @@ fn effort_fields(model_id: &str, effort: &str) -> (&'static str, Value) {
     )
 }
 
-/// Ordered Bedrock Converse body.
-pub fn body(request: &LLMRequest) -> Result<Value, AIError> {
-    // Upstream `Protocol.make` flattens tool namespaces once before `body.from` for protocols without native ones.
-    let flat_request = shared::flatten_request(request);
-    let request = &flat_request;
-    let tool_choice = match &request.tool_choice {
-        None => None,
-        Some(c) => match match_tool_choice(NAME, c)? {
-            ToolChoiceMode::Auto => Some(json!({"auto": {}})),
-            ToolChoiceMode::None => None,
-            ToolChoiceMode::Required => Some(json!({"any": {}})),
-            ToolChoiceMode::Tool(name) => Some(json!({"tool": {"name": name}})),
-        },
-    };
-    let (tools, flattened) = flatten_tool_request(request);
-    let g = request.generation_options();
-    let options = decode_options(request)?;
-    let high_effort = http_body_path(
-        request,
-        &[
-            "additionalModelRequestFields",
-            "reasoningConfig",
-            "maxReasoningEffort",
-        ],
-    )
-    .and_then(Value::as_str)
-        == Some("high");
-    let max_tokens = if NOVA2.is_match(&request.model.id)
-        && (options.effort.as_deref() == Some("high") || high_effort)
-    {
-        None
-    } else {
-        g.max_tokens
-    };
+/// The `thinking` object for additionalModelRequestFields, with block binding when supported.
+fn resolve_thinking(
+    request: &LLMRequest,
+    options: &Options,
+    max_tokens: Option<f64>,
+) -> Option<Object> {
     let mut thinking: Option<Object> = match &options.thinking {
         Some(Thinking::Enabled(budget)) => {
             let mut o = Object::new();
@@ -240,12 +212,19 @@ pub fn body(request: &LLMRequest) -> Result<Value, AIError> {
         );
         thinking = Some(t);
     }
-    let mut cache = CacheBudget::new(&request.model.id, request.compat().cache_format.as_deref());
-    let tool_config = if tools.is_empty() {
+    thinking
+}
+
+fn lower_tool_config(
+    tools: &[ToolDefinition],
+    tool_choice: Option<Value>,
+    cache: &mut CacheBudget,
+) -> Option<Value> {
+    if tools.is_empty() {
         None
     } else {
         let mut lowered = vec![];
-        for t in &tools {
+        for t in tools {
             let mut spec = Object::new();
             spec.insert("name".into(), json!(t.name));
             if !t.description.trim().is_empty() {
@@ -266,7 +245,104 @@ pub fn body(request: &LLMRequest) -> Result<Value, AIError> {
             o.insert("toolChoice".into(), c);
         }
         Some(Value::Object(o))
+    }
+}
+
+fn inference_config(g: &GenerationOptions, max_tokens: Option<f64>) -> Option<Value> {
+    let stop_empty = g.stop.as_ref().map(|s| s.is_empty()).unwrap_or(true);
+    if max_tokens.is_none() && g.temperature.is_none() && g.top_p.is_none() && stop_empty {
+        None
+    } else {
+        let mut o = Object::new();
+        if let Some(m) = max_tokens {
+            o.insert("maxTokens".into(), num(m));
+        }
+        if let Some(t) = g.temperature {
+            o.insert("temperature".into(), num(t));
+        }
+        if let Some(t) = g.top_p {
+            o.insert("topP".into(), num(t));
+        }
+        if let Some(s) = &g.stop {
+            o.insert("stopSequences".into(), json!(s));
+        }
+        Some(Value::Object(o))
+    }
+}
+
+/// Converse's base inferenceConfig has no topK, thinking or effort; models accept them as model-specific
+/// fields, so they go through additionalModelRequestFields.
+fn additional_fields(
+    g: &GenerationOptions,
+    thinking: Option<Object>,
+    effort: Option<&str>,
+    model_id: &str,
+) -> Option<Value> {
+    {
+        let mut o = Object::new();
+        if let Some(k) = g.top_k {
+            o.insert("top_k".into(), num(k));
+        }
+        let binding = thinking
+            .as_ref()
+            .map(|t| t.contains_key("block_binding"))
+            .unwrap_or(false);
+        if let Some(t) = thinking {
+            o.insert("thinking".into(), Value::Object(t));
+        }
+        if let Some(effort) = effort {
+            let (key, value) = effort_fields(model_id, effort);
+            o.insert(key.into(), value);
+        }
+        // Converse takes Anthropic betas in the body, and Bedrock rejects `block_binding` without this one.
+        if binding {
+            o.insert("anthropic_beta".into(), json!([THINKING_BINDING_BETA]));
+        }
+        if o.is_empty() {
+            None
+        } else {
+            Some(Value::Object(o))
+        }
+    }
+}
+
+/// Ordered Bedrock Converse body.
+pub fn body(request: &LLMRequest) -> Result<Value, AIError> {
+    // Upstream `Protocol.make` flattens tool namespaces once before `body.from` for protocols without native ones.
+    let flat_request = shared::flatten_request(request);
+    let request = &flat_request;
+    let tool_choice = match &request.tool_choice {
+        None => None,
+        Some(c) => match match_tool_choice(NAME, c)? {
+            ToolChoiceMode::Auto => Some(json!({"auto": {}})),
+            ToolChoiceMode::None => None,
+            ToolChoiceMode::Required => Some(json!({"any": {}})),
+            ToolChoiceMode::Tool(name) => Some(json!({"tool": {"name": name}})),
+        },
     };
+    let (tools, flattened) = flatten_tool_request(request);
+    let g = request.generation_options();
+    let options = decode_options(request)?;
+    let high_effort = http_body_path(
+        request,
+        &[
+            "additionalModelRequestFields",
+            "reasoningConfig",
+            "maxReasoningEffort",
+        ],
+    )
+    .and_then(Value::as_str)
+        == Some("high");
+    let max_tokens = if NOVA2.is_match(&request.model.id)
+        && (options.effort.as_deref() == Some("high") || high_effort)
+    {
+        None
+    } else {
+        g.max_tokens
+    };
+    let thinking = resolve_thinking(request, &options, max_tokens);
+    let mut cache = CacheBudget::new(&request.model.id, request.compat().cache_format.as_deref());
+    let tool_config = lower_tool_config(&tools, tool_choice, &mut cache);
     let system: Vec<Value> = request
         .system
         .iter()
@@ -280,54 +356,8 @@ pub fn body(request: &LLMRequest) -> Result<Value, AIError> {
             cache.dropped
         );
     }
-    let stop_empty = g.stop.as_ref().map(|s| s.is_empty()).unwrap_or(true);
-    let inference =
-        if max_tokens.is_none() && g.temperature.is_none() && g.top_p.is_none() && stop_empty {
-            None
-        } else {
-            let mut o = Object::new();
-            if let Some(m) = max_tokens {
-                o.insert("maxTokens".into(), num(m));
-            }
-            if let Some(t) = g.temperature {
-                o.insert("temperature".into(), num(t));
-            }
-            if let Some(t) = g.top_p {
-                o.insert("topP".into(), num(t));
-            }
-            if let Some(s) = &g.stop {
-                o.insert("stopSequences".into(), json!(s));
-            }
-            Some(Value::Object(o))
-        };
-    // Converse's base inferenceConfig has no topK, thinking or effort; models accept them as model-specific
-    // fields, so they go through additionalModelRequestFields.
-    let additional = {
-        let mut o = Object::new();
-        if let Some(k) = g.top_k {
-            o.insert("top_k".into(), num(k));
-        }
-        let binding = thinking
-            .as_ref()
-            .map(|t| t.contains_key("block_binding"))
-            .unwrap_or(false);
-        if let Some(t) = thinking {
-            o.insert("thinking".into(), Value::Object(t));
-        }
-        if let Some(effort) = &options.effort {
-            let (key, value) = effort_fields(&request.model.id, effort);
-            o.insert(key.into(), value);
-        }
-        // Converse takes Anthropic betas in the body, and Bedrock rejects `block_binding` without this one.
-        if binding {
-            o.insert("anthropic_beta".into(), json!([THINKING_BINDING_BETA]));
-        }
-        if o.is_empty() {
-            None
-        } else {
-            Some(Value::Object(o))
-        }
-    };
+    let inference = inference_config(&g, max_tokens);
+    let additional = additional_fields(&g, thinking, options.effort.as_deref(), &request.model.id);
     let guardrail = options.guardrail.map(|g| {
         let mut o = Object::new();
         o.insert("guardrailIdentifier".into(), g["identifier"].clone());

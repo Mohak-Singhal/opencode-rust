@@ -1,7 +1,9 @@
 //! `protocols/google-images.ts`: Gemini image models through `generateContent` (Gemini API and Vertex).
 
 use super::input;
-use super::{ImageModel, ImageProtocol, ImageRequest, ImageResponse, RouteInput, token_usage};
+use super::{
+    ImageModel, ImageProtocol, ImageRequest, ImageResponse, RouteInput, TokenUsage, token_usage,
+};
 use crate::error::AIError;
 use crate::json::{Object, merge_records};
 use crate::media::{MediaAsset, MediaKind, MediaSource};
@@ -141,156 +143,15 @@ impl ImageProtocol for GoogleImages {
         let decoded: Document = IDENTITY.decode_json(response)?;
         let invalid = |message: String| IDENTITY.invalid(response, message);
         let candidates = decoded.candidates.clone().unwrap_or_default();
-        let candidate_metadata: Vec<Value> = candidates
-            .iter()
-            .enumerate()
-            .map(|(index, candidate)| {
-                let parts: Vec<Value> = candidate
-                    .content
-                    .as_ref()
-                    .map(|c| c.parts.as_slice())
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|part| match &part.inline_data {
-                        None => object(&[
-                            ("type", Some(json!("text"))),
-                            ("text", part.text.clone().map(Value::String)),
-                            ("thought", part.thought.map(Value::Bool)),
-                            (
-                                "thoughtSignature",
-                                part.thought_signature.clone().map(Value::String),
-                            ),
-                        ]),
-                        Some(data) => object(&[
-                            ("type", Some(json!("inlineData"))),
-                            ("mediaType", Some(json!(data.mime_type))),
-                            ("thought", part.thought.map(Value::Bool)),
-                            (
-                                "thoughtSignature",
-                                part.thought_signature.clone().map(Value::String),
-                            ),
-                        ]),
-                    })
-                    .collect();
-                object(&[
-                    (
-                        "index",
-                        Some(crate::json::num(candidate.index.unwrap_or(index as f64))),
-                    ),
-                    (
-                        "finishReason",
-                        candidate.finish_reason.clone().map(Value::String),
-                    ),
-                    (
-                        "finishMessage",
-                        candidate.finish_message.clone().map(Value::String),
-                    ),
-                    ("safetyRatings", candidate.safety_ratings.clone()),
-                    ("citationMetadata", candidate.citation_metadata.clone()),
-                    ("groundingMetadata", candidate.grounding_metadata.clone()),
-                    ("parts", Some(Value::Array(parts))),
-                ])
-            })
-            .collect();
-        let mut images = vec![];
-        for (candidate_index, candidate) in candidates.iter().enumerate() {
-            let parts = candidate
-                .content
-                .as_ref()
-                .map(|c| c.parts.as_slice())
-                .unwrap_or_default();
-            for (part_index, part) in parts.iter().enumerate() {
-                // Thought parts are drafts; only non-thought inline data is a final image.
-                let Some(data) = &part.inline_data else {
-                    continue;
-                };
-                if part.thought == Some(true) {
-                    continue;
-                }
-                let mut asset = input::decoded_asset(
-                    &invalid,
-                    &format!(
-                        "{} candidate {candidate_index} part {part_index}",
-                        IDENTITY.name
-                    ),
-                    &data.data,
-                    Some(&data.mime_type),
-                )?;
-                let mut google = Object::new();
-                google.insert(
-                    "candidateIndex".into(),
-                    crate::json::num(candidate.index.unwrap_or(candidate_index as f64)),
-                );
-                google.insert("partIndex".into(), json!(part_index));
-                for (key, value) in [
-                    (
-                        "finishReason",
-                        candidate.finish_reason.clone().map(Value::String),
-                    ),
-                    ("safetyRatings", candidate.safety_ratings.clone()),
-                    ("citationMetadata", candidate.citation_metadata.clone()),
-                    ("groundingMetadata", candidate.grounding_metadata.clone()),
-                    (
-                        "thoughtSignature",
-                        part.thought_signature.clone().map(Value::String),
-                    ),
-                ] {
-                    if let Some(v) = value {
-                        google.insert(key.into(), v);
-                    }
-                }
-                let mut metadata = Object::new();
-                metadata.insert("google".into(), Value::Object(google));
-                asset.provider_metadata = Some(metadata);
-                images.push(asset);
-            }
-        }
+        let candidate_metadata = candidate_metadata(&candidates);
+        let images = final_images(&candidates, &invalid)?;
         if images.is_empty() {
-            let reasons: Vec<&str> = candidates
-                .iter()
-                .filter_map(|c| c.finish_reason.as_deref())
-                .collect();
-            // Safety and recitation stops are Google refusing the prompt, not a malformed response.
-            if reasons.iter().any(|r| content_filtered(r)) {
-                return Err(IDENTITY.content_policy(
-                    response,
-                    format!(
-                        "{} withheld its images (finish reasons: {})",
-                        IDENTITY.name,
-                        reasons.join(", ")
-                    ),
-                ));
-            }
-            return Err(invalid(format!(
-                "{} returned no final images{}; inspect body for prompt feedback and candidate details",
-                IDENTITY.name,
-                if reasons.is_empty() {
-                    String::new()
-                } else {
-                    format!(" (finish reasons: {})", reasons.join(", "))
-                }
-            )));
+            return Err(no_images_error(response, &candidates, &invalid));
         }
-        let usage = decoded.usage_metadata.as_ref().and_then(|u| {
-            let num = |key: &str| u.get(key).and_then(Value::as_f64);
-            let input = num("promptTokenCount");
-            let thoughts = num("thoughtsTokenCount");
-            let output = num("candidatesTokenCount").map(|c| c + thoughts.unwrap_or(0.0));
-            let mut details = Object::new();
-            if let Some(t) = thoughts {
-                details.insert("reasoningTokens".into(), crate::json::num(t));
-            }
-            if let Some(c) = num("cachedContentTokenCount") {
-                details.insert("cacheReadInputTokens".into(), crate::json::num(c));
-            }
-            details.insert("google".into(), Value::Object(u.clone()));
-            token_usage(
-                input,
-                output,
-                total_tokens(input, output, num("totalTokenCount")),
-                Some(details),
-            )
-        });
+        let usage = decoded
+            .usage_metadata
+            .as_ref()
+            .and_then(usage_from_metadata);
         let google = object(&[
             (
                 "modelVersion",
@@ -308,6 +169,174 @@ impl ImageProtocol for GoogleImages {
             provider_metadata: Some(metadata),
         })
     }
+}
+
+fn candidate_metadata(candidates: &[Candidate]) -> Vec<Value> {
+    candidates
+        .iter()
+        .enumerate()
+        .map(|(index, candidate)| {
+            let parts: Vec<Value> = candidate
+                .content
+                .as_ref()
+                .map(|c| c.parts.as_slice())
+                .unwrap_or_default()
+                .iter()
+                .map(|part| match &part.inline_data {
+                    None => object(&[
+                        ("type", Some(json!("text"))),
+                        ("text", part.text.clone().map(Value::String)),
+                        ("thought", part.thought.map(Value::Bool)),
+                        (
+                            "thoughtSignature",
+                            part.thought_signature.clone().map(Value::String),
+                        ),
+                    ]),
+                    Some(data) => object(&[
+                        ("type", Some(json!("inlineData"))),
+                        ("mediaType", Some(json!(data.mime_type))),
+                        ("thought", part.thought.map(Value::Bool)),
+                        (
+                            "thoughtSignature",
+                            part.thought_signature.clone().map(Value::String),
+                        ),
+                    ]),
+                })
+                .collect();
+            object(&[
+                (
+                    "index",
+                    Some(crate::json::num(candidate.index.unwrap_or(index as f64))),
+                ),
+                (
+                    "finishReason",
+                    candidate.finish_reason.clone().map(Value::String),
+                ),
+                (
+                    "finishMessage",
+                    candidate.finish_message.clone().map(Value::String),
+                ),
+                ("safetyRatings", candidate.safety_ratings.clone()),
+                ("citationMetadata", candidate.citation_metadata.clone()),
+                ("groundingMetadata", candidate.grounding_metadata.clone()),
+                ("parts", Some(Value::Array(parts))),
+            ])
+        })
+        .collect()
+}
+
+/// Non-thought inline images across all candidates, each with Google metadata attached.
+fn final_images(
+    candidates: &[Candidate],
+    invalid: &dyn Fn(String) -> AIError,
+) -> Result<Vec<MediaAsset>, AIError> {
+    let mut images = vec![];
+    for (candidate_index, candidate) in candidates.iter().enumerate() {
+        let parts = candidate
+            .content
+            .as_ref()
+            .map(|c| c.parts.as_slice())
+            .unwrap_or_default();
+        for (part_index, part) in parts.iter().enumerate() {
+            // Thought parts are drafts; only non-thought inline data is a final image.
+            let Some(data) = &part.inline_data else {
+                continue;
+            };
+            if part.thought == Some(true) {
+                continue;
+            }
+            let mut asset = input::decoded_asset(
+                &invalid,
+                &format!(
+                    "{} candidate {candidate_index} part {part_index}",
+                    IDENTITY.name
+                ),
+                &data.data,
+                Some(&data.mime_type),
+            )?;
+            let mut google = Object::new();
+            google.insert(
+                "candidateIndex".into(),
+                crate::json::num(candidate.index.unwrap_or(candidate_index as f64)),
+            );
+            google.insert("partIndex".into(), json!(part_index));
+            for (key, value) in [
+                (
+                    "finishReason",
+                    candidate.finish_reason.clone().map(Value::String),
+                ),
+                ("safetyRatings", candidate.safety_ratings.clone()),
+                ("citationMetadata", candidate.citation_metadata.clone()),
+                ("groundingMetadata", candidate.grounding_metadata.clone()),
+                (
+                    "thoughtSignature",
+                    part.thought_signature.clone().map(Value::String),
+                ),
+            ] {
+                if let Some(v) = value {
+                    google.insert(key.into(), v);
+                }
+            }
+            let mut metadata = Object::new();
+            metadata.insert("google".into(), Value::Object(google));
+            asset.provider_metadata = Some(metadata);
+            images.push(asset);
+        }
+    }
+    Ok(images)
+}
+
+/// The error for a response with no final images: a content-policy refusal or an invalid response.
+fn no_images_error(
+    response: &MediaResponse,
+    candidates: &[Candidate],
+    invalid: &dyn Fn(String) -> AIError,
+) -> AIError {
+    let reasons: Vec<&str> = candidates
+        .iter()
+        .filter_map(|c| c.finish_reason.as_deref())
+        .collect();
+    // Safety and recitation stops are Google refusing the prompt, not a malformed response.
+    if reasons.iter().any(|r| content_filtered(r)) {
+        return IDENTITY.content_policy(
+            response,
+            format!(
+                "{} withheld its images (finish reasons: {})",
+                IDENTITY.name,
+                reasons.join(", ")
+            ),
+        );
+    }
+    invalid(format!(
+        "{} returned no final images{}; inspect body for prompt feedback and candidate details",
+        IDENTITY.name,
+        if reasons.is_empty() {
+            String::new()
+        } else {
+            format!(" (finish reasons: {})", reasons.join(", "))
+        }
+    ))
+}
+
+fn usage_from_metadata(u: &Object) -> Option<TokenUsage> {
+    let num = |key: &str| u.get(key).and_then(Value::as_f64);
+    let input = num("promptTokenCount");
+    let thoughts = num("thoughtsTokenCount");
+    let output = num("candidatesTokenCount").map(|c| c + thoughts.unwrap_or(0.0));
+    let mut details = Object::new();
+    if let Some(t) = thoughts {
+        details.insert("reasoningTokens".into(), crate::json::num(t));
+    }
+    if let Some(c) = num("cachedContentTokenCount") {
+        details.insert("cacheReadInputTokens".into(), crate::json::num(c));
+    }
+    details.insert("google".into(), Value::Object(u.clone()));
+    token_usage(
+        input,
+        output,
+        total_tokens(input, output, num("totalTokenCount")),
+        Some(details),
+    )
 }
 
 fn object(entries: &[(&str, Option<Value>)]) -> Value {

@@ -148,7 +148,13 @@ impl ResponseState {
 
     /// Fold one event (`LLMResponse.reduce`).
     pub fn reduce(&mut self, event: LLMEvent) {
-        match &event {
+        self.record_usage_and_finish(&event);
+        self.apply_event(&event);
+        self.events.push(event);
+    }
+
+    fn record_usage_and_finish(&mut self, event: &LLMEvent) {
+        match event {
             LLMEvent::Finish { usage, reason, .. } => {
                 if usage.is_some() {
                     self.usage = usage.clone();
@@ -166,7 +172,27 @@ impl ResponseState {
                 }
             }
         }
-        match &event {
+    }
+
+    fn tool_input_entry(
+        &mut self,
+        id: &str,
+        name: &str,
+        namespace: &Option<String>,
+    ) -> &mut ToolInputAssembly {
+        self.tool_inputs
+            .entry(id.to_string())
+            .or_insert_with(|| ToolInputAssembly {
+                name: name.to_string(),
+                namespace: namespace.clone(),
+                text: String::new(),
+                provider_metadata: None,
+            })
+    }
+
+    /// Fold the event's content into the assembled message and tool inputs.
+    fn apply_event(&mut self, event: &LLMEvent) {
+        match event {
             LLMEvent::Compaction(part) => self
                 .message
                 .content
@@ -223,15 +249,7 @@ impl ResponseState {
                 text,
                 ..
             } => {
-                let entry =
-                    self.tool_inputs
-                        .entry(id.clone())
-                        .or_insert_with(|| ToolInputAssembly {
-                            name: name.clone(),
-                            namespace: namespace.clone(),
-                            text: String::new(),
-                            provider_metadata: None,
-                        });
+                let entry = self.tool_input_entry(id, name, namespace);
                 entry.text.push_str(text);
             }
             LLMEvent::ToolInputEnd {
@@ -240,15 +258,7 @@ impl ResponseState {
                 namespace,
                 provider_metadata,
             } => {
-                let entry =
-                    self.tool_inputs
-                        .entry(id.clone())
-                        .or_insert_with(|| ToolInputAssembly {
-                            name: name.clone(),
-                            namespace: namespace.clone(),
-                            text: String::new(),
-                            provider_metadata: None,
-                        });
+                let entry = self.tool_input_entry(id, name, namespace);
                 entry.name = name.clone();
                 entry.namespace = namespace.clone();
                 if provider_metadata.is_some() {
@@ -316,7 +326,6 @@ impl ResponseState {
             }
             _ => {}
         }
-        self.events.push(event);
     }
 
     /// Completed response only after a terminal finish or provider error.

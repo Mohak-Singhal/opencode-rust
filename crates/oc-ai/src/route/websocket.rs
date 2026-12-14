@@ -452,18 +452,8 @@ fn header_name_ok(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
-/// `WebSocketTransport.open`: connect with the handshake headers, through the proxy the process environment
-/// selects ([`proxy`]).
-pub async fn open(url: &str, headers: &Headers) -> Result<WebSocketConnection, AIError> {
-    open_with_env(url, headers, &proxy::process_env).await
-}
-
-/// [`open`] with an explicit environment lookup for the proxy variables.
-pub async fn open_with_env(
-    url: &str,
-    headers: &Headers,
-    env: proxy::Env<'_>,
-) -> Result<WebSocketConnection, AIError> {
+/// The checks `new WebSocket` makes synchronously, returning the parsed URL.
+fn validate_request(url: &str, headers: &Headers) -> Result<url::Url, AIError> {
     // The constructor's synchronous checks (`new WebSocket` throws; upstream reports the exception's message).
     let parsed = url::Url::parse(url)
         .map_err(|_| connect_error(url, format!("Invalid url for WebSocket {url}")))?;
@@ -490,87 +480,99 @@ pub async fn open_with_env(
             ));
         }
     }
-    let upgraded =
-        client::connect(&parsed, headers, env)
-            .await
-            .map_err(|failure| match failure {
-                client::ConnectFailure::Thrown(message) => connect_error(url, message),
-                // Bun puts the system code (ENOTFOUND, ECONNREFUSED) on the event's error; it is lifted like HTTP failures do.
-                client::ConnectFailure::Failed(failure) => transport_error(
-                    format!(
-                        "Failed to open WebSocket: WebSocket connection to '{parsed}' failed: {}",
-                        failure.text
-                    ),
-                    TransportOperation::Request,
-                    WsError {
-                        url: Some(url),
-                        code: failure.code,
-                        phase: Some("connect"),
-                        delivery: Some("not-sent"),
-                        ..Default::default()
-                    },
-                ),
-            })?;
-    let deflate = upgraded.deflate;
-    let (mut source, sink) = tokio::io::split(upgraded.io);
-    let sink = Arc::new(tokio::sync::Mutex::new(Some(client::Writer {
-        io: sink,
-        deflate: deflate.map(client::Compressor::new),
-    })));
-    let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
-    let budget = ByteBudget::new();
-    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let read_url = url.to_string();
-    let message_url = parsed.to_string();
-    let read_closed = closed.clone();
-    let read_sink = sink.clone();
-    let mut frames = client::Reader::new(upgraded.leftover, deflate);
-    let read_budget = budget.clone();
-    let reader = tokio::spawn(async move {
-        let close_error = |code: u16, reason: String| {
-            transport_error(
-                format!("WebSocket closed with code {code}"),
-                TransportOperation::Read,
-                WsError {
-                    url: Some(&read_url),
-                    code: Some(&code.to_string()),
-                    phase: Some("close"),
-                    body: Some(reason),
-                    ..Default::default()
-                },
-            )
-        };
-        // Ends the socket from this side: a close frame (when there is one to send), then the write half.
-        let finish = |close: Option<(u16, String)>| {
-            read_closed.store(true, std::sync::atomic::Ordering::SeqCst);
-            let sink = read_sink.clone();
-            async move {
-                if let Some(mut sink) = sink.lock().await.take() {
-                    if let Some((code, reason)) = close {
-                        let mut payload = code.to_be_bytes().to_vec();
-                        payload.extend_from_slice(reason.as_bytes());
-                        let _ = sink.control(client::OP_CLOSE, &payload).await;
-                    }
-                    let _ = sink.io.shutdown().await;
+    Ok(parsed)
+}
+
+fn connect_failure_error(url: &str, parsed: &url::Url, failure: client::ConnectFailure) -> AIError {
+    match failure {
+        client::ConnectFailure::Thrown(message) => connect_error(url, message),
+        // Bun puts the system code (ENOTFOUND, ECONNREFUSED) on the event's error; it is lifted like HTTP failures do.
+        client::ConnectFailure::Failed(failure) => transport_error(
+            format!(
+                "Failed to open WebSocket: WebSocket connection to '{parsed}' failed: {}",
+                failure.text
+            ),
+            TransportOperation::Request,
+            WsError {
+                url: Some(url),
+                code: failure.code,
+                phase: Some("connect"),
+                delivery: Some("not-sent"),
+                ..Default::default()
+            },
+        ),
+    }
+}
+
+/// State the reader task owns besides the socket and frame parser.
+struct ReaderCtx {
+    read_url: String,
+    message_url: String,
+    read_closed: Arc<std::sync::atomic::AtomicBool>,
+    read_sink: Arc<tokio::sync::Mutex<Option<Sink>>>,
+    read_budget: Arc<ByteBudget>,
+    tx: mpsc::Sender<Result<WsMessage, AIError>>,
+}
+
+/// Reader task: parses inbound frames, answers pings, and forwards messages until the socket ends.
+async fn read_loop(
+    ctx: ReaderCtx,
+    mut source: tokio::io::ReadHalf<client::BoxIo>,
+    mut frames: client::Reader,
+) {
+    let ReaderCtx {
+        read_url,
+        message_url,
+        read_closed,
+        read_sink,
+        read_budget,
+        tx,
+    } = ctx;
+    let close_error = |code: u16, reason: String| {
+        transport_error(
+            format!("WebSocket closed with code {code}"),
+            TransportOperation::Read,
+            WsError {
+                url: Some(&read_url),
+                code: Some(&code.to_string()),
+                phase: Some("close"),
+                body: Some(reason),
+                ..Default::default()
+            },
+        )
+    };
+    // Ends the socket from this side: a close frame (when there is one to send), then the write half.
+    let finish = |close: Option<(u16, String)>| {
+        read_closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        let sink = read_sink.clone();
+        async move {
+            if let Some(mut sink) = sink.lock().await.take() {
+                if let Some((code, reason)) = close {
+                    let mut payload = code.to_be_bytes().to_vec();
+                    payload.extend_from_slice(reason.as_bytes());
+                    let _ = sink.control(client::OP_CLOSE, &payload).await;
                 }
+                let _ = sink.io.shutdown().await;
             }
-        };
-        let too_large = |body: String| {
-            transport_error(
-                "WebSocket message exceeds the 16 MiB limit",
-                TransportOperation::Read,
-                WsError {
-                    url: Some(&read_url),
-                    code: Some("message-too-large"),
-                    phase: Some("receive"),
-                    body: Some(body),
-                    ..Default::default()
-                },
-            )
-        };
-        let mut chunk = vec![0u8; 64 * 1024];
-        loop {
-            let message = match frames.next_message() {
+        }
+    };
+    let too_large = |body: String| {
+        transport_error(
+            "WebSocket message exceeds the 16 MiB limit",
+            TransportOperation::Read,
+            WsError {
+                url: Some(&read_url),
+                code: Some("message-too-large"),
+                phase: Some("receive"),
+                body: Some(body),
+                ..Default::default()
+            },
+        )
+    };
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        let message =
+            match frames.next_message() {
                 Ok(Some(message)) => message,
                 Ok(None) => {
                     match source.read(&mut chunk).await {
@@ -606,56 +608,100 @@ pub async fn open_with_env(
                     return;
                 }
             };
-            match message {
-                client::Inbound::Text(text) => {
-                    // `rejectOversized`: the frame is refused and the socket closed with 1009.
-                    if text.len() > MAX_FRAME_BYTES {
-                        finish(Some((1009, "Message too large".into()))).await;
-                        read_budget.reserve(1).await;
-                        let _ = tx.send(Err(too_large(text))).await;
-                        return;
-                    }
-                    let n = text.len();
-                    read_budget.reserve(n).await;
-                    if tx.send(Ok(WsMessage::Text(text))).await.is_err() {
-                        read_budget.release(n);
-                        return;
-                    }
-                }
-                client::Inbound::Binary(bytes) => {
-                    if bytes.len() > MAX_FRAME_BYTES {
-                        finish(Some((1009, "Message too large".into()))).await;
-                        read_budget.reserve(1).await;
-                        let _ = tx
-                            .send(Err(too_large(String::from_utf8_lossy(&bytes).into_owned())))
-                            .await;
-                        return;
-                    }
-                    let n = bytes.len();
-                    read_budget.reserve(n).await;
-                    if tx.send(Ok(WsMessage::Binary(bytes))).await.is_err() {
-                        read_budget.release(n);
-                        return;
-                    }
-                }
-                client::Inbound::Ping(payload) => {
-                    if let Some(sink) = read_sink.lock().await.as_mut() {
-                        let _ = sink.control(client::OP_PONG, &payload).await;
-                    }
-                }
-                client::Inbound::Close(code, reason) => {
-                    finish(Some((
-                        if code == 1005 { 1000 } else { code },
-                        String::new(),
-                    )))
-                    .await;
+        match message {
+            client::Inbound::Text(text) => {
+                // `rejectOversized`: the frame is refused and the socket closed with 1009.
+                if text.len() > MAX_FRAME_BYTES {
+                    finish(Some((1009, "Message too large".into()))).await;
                     read_budget.reserve(1).await;
-                    let _ = tx.send(Err(close_error(code, reason))).await;
+                    let _ = tx.send(Err(too_large(text))).await;
+                    return;
+                }
+                let n = text.len();
+                read_budget.reserve(n).await;
+                if tx.send(Ok(WsMessage::Text(text))).await.is_err() {
+                    read_budget.release(n);
                     return;
                 }
             }
+            client::Inbound::Binary(bytes) => {
+                if bytes.len() > MAX_FRAME_BYTES {
+                    finish(Some((1009, "Message too large".into()))).await;
+                    read_budget.reserve(1).await;
+                    let _ = tx
+                        .send(Err(too_large(String::from_utf8_lossy(&bytes).into_owned())))
+                        .await;
+                    return;
+                }
+                let n = bytes.len();
+                read_budget.reserve(n).await;
+                if tx.send(Ok(WsMessage::Binary(bytes))).await.is_err() {
+                    read_budget.release(n);
+                    return;
+                }
+            }
+            client::Inbound::Ping(payload) => {
+                if let Some(sink) = read_sink.lock().await.as_mut() {
+                    let _ = sink.control(client::OP_PONG, &payload).await;
+                }
+            }
+            client::Inbound::Close(code, reason) => {
+                finish(Some((
+                    if code == 1005 { 1000 } else { code },
+                    String::new(),
+                )))
+                .await;
+                read_budget.reserve(1).await;
+                let _ = tx.send(Err(close_error(code, reason))).await;
+                return;
+            }
         }
-    });
+    }
+}
+
+/// `WebSocketTransport.open`: connect with the handshake headers, through the proxy the process environment
+/// selects ([`proxy`]).
+pub async fn open(url: &str, headers: &Headers) -> Result<WebSocketConnection, AIError> {
+    open_with_env(url, headers, &proxy::process_env).await
+}
+
+/// [`open`] with an explicit environment lookup for the proxy variables.
+pub async fn open_with_env(
+    url: &str,
+    headers: &Headers,
+    env: proxy::Env<'_>,
+) -> Result<WebSocketConnection, AIError> {
+    let parsed = validate_request(url, headers)?;
+    let upgraded = client::connect(&parsed, headers, env)
+        .await
+        .map_err(|failure| connect_failure_error(url, &parsed, failure))?;
+    let deflate = upgraded.deflate;
+    let (source, sink) = tokio::io::split(upgraded.io);
+    let sink = Arc::new(tokio::sync::Mutex::new(Some(client::Writer {
+        io: sink,
+        deflate: deflate.map(client::Compressor::new),
+    })));
+    let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
+    let budget = ByteBudget::new();
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let read_url = url.to_string();
+    let message_url = parsed.to_string();
+    let read_closed = closed.clone();
+    let read_sink = sink.clone();
+    let frames = client::Reader::new(upgraded.leftover, deflate);
+    let read_budget = budget.clone();
+    let reader = tokio::spawn(read_loop(
+        ReaderCtx {
+            read_url,
+            message_url,
+            read_closed,
+            read_sink,
+            read_budget,
+            tx,
+        },
+        source,
+        frames,
+    ));
     Ok(WebSocketConnection {
         url: url.to_string(),
         sink,

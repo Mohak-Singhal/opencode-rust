@@ -68,6 +68,129 @@ async fn walk(
 }
 
 impl Walk<'_> {
+    /// The value at `holder[key]` after awaiting promises, `toJSON` and the replacer; None when it is omitted.
+    async fn resolve_value(&self, holder: &Obj, key: &PropKey) -> JsResult<Option<Value>> {
+        let raw = get(holder, key)?;
+        if let Value::Object(o) = &raw
+            && o.is_promise()
+            && !self.boundary
+        {
+            return Err(invalid_data(
+                "JSON.stringify received an un-awaited Promise; await it first - e.g. `const result = await load(...)`.",
+            ));
+        }
+        let settled = match &raw {
+            Value::Object(o) if o.is_promise() => {
+                crate::interp::runner::await_value(self.rt, raw.clone(), None).await?
+            }
+            _ => raw,
+        };
+        let key_value = key.to_value();
+        let own = match &settled {
+            Value::Object(o) => {
+                let to_json = get(o, &PropKey::str("toJSON"))?;
+                if matches!(&to_json, Value::Object(f) if f.is_callable()) {
+                    call_value(
+                        self.rt,
+                        &to_json,
+                        settled.clone(),
+                        vec![key_value.clone()],
+                        self.site,
+                    )
+                    .await?
+                } else {
+                    settled
+                }
+            }
+            Value::BigInt(_) => {
+                let to_json = get(&self.rt.builtins.bigint, &PropKey::str("toJSON"))?;
+                if matches!(&to_json, Value::Object(f) if f.is_callable()) {
+                    call_value(
+                        self.rt,
+                        &to_json,
+                        settled.clone(),
+                        vec![key_value.clone()],
+                        self.site,
+                    )
+                    .await?
+                } else {
+                    settled
+                }
+            }
+            _ => settled,
+        };
+        let value = match self.replacer {
+            Some(r) => {
+                r(
+                    self.rt,
+                    vec![key_value, own],
+                    Value::Object(holder.clone()),
+                    self.site,
+                )
+                .await?
+            }
+            None => own,
+        };
+        if value.is_undefined() || value.js_typeof() == "function" {
+            return Ok(None);
+        }
+        Ok(Some(value))
+    }
+
+    /// Primitives become JSON directly (`Ok`); objects are returned for traversal (`Err`).
+    fn plain_json(&self, value: &Value) -> JsResult<Result<Json, Obj>> {
+        let o = match &value {
+            Value::Number(n) => return Ok(Ok(json_number(*n))),
+            Value::BigInt(_) => {
+                return Err(if self.boundary {
+                    invalid_data(
+                        "A BigInt cannot cross to the host; pass text instead, e.g. `String(n)`.",
+                    )
+                } else {
+                    type_error(
+                        "Do not know how to serialize a BigInt; convert it first, e.g. `String(n)`.",
+                    )
+                });
+            }
+            Value::Null => return Ok(Ok(Json::Null)),
+            Value::Bool(b) => return Ok(Ok(Json::Bool(*b))),
+            Value::String(s) => {
+                return Ok(Ok(Json::String(if self.boundary {
+                    s.to_rust()
+                } else {
+                    marked_string(s.units())
+                })));
+            }
+            Value::Object(o) => o.clone(),
+            _ => return Ok(Ok(Json::Object(Map::new()))),
+        };
+        Ok(Err(o))
+    }
+
+    /// Host-visible special objects: Uint8Array (rejected at the boundary), URLSearchParams, Headers.
+    fn special_json(&self, o: &Obj) -> JsResult<Option<Json>> {
+        if self.boundary && o.bytes().is_some() {
+            return Err(invalid_data(
+                "A Uint8Array cannot cross to the host; pass text instead, e.g. `new TextDecoder().decode(bytes)` or `bytes.toBase64()`.",
+            ));
+        }
+        if self.boundary
+            && let ObjKind::URLSearchParams(p) = o.kind()
+        {
+            return Ok(Some(Json::String(p.serialize())));
+        }
+        if let ObjKind::Headers(h) = o.kind() {
+            let mut map = Map::new();
+            for (k, v) in h.borrow().combined() {
+                map.insert(k, Json::String(v));
+            }
+            return Ok(Some(Json::Object(map)));
+        }
+        Ok(None)
+    }
+}
+
+impl Walk<'_> {
     fn visit(
         &mut self,
         holder: Obj,
@@ -82,111 +205,15 @@ impl Walk<'_> {
                     "Value exceeds the maximum depth of {MAX_VALUE_DEPTH}."
                 )));
             }
-            let raw = get(&holder, &key)?;
-            if let Value::Object(o) = &raw
-                && o.is_promise()
-                && !self.boundary
-            {
-                return Err(invalid_data(
-                    "JSON.stringify received an un-awaited Promise; await it first - e.g. `const result = await load(...)`.",
-                ));
-            }
-            let settled = match &raw {
-                Value::Object(o) if o.is_promise() => {
-                    crate::interp::runner::await_value(self.rt, raw.clone(), None).await?
-                }
-                _ => raw,
-            };
-            let key_value = key.to_value();
-            let own = match &settled {
-                Value::Object(o) => {
-                    let to_json = get(o, &PropKey::str("toJSON"))?;
-                    if matches!(&to_json, Value::Object(f) if f.is_callable()) {
-                        call_value(
-                            self.rt,
-                            &to_json,
-                            settled.clone(),
-                            vec![key_value.clone()],
-                            self.site,
-                        )
-                        .await?
-                    } else {
-                        settled
-                    }
-                }
-                Value::BigInt(_) => {
-                    let to_json = get(&self.rt.builtins.bigint, &PropKey::str("toJSON"))?;
-                    if matches!(&to_json, Value::Object(f) if f.is_callable()) {
-                        call_value(
-                            self.rt,
-                            &to_json,
-                            settled.clone(),
-                            vec![key_value.clone()],
-                            self.site,
-                        )
-                        .await?
-                    } else {
-                        settled
-                    }
-                }
-                _ => settled,
-            };
-            let value = match self.replacer {
-                Some(r) => {
-                    r(
-                        self.rt,
-                        vec![key_value, own],
-                        Value::Object(holder.clone()),
-                        self.site,
-                    )
-                    .await?
-                }
-                None => own,
-            };
-            if value.is_undefined() || value.js_typeof() == "function" {
+            let Some(value) = self.resolve_value(&holder, &key).await? else {
                 return Ok(None);
-            }
-            let o = match &value {
-                Value::Number(n) => return Ok(Some(json_number(*n))),
-                Value::BigInt(_) => {
-                    return Err(if self.boundary {
-                        invalid_data(
-                            "A BigInt cannot cross to the host; pass text instead, e.g. `String(n)`.",
-                        )
-                    } else {
-                        type_error(
-                            "Do not know how to serialize a BigInt; convert it first, e.g. `String(n)`.",
-                        )
-                    });
-                }
-                Value::Null => return Ok(Some(Json::Null)),
-                Value::Bool(b) => return Ok(Some(Json::Bool(*b))),
-                Value::String(s) => {
-                    return Ok(Some(Json::String(if self.boundary {
-                        s.to_rust()
-                    } else {
-                        marked_string(s.units())
-                    })));
-                }
-                Value::Object(o) => o.clone(),
-                _ => return Ok(Some(Json::Object(Map::new()))),
             };
-            if self.boundary && o.bytes().is_some() {
-                return Err(invalid_data(
-                    "A Uint8Array cannot cross to the host; pass text instead, e.g. `new TextDecoder().decode(bytes)` or `bytes.toBase64()`.",
-                ));
-            }
-            if self.boundary
-                && let ObjKind::URLSearchParams(p) = o.kind()
-            {
-                return Ok(Some(Json::String(p.serialize())));
-            }
-            if let ObjKind::Headers(h) = o.kind() {
-                let mut map = Map::new();
-                for (k, v) in h.borrow().combined() {
-                    map.insert(k, Json::String(v));
-                }
-                return Ok(Some(Json::Object(map)));
+            let o = match self.plain_json(&value)? {
+                Ok(json) => return Ok(Some(json)),
+                Err(o) => o,
+            };
+            if let Some(json) = self.special_json(&o)? {
+                return Ok(Some(json));
             }
             let target = match o.kind() {
                 ObjKind::Set(s) if self.boundary => {

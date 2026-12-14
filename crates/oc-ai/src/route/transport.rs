@@ -441,47 +441,7 @@ pub async fn execute_with(
     // The final wire headers and body, in send order: the hook's (or the prepared
     // request's) headers minus the hop-by-hop ones the client computes, plus the
     // trace headers every request carries last.
-    let mut send_headers: Vec<(String, String)> = Vec::new();
-    let (has_body, send_body): (bool, Vec<u8>) = match &hooked {
-        Some(w) => {
-            for (k, v) in &w.headers {
-                // The client computes the length of the body it actually sends.
-                if k != "content-length" && k != "b3" && k != "traceparent" {
-                    send_headers.push((k.clone(), v.clone()));
-                }
-            }
-            if let Some(body) = &w.body
-                && !matches!(w.method.as_str(), "GET" | "HEAD")
-            {
-                match compress_body(body, prepared.encoding) {
-                    Some((encoding, bytes)) => {
-                        send_headers.push(("content-encoding".into(), encoding.into()));
-                        (true, bytes)
-                    }
-                    None => (true, body.clone().into_bytes()),
-                }
-            } else {
-                (false, Vec::new())
-            }
-        }
-        None => {
-            for (k, v) in &prepared.headers {
-                if !k.eq_ignore_ascii_case("b3") && !k.eq_ignore_ascii_case("traceparent") {
-                    send_headers.push((k.clone(), v.clone()));
-                }
-            }
-            match compress_body(&prepared.body, prepared.encoding) {
-                Some((encoding, bytes)) => {
-                    send_headers.push(("content-encoding".into(), encoding.into()));
-                    (true, bytes)
-                }
-                None => (true, prepared.body.clone().into_bytes()),
-            }
-        }
-    };
-    for (k, v) in oc_util::trace::headers() {
-        send_headers.push((k.to_string(), v));
-    }
+    let (mut send_headers, has_body, send_body) = build_send(prepared, &hooked);
     // The inference gateway serves the keyless "public" free bucket only to Bun's
     // fetch fingerprint; the same request over reqwest/rustls is quota-refused.
     // Send those through the Bun worker (see `bun_fetch`), reqwest for everything
@@ -544,6 +504,12 @@ pub async fn execute_with(
     {
         return hooked_response(hook, sent, response).await;
     }
+    stream_execution(response).await
+}
+
+/// Turn a received response into an [`HttpExecution`]: status >= 400 reads and classifies the body, anything
+/// else streams.
+async fn stream_execution(response: reqwest::Response) -> Result<HttpExecution, AIError> {
     let status = response.status().as_u16();
     let url = response.url().to_string();
     let headers = header_map(response.headers());
@@ -580,6 +546,55 @@ pub async fn execute_with(
         })
         .boxed();
     Ok(HttpExecution { http, body })
+}
+
+/// The final wire headers and body in send order (see `execute_with`), plus whether a body is sent.
+fn build_send(
+    prepared: &PreparedRequest,
+    hooked: &Option<WireRequest>,
+) -> (Vec<(String, String)>, bool, Vec<u8>) {
+    let mut send_headers: Vec<(String, String)> = Vec::new();
+    let (has_body, send_body): (bool, Vec<u8>) = match hooked {
+        Some(w) => {
+            for (k, v) in &w.headers {
+                // The client computes the length of the body it actually sends.
+                if k != "content-length" && k != "b3" && k != "traceparent" {
+                    send_headers.push((k.clone(), v.clone()));
+                }
+            }
+            if let Some(body) = &w.body
+                && !matches!(w.method.as_str(), "GET" | "HEAD")
+            {
+                match compress_body(body, prepared.encoding) {
+                    Some((encoding, bytes)) => {
+                        send_headers.push(("content-encoding".into(), encoding.into()));
+                        (true, bytes)
+                    }
+                    None => (true, body.clone().into_bytes()),
+                }
+            } else {
+                (false, Vec::new())
+            }
+        }
+        None => {
+            for (k, v) in &prepared.headers {
+                if !k.eq_ignore_ascii_case("b3") && !k.eq_ignore_ascii_case("traceparent") {
+                    send_headers.push((k.clone(), v.clone()));
+                }
+            }
+            match compress_body(&prepared.body, prepared.encoding) {
+                Some((encoding, bytes)) => {
+                    send_headers.push(("content-encoding".into(), encoding.into()));
+                    (true, bytes)
+                }
+                None => (true, prepared.body.clone().into_bytes()),
+            }
+        }
+    };
+    for (k, v) in oc_util::trace::headers() {
+        send_headers.push((k.to_string(), v));
+    }
+    (send_headers, has_body, send_body)
 }
 
 /// Read a streamed body in full (the error and hook paths both consume it whole).

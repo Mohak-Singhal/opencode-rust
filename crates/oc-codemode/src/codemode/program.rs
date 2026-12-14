@@ -17,16 +17,12 @@ use crate::interp::errors::{Diagnostic, DiagnosticKind, Thrown};
 use crate::interp::eval::Frame;
 use crate::interp::globals::{globals, normalize_error};
 use crate::interp::runner::Outcome;
-use crate::interp::{Binding, Builtins, Interp, Interrupt, Site, new_env, set_rt};
+use crate::interp::{Binding, Builtins, Env, Interp, Interrupt, Site, new_env, set_rt};
 use crate::tool_runtime::ToolRuntime;
 
 impl CodeMode {
-    pub(super) fn run_program(&self, code: &str, cancelled: Arc<AtomicBool>) -> ExecResult {
-        let deadline = self
-            .limits
-            .timeout_ms
-            .map(|ms| Instant::now() + Duration::from_millis(ms));
-        let rt = Rc::new(Interp {
+    fn new_interp(&self, deadline: Option<Instant>, cancelled: &Arc<AtomicBool>) -> Rc<Interp> {
+        Rc::new(Interp {
             builtins: Builtins::new(),
             compatibility: self.compatibility,
             runner: Default::default(),
@@ -54,34 +50,12 @@ impl CodeMode {
                 name: "<program>".into(),
                 callsite: None,
             }]]),
-        });
-        set_rt(Some(rt.clone()));
-        let logs = |rt: &Rc<Interp>| {
-            let l = rt.logs.borrow();
-            if l.is_empty() { None } else { Some(l.clone()) }
-        };
-        let calls = |rt: &Rc<Interp>| {
-            rt.tools
-                .calls
-                .borrow()
-                .iter()
-                .map(|n| ToolCall { name: n.clone() })
-                .collect::<Vec<_>>()
-        };
+        })
+    }
 
-        let program = match parse_program(code) {
-            Ok(p) => Rc::new(p),
-            Err(error) => {
-                return ExecResult::Failure {
-                    error,
-                    logs: None,
-                    truncated: false,
-                    tool_calls: Vec::new(),
-                };
-            }
-        };
+    /// Bind `this`, the standard globals, host bindings, extension globals and custom globals.
+    fn install_globals(&self, rt: &Rc<Interp>, global: &Env) -> Result<(), ExecResult> {
         // Program code has no receiver: top-level `this` is undefined, as in a module.
-        let global = new_env(None);
         global.set_binding(
             Rc::from("this"),
             Binding {
@@ -114,12 +88,12 @@ impl CodeMode {
         let extension_globals = match crate::interp::extensions::extension_globals(&rt) {
             Ok(values) => values,
             Err(e) => {
-                return ExecResult::Failure {
+                return Err(ExecResult::Failure {
                     error: normalize_error(&e),
                     logs: None,
                     truncated: false,
                     tool_calls: Vec::new(),
-                };
+                });
             }
         };
         for (name, value) in extension_globals {
@@ -143,6 +117,45 @@ impl CodeMode {
                     },
                 );
             }
+        }
+        Ok(())
+    }
+
+    pub(super) fn run_program(&self, code: &str, cancelled: Arc<AtomicBool>) -> ExecResult {
+        let deadline = self
+            .limits
+            .timeout_ms
+            .map(|ms| Instant::now() + Duration::from_millis(ms));
+        let rt = self.new_interp(deadline, &cancelled);
+        set_rt(Some(rt.clone()));
+        let logs = |rt: &Rc<Interp>| {
+            let l = rt.logs.borrow();
+            if l.is_empty() { None } else { Some(l.clone()) }
+        };
+        let calls = |rt: &Rc<Interp>| {
+            rt.tools
+                .calls
+                .borrow()
+                .iter()
+                .map(|n| ToolCall { name: n.clone() })
+                .collect::<Vec<_>>()
+        };
+
+        let program = match parse_program(code) {
+            Ok(p) => Rc::new(p),
+            Err(error) => {
+                return ExecResult::Failure {
+                    error,
+                    logs: None,
+                    truncated: false,
+                    tool_calls: Vec::new(),
+                };
+            }
+        };
+        // Program code has no receiver: top-level `this` is undefined, as in a module.
+        let global = new_env(None);
+        if let Err(result) = self.install_globals(&rt, &global) {
+            return result;
         }
         *rt.global.borrow_mut() = Some(global.clone());
 

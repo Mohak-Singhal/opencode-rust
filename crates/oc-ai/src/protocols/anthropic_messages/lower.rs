@@ -381,6 +381,231 @@ fn append_to_user_turn(messages: &mut Vec<Value>, block: Value) {
     messages.push(json!({"role": "user", "content": [block]}));
 }
 
+/// Flush held system updates into `messages` before the next assistant turn.
+fn release_held(
+    held: &mut Vec<&Message>,
+    messages: &mut Vec<Value>,
+    bp: &mut Breakpoints,
+) -> Result<(), AIError> {
+    let native = accepts_native_system_after(
+        messages
+            .iter()
+            .rev()
+            .find(|m| m.get("role").and_then(Value::as_str) != Some("system")),
+    );
+    for update in held.drain(..) {
+        if native {
+            let content = shared::system_update_text(NAME, update)?;
+            let blocks: Vec<Value> = content
+                .iter()
+                .map(|p| text_block(&p.text, cache_control(bp, p.cache.as_ref())))
+                .collect();
+            messages.push(json!({"role": "system", "content": blocks}));
+        } else {
+            let part = wrapped_system_update(NAME, update)?;
+            let block = text_block(&part.text, cache_control(bp, part.cache.as_ref()));
+            append_to_user_turn(messages, block);
+        }
+    }
+    Ok(())
+}
+
+fn lower_system_message(
+    request: &LLMRequest,
+    bp: &mut Breakpoints,
+    hold: bool,
+    held: &mut Vec<&Message>,
+    messages: &mut Vec<Value>,
+    index: usize,
+    message: &Message,
+) -> Result<(), AIError> {
+    if let Some(update) = effort_update(message) {
+        messages.push(json!({"role": "system", "content": [], "output_config": {"effort": update.effort.clone().unwrap_or_else(|| DEFAULT_EFFORT.into())}}));
+        return Ok(());
+    }
+    if splits_local_tool_results(&request.messages, index) {
+        return Err(invalid(
+            "Anthropic Messages system updates cannot split a local tool call from its tool result",
+        ));
+    }
+    if hold {
+        held.push(message);
+    } else {
+        let part = wrapped_system_update(NAME, message)?;
+        let block = text_block(&part.text, cache_control(bp, part.cache.as_ref()));
+        append_to_user_turn(&mut messages, block);
+    }
+    Ok(())
+}
+
+fn lower_user_message(
+    request: &LLMRequest,
+    bp: &mut Breakpoints,
+    messages: &mut Vec<Value>,
+    message: &Message,
+) -> Result<(), AIError> {
+    let mut content = vec![];
+    for part in &message.content {
+        match part {
+            ContentPart::Text(t) => {
+                if t.text.trim().is_empty() {
+                    continue;
+                }
+                content.push(text_block(&t.text, cache_control(bp, t.cache.as_ref())));
+            }
+            ContentPart::Media(m) => content.push(lower_media(m, request, Some(bp))?),
+            _ => return Err(unsupported_content(NAME, Role::User, &["text", "media"])),
+        }
+    }
+    if !content.is_empty() {
+        messages.push(json!({"role": "user", "content": content}));
+    }
+    Ok(())
+}
+
+fn lower_assistant_content(
+    request: &LLMRequest,
+    bp: &mut Breakpoints,
+    key: &str,
+    message: &Message,
+) -> Result<Vec<Value>, AIError> {
+    let mut content = vec![];
+    for part in &message.content {
+        match part {
+            ContentPart::Compaction(c) => {
+                if c.provider != request.model.provider || c.text.is_none() {
+                    return Err(invalid(
+                        "Compaction state must be replayed to its originating provider and API",
+                    ));
+                }
+                content.push(json!({"type": "compaction", "content": c.text.clone().unwrap()}));
+            }
+            ContentPart::Text(t) => {
+                if t.text.trim().is_empty() {
+                    continue;
+                }
+                content.push(text_block(&t.text, cache_control(bp, t.cache.as_ref())));
+            }
+            ContentPart::Reasoning(r) => {
+                let signature = r
+                    .encrypted
+                    .clone()
+                    .or_else(|| metadata_signature(r.provider_metadata.as_ref(), key, "signature"));
+                let redacted =
+                    metadata_signature(r.provider_metadata.as_ref(), key, "redactedData");
+                if signature.is_none()
+                    && let Some(data) = redacted
+                {
+                    content.push(json!({"type": "redacted_thinking", "data": data}));
+                    continue;
+                }
+                match signature.filter(|s| !s.trim().is_empty()) {
+                    // Unsigned reasoning (model switches, interrupted
+                    // responses) is replayed as unsigned thinking where the
+                    // endpoint accepts it, and dropped otherwise.
+                    None => {
+                        if !r.text.trim().is_empty() && !require_thinking_signature(request) {
+                            content.push(
+                                json!({"type": "thinking", "thinking": r.text, "signature": ""}),
+                            );
+                        }
+                    }
+                    Some(sig) => content
+                        .push(json!({"type": "thinking", "thinking": r.text, "signature": sig})),
+                }
+            }
+            ContentPart::ToolCall(c) => {
+                let kind = if c.provider_executed == Some(true) {
+                    "server_tool_use"
+                } else {
+                    "tool_use"
+                };
+                let mut o = Object::new();
+                o.insert("type".into(), json!(kind));
+                o.insert("id".into(), json!(scrub_tool_call_id(&c.id)));
+                o.insert("name".into(), json!(c.name));
+                o.insert("input".into(), c.input.clone());
+                content.push(Value::Object(o));
+            }
+            ContentPart::ToolResult(r) if r.provider_executed == Some(true) => {
+                let wire = match r.name.as_str() {
+                    "web_search" => "web_search_tool_result",
+                    "code_execution" => "code_execution_tool_result",
+                    "web_fetch" => "web_fetch_tool_result",
+                    _ => {
+                        return Err(invalid(format!(
+                            "Anthropic Messages does not know how to round-trip server tool result for {}",
+                            r.name
+                        )));
+                    }
+                };
+                let payload = r
+                    .provider_metadata
+                    .as_ref()
+                    .and_then(|pm| pm.get(key))
+                    .and_then(|m| m.get("result"))
+                    .filter(|v| !v.is_null())
+                    .cloned()
+                    .unwrap_or_else(|| result_value(&r.result));
+                content.push(json!({"type": wire, "tool_use_id": scrub_tool_call_id(&r.id), "content": payload}));
+            }
+            _ => {
+                return Err(invalid(
+                    "Anthropic Messages assistant messages only support text, reasoning, and tool-call content for now",
+                ));
+            }
+        }
+    }
+    Ok(content)
+}
+
+fn lower_tool_message(
+    request: &LLMRequest,
+    bp: &mut Breakpoints,
+    messages: &mut Vec<Value>,
+    message: &Message,
+) -> Result<(), AIError> {
+    let mut content = vec![];
+    for part in &message.content {
+        let ContentPart::ToolResult(r) = part else {
+            return Err(unsupported_content(NAME, Role::Tool, &["tool-result"]));
+        };
+        let mut o = Object::new();
+        o.insert("type".into(), json!("tool_result"));
+        o.insert("tool_use_id".into(), json!(scrub_tool_call_id(&r.id)));
+        o.insert("content".into(), lower_tool_result_content(r, request)?);
+        if matches!(r.result, ToolResultValue::Error(_)) {
+            o.insert("is_error".into(), json!(true));
+        }
+        if let Some(cc) = cache_control(bp, r.cache.as_ref()) {
+            o.insert("cache_control".into(), cc);
+        }
+        content.push(Value::Object(o));
+    }
+    let merge = messages
+        .last()
+        .map(|m| {
+            m.get("role").and_then(Value::as_str) == Some("user")
+                && m.get("content")
+                    .and_then(Value::as_array)
+                    .map(|c| {
+                        c.iter()
+                            .all(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
+                    })
+                    .unwrap_or(false)
+        })
+        .unwrap_or(false);
+    if merge {
+        messages.last_mut().unwrap()["content"]
+            .as_array_mut()
+            .unwrap()
+            .extend(content);
+    } else {
+        messages.push(json!({"role": "user", "content": content}));
+    }
+    Ok(())
+}
+
 pub(super) fn lower_messages(
     request: &LLMRequest,
     bp: &mut Breakpoints,
@@ -390,211 +615,24 @@ pub(super) fn lower_messages(
     let hold = supports_native_system_updates(request);
     let mut held: Vec<&Message> = vec![];
 
-    fn release(
-        held: &mut Vec<&Message>,
-        messages: &mut Vec<Value>,
-        bp: &mut Breakpoints,
-    ) -> Result<(), AIError> {
-        let native = accepts_native_system_after(
-            messages
-                .iter()
-                .rev()
-                .find(|m| m.get("role").and_then(Value::as_str) != Some("system")),
-        );
-        for update in held.drain(..) {
-            if native {
-                let content = shared::system_update_text(NAME, update)?;
-                let blocks: Vec<Value> = content
-                    .iter()
-                    .map(|p| text_block(&p.text, cache_control(bp, p.cache.as_ref())))
-                    .collect();
-                messages.push(json!({"role": "system", "content": blocks}));
-            } else {
-                let part = wrapped_system_update(NAME, update)?;
-                let block = text_block(&part.text, cache_control(bp, part.cache.as_ref()));
-                append_to_user_turn(messages, block);
-            }
-        }
-        Ok(())
-    }
-
     for (index, message) in request.messages.iter().enumerate() {
         match message.role {
             Role::System => {
-                if let Some(update) = effort_update(message) {
-                    messages.push(json!({"role": "system", "content": [], "output_config": {"effort": update.effort.clone().unwrap_or_else(|| DEFAULT_EFFORT.into())}}));
-                    continue;
-                }
-                if splits_local_tool_results(&request.messages, index) {
-                    return Err(invalid(
-                        "Anthropic Messages system updates cannot split a local tool call from its tool result",
-                    ));
-                }
-                if hold {
-                    held.push(message);
-                } else {
-                    let part = wrapped_system_update(NAME, message)?;
-                    let block = text_block(&part.text, cache_control(bp, part.cache.as_ref()));
-                    append_to_user_turn(&mut messages, block);
-                }
+                lower_system_message(request, bp, hold, &mut held, &mut messages, index, message)?
             }
-            Role::User => {
-                let mut content = vec![];
-                for part in &message.content {
-                    match part {
-                        ContentPart::Text(t) => {
-                            if t.text.trim().is_empty() {
-                                continue;
-                            }
-                            content.push(text_block(&t.text, cache_control(bp, t.cache.as_ref())));
-                        }
-                        ContentPart::Media(m) => content.push(lower_media(m, request, Some(bp))?),
-                        _ => return Err(unsupported_content(NAME, Role::User, &["text", "media"])),
-                    }
-                }
-                if !content.is_empty() {
-                    messages.push(json!({"role": "user", "content": content}));
-                }
-            }
+            Role::User => lower_user_message(request, bp, &mut messages, message)?,
             Role::Assistant => {
-                let mut content = vec![];
-                for part in &message.content {
-                    match part {
-                        ContentPart::Compaction(c) => {
-                            if c.provider != request.model.provider || c.text.is_none() {
-                                return Err(invalid(
-                                    "Compaction state must be replayed to its originating provider and API",
-                                ));
-                            }
-                            content.push(
-                                json!({"type": "compaction", "content": c.text.clone().unwrap()}),
-                            );
-                        }
-                        ContentPart::Text(t) => {
-                            if t.text.trim().is_empty() {
-                                continue;
-                            }
-                            content.push(text_block(&t.text, cache_control(bp, t.cache.as_ref())));
-                        }
-                        ContentPart::Reasoning(r) => {
-                            let signature = r.encrypted.clone().or_else(|| {
-                                metadata_signature(r.provider_metadata.as_ref(), &key, "signature")
-                            });
-                            let redacted = metadata_signature(
-                                r.provider_metadata.as_ref(),
-                                &key,
-                                "redactedData",
-                            );
-                            if signature.is_none()
-                                && let Some(data) = redacted
-                            {
-                                content.push(json!({"type": "redacted_thinking", "data": data}));
-                                continue;
-                            }
-                            match signature.filter(|s| !s.trim().is_empty()) {
-                                // Unsigned reasoning (model switches, interrupted
-                                // responses) is replayed as unsigned thinking where the
-                                // endpoint accepts it, and dropped otherwise.
-                                None => {
-                                    if !r.text.trim().is_empty() && !require_thinking_signature(request) {
-                                        content.push(json!({"type": "thinking", "thinking": r.text, "signature": ""}));
-                                    }
-                                }
-                                Some(sig) => content.push(json!({"type": "thinking", "thinking": r.text, "signature": sig})),
-                            }
-                        }
-                        ContentPart::ToolCall(c) => {
-                            let kind = if c.provider_executed == Some(true) {
-                                "server_tool_use"
-                            } else {
-                                "tool_use"
-                            };
-                            let mut o = Object::new();
-                            o.insert("type".into(), json!(kind));
-                            o.insert("id".into(), json!(scrub_tool_call_id(&c.id)));
-                            o.insert("name".into(), json!(c.name));
-                            o.insert("input".into(), c.input.clone());
-                            content.push(Value::Object(o));
-                        }
-                        ContentPart::ToolResult(r) if r.provider_executed == Some(true) => {
-                            let wire = match r.name.as_str() {
-                                "web_search" => "web_search_tool_result",
-                                "code_execution" => "code_execution_tool_result",
-                                "web_fetch" => "web_fetch_tool_result",
-                                _ => {
-                                    return Err(invalid(format!(
-                                        "Anthropic Messages does not know how to round-trip server tool result for {}",
-                                        r.name
-                                    )));
-                                }
-                            };
-                            let payload = r
-                                .provider_metadata
-                                .as_ref()
-                                .and_then(|pm| pm.get(&key))
-                                .and_then(|m| m.get("result"))
-                                .filter(|v| !v.is_null())
-                                .cloned()
-                                .unwrap_or_else(|| result_value(&r.result));
-                            content.push(json!({"type": wire, "tool_use_id": scrub_tool_call_id(&r.id), "content": payload}));
-                        }
-                        _ => {
-                            return Err(invalid(
-                                "Anthropic Messages assistant messages only support text, reasoning, and tool-call content for now",
-                            ));
-                        }
-                    }
-                }
+                let content = lower_assistant_content(request, bp, &key, message)?;
                 if content.is_empty() {
                     continue;
                 }
-                release(&mut held, &mut messages, bp)?;
+                release_held(&mut held, &mut messages, bp)?;
                 messages.push(json!({"role": "assistant", "content": content}));
             }
-            Role::Tool => {
-                let mut content = vec![];
-                for part in &message.content {
-                    let ContentPart::ToolResult(r) = part else {
-                        return Err(unsupported_content(NAME, Role::Tool, &["tool-result"]));
-                    };
-                    let mut o = Object::new();
-                    o.insert("type".into(), json!("tool_result"));
-                    o.insert("tool_use_id".into(), json!(scrub_tool_call_id(&r.id)));
-                    o.insert("content".into(), lower_tool_result_content(r, request)?);
-                    if matches!(r.result, ToolResultValue::Error(_)) {
-                        o.insert("is_error".into(), json!(true));
-                    }
-                    if let Some(cc) = cache_control(bp, r.cache.as_ref()) {
-                        o.insert("cache_control".into(), cc);
-                    }
-                    content.push(Value::Object(o));
-                }
-                let merge = messages
-                    .last()
-                    .map(|m| {
-                        m.get("role").and_then(Value::as_str) == Some("user")
-                            && m.get("content")
-                                .and_then(Value::as_array)
-                                .map(|c| {
-                                    c.iter().all(|b| {
-                                        b.get("type").and_then(Value::as_str) == Some("tool_result")
-                                    })
-                                })
-                                .unwrap_or(false)
-                    })
-                    .unwrap_or(false);
-                if merge {
-                    messages.last_mut().unwrap()["content"]
-                        .as_array_mut()
-                        .unwrap()
-                        .extend(content);
-                } else {
-                    messages.push(json!({"role": "user", "content": content}));
-                }
-            }
+            Role::Tool => lower_tool_message(request, bp, &mut messages, message)?,
         }
     }
-    release(&mut held, &mut messages, bp)?;
+    release_held(&mut held, &mut messages, bp)?;
     Ok(messages)
 }
 

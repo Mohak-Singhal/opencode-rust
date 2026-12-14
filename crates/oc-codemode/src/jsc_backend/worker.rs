@@ -42,37 +42,46 @@ fn worker_executable() -> Result<std::path::PathBuf, String> {
         })
 }
 
-pub(super) fn execute_isolated(
-    code: &str,
-    prepared: &Arc<Prepared>,
-    host: &Arc<dyn Host>,
-    bindings: &[(String, Json)],
-    custom_globals: &[(String, Json)],
-    limits: ResolvedLimits,
-    cancelled: Arc<AtomicBool>,
-) -> ExecResult {
-    let timeout = Duration::from_millis(limits.timeout_ms.unwrap_or(0));
-    let deadline = limits.timeout_ms.map(|_| Instant::now() + timeout);
+/// Kill the worker and reap it.
+fn kill_worker(child: &mut WorkerChild) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn abort_host_tasks(host_tasks: &mut Vec<tokio::task::JoinHandle<()>>) {
+    for task in host_tasks.drain(..) {
+        task.abort();
+    }
+}
+
+/// Write one newline-terminated response to the worker; false when the pipe is broken.
+fn send_response(stdin: &mut std::process::ChildStdin, id: u64, result: Json) -> bool {
+    !(serde_json::to_writer(&mut *stdin, &WorkerResponse { id, result }).is_err()
+        || stdin.write_all(b"\n").is_err()
+        || stdin.flush().is_err())
+}
+
+/// The worker's pipes and the channel its reader thread feeds.
+struct WorkerIo {
+    child: WorkerChild,
+    stdin: std::process::ChildStdin,
+    rx: mpsc::Receiver<std::io::Result<String>>,
+}
+
+/// Spawn the sandboxed worker, send it the program, and start the thread that reads its stdout.
+fn start_worker(request: &WorkerRequest, limits: ResolvedLimits) -> Result<WorkerIo, ExecResult> {
     let path = match worker_executable() {
         Ok(path) => path,
-        Err(error) => return failure(&error, Vec::new()),
-    };
-    let request = WorkerRequest {
-        code: code.to_string(),
-        bindings: bindings.to_vec(),
-        custom_globals: custom_globals.to_vec(),
-        tools: prepared.entries(),
-        max_tool_calls: limits.max_tool_calls,
-        max_output_bytes: limits.max_output_bytes,
+        Err(error) => return Err(failure(&error, Vec::new())),
     };
     // JavaScriptCore runs without ambient environment, filesystem writes, or network access.
     // Host capabilities remain in the parent and cross this boundary only through RPC.
     let sandbox = "/usr/bin/sandbox-exec";
     if !std::path::Path::new(sandbox).is_file() {
-        return failure(
+        return Err(failure(
             "macOS sandbox-exec is required for JavaScriptCore worker isolation.",
             Vec::new(),
-        );
+        ));
     }
     let mut command = Command::new(sandbox);
     command
@@ -91,32 +100,35 @@ pub(super) fn execute_isolated(
     let child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
-            return failure(
+            return Err(failure(
                 &format!("Unable to start the JavaScriptCore worker: {error}"),
                 Vec::new(),
-            );
+            ));
         }
     };
     let mut child = WorkerChild(child);
     let Some(mut stdin) = child.stdin.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return failure("JavaScriptCore worker stdin was unavailable.", Vec::new());
+        kill_worker(&mut child);
+        return Err(failure(
+            "JavaScriptCore worker stdin was unavailable.",
+            Vec::new(),
+        ));
     };
     let Some(stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return failure("JavaScriptCore worker stdout was unavailable.", Vec::new());
+        kill_worker(&mut child);
+        return Err(failure(
+            "JavaScriptCore worker stdout was unavailable.",
+            Vec::new(),
+        ));
     };
-    if let Err(error) = serde_json::to_writer(&mut stdin, &request)
+    if let Err(error) = serde_json::to_writer(&mut stdin, request)
         .and_then(|_| stdin.write_all(b"\n").map_err(serde_json::Error::io))
     {
-        let _ = child.kill();
-        let _ = child.wait();
-        return failure(
+        kill_worker(&mut child);
+        return Err(failure(
             &format!("Unable to send the program to the JavaScriptCore worker: {error}"),
             Vec::new(),
-        );
+        ));
     }
     let (tx, rx) = mpsc::sync_channel(8);
     let reader = thread::Builder::new()
@@ -140,36 +152,93 @@ pub(super) fn execute_isolated(
             }
         });
     if reader.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
-        return failure(
+        kill_worker(&mut child);
+        return Err(failure(
             "Unable to start the JavaScriptCore worker reader.",
             Vec::new(),
-        );
+        ));
     }
+    Ok(WorkerIo { child, stdin, rx })
+}
+
+/// The reply to the worker's `crypto_random` RPC.
+fn crypto_random_result(payload: &Json) -> Json {
+    let length = payload
+        .get("length")
+        .and_then(Json::as_u64)
+        .and_then(|length| usize::try_from(length).ok())
+        .filter(|length| *length <= MAX_CRYPTO_RANDOM_BYTES);
+    if let Some(length) = length {
+        let mut bytes = vec![0; length];
+        rand::rng().fill_bytes(&mut bytes);
+        json!({"ok":true,"has_value":true,"value":bytes})
+    } else {
+        json!({"ok":false,"error":"Invalid crypto random byte request."})
+    }
+}
+
+/// Logs the worker streams back, capped by `max_output_bytes`.
+#[derive(Default)]
+struct WorkerLogs {
+    lines: Vec<String>,
+    bytes: usize,
+    truncated: bool,
+}
+
+impl WorkerLogs {
+    fn push(&mut self, line: String, max_output_bytes: Option<usize>) {
+        let bytes = line.len().saturating_add(1);
+        if max_output_bytes.is_none_or(|max| self.bytes.saturating_add(bytes) <= max) {
+            self.bytes = self.bytes.saturating_add(bytes);
+            self.lines.push(line);
+        } else {
+            self.truncated = true;
+        }
+    }
+}
+
+pub(super) fn execute_isolated(
+    code: &str,
+    prepared: &Arc<Prepared>,
+    host: &Arc<dyn Host>,
+    bindings: &[(String, Json)],
+    custom_globals: &[(String, Json)],
+    limits: ResolvedLimits,
+    cancelled: Arc<AtomicBool>,
+) -> ExecResult {
+    let timeout = Duration::from_millis(limits.timeout_ms.unwrap_or(0));
+    let deadline = limits.timeout_ms.map(|_| Instant::now() + timeout);
+    let request = WorkerRequest {
+        code: code.to_string(),
+        bindings: bindings.to_vec(),
+        custom_globals: custom_globals.to_vec(),
+        tools: prepared.entries(),
+        max_tool_calls: limits.max_tool_calls,
+        max_output_bytes: limits.max_output_bytes,
+    };
+    let WorkerIo {
+        mut child,
+        mut stdin,
+        rx,
+    } = match start_worker(&request, limits) {
+        Ok(io) => io,
+        Err(result) => return result,
+    };
 
     let (completed_tx, completed_rx) = mpsc::channel();
     let mut host_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let handle = Handle::current();
-    let mut worker_logs = Vec::new();
-    let mut worker_log_bytes = 0usize;
-    let mut worker_logs_truncated = false;
+    let mut logs = WorkerLogs::default();
 
     loop {
         if cancelled.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
-            for task in host_tasks.drain(..) {
-                task.abort();
-            }
+            kill_worker(&mut child);
+            abort_host_tasks(&mut host_tasks);
             return failure("Execution was cancelled.", Vec::new());
         }
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            let _ = child.kill();
-            let _ = child.wait();
-            for task in host_tasks.drain(..) {
-                task.abort();
-            }
+            kill_worker(&mut child);
+            abort_host_tasks(&mut host_tasks);
             return ExecResult::Failure {
                 error: Diagnostic::new(
                     DiagnosticKind::TimeoutExceeded,
@@ -178,21 +247,15 @@ pub(super) fn execute_isolated(
                         limits.timeout_ms.unwrap_or(0)
                     ),
                 ),
-                logs: (!worker_logs.is_empty()).then(|| worker_logs.clone()),
-                truncated: worker_logs_truncated,
+                logs: (!logs.lines.is_empty()).then(|| logs.lines.clone()),
+                truncated: logs.truncated,
                 tool_calls: Vec::new(),
             };
         }
         while let Ok((id, result)) = completed_rx.try_recv() {
-            if serde_json::to_writer(&mut stdin, &WorkerResponse { id, result }).is_err()
-                || stdin.write_all(b"\n").is_err()
-                || stdin.flush().is_err()
-            {
-                let _ = child.kill();
-                let _ = child.wait();
-                for task in host_tasks.drain(..) {
-                    task.abort();
-                }
+            if !send_response(&mut stdin, id, result) {
+                kill_worker(&mut child);
+                abort_host_tasks(&mut host_tasks);
                 return failure("Unable to reply to the JavaScriptCore worker.", Vec::new());
             }
         }
@@ -202,8 +265,7 @@ pub(super) fn execute_isolated(
                 let message = match serde_json::from_str::<WorkerMessage>(&line) {
                     Ok(message) => message,
                     Err(error) => {
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        kill_worker(&mut child);
                         return failure(
                             &format!("JavaScriptCore worker sent an invalid message: {error}"),
                             Vec::new(),
@@ -211,43 +273,16 @@ pub(super) fn execute_isolated(
                     }
                 };
                 match message {
-                    WorkerMessage::Log { line } => {
-                        let bytes = line.len().saturating_add(1);
-                        if limits
-                            .max_output_bytes
-                            .is_none_or(|max| worker_log_bytes.saturating_add(bytes) <= max)
-                        {
-                            worker_log_bytes = worker_log_bytes.saturating_add(bytes);
-                            worker_logs.push(line);
-                        } else {
-                            worker_logs_truncated = true;
-                        }
-                    }
+                    WorkerMessage::Log { line } => logs.push(line, limits.max_output_bytes),
                     WorkerMessage::Rpc {
                         id,
                         method,
                         payload,
                     } => {
                         if method == "crypto_random" {
-                            let length = payload
-                                .get("length")
-                                .and_then(Json::as_u64)
-                                .and_then(|length| usize::try_from(length).ok())
-                                .filter(|length| *length <= MAX_CRYPTO_RANDOM_BYTES);
-                            let result = if let Some(length) = length {
-                                let mut bytes = vec![0; length];
-                                rand::rng().fill_bytes(&mut bytes);
-                                json!({"ok":true,"has_value":true,"value":bytes})
-                            } else {
-                                json!({"ok":false,"error":"Invalid crypto random byte request."})
-                            };
-                            if serde_json::to_writer(&mut stdin, &WorkerResponse { id, result })
-                                .is_err()
-                                || stdin.write_all(b"\n").is_err()
-                                || stdin.flush().is_err()
-                            {
-                                let _ = child.kill();
-                                let _ = child.wait();
+                            let result = crypto_random_result(&payload);
+                            if !send_response(&mut stdin, id, result) {
+                                kill_worker(&mut child);
                                 return failure(
                                     "Unable to reply to the JavaScriptCore worker.",
                                     Vec::new(),
@@ -270,8 +305,7 @@ pub(super) fn execute_isolated(
                                 let _ = task_tx.send((id, result));
                             }));
                         } else {
-                            let _ = child.kill();
-                            let _ = child.wait();
+                            kill_worker(&mut child);
                             return failure(
                                 &format!("Unknown JavaScriptCore worker RPC method '{method}'."),
                                 Vec::new(),
@@ -279,9 +313,7 @@ pub(super) fn execute_isolated(
                         }
                     }
                     WorkerMessage::Result { result } => {
-                        for task in host_tasks.drain(..) {
-                            task.abort();
-                        }
+                        abort_host_tasks(&mut host_tasks);
                         let status = child.wait();
                         if !matches!(status, Ok(status) if status.success()) {
                             return failure(
@@ -294,11 +326,8 @@ pub(super) fn execute_isolated(
                 }
             }
             Ok(Err(error)) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                for task in host_tasks.drain(..) {
-                    task.abort();
-                }
+                kill_worker(&mut child);
+                abort_host_tasks(&mut host_tasks);
                 return failure(
                     &format!("Unable to read the JavaScriptCore worker result: {error}"),
                     Vec::new(),
@@ -306,11 +335,8 @@ pub(super) fn execute_isolated(
             }
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                for task in host_tasks.drain(..) {
-                    task.abort();
-                }
+                kill_worker(&mut child);
+                abort_host_tasks(&mut host_tasks);
                 return failure(
                     "JavaScriptCore worker stopped without a result.",
                     Vec::new(),
