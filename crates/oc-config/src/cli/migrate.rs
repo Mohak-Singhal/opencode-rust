@@ -288,8 +288,8 @@ fn nullish<'a>(a: Option<&'a Value>, b: Option<&'a Value>) -> Option<&'a Value> 
     }
 }
 
-/// `migrateV1(legacy, kv)`: legacy `tui.json` + `kv.json` → v2 CLI values (not decoded).
-pub fn migrate_v1(legacy: Option<&v1::TuiConfigV1>, kv: &Map<String, Value>) -> Map<String, Value> {
+/// Legacy plugin specs followed by the enabled/disabled markers.
+fn legacy_plugins(legacy: Option<&v1::TuiConfigV1>) -> Vec<Value> {
     let mut plugins: Vec<Value> = Vec::new();
     if let Some(list) = legacy.and_then(|l| l.plugin.as_ref()) {
         for p in list {
@@ -304,18 +304,12 @@ pub fn migrate_v1(legacy: Option<&v1::TuiConfigV1>, kv: &Map<String, Value>) -> 
             plugins.push(json!(if *on { id.clone() } else { format!("-{id}") }));
         }
     }
-    let legacy_theme = legacy.and_then(|l| l.theme.clone()).map(Value::String);
-    let theme_name = nullish(legacy_theme.as_ref(), kv.get("theme")).cloned();
-    let theme_mode = kv.get("theme_mode_lock").cloned();
-    let sound_pack = kv.get("attention_sound_pack").cloned();
-    let stacked = legacy.and_then(|l| l.diff_style.as_deref()) == Some("stacked");
-    let stacked_view = stacked.then(|| json!("unified"));
-    let diff_view = nullish(kv.get("diff_viewer_view"), stacked_view.as_ref()).cloned();
-    let thinking_visibility = kv
-        .get("thinking_visibility")
-        .map(|v| json!(if truthy(v) { "show" } else { "hide" }));
-    let thinking = nullish(kv.get("thinking_mode"), thinking_visibility.as_ref()).cloned();
-    let keybinds = legacy.and_then(|l| l.keybinds.as_ref()).map(|k| {
+    plugins
+}
+
+/// Legacy keybinds renamed to their v2 command names, keeping only known definitions.
+fn legacy_keybinds(legacy: Option<&v1::TuiConfigV1>) -> Option<Map<String, Value>> {
+    legacy.and_then(|l| l.keybinds.as_ref()).map(|k| {
         let mut out = Map::new();
         for (name, value) in k {
             let target = v1::command_map(name)
@@ -326,28 +320,27 @@ pub fn migrate_v1(legacy: Option<&v1::TuiConfigV1>, kv: &Map<String, Value>) -> 
             }
         }
         out
-    });
+    })
+}
 
-    let mut out = Map::new();
-    if theme_name.is_some() || theme_mode.is_some() {
+fn insert_theme(out: &mut Map<String, Value>, name: Option<Value>, mode: Option<Value>) {
+    if name.is_some() || mode.is_some() {
         let mut theme = Map::new();
-        if let Some(n) = theme_name {
+        if let Some(n) = name {
             theme.insert("name".into(), n);
         }
-        if let Some(m) = theme_mode {
+        if let Some(m) = mode {
             theme.insert("mode".into(), m);
         }
         out.insert("theme".into(), Value::Object(theme));
     }
-    if let Some(k) = keybinds {
-        out.insert("keybinds".into(), Value::Object(k));
-    }
-    if !plugins.is_empty() {
-        out.insert("plugins".into(), Value::Array(plugins));
-    }
-    if let Some(t) = legacy.and_then(|l| l.leader_timeout.clone()) {
-        out.insert("leader".into(), json!({ "timeout": t }));
-    }
+}
+
+fn insert_scroll_and_attention(
+    out: &mut Map<String, Value>,
+    legacy: Option<&v1::TuiConfigV1>,
+    sound_pack: Option<Value>,
+) {
     let speed = legacy.and_then(|l| l.scroll_speed.clone());
     let acceleration = legacy
         .and_then(|l| l.scroll_acceleration)
@@ -372,6 +365,14 @@ pub fn migrate_v1(legacy: Option<&v1::TuiConfigV1>, kv: &Map<String, Value>) -> 
         }
         out.insert("attention".into(), Value::Object(a));
     }
+}
+
+fn insert_diffs(
+    out: &mut Map<String, Value>,
+    legacy: Option<&v1::TuiConfigV1>,
+    kv: &Map<String, Value>,
+    diff_view: Option<Value>,
+) {
     let diff_style = legacy.and_then(|l| l.diff_style.as_ref());
     if diff_style.is_some()
         || kv.contains_key("diff_wrap_mode")
@@ -394,9 +395,13 @@ pub fn migrate_v1(legacy: Option<&v1::TuiConfigV1>, kv: &Map<String, Value>) -> 
         }
         out.insert("diffs".into(), Value::Object(diffs));
     }
-    if let Some(v) = kv.get("terminal_title_enabled") {
-        out.insert("terminal".into(), json!({ "title": v }));
-    }
+}
+
+fn insert_prompt_and_session(
+    out: &mut Map<String, Value>,
+    kv: &Map<String, Value>,
+    thinking: Option<Value>,
+) {
     if kv.contains_key("file_context_enabled") || kv.contains_key("paste_summary_enabled") {
         let mut prompt = Map::new();
         if let Some(v) = kv.get("file_context_enabled") {
@@ -433,6 +438,41 @@ pub fn migrate_v1(legacy: Option<&v1::TuiConfigV1>, kv: &Map<String, Value>) -> 
         }
         out.insert("session".into(), Value::Object(session));
     }
+}
+
+/// `migrateV1(legacy, kv)`: legacy `tui.json` + `kv.json` → v2 CLI values (not decoded).
+pub fn migrate_v1(legacy: Option<&v1::TuiConfigV1>, kv: &Map<String, Value>) -> Map<String, Value> {
+    let plugins = legacy_plugins(legacy);
+    let legacy_theme = legacy.and_then(|l| l.theme.clone()).map(Value::String);
+    let theme_name = nullish(legacy_theme.as_ref(), kv.get("theme")).cloned();
+    let theme_mode = kv.get("theme_mode_lock").cloned();
+    let sound_pack = kv.get("attention_sound_pack").cloned();
+    let stacked = legacy.and_then(|l| l.diff_style.as_deref()) == Some("stacked");
+    let stacked_view = stacked.then(|| json!("unified"));
+    let diff_view = nullish(kv.get("diff_viewer_view"), stacked_view.as_ref()).cloned();
+    let thinking_visibility = kv
+        .get("thinking_visibility")
+        .map(|v| json!(if truthy(v) { "show" } else { "hide" }));
+    let thinking = nullish(kv.get("thinking_mode"), thinking_visibility.as_ref()).cloned();
+    let keybinds = legacy_keybinds(legacy);
+
+    let mut out = Map::new();
+    insert_theme(&mut out, theme_name, theme_mode);
+    if let Some(k) = keybinds {
+        out.insert("keybinds".into(), Value::Object(k));
+    }
+    if !plugins.is_empty() {
+        out.insert("plugins".into(), Value::Array(plugins));
+    }
+    if let Some(t) = legacy.and_then(|l| l.leader_timeout.clone()) {
+        out.insert("leader".into(), json!({ "timeout": t }));
+    }
+    insert_scroll_and_attention(&mut out, legacy, sound_pack);
+    insert_diffs(&mut out, legacy, kv, diff_view);
+    if let Some(v) = kv.get("terminal_title_enabled") {
+        out.insert("terminal".into(), json!({ "title": v }));
+    }
+    insert_prompt_and_session(&mut out, kv, thinking);
     if let Some(v) = kv.get("animations_enabled") {
         out.insert("animations".into(), v.clone());
     }
