@@ -1,6 +1,8 @@
 //! Unit tests for `claude_agent`.
 
 use super::*;
+use serde_json::json;
+use std::path::Path;
 
 #[test]
 fn prices_follow_the_api_provider() {
