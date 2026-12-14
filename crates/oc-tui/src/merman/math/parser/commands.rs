@@ -1,6 +1,13 @@
 //! Parsing of `\command` atoms.
 
-use super::*;
+use super::lookup::{
+    delimiter_lookup, is_big_command, negate_symbol, spacing_width, symbol_lookup,
+};
+use super::{Parser, accent_kind, variant_kind};
+use crate::merman::math::symbols::{LARGEOPERATORS_TABLE, NAMED_OPERATORS};
+use crate::merman::math::types::{
+    LatexParseError, MathNode, MatrixEnvironment, NumeratorAlign, row_node,
+};
 
 impl Parser {
     pub(super) fn parse_command(&mut self) -> Result<MathNode, LatexParseError> {

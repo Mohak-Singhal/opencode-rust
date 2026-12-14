@@ -1,21 +1,9 @@
 //! Port of upstream `flowchart/routing.ts`.
-use super::labels::{
-    FlowchartEdgeLabelLayout, flowchart_edge_label_layout, flowchart_route_label_layout,
-};
 use super::types::{
     FlowchartDiagram, FlowchartDirection, FlowchartEdge, FlowchartEdgeRoute,
     FlowchartEndpointBounds, FlowchartNodeBounds, FlowchartPoint, FlowchartSubgraph,
-    FlowchartSubgraphBounds, LabelSide,
+    FlowchartSubgraphBounds,
 };
-use crate::merman::core::geometry::{
-    Axis, DiagramBounds, Direction, Lane, Point, Side, advance_coordinate,
-    after_farthest_coordinate, before_nearest_coordinate, bounds_center, bounds_side_point,
-    bounds_side_point_outside, center_coordinate, coordinate, keep_after, keep_before, lane,
-    opposite_side, orthogonal_path_points, orthogonal_path_with, path_through, path_via_lane,
-    point, segment_between, segment_span, shift_point, side_for_direction, snap_coordinate,
-    with_coordinate,
-};
-use crate::merman::core::text::{diagram_text_width, split_diagram_lines};
 use std::collections::{HashMap, HashSet};
 
 pub use crate::merman::core::geometry::direction_between as flowchart_direction_between;
@@ -27,28 +15,17 @@ mod frame;
 mod paths;
 
 use avoid::{avoid_label_overlap, avoid_node_obstacles};
-use collisions::{
-    AllowedContact, endpoint_conflicts, endpoint_disjoint, label_intersects_bounds,
-    label_intersects_frame, label_intersects_labels, label_intersects_route_paths,
-    path_intersects_bounds, path_runs_along_frame, paths_intersect, rect_of,
-    route_intersects_labels, shortest,
-};
 use fan::{
     horizontal_forward_records, route_horizontal_fan_in, route_horizontal_fan_out,
     route_horizontal_subgraph_entries, route_horizontal_subgraph_exit_fan_in, route_parallel_edges,
-    route_vertical_fan_in, route_vertical_fan_out, subgraph_contains_member,
-    vertical_forward_records,
+    route_vertical_fan_in, route_vertical_fan_out, vertical_forward_records,
 };
-use frame::side_for_outside_point;
 pub use frame::{
     _point_helper, FlowchartSourceConnector, avoid_flowchart_frame_borders,
     flowchart_source_connector,
 };
+use paths::edge_path;
 pub use paths::subgraph_title_bounds;
-use paths::{
-    edge_path, endpoint_side_point, is_vertical_direction, label_height, parallel_edge_path,
-    parallel_lane_axis, right_render_extent, self_edge_path, vertical_travel,
-};
 
 const BUS_CLEARANCE: i32 = 3;
 const NODE_CLEARANCE: i32 = 2;

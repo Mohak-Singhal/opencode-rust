@@ -1,6 +1,14 @@
 //! Composite state bounds: margins, expansion for internal routing and notes, and separation from external states.
 
-use super::*;
+use super::{StateDiagramBoxBounds, StateDiagramLayout, StateDiagramNoteBounds, StateSize};
+use crate::merman::core::geometry::DiagramPoint;
+use crate::merman::core::text::diagram_text_width;
+use crate::merman::state::routing::measure_state_transition_label;
+use crate::merman::state::types::{
+    StateComposite, StateDiagram, StateDiagramState, StateDirection, StateKind, StateNote,
+    StateTransition,
+};
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn add_composite_bounds(diagram: &StateDiagram, layout: &mut StateDiagramLayout) {
     let mut states_by_parent: HashMap<String, Vec<String>> = HashMap::new();

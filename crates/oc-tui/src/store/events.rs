@@ -1,6 +1,11 @@
 //! Server event projection: the top-level `apply` dispatch.
 
-use super::*;
+use super::{Catalog, Effect, Store, decode_event};
+use crate::api::types::{
+    Content, Event, JobInfo, LocationRef, Message, MessageTime, ModelRef, Retry, SessionError,
+    TokenUsage,
+};
+use serde_json::{Value, json};
 
 impl Store {
     /// Apply one server event. Returns follow-up reads.

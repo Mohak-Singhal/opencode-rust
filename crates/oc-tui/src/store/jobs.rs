@@ -1,6 +1,8 @@
 //! Background jobs (`data.job`): tree membership, job list sync, job events, and session eviction.
 
-use super::*;
+use super::Store;
+use crate::api::types::{InboxItem, JobInfo, Message};
+use std::collections::HashSet;
 
 impl Store {
     /// `withinTree`: whether a session is the ancestor or one of its descendants, by the parents in loaded session

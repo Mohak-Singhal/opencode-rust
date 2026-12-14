@@ -1,6 +1,9 @@
 //! Shell, job, VCS, stats, worktree, project, PTY, and terminal endpoints, plus raw get/post and the event stream.
 
-use super::*;
+use super::types::{DataEnvelope, FileDiff, JobInfo, LocationEnvelope, ShellInfo, ShellOutput};
+use super::{Client, urlencode};
+use reqwest::Method;
+use serde_json::{Value, json};
 
 impl Client {
     pub async fn shell_output(

@@ -1,6 +1,16 @@
 //! Line builders for dialog bodies: images, text, headers, and select lists.
 
-use super::*;
+use super::bodies::{TextDialog, button_row};
+use super::footer::{footer_band, footer_lines};
+use super::select::{Item, Select};
+use super::{DIALOG_INSET, DIALOG_LIST_INSET, Size, select_content_width};
+use crate::keymap::Keybinds;
+use crate::theme::resolve::Theme;
+use crate::ui::text::{Click, SLine, Seg, Wrap, bold, clip, fg, fg_bg, seg, wrap};
+use crate::util::locale;
+use crate::util::locale::width as sw;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
 
 /// `DialogImagePreview` in the legacy layout: the header, blank rows for the image, then `← previous`, the label
 /// and `next →` spread across the row (`justifyContent: space-between`).

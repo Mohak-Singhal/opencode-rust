@@ -1,25 +1,11 @@
 //! Port of upstream `flowchart/layout.ts`.
-use super::labels::{
-    flowchart_horizontal_label_rank_gap, flowchart_label_width, flowchart_route_label_layout,
-    flowchart_vertical_branch_label_gap,
-};
 use super::options::FlowchartDiagramRenderOptions;
-use super::routing::{
-    avoid_flowchart_frame_borders, flowchart_source_connector, route_flowchart_edges,
-};
+use super::routing::{avoid_flowchart_frame_borders, route_flowchart_edges};
 use super::types::{
-    FlowchartDiagram, FlowchartDirection, FlowchartEdge, FlowchartEdgeRoute,
-    FlowchartEndpointBounds, FlowchartNode, FlowchartNodeBounds, FlowchartNodeSize, FlowchartPoint,
-    FlowchartSubgraph, FlowchartSubgraphBounds, LabelSide,
+    FlowchartDiagram, FlowchartDirection, FlowchartEdgeRoute, FlowchartNodeBounds,
+    FlowchartNodeSize, FlowchartSubgraphBounds, LabelSide,
 };
-use crate::merman::core::geometry::{
-    DiagramBounds, Point, diagram_bounds_from_bounds, diagram_bounds_from_points, point,
-    segment_between, segment_span, translate_diagram_bounds,
-};
-use crate::merman::core::text::{
-    diagram_text_width, measure_diagram_text_box, split_diagram_lines,
-};
-use std::collections::{HashMap, HashSet};
+use crate::merman::core::geometry::{DiagramBounds, Point, point};
 
 mod bounds;
 mod local;
@@ -28,19 +14,12 @@ mod ranks;
 mod top_level;
 
 use bounds::{
-    bounds_from_children, choose_subgraph_label_side, freeze_route_label_points, label_slot,
-    node_bounds_translate, route_overlaps_slot, route_render_bounds, subgraph_bound_from_children,
-    subgraph_route_bounds, translate_routes,
+    choose_subgraph_label_side, freeze_route_label_points, label_slot, node_bounds_translate,
+    route_overlaps_slot, route_render_bounds, translate_routes,
 };
-use local::{
-    collect_subgraph_node_ids, edge_direction, layout_local_subgraph_directions,
-    rank_graph_components, subgraph_contains_endpoint,
-};
+use local::{edge_direction, layout_local_subgraph_directions};
 use ranked::layout_ranked_nodes;
-use ranks::{
-    floor_half, horizontal_rank_gaps, is_horizontal_direction, node_size, rank_nodes,
-    vertical_rank_gaps,
-};
+use ranks::{is_horizontal_direction, node_size};
 pub use ranks::{normalize_positive_int, visual_length};
 use top_level::{layout_subgraphs, separate_top_level_items};
 

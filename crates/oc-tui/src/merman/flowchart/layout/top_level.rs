@@ -1,6 +1,22 @@
 //! Separation of top-level items (nodes and subgraphs) and subgraph layout.
 
-use super::*;
+use super::bounds::{
+    bounds_from_children, choose_subgraph_label_side, node_bounds_translate,
+    subgraph_bound_from_children, subgraph_route_bounds,
+};
+use super::local::{collect_subgraph_node_ids, rank_graph_components};
+use super::ranks::{is_horizontal_direction, visual_length};
+use super::{MIN_SUBGRAPH_HORIZONTAL_EDGE_GAP, MIN_SUBGRAPH_VERTICAL_EDGE_GAP, OrderedMap};
+use crate::merman::core::geometry::DiagramBounds;
+use crate::merman::core::text_lines::split_diagram_lines;
+use crate::merman::flowchart::labels::{
+    flowchart_horizontal_label_rank_gap, flowchart_label_width,
+};
+use crate::merman::flowchart::types::{
+    FlowchartDiagram, FlowchartDirection, FlowchartEdge, FlowchartEdgeRoute, FlowchartNodeBounds,
+    FlowchartSubgraph, FlowchartSubgraphBounds,
+};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug)]
 struct TopItem {

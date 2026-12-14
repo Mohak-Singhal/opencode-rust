@@ -1,22 +1,8 @@
 //! Port of upstream `state/layout.ts`.
-use super::routing::{
-    RenderPlan, has_reverse_transition, is_state_horizontal_feedback,
-    measure_state_transition_label,
-};
-use super::search::{
-    StateSearchBudget, StateSearchSpace, create_state_search_budget, create_state_search_space,
-    find_state_manhattan_path,
-};
+use super::routing::measure_state_transition_label;
+use super::search::{StateSearchBudget, create_state_search_budget};
 use super::types::*;
-use crate::merman::core::geometry::{
-    DiagramBounds, DiagramPoint, orthogonal_path_points, translate_diagram_bounds,
-};
-use crate::merman::core::spatial::{
-    SpatialIndex, SpatialRole, spatial_path_claim, spatial_rect_claim,
-};
-use crate::merman::core::text::{
-    diagram_text_width, measure_diagram_text_box, split_diagram_lines,
-};
+use crate::merman::core::geometry::{DiagramBounds, translate_diagram_bounds};
 use std::collections::{HashMap, HashSet};
 
 mod composites;
@@ -26,15 +12,14 @@ mod ranks;
 
 pub use composites::separate_external_bounds_from_composites;
 use composites::{
-    add_composite_bounds, belongs_to_composite, create_note_bound, enforce_composite_margins,
-    expand_composite_for_internal_routing, expand_composite_for_notes, intersects,
+    add_composite_bounds, expand_composite_for_internal_routing, expand_composite_for_notes,
 };
 use horizontal::create_horizontal_layout;
 pub use horizontal::{
     expand_composite_bounds_for_feedback, expand_composite_bounds_for_internal_transitions,
 };
 use notes::place_notes;
-use ranks::{compute_main_path, compute_ranks, note_size, state_size};
+use ranks::{compute_ranks, state_size};
 
 const MAX_STRICT_NOTE_PLACEMENTS: usize = 24;
 

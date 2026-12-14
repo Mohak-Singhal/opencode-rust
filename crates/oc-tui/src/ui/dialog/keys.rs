@@ -1,6 +1,8 @@
 //! Key and paste handling for every dialog body.
 
-use super::*;
+use super::select::Select;
+use super::{Body, Dialog, Outcome};
+use crate::keymap::{Keybinds, Match, Stroke};
 
 fn char_of(s: &Stroke) -> Option<char> {
     s.is_char()

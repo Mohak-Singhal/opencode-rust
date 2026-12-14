@@ -1,6 +1,13 @@
 //! Keeping routes off subgraph frame borders, and source connector glyphs.
 
-use super::*;
+use super::EndpointsMap;
+use crate::merman::core::geometry::{
+    Axis, Point, Side, bounds_side_point, path_through, point, segment_between, segment_span,
+};
+use crate::merman::flowchart::types::{
+    FlowchartEdgeRoute, FlowchartEndpointBounds, FlowchartNodeBounds, FlowchartPoint,
+    FlowchartSubgraphBounds,
+};
 
 pub fn avoid_flowchart_frame_borders(
     routes: &mut [FlowchartEdgeRoute],

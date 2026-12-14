@@ -1,6 +1,12 @@
 //! Shell tool display: command, output, and status lines.
 
-use super::*;
+use super::collapse::collapse_shell;
+use super::tool_error;
+use crate::api::types::ToolPart;
+use crate::ui::text::{Click, SLine, Seg, Wrap, wrap};
+use crate::ui::transcript::{RCtx, block, block_inner, pad, s};
+use crate::util::locale;
+use ratatui::style::Style;
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::ui::transcript) fn shell_display(

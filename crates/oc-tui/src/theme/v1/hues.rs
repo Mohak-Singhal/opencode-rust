@@ -1,6 +1,9 @@
 //! Hue inference from V1 colors, hue scales, interpolation, and the neutral scale.
 
-use super::*;
+use super::{CHROMATIC, DARK_REFS, LIGHT_REFS, LIGHT_THRESHOLD, MIN_CHROMA, STEPS, V1Resolved};
+use crate::theme::color::{Oklch, Rgba, oklch_to_hex, to_oklch};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 pub(super) struct Inferred {
     pub(super) by_hue: BTreeMap<&'static str, (Rgba, f64)>,

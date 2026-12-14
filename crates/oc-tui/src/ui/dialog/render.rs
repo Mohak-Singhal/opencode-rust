@@ -1,6 +1,19 @@
 //! The dialog host render: shared layout, hit regions, and cursor placement.
 
-use super::*;
+use super::bodies::button_row;
+use super::footer::{Footer, FooterItem, footer_band, footer_lines};
+use super::lines::{header, image_lines, pad, select_lines, text_lines};
+use super::{Body, DIALOG_INSET, Dialog};
+use crate::keymap::Keybinds;
+use crate::theme::resolve::Theme;
+use crate::ui::text::{
+    Click, SLine, SPINNER_FRAMES, SPINNER_GLYPH, Seg, Wrap, dim, draw_lines, fg, fg_bg, fill, seg,
+    wrap,
+};
+use crate::util::locale;
+use crate::util::locale::width as sw;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 
 /// Hit target of a rendered dialog.
 #[derive(Clone, Debug, PartialEq)]

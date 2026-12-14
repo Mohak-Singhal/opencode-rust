@@ -2,14 +2,6 @@
 //! `DIALOG_INSET` side padding), the generic fuzzy select list, alert, confirm, help, prompt,
 //! export and text dialogs, with the geometry of upstream's legacy (pre "new designs") layout.
 
-use super::text::*;
-use crate::keymap::{Keybinds, Match, Stroke};
-use crate::theme::{Rgba, Theme};
-use crate::util::locale::{self, width as sw};
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
-
 mod bodies;
 mod footer;
 mod keys;
@@ -18,10 +10,8 @@ mod render;
 mod select;
 
 pub use bodies::{Buttons, ExportOptions, PromptDialog, TextDialog, button_row};
-use footer::footer_band;
 pub use footer::{Footer, FooterItem, footer_lines};
 pub use keys::{handle_key, paste};
-use lines::{header, image_lines, pad, select_lines, text_lines};
 pub use render::{DialogHit, DialogRender, render};
 pub use select::{Action, Item, MinRows, Opt, Select, action_label};
 

@@ -1,6 +1,12 @@
 //! File change rendering: diagnostics, patch file lists, change counts, and diff bodies.
 
-use super::*;
+use super::{num_of, str_of};
+use crate::theme::color::Rgba;
+use crate::ui::diff;
+use crate::ui::highlight::filetype;
+use crate::ui::text::{SLine, Wrap, wrap};
+use crate::ui::transcript::{RCtx, block, block_inner, pad, path_header, s};
+use serde_json::Value;
 
 pub(super) fn diagnostics(ctx: &RCtx, meta: &Value, path: &str) -> Vec<SLine> {
     let Some(list) = meta

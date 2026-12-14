@@ -1,6 +1,7 @@
 //! Tests for flowchart edge routing.
 
 use super::*;
+use crate::merman::core::geometry::point;
 fn bounds(id: &str, l: i32, t: i32) -> FlowchartNodeBounds {
     FlowchartNodeBounds {
         id: id.into(),

@@ -1,6 +1,17 @@
 //! Render tool calls, shell output, and file changes.
 
-use super::*;
+use super::rows::canonical_tool;
+use super::{
+    RCtx, block, block_inner, inline_row, pad, path_header, s, subagent_model_label,
+    titlecase_first,
+};
+use crate::api::types::{Message, ToolPart};
+use crate::theme::color::Rgba;
+use crate::ui::highlight::{filetype, highlight};
+use crate::ui::text::{Click, SLine, Seg, Wrap, clip, wrap};
+use crate::util::locale;
+use crate::util::locale::{titlecase, width as sw};
+use serde_json::Value;
 
 mod collapse;
 mod patches;

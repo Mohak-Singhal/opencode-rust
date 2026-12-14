@@ -1,6 +1,14 @@
 //! Intersection tests between paths, labels, frames, and bounds.
 
-use super::*;
+use crate::merman::core::geometry::{
+    Axis, DiagramBounds, Point, orthogonal_path_points, segment_between, segment_span,
+};
+use crate::merman::core::text::diagram_text_width;
+use crate::merman::flowchart::labels::FlowchartEdgeLabelLayout;
+use crate::merman::flowchart::types::{
+    FlowchartEdge, FlowchartEdgeRoute, FlowchartPoint, FlowchartSubgraphBounds,
+};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AllowedContact {

@@ -1,6 +1,11 @@
 //! Session endpoints: CRUD, prompts, revert, inbox, messages, permissions, forms, and export.
 
-use super::*;
+use super::types::{
+    DataEnvelope, FormInfo, InboxItem, ModelRef, Page, PermissionRequest, Revert, SessionInfo,
+};
+use super::{CAPABILITIES_HEADER, Client, MEDIA_URI_CAPABILITY, urlencode};
+use reqwest::Method;
+use serde_json::{Value, json};
 
 impl Client {
     pub async fn session_list(

@@ -1,6 +1,11 @@
 //! Projection of inbox, step, stream, prompt, and catalog events.
 
-use super::*;
+use super::{Catalog, Effect, Store, decode_event};
+use crate::api::types::{
+    Content, Event, FormInfo, InboxItem, Message, MessageTime, ModelRef, PartTime,
+    PermissionRequest, ShellInfo, ToolPart, ToolState, ToolTime,
+};
+use serde_json::{Value, json};
 
 impl Store {
     pub(super) fn apply_inbox_event(&mut self, ev: &Event) -> Vec<Effect> {

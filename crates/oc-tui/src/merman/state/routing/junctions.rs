@@ -1,6 +1,12 @@
 //! Junction plans where transitions share endpoints.
 
-use super::*;
+use super::body_safe::connection_direction;
+use super::{JunctionPlan, RenderPlan};
+use crate::merman::core::geometry::{DiagramPoint, Direction};
+use crate::merman::state::layout::StateDiagramBoxBounds as BoxBounds;
+use crate::merman::state::types::{StateKind, StateTransition};
+use crate::merman::state::visible_model::{StateVisibleDiagram, is_hidden_composite_marker};
+use std::collections::HashSet;
 
 pub fn create_state_transition_junction_plans(
     diagram: &StateVisibleDiagram,

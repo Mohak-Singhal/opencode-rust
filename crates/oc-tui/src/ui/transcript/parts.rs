@@ -1,6 +1,15 @@
 //! Rendering of individual message parts, and the image lists of tools and user messages.
 
-use super::*;
+use super::rows::{PartRef, reasoning_content};
+use super::tools::render_tool;
+use super::{RCtx, pad, s};
+use crate::api::types::{Content, FileAttachment, Message, ToolPart};
+use crate::theme::color::{Rgba, tint};
+use crate::ui::markdown;
+use crate::ui::markdown::MdOpts;
+use crate::ui::text::SLine;
+use crate::util::locale;
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn md_lines(ctx: &RCtx, text: &str, width: usize, mono: bool) -> Vec<SLine> {
     let o = MdOpts {

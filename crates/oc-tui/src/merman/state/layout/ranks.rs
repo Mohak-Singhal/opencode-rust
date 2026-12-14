@@ -1,6 +1,13 @@
 //! State ranking, the main path, and state and note sizes.
 
-use super::*;
+use super::StateSize;
+use crate::merman::core::text::{diagram_text_width, measure_diagram_text_box};
+use crate::merman::core::text_lines::split_diagram_lines;
+use crate::merman::state::routing::has_reverse_transition;
+use crate::merman::state::types::{
+    StateDiagram, StateDiagramState, StateKind, StateNote, StateTransition,
+};
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn compute_ranks(diagram: &StateDiagram) -> indexmap::IndexMap<String, i32> {
     let mut ranks: indexmap::IndexMap<String, i32> = indexmap::IndexMap::new();
