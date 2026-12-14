@@ -118,31 +118,4 @@ impl Agent {
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::{McpState, mcp_config};
-
-    #[test]
-    fn local_and_remote_configs() {
-        let local = json!({"name": "fs", "command": "node", "args": ["a.js"], "env": [{"name": "K", "value": "v"}]});
-        assert_eq!(
-            mcp_config(&local),
-            json!({"type": "local", "command": ["node", "a.js"], "environment": {"K": "v"}})
-        );
-        let remote = json!({"type": "http", "name": "web", "url": "https://x", "headers": [{"name": "A", "value": "b"}]});
-        assert_eq!(
-            mcp_config(&remote),
-            json!({"type": "remote", "url": "https://x", "headers": {"A": "b"}, "oauth": false})
-        );
-    }
-
-    #[test]
-    fn cleared_registrations_are_pending_again() {
-        let mut state = McpState::default();
-        state.servers.insert("fs".into(), json!({"type": "local"}));
-        state.registered.insert("fs".into(), json!({"type": "local"}));
-        state.registered.clear();
-        assert!(state.servers.iter().any(|(name, config)| state.registered.get(name) != Some(config)));
-    }
-}
+mod tests;
