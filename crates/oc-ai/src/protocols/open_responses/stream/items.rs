@@ -243,7 +243,7 @@ impl ResponsesParser {
             Some(kind @ ("function_call" | "custom_tool_call")) => {
                 self.on_tool_call_done(item, id, kind, events)?
             }
-            Some("reasoning") => self.on_reasoning_done(item, id, events)?,
+            Some("reasoning") => self.on_reasoning_item_done(item, id, events)?,
             _ => {}
         }
         Ok(())
@@ -426,7 +426,7 @@ impl ResponsesParser {
         Ok(())
     }
 
-    fn on_reasoning_done(
+    fn on_reasoning_item_done(
         &mut self,
         item: &Value,
         id: String,

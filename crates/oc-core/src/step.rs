@@ -370,8 +370,21 @@ async fn attempt_inner(mut input: Input<'_>) -> Result<Outcome, StepError> {
     // An interrupted stream is not a provider failure: upstream's stream exit is an interruption, not an
     // `AIError`, so the aborted request (`Request aborted`) must not be retried or reported
     // (session/runner/step.ts `llmFailure = streamFailure instanceof AIError ? ...`).
+    let recoveries = Recoveries {
+        overflow: input.recover_overflow,
+        media: input.recover_media,
+        signature: input.recover_signature,
+    };
     let (llm_error, retry, recorded) = match recover_or_retry(
-        &mut input,
+        RetryInput {
+            session_id: &input.session_id,
+            model: &input.model,
+            sends_empty_signature: input.sends_empty_signature,
+            recover_continuation: input.recover_continuation,
+            retry: &mut *input.retry,
+            retry_hook: &input.retry_hook,
+        },
+        recoveries,
         &publisher,
         &mut overflow,
         &stream_failure,
@@ -440,9 +453,21 @@ enum Recovery {
     },
 }
 
+/// The parts of `Input` that `recover_or_retry` reads, borrowed field by field (the one-shot recovery closures are
+/// moved out of `Input` separately).
+struct RetryInput<'x> {
+    session_id: &'x str,
+    model: &'x ModelRef,
+    sends_empty_signature: bool,
+    recover_continuation: bool,
+    retry: &'x mut Policy,
+    retry_hook: &'x Option<RetryHook>,
+}
+
 /// Runs the recoveries and the retry decision that happen before any failure is written to the session.
 async fn recover_or_retry(
-    input: &mut Input<'_>,
+    input: RetryInput<'_>,
+    recoveries: Recoveries<'_>,
     publisher: &Arc<Publisher>,
     overflow: &mut Option<LLMEvent>,
     stream_failure: &Option<AIError>,
@@ -454,14 +479,9 @@ async fn recover_or_retry(
         stream_failure.clone()
     };
 
-    let recoveries = Recoveries {
-        overflow: input.recover_overflow,
-        media: input.recover_media,
-        signature: input.recover_signature,
-    };
     if let Some(outcome) = recover_before_output(
-        &input.session_id,
-        &input.model,
+        input.session_id,
+        input.model,
         input.sends_empty_signature,
         publisher,
         provider_failure.as_ref(),
@@ -485,8 +505,8 @@ async fn recover_or_retry(
         return Ok(Recovery::Done(Outcome::RecoverFull));
     }
     let retry = decide_retry(
-        &mut *input.retry,
-        &input.retry_hook,
+        input.retry,
+        input.retry_hook,
         &llm_failure,
         &llm_error,
         &recorded,

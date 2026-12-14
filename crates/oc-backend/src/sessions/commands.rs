@@ -256,7 +256,7 @@ impl Engine {
         loc: &Arc<crate::locations::Loc>,
         prompt: &oc_mcp::Prompt,
         body: &api::SessionCommandBody,
-        failed: &dyn Fn(String) -> ApiError,
+        failed: &(dyn Fn(String) -> ApiError + Sync),
     ) -> Result<String, ApiError> {
         let args = oc_config::template::parse_arguments(&body.text);
         let map: indexmap::IndexMap<String, String> = prompt
@@ -297,7 +297,7 @@ impl Engine {
         command: &oc_config::schema::Command,
         name: &str,
         body: &api::SessionCommandBody,
-        failed: &dyn Fn(String) -> ApiError,
+        failed: &(dyn Fn(String) -> ApiError + Sync),
     ) -> Result<ConfigCommand, ApiError> {
         let agent = command.agent.clone();
         let agents = self.agents(loc).await;

@@ -779,7 +779,7 @@ fn object_expr(properties: &[ObjectMember], loc: Loc) -> Map<String, Value> {
                         );
                         Value::Object(n)
                     }
-                    ObjectMember::Spread { argument, loc } => spread(expr(argument), loc),
+                    ObjectMember::Spread { argument, loc } => spread(expr(argument), *loc),
                 })
                 .collect(),
         ),

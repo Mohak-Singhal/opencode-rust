@@ -410,14 +410,14 @@ fn release_held(
     Ok(())
 }
 
-fn lower_system_message(
+fn lower_system_message<'a>(
     request: &LLMRequest,
     bp: &mut Breakpoints,
     hold: bool,
-    held: &mut Vec<&Message>,
+    held: &mut Vec<&'a Message>,
     messages: &mut Vec<Value>,
     index: usize,
-    message: &Message,
+    message: &'a Message,
 ) -> Result<(), AIError> {
     if let Some(update) = effort_update(message) {
         messages.push(json!({"role": "system", "content": [], "output_config": {"effort": update.effort.clone().unwrap_or_else(|| DEFAULT_EFFORT.into())}}));
@@ -433,7 +433,7 @@ fn lower_system_message(
     } else {
         let part = wrapped_system_update(NAME, message)?;
         let block = text_block(&part.text, cache_control(bp, part.cache.as_ref()));
-        append_to_user_turn(&mut messages, block);
+        append_to_user_turn(messages, block);
     }
     Ok(())
 }
