@@ -1,7 +1,7 @@
 //! Provider stream drain: publishing LLM events, classifying stream failures and handoff interrupts.
 
 use super::tools::{Run, fork_tool_run, start_tools};
-use super::{Input, Snapshotter, ToolCall};
+use super::{Input, Snapshotter, ToolCall, ToolRunner};
 use crate::publisher::{Input as PubInput, Publisher, StepRecord};
 use futures::StreamExt;
 use futures::future::FutureExt;
