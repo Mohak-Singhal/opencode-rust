@@ -1,6 +1,15 @@
 //! Variants for Gemini, OpenRouter, Bedrock, Cohere, Vercel, SAP AI Core and GitLab packages.
 
-use super::*;
+use super::chat::{open_responses, openai_chat, openai_responses, thinking_type};
+use super::messages::anthropic_messages;
+use super::{
+    ALIBABA_THINKING_BUDGET_MAX, ANTHROPIC_OUTPUT_TOKEN_MAX, EFFORTS, Overlay, Support, Variants,
+    adaptive, body, budgets, claude_info, efforts, manual_thinking, model_id, settings, strs,
+    toggle,
+};
+use crate::catalog::types::ModelInfo;
+use crate::json::{Object, num};
+use serde_json::{Value, json};
 
 pub(super) fn gemini(model: &ModelInfo, support: &Support) -> Variants {
     match support {

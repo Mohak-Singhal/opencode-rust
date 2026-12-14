@@ -1,6 +1,15 @@
 //! Amazon Bedrock packages: Converse credentials and the Mantle OpenAI-compatible routes.
 
-use super::*;
+use super::{Defaults, Result, Settings, model, responses_route, wrappers};
+use crate::error::ProviderConfigurationError;
+use crate::protocols::anthropic_messages as am;
+use crate::protocols::bedrock_converse as bc;
+use crate::protocols::open_responses as orp;
+use crate::protocols::openai_chat as oc;
+use crate::route::{EndpointPath, LanguageModel};
+use crate::types::GenerationOptions;
+use serde_json::Value;
+use std::sync::Arc;
 
 fn bedrock_credentials(value: Option<Value>) -> Option<bc::AwsCredentials> {
     let v = value?;

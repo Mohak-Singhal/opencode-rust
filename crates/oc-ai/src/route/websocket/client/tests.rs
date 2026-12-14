@@ -3,7 +3,9 @@
 use super::connect::validate;
 use super::deflate::TRAILER;
 use super::frames::protocol;
+use super::handshake::Head;
 use super::*;
+use crate::route::Headers;
 
 #[test]
 fn deflate_answers() {

@@ -1,6 +1,18 @@
 //! Streaming response parsing: SSE frame validation, usage and finish-reason mapping, and the [`Parser`].
 
-use super::*;
+use super::{ADAPTER, SSE_EVENTS};
+use crate::error::{AIError, ProviderFailure, classify_provider_failure};
+use crate::json::{Object, encode};
+use crate::protocols::lifecycle::Lifecycle;
+use crate::protocols::tool_stream::{PendingTool, ToolStream};
+use crate::protocols::{Step, StreamParser, decode_json_frame, route_label, shared};
+use crate::route::framing::Frame;
+use crate::types::{
+    CompactionPart, FinishReason, FinishReasonDetails, LLMEvent, LLMRequest, ProviderMetadata,
+    ToolResultValue, Usage,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 fn map_finish_reason(reason: &str) -> FinishReason {
     match reason {

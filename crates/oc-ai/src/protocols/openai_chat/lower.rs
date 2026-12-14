@@ -1,6 +1,19 @@
 //! Lowering of messages, media and reasoning details into Chat Completions messages.
 
-use super::*;
+use super::{AssistantHook, NAME};
+use crate::error::AIError;
+use crate::json::{Object, encode};
+use crate::protocols::openai_freeform as freeform;
+use crate::protocols::openai_freeform::Custom;
+use crate::protocols::shared;
+use crate::protocols::shared::{
+    CacheControl, tool_file_media, tool_result_text, unsupported_content, wrapped_system_update,
+};
+use crate::types::{
+    CacheHint, ContentPart, LLMRequest, MediaPart, Message, ReasoningPart, Role, ToolResultValue,
+};
+use indexmap::IndexMap;
+use serde_json::{Value, json};
 
 pub(super) struct Lowering<'a> {
     pub(super) cc: Option<CacheControl>,

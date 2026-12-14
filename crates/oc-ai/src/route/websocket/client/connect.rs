@@ -1,6 +1,15 @@
 //! Opening the socket: TCP, the optional proxy tunnel, TLS, the upgrade exchange and its validation.
 
-use super::*;
+use super::handshake::{Head, accept_key, connect_request, read_head, upgrade_request};
+use super::{BoxIo, ConnectFailure, DeflateParams, Upgraded, parse_deflate_response};
+use crate::route::Headers;
+use crate::route::websocket::proxy;
+use crate::route::websocket::proxy::ProxyConfig;
+use base64::Engine;
+use std::io;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 
 /// A stream that yields `prefix` before reading from `inner` (bytes read past a `CONNECT` answer).
 struct Prefixed {

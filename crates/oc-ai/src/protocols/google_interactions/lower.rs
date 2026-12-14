@@ -1,6 +1,16 @@
 //! Lowering of messages into Interactions input turns and request body assembly ([`body`]).
 
-use super::*;
+use super::{ADAPTER, media_content};
+use crate::error::AIError;
+use crate::json::{Object, num};
+use crate::protocols::shared;
+use crate::protocols::shared::{
+    ToolChoiceMode, flatten_tool_request, match_tool_choice, tool_result_text, unsupported_content,
+    wrapped_system_update,
+};
+use crate::types::{ContentPart, LLMRequest, ProviderMetadata, Role, ToolContent, ToolResultValue};
+use indexmap::IndexMap;
+use serde_json::{Value, json};
 
 const SKIP_THOUGHT_SIGNATURE_VALIDATOR: &str = "skip_thought_signature_validator";
 

@@ -8,13 +8,13 @@ use serde_json::{Value, json};
 use super::super::lifecycle::Lifecycle;
 use super::super::openai_freeform::{self as freeform, Custom};
 use super::super::shared;
-use super::super::tool_stream::{PendingTool, StreamKey, ToolStream};
+use super::super::tool_stream::ToolStream;
 use super::super::{Step, StreamParser, decode_json_frame, route_label};
-use super::{Adapter, decode_event, message_phase, metadata_key};
+use super::{Adapter, decode_event, metadata_key};
 use crate::error::{AIError, ProviderFailure, classify_provider_failure};
 use crate::json::{Object, encode};
 use crate::route::framing::Frame;
-use crate::types::*;
+use crate::types::{LLMEvent, LLMRequest, ProviderMetadata, Usage};
 
 mod finish;
 mod items;

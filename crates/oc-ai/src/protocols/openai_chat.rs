@@ -1,22 +1,13 @@
 //! OpenAI Chat Completions protocol (`protocols/openai-chat.ts`, `openai-compatible-chat.ts`).
 
-use super::lifecycle::Lifecycle;
-use super::openai_freeform::{self as freeform, Custom};
-use super::options;
-use super::shared::{
-    self, CacheControl, ToolChoiceMode, flatten_tool_request, match_tool_choice, prompt_cache_key,
-    tool_file_media, tool_result_text, unsupported_content, wrapped_system_update,
-};
-use super::tool_stream::{StreamKey, ToolStream};
-use super::{Protocol, Step, StreamParser, decode_json_frame, route_label};
-use crate::error::{AIError, ProviderFailure, classify_provider_failure};
-use crate::json::{Object, encode, num};
-use crate::route::framing::{Frame, Framing};
+use super::{Protocol, StreamParser};
+use crate::error::AIError;
+use crate::json::Object;
+use crate::route::framing::Framing;
 use crate::route::{Endpoint, Route};
 use crate::types::*;
-use indexmap::{IndexMap, IndexSet};
-use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use indexmap::IndexMap;
+use serde_json::Value;
 use std::sync::Arc;
 
 mod body;
@@ -24,7 +15,6 @@ mod lower;
 mod stream;
 
 pub use body::body_fields;
-use lower::*;
 pub use stream::{ChatParser, ChatStreamHooks, map_usage, map_usage_in};
 
 pub const ADAPTER: &str = "openai-chat";

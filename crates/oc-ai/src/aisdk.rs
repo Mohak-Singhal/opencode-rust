@@ -16,35 +16,16 @@
 //! `{"$url": "..."}` (a `URL`); base64 sources stay plain strings, as upstream passes them.
 
 use crate::catalog::types::{ModelInfo, merge_overlay, package_name};
-use crate::client::LLMStream;
-use crate::error::{
-    AIError, ErrorKind, HttpContext, ProviderFailure, TransportOperation, TransportType,
-    classify_provider_failure, rate_limit_details, retry_after_ms,
-};
-use crate::json::{Object, encode, num};
-use crate::media::{MediaAsset, MediaSource};
-use crate::protocols::shared::{
-    flatten_tool_request, parse_tool_input, tool_file_media, unsupported_content,
-    wrap_system_update,
-};
-use crate::protocols::{Protocol, Step, StreamParser};
-use crate::route::framing::{Frame, Framing};
+use crate::error::TransportOperation;
+use crate::json::Object;
+use crate::route::framing::Framing;
 use crate::route::transport::HttpHook;
-use crate::route::{Endpoint, LanguageModel, PreparedStream, Route};
-use crate::types::{
-    ContentPart, FinishReason, FinishReasonDetails, HttpOptions, LLMEvent, LLMRequest, Message,
-    ModelDefaults, ProviderMetadata, Role, ToolChoiceType, ToolContent, ToolDefinition,
-    ToolResultPart, ToolResultValue, Usage,
-};
-use base64::Engine;
-use futures::StreamExt;
+use crate::route::{Endpoint, LanguageModel, Route};
+use crate::types::{HttpOptions, ModelDefaults};
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use indexmap::IndexMap;
-use once_cell::sync::Lazy;
-use regex::Regex;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -53,10 +34,9 @@ mod lower;
 mod stream;
 
 pub use errors::error_from_shape;
-use errors::*;
-use lower::*;
+use lower::AiSdkProtocol;
 pub use lower::{call_options, prompt};
-use stream::*;
+use stream::AiSdkStream;
 
 /// `ProviderShared.parseToolInput("aisdk", ...)` route label.
 const ROUTE: &str = "aisdk";

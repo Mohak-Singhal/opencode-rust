@@ -1,6 +1,10 @@
 //! The impersonated service-account and external authorized-user clients.
 
-use super::*;
+use super::clients::{Cached, Client};
+use super::http::{Request, js_string, oauth_error, opt_str, send};
+use super::{Ctx, DEFAULT_UNIVERSE, SCOPE, from_json, now_ms};
+use base64::Engine;
+use serde_json::{Value, json};
 
 /// `Impersonated` (`impersonated_service_account`).
 pub struct Impersonated {

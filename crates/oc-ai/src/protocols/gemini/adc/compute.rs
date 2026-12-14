@@ -1,6 +1,11 @@
 //! The GCE metadata-server client and `gcp-metadata` environment detection.
 
-use super::*;
+use super::clients::{Cached, tokens};
+use super::http::{Request, form_encode, send};
+use super::{Ctx, SCOPE};
+use crate::protocols::cloud_env::Env;
+use serde_json::Value;
+use std::time::Duration;
 
 /// `Compute`: the metadata server's default service account token.
 pub struct Compute {

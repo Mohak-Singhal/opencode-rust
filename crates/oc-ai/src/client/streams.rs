@@ -1,6 +1,22 @@
 //! [`Client`] stream transports: plain HTTP, continued (Gemini checkpoint) and Interactions streams, and WebSocket channels.
 
-use super::*;
+use super::driver::StreamDriver;
+use super::frames::{body_stream, http_frames, observe_checkpoint};
+use super::{Client, Compiled, LLMStream, StreamOptions};
+use crate::compile::prepare_request;
+use crate::error::{AIError, HttpContext, TransportOperation};
+use crate::protocols::open_responses_channel::{ChannelOptions, PreparedChannel};
+use crate::protocols::route_label;
+use crate::route::framing::{Frame, Framer};
+use crate::route::transport;
+use crate::route::transport::{HttpHook, PreparedRequest, Timeouts};
+use crate::route::websocket::{
+    ChannelConnect, ChannelExchange, ChannelExecution, ChannelExecutor, FrameStream,
+};
+use crate::types::LLMRequest;
+use futures::StreamExt;
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 impl Client {
     pub(super) async fn open_stream(

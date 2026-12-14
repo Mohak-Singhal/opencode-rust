@@ -1,6 +1,21 @@
 //! Streaming response parsing: usage and finish-reason mapping, reasoning-detail merging and [`ChatParser`].
 
-use super::*;
+use super::ADAPTER;
+use super::lower::known_details;
+use crate::error::{AIError, ProviderFailure, classify_provider_failure};
+use crate::json::{Object, encode};
+use crate::protocols::lifecycle::Lifecycle;
+use crate::protocols::openai_freeform as freeform;
+use crate::protocols::openai_freeform::Custom;
+use crate::protocols::tool_stream::{StreamKey, ToolStream};
+use crate::protocols::{Step, StreamParser, decode_json_frame, route_label, shared};
+use crate::route::framing::Frame;
+use crate::types::{
+    FinishReason, FinishReasonDetails, LLMEvent, LLMRequest, ProviderMetadata, Usage,
+};
+use indexmap::{IndexMap, IndexSet};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Default)]
 struct PendingDelta {

@@ -1,6 +1,12 @@
 //! Classification of thrown and streamed AI SDK errors (`llmError`) from the bridge's error shape.
 
-use super::*;
+use super::BridgeError;
+use crate::error::{
+    AIError, ErrorKind, HttpContext, ProviderFailure, TransportOperation, TransportType,
+    classify_provider_failure, rate_limit_details, retry_after_ms,
+};
+use indexmap::IndexMap;
+use serde_json::Value;
 
 pub(super) fn bridge_error(error: BridgeError, fallback: TransportOperation) -> AIError {
     match error {

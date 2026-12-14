@@ -1,6 +1,10 @@
 //! Handshake text: the accept key, `Host` and caller headers, the upgrade and `CONNECT` requests, and response-head parsing.
 
-use super::*;
+use super::{BoxIo, EXTENSIONS_OFFER, GUID, MAX_HEAD};
+use crate::route::Headers;
+use base64::Engine;
+use sha1::Digest;
+use tokio::io::AsyncReadExt;
 
 /// `Sec-WebSocket-Accept` for a key.
 pub fn accept_key(key: &str) -> String {

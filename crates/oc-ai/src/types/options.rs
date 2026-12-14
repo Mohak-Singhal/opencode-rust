@@ -1,6 +1,11 @@
 //! Generation, cache, HTTP and compatibility options carried by a request.
 
-use super::*;
+use super::ProviderOptions;
+use crate::json::Object;
+use indexmap::IndexMap;
+use oc_util::http::ClientTls;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -1,6 +1,9 @@
 //! Tool schema projection (`tool-schema.ts`, `gemini-json-schema.ts`): Moonshot and Gemini sanitizers and tool dedupe.
 
-use super::*;
+use crate::json::Object;
+use crate::types::{LLMRequest, ToolEntry};
+use indexmap::IndexMap;
+use serde_json::Value;
 
 pub(super) fn object_root(schema: &Object) -> Object {
     let type_ = schema.get("type");

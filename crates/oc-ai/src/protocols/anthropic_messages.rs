@@ -1,25 +1,10 @@
 //! Anthropic Messages protocol and derivatives (`protocols/anthropic-messages.ts`,
 //! `alibaba-messages.ts`, `zai-messages.ts`, `meta-messages.ts`, vertex messages body).
 
-use super::lifecycle::Lifecycle;
-use super::shared::{
-    self, Breakpoints, THINKING_BINDING_BETA, ToolChoiceMode, claude_version, fit_thinking_budget,
-    flatten_tool_request, match_tool_choice, supports_thinking_block_binding, tool_file_media,
-    tool_result_text, unsupported_content, wrapped_system_update,
-};
-use super::tool_stream::{PendingTool, ToolStream};
-use super::{Protocol, Step, StreamParser, decode_json_frame, route_label};
-use crate::compile::{effort_update, resolve_effort_updates};
-use crate::error::{AIError, ProviderFailure, classify_provider_failure};
-use crate::json::{Object, encode, num};
-use crate::route::framing::{Frame, Framing};
-use crate::route::{Endpoint, Headers, Route};
-use crate::types::*;
-use base64::Engine;
+use crate::error::AIError;
+use crate::route::framing::Framing;
 use indexmap::IndexMap;
-use serde_json::{Value, json};
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use serde_json::Value;
 
 mod body;
 mod lower;
@@ -28,10 +13,8 @@ mod stream;
 mod variants;
 
 pub use body::{beta_prepare_headers, body_fields, merge_beta_header, required_betas};
-use lower::*;
 pub use lower::{scrub_tool_call_id, supports_effort_updates};
 pub use options::decode_thinking;
-use options::*;
 pub use stream::Parser;
 pub use variants::{
     AlibabaMessages, AnthropicMessages, MetaMessages, VERTEX_ANTHROPIC_VERSION, VertexMessages,

@@ -2,25 +2,20 @@
 //! `packages/schema/src/config/provider.ts`) and the v1 `provider` section migration
 //! (`packages/core/src/v1/config/migrate.ts:106-245`).
 
-use super::models_dev::{IntegrationMethod, IntegrationSpec};
-use super::registry::{CatalogPlugin, ModelEditor, ProviderEditor};
 use super::types::{
-    Cost, CostCache, CostTier, HeaderMap, ModelInfo, ModelTime, PartialCapabilities, Variant,
-    aisdk, catalog_compatibility, compatibility_from_interleaved, merge_capabilities,
-    merge_headers, merge_overlay, parse_model_ref, provider_compatibility,
+    CostTier, HeaderMap, PartialCapabilities, Variant, catalog_compatibility, parse_model_ref,
+    provider_compatibility,
 };
-use super::variant;
 use crate::json::Object;
 use crate::types::Compatibility;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 mod apply;
 mod migrate;
 mod plugin;
 
-use apply::*;
 pub use apply::{apply_model_config, apply_model_variants, fold_settings};
 pub use migrate::{compatible_model, migrate_provider, migrate_provider_id, migrate_v1_providers};
 pub use plugin::{ConfigProviders, IntegrationDocument, IntegrationProviders, integrate};

@@ -1,6 +1,9 @@
 //! WebSocket framing: opcodes, frame encoding, the inbound [`Reader`] and the outbound writer.
 
-use super::*;
+use super::deflate::{Compressor, Decompressor, InflateError};
+use super::{BoxIo, DeflateParams, MAX_PAYLOAD, MIN_COMPRESS_SIZE};
+use std::io;
+use tokio::io::AsyncWriteExt;
 
 pub const OP_CONTINUATION: u8 = 0x0;
 pub const OP_TEXT: u8 = 0x1;

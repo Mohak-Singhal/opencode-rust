@@ -1,5 +1,6 @@
 //! Unit tests for `crate::protocols::open_responses`.
 
+use super::lower::lower_messages;
 use super::*;
 
 #[test]

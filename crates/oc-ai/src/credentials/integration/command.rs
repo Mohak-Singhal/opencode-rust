@@ -1,6 +1,15 @@
 //! [`Integrations`] command attempts: run a sign-in command, settle it, report and cancel.
 
-use super::*;
+use super::attempts::{AttemptTime, CommandAttempt, CommandAttemptStatus};
+use super::methods::Method;
+use super::{
+    ATTEMPT_LIFETIME_MS, CommandAttemptState, IntegrationError, Integrations,
+    TERMINAL_RETENTION_MS, Terminal, TerminalStatus,
+};
+use crate::credentials::CredentialValue;
+use crate::credentials::store::CreateCredential;
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 impl Integrations {
     /// `command.connect`: spawns the method's command (stdin ignored, env inherited); stderr becomes the

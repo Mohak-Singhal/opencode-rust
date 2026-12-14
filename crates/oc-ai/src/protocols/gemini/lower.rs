@@ -1,6 +1,18 @@
 //! Lowering of messages into Gemini `contents`, provider-options decoding and request body assembly.
 
-use super::*;
+use super::{
+    Fields, MIN_THINKING_BUDGET, SKIP_THOUGHT_SIGNATURE_VALIDATOR, media_part,
+    omits_function_call_ids, routes_legacy_tool_media, tool_media,
+};
+use crate::error::AIError;
+use crate::json::{Object, num};
+use crate::protocols::shared;
+use crate::protocols::shared::{
+    ToolChoiceMode, fit_thinking_budget, flatten_tool_request, match_tool_choice, tool_result_text,
+    unsupported_content, wrapped_system_update,
+};
+use crate::types::{ContentPart, LLMRequest, ProviderMetadata, Role, ToolResultValue};
+use serde_json::{Value, json};
 
 fn signature(pm: Option<&ProviderMetadata>, key: &str) -> Option<String> {
     pm?.get(key)?

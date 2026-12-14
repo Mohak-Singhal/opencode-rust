@@ -1,6 +1,19 @@
 //! Chat Completions request body assembly ([`body_fields`]).
 
-use super::*;
+use super::lower::{Lowering, MISTRAL_FAMILIES, has_tool_history, lower_messages};
+use super::{
+    ChatOptions, Fields, NAME, RESERVED_REASONING_FIELDS, detect_max_tokens_field,
+    detect_supports_store, detect_supports_strict_mode, detect_zai_tool_stream,
+};
+use crate::error::AIError;
+use crate::json::{Object, num};
+use crate::protocols::openai_freeform as freeform;
+use crate::protocols::shared::{
+    CacheControl, ToolChoiceMode, flatten_tool_request, match_tool_choice, prompt_cache_key,
+};
+use crate::protocols::{options, shared};
+use crate::types::LLMRequest;
+use serde_json::{Value, json};
 
 /// Build the ordered OpenAI Chat body fields.
 pub fn body_fields(request: &LLMRequest, opts: &ChatOptions) -> Result<Fields, AIError> {

@@ -1,6 +1,10 @@
 //! HTTP failure helpers (`route/executor.ts`): `retry-after`, rate-limit headers and status messages.
 
-use super::*;
+use super::classify::{ProviderFailure, classify_provider_failure, provider_error_message, re};
+use super::{AIError, HttpContext, HttpRateLimitDetails};
+use indexmap::IndexMap;
+use once_cell::sync::Lazy;
+use regex::Regex;
 
 /// A non-negative whole number of milliseconds (`Math.min(MAX_SAFE_INTEGER, Math.max(0, Math.ceil(ms)))`).
 fn clamp_retry_after_ms(millis: f64) -> f64 {

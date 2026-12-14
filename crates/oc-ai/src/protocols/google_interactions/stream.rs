@@ -1,6 +1,15 @@
 //! Interactions stream parsing: usage mapping, the event parser and failure classification.
 
-use super::*;
+use super::{ADAPTER, CONTINUATION};
+use crate::error::{AIError, ProviderFailure, classify_provider_failure, provider_error_message};
+use crate::json::{Object, encode};
+use crate::protocols::lifecycle::Lifecycle;
+use crate::protocols::tool_stream::{PendingTool, StreamKey, ToolStream};
+use crate::protocols::{Step, StreamParser, decode_json_frame, shared};
+use crate::route::framing::Frame;
+use crate::types::{FinishReason, FinishReasonDetails, LLMEvent, ProviderMetadata, Usage};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 /// `mapUsage(usage, key, continued)`: a response continued across requests bills its input once per request, so the
 /// logical call keeps the first request's input and sums the output; the per-request totals stay in provider metadata.

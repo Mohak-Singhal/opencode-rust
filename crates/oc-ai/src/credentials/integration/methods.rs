@@ -1,6 +1,7 @@
 //! Integration methods (`Integration.Method`) and the OAuth method summaries they expose.
 
-use super::*;
+use serde::{Deserialize, Serialize, Serializer};
+use serde_json::{Map, Value, json};
 
 /// `Integration.Method` (tagged by `type`). Forms are raw `Form.Field` JSON.
 #[derive(Debug, Clone, PartialEq, Deserialize)]

@@ -1,6 +1,21 @@
 //! Request lowering to `LanguageModelV3CallOptions` (`callOptions`, `prompt`) and the bridge [`Protocol`].
 
-use super::*;
+use crate::error::AIError;
+use crate::json::{Object, encode, num};
+use crate::media::{MediaAsset, MediaSource};
+use crate::protocols::shared::{
+    flatten_tool_request, tool_file_media, unsupported_content, wrap_system_update,
+};
+use crate::protocols::{Protocol, Step, StreamParser};
+use crate::route::framing::Frame;
+use crate::types::{
+    ContentPart, LLMRequest, Message, ProviderMetadata, Role, ToolChoiceType, ToolContent,
+    ToolDefinition, ToolResultPart, ToolResultValue,
+};
+use base64::Engine;
+use once_cell::sync::Lazy;
+use regex::Regex;
+use serde_json::{Value, json};
 
 pub(super) struct AiSdkProtocol {
     pub(super) package: String,

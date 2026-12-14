@@ -1,6 +1,9 @@
 //! Decoders from raw models.dev v2 JSON into the private `Source*` shapes, with path-qualified errors.
 
-use super::*;
+use crate::catalog::config::{ConfigReasoning, ConfigReasoningBudget};
+use crate::catalog::types::{HeaderMap, headers_from_value};
+use crate::json::Object;
+use serde_json::Value;
 
 type Decoded<T> = Result<T, String>;
 

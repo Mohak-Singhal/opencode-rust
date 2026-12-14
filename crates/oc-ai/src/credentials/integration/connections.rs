@@ -1,6 +1,9 @@
 //! Connection and integration records: statuses, resolved connections and their keys.
 
-use super::*;
+use super::methods::Method;
+use crate::credentials::Metadata;
+use serde::{Deserialize, Serialize, Serializer};
+use serde_json::{Map, Value, json};
 
 /// `Connection.Status`: runtime problem reported for a connection.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

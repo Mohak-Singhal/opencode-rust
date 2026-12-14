@@ -1,6 +1,17 @@
 //! Gemini stream parsing: finish-reason and usage mapping and the [`GeminiParser`].
 
-use super::*;
+use super::{ADAPTER, content_filtered};
+use crate::error::{AIError, ProviderFailure, classify_provider_failure};
+use crate::json::{Object, encode};
+use crate::media::MediaAsset;
+use crate::protocols::lifecycle::Lifecycle;
+use crate::protocols::{Step, StreamParser, decode_json_frame, route_label, shared};
+use crate::route::framing::Frame;
+use crate::types::{
+    FinishReason, FinishReasonDetails, LLMEvent, LLMRequest, ProviderMetadata, Usage,
+};
+use serde_json::{Value, json};
+use std::collections::HashSet;
 
 fn map_finish(reason: Option<&str>, has_tool_calls: bool) -> Option<FinishReason> {
     Some(match reason {

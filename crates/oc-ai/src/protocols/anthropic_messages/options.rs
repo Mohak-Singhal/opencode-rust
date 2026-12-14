@@ -1,6 +1,9 @@
 //! Decoding of the Anthropic provider options (`thinking`, `cache_control`, `output_config`, context management).
 
-use super::*;
+use super::options_error;
+use crate::error::AIError;
+use crate::json::{Object, num};
+use serde_json::{Value, json};
 
 fn decode_block_binding(value: Option<&Value>) -> Result<Option<Value>, AIError> {
     match value {

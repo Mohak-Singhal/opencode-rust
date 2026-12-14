@@ -1,6 +1,18 @@
 //! Responses request body assembly: conversation, generation options and tool choice ([`body_fields`]).
 
-use super::*;
+use super::lower::{ToolChangesFn, lower_messages};
+use super::tools::{lower_tool_choice, lower_tools, named_tool};
+use super::{Adapter, Fields};
+use crate::error::AIError;
+use crate::json::{Object, num};
+use crate::protocols::openai_freeform as freeform;
+use crate::protocols::openai_freeform::Custom;
+use crate::protocols::options::ResponsesOptions;
+use crate::protocols::shared::{flatten_tool_request, prompt_cache_key};
+use crate::protocols::{options, shared};
+use crate::types::LLMRequest;
+use indexmap::IndexMap;
+use serde_json::{Value, json};
 
 /// `lowerConversation`: `model` and `input`. The system prompt leads `input` as a developer message (2.3.2):
 /// GPT-6.2 models never cache top-level `instructions`.

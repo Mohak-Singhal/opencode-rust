@@ -1,6 +1,22 @@
 //! Lowering of messages and media into Converse content blocks, with the cache-point budget.
 
-use super::*;
+use super::{CAP, CLAUDE_5M, LEGACY_CLAUDE, NAME};
+use crate::error::AIError;
+use crate::json::encode;
+use crate::protocols::shared;
+use crate::protocols::shared::{
+    MistralIdNormalizer, tool_file_media, tool_result_text, unsupported_content,
+    wrapped_system_update,
+};
+use crate::types::{
+    CacheHint, ContentPart, LLMRequest, MediaPart, ProviderMetadata, Role, ToolContent,
+    ToolResultValue,
+};
+use base64::Engine;
+use once_cell::sync::Lazy;
+use regex::Regex;
+use serde_json::{Value, json};
+use std::collections::HashSet;
 
 pub(super) struct CacheBudget {
     remaining: u32,

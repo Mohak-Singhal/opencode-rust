@@ -19,16 +19,7 @@
 //! - Frames: client frames are masked; a ping is answered with a pong; messages are limited to 128 MiB (after
 //!   inflation). Protocol errors fail the socket like Bun's (`WebSocket connection to '<url>' failed: <reason>`).
 
-use std::io;
-use std::pin::Pin;
-use std::task::{Context, Poll};
-
-use base64::Engine;
-use sha1::Digest;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
-
-use super::proxy::{self, ProxyConfig};
-use crate::route::Headers;
+use tokio::io::{AsyncRead, AsyncWrite};
 
 mod connect;
 mod deflate;
@@ -42,8 +33,6 @@ pub use frames::{
     Inbound, OP_BINARY, OP_CLOSE, OP_CONTINUATION, OP_PING, OP_PONG, OP_TEXT, ProtocolError,
     Reader, encode_frame,
 };
-pub(crate) use handshake::Head;
-use handshake::*;
 pub use handshake::{accept_key, connect_request, fetch_headers, upgrade_request};
 
 /// The extension offer of Bun's `WebSocket` (`WebSocketOptions::extensions`).

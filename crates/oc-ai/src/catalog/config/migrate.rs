@@ -1,6 +1,8 @@
 //! Migration of the v1 `provider` config section to the current shape (`v1/config/migrate.ts`).
 
-use super::*;
+use crate::catalog::types::{aisdk, compatibility_from_interleaved};
+use crate::json::Object;
+use serde_json::{Value, json};
 
 /// `ConfigMigrateV1.providerID`: renamed retired provider ids.
 pub fn migrate_provider_id(input: &str) -> &str {

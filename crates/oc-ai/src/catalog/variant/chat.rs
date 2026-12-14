@@ -1,6 +1,13 @@
 //! Variants for the OpenAI protocols (Chat, Responses, Interactions) and the OpenAI-compatible chat packages.
 
-use super::*;
+use super::messages::anthropic_messages;
+use super::{
+    ALIBABA_THINKING_BUDGET_MAX, EFFORTS, GLM_VERSION, KIMI_K27_CODE, Overlay, Support, Variants,
+    body, budgets, efforts, encrypted_reasoning, model_id, number, settings, strs, toggle,
+};
+use crate::catalog::types::ModelInfo;
+use crate::json::num;
+use serde_json::{Value, json};
 
 pub(super) fn openai_chat(_: &ModelInfo, support: &Support) -> Variants {
     let Support::Effort { values } = support else {

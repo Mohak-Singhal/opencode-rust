@@ -3,22 +3,8 @@
 //! `packages/core/src/plugin/models-dev.ts`). The catalog is models.dev's v2 API; v1 catalogs from
 //! `OPENCODE_MODELS_PATH` or a custom mirror are converted first ([`super::models_dev_v1`]).
 
-use super::config::{ConfigReasoning, ConfigReasoningBudget};
-use super::models_dev_v1::{is_v1, to_v2};
-use super::native::{NativeContext, native};
-use super::types::{
-    Activation, CATALOG_PACKAGES, Capabilities, Cost, CostCache, CostTier, HeaderMap, Limit,
-    ModelExperimental, ModelInfo, ModelSpeed, ModelStatus, ModelTime, ProviderInfo, Variant, aisdk,
-    headers_from_value, package_name, supports_text,
-};
-use super::variant;
-use crate::json::Object;
-use crate::types::{Compatibility, FreeformFormat};
-use async_trait::async_trait;
-use indexmap::{IndexMap, IndexSet};
-use serde_json::{Value, json};
-use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use super::types::{ModelInfo, ProviderInfo};
+use indexmap::IndexMap;
 use std::time::Duration;
 
 mod cost;
@@ -29,17 +15,13 @@ mod service;
 mod sources;
 
 pub use cost::released;
-use cost::*;
-use decode::*;
 pub use normalize::{
     BEDROCK_PROFILE_ONLY_IDS, DROPPED_PROVIDERS, decode_catalog, decode_snapshot, filter_snapshots,
     model_included, normalize, normalize_streaming, normalize_with_options,
     normalize_with_recommended,
 };
 pub use route::BUILDS_OWN_URL;
-use route::*;
 pub use service::ModelsDev;
-use sources::*;
 pub use sources::{
     CachedCatalogText, CatalogCache, HttpGet, HttpResponse, MemoryCache, ModelsDevError,
     ModelsDevOptions, ReqwestGet, bundled, user_agent,

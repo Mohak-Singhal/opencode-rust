@@ -1,6 +1,14 @@
 //! Azure OpenAI packages: Responses, Chat, Messages and the realtime channel options.
 
-use super::*;
+use super::{Defaults, Result, Settings, compat, model, with_compat};
+use crate::error::ProviderConfigurationError;
+use crate::protocols::anthropic_messages as am;
+use crate::protocols::openai_chat as oc;
+use crate::protocols::openai_responses as oai;
+use crate::route::auth::Credential;
+use crate::route::{LanguageModel, auth};
+use indexmap::IndexMap;
+use serde_json::json;
 
 pub(super) fn azure(model_id: &str, s: &mut Settings, chat: bool) -> Result<LanguageModel> {
     let api_key = s.string("apiKey");

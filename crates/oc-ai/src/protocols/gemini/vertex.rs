@@ -1,6 +1,10 @@
 //! Vertex AI helpers (`google-vertex-shared.ts`): project, location, host, auth and the Vertex route.
 
-use super::*;
+use super::{adc, vertex_protocol};
+use crate::error::ProviderConfigurationError;
+use crate::route::framing::Framing;
+use crate::route::{Endpoint, Headers, Route};
+use std::sync::Arc;
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())

@@ -2,16 +2,12 @@
 //! `packages/ai/src/provider-error.ts`).
 
 use indexmap::IndexMap;
-use once_cell::sync::Lazy;
-use regex::Regex;
 use serde::Serialize;
-use serde_json::Value;
 use std::fmt;
 
 mod classify;
 mod http;
 
-use classify::*;
 pub use classify::{
     ProviderFailure, classify_provider_failure, is_context_overflow, is_payload_too_large,
     provider_error_message,

@@ -1,6 +1,13 @@
 //! The config and integration catalog plugins: custom provider definitions overlaid on the catalog.
 
-use super::*;
+use super::apply::{apply_limit, apply_model_config, apply_model_variants};
+use super::{ConfigProvider, ModelSelection, parse_providers};
+use crate::catalog::models_dev::{IntegrationMethod, IntegrationSpec};
+use crate::catalog::registry::{CatalogPlugin, ModelEditor, ProviderEditor};
+use crate::catalog::types::{ModelInfo, merge_headers, merge_overlay};
+use crate::catalog::variant;
+use indexmap::IndexMap;
+use serde_json::Value;
 
 #[derive(Debug, Clone)]
 struct Definition {

@@ -1,6 +1,14 @@
 //! The OAuth implementation contract: attempt modes, callbacks, authorize results and [`OAuthMethod`].
 
-use super::*;
+use super::methods::OAuthMethodInfo;
+use super::{BoxFuture, FlowResult};
+use crate::credentials::OAuthValue;
+use crate::credentials::form::FormAnswer;
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use std::future::Future;
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

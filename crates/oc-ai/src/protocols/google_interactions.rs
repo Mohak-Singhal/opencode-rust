@@ -1,19 +1,14 @@
 //! Google Interactions protocol (`protocols/google-interactions.ts`, `providers/google-vertex-interactions.ts`).
 
 use super::lifecycle::Lifecycle;
-use super::shared::{
-    self, ToolChoiceMode, flatten_tool_request, match_tool_choice, tool_result_text,
-    unsupported_content, wrapped_system_update,
-};
-use super::tool_stream::{PendingTool, StreamKey, ToolStream};
-use super::{Protocol, Step, StreamParser, decode_json_frame, route_label};
-use crate::error::{AIError, ProviderFailure, classify_provider_failure, provider_error_message};
-use crate::json::{Object, encode, num};
+use super::shared::{self};
+use super::tool_stream::ToolStream;
+use super::{Protocol, StreamParser, route_label};
+use crate::error::AIError;
 use crate::media::{MediaAsset, MediaKind, MediaSource};
-use crate::route::framing::{Frame, Framing};
+use crate::route::framing::Framing;
 use crate::route::{Endpoint, Headers, Route};
 use crate::types::*;
-use indexmap::IndexMap;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -24,7 +19,7 @@ mod stream;
 
 pub use checkpoint::{Checkpoint, continuation_body};
 pub use lower::body;
-use stream::*;
+use stream::Parser;
 
 pub const ADAPTER: &str = "google-interactions";
 /// The status of an interaction that continues in another request.

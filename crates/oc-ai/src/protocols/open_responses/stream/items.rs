@@ -1,6 +1,14 @@
 //! [`ResponsesParser`] handling of output items: added, streamed arguments, hosted tools and done.
 
-use super::*;
+use super::{PartStatus, ReasoningItem, ResponsesParser, raw_input};
+use crate::error::AIError;
+use crate::json::Object;
+use crate::protocols::open_responses::lower::message_phase;
+use crate::protocols::openai_freeform as freeform;
+use crate::protocols::tool_stream::{PendingTool, StreamKey};
+use crate::types::{CompactionPart, LLMEvent, ToolResultValue};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
 
 impl ResponsesParser {
     pub(super) fn on_output_item_added(&mut self, item: &Value, events: &mut Vec<LLMEvent>) {

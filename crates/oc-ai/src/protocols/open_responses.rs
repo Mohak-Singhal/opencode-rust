@@ -2,23 +2,15 @@
 //! (`utils/responses-hosted-tools.ts`). Provider variants live in `openai_responses` and
 //! `responses_variants`.
 
-use super::openai_freeform::{self as freeform, Custom};
-use super::options::{self, ResponsesOptions};
-use super::shared::{
-    self, ToolChoiceMode, flatten_tool_request, match_tool_choice, prompt_cache_key,
-    tool_file_media, tool_result_text, unsupported_content,
-};
+use super::shared::{self};
 use super::{Protocol, StreamParser};
-use crate::compile::effort_update;
 use crate::error::AIError;
-use crate::json::{Object, encode, num};
-use crate::media::MediaKind;
+use crate::json::Object;
 use crate::route::framing::Framing;
 use crate::route::{Endpoint, Route};
 use crate::types::*;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 mod body;
@@ -31,7 +23,6 @@ pub use body::{
     lower_generation, resolve_parallel_tool_calls,
 };
 pub use lower::ToolChangesFn;
-use lower::*;
 pub use tools::{lower_custom_tool, lower_tool, lower_tool_choice, lower_tools, named_tool};
 
 pub use stream::{

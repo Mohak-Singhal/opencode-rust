@@ -1,6 +1,9 @@
 //! [`StreamDriver`]: framing, protocol parsing and the terminal-event rule over one byte stream.
 
-use super::*;
+use crate::error::{AIError, HttpContext};
+use crate::protocols::{StreamParser, route_label};
+use crate::route::framing::{Frame, Framer};
+use crate::types::{LLMEvent, LLMRequest};
 
 /// Drives framing + parsing + the terminal rule over a byte stream.
 pub struct StreamDriver {

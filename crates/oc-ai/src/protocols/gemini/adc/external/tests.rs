@@ -1,5 +1,6 @@
 //! Unit tests for `crate::protocols::gemini::adc::external`.
 
+use super::aws::sign_get_caller_identity;
 use super::*;
 
 #[test]

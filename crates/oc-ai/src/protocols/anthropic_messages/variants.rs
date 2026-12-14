@@ -1,6 +1,17 @@
 //! The [`Protocol`] implementations: Anthropic itself and the Alibaba, Z.ai, Meta and Vertex variants.
 
-use super::*;
+use super::body::{beta_prepare_headers, body_fields};
+use super::lower::supports_effort_updates;
+use super::stream::Parser;
+use super::{ADAPTER, DEFAULT_BASE_URL, PATH, finalize, framing, invalid, options_error};
+use crate::error::AIError;
+use crate::json::{Object, num};
+use crate::protocols::shared::{fit_thinking_budget, flatten_tool_request};
+use crate::protocols::{Protocol, StreamParser};
+use crate::route::{Endpoint, Headers, Route};
+use crate::types::LLMRequest;
+use serde_json::{Value, json};
+use std::sync::Arc;
 
 pub struct AnthropicMessages;
 

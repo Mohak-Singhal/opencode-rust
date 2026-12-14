@@ -1,6 +1,19 @@
 //! Lowering of messages and their content (text, media, hosted-tool items) into Responses input items.
 
-use super::*;
+use super::{Adapter, DEFAULT_EFFORT, metadata_key};
+use crate::compile::effort_update;
+use crate::error::AIError;
+use crate::json::{Object, encode};
+use crate::media::MediaKind;
+use crate::protocols::openai_freeform as freeform;
+use crate::protocols::shared;
+use crate::protocols::shared::{tool_file_media, tool_result_text, unsupported_content};
+use crate::types::{
+    ContentPart, LLMRequest, MediaPart, ProviderMetadata, Role, TextPart, ToolChanges, ToolContent,
+    ToolResultValue,
+};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
 
 fn item_id(pm: Option<&ProviderMetadata>, key: &str) -> Option<String> {
     let id = pm?.get(key)?.as_object()?.get("itemId")?.as_str()?;

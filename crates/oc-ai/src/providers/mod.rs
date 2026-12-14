@@ -11,18 +11,16 @@ pub mod wrappers;
 use crate::error::ProviderConfigurationError;
 use crate::json::{Object, merge_records};
 use crate::protocols::{
-    Protocol, anthropic_messages as am, bedrock_converse as bc, cohere_chat, gemini,
-    google_interactions as gi, mistral_chat, open_responses as orp, openai_chat as oc,
-    openai_chat_variants as ocv, openai_responses as oai, options, responses_variants as rv,
+    Protocol, mistral_chat, open_responses as orp, openai_chat as oc, openai_chat_variants as ocv,
+    options,
 };
-use crate::route::auth::{self, Credential};
+use crate::route::auth::{self};
 use crate::route::framing::Framing;
-use crate::route::{Auth, Endpoint, EndpointPath, Headers, LanguageModel, Route, RouteDefaults};
+use crate::route::{Auth, Endpoint, Headers, LanguageModel, Route, RouteDefaults};
 use crate::types::{Compatibility, GenerationOptions, HttpOptions};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use wrappers::{Gateway, GatewayApi};
 
 mod azure;
 mod bedrock;
@@ -31,14 +29,16 @@ mod gateways;
 mod google;
 mod hosted;
 
-use azure::*;
-use bedrock::*;
-use first_party::*;
-use gateways::*;
-use google::*;
+use azure::{azure, azure_messages};
+use bedrock::{amazon_bedrock, mantle};
+use first_party::{anthropic, anthropic_compatible, openai, openai_compatible};
+use gateways::{cloudflare_gateway, cloudflare_workers, vercel};
+use google::{
+    google, vertex_gemini, vertex_interactions, vertex_messages, vertex_mistral, vertex_openapi,
+};
 pub(crate) use hosted::alibaba_host;
 pub use hosted::xai_chat_route;
-use hosted::*;
+use hosted::{alibaba, cohere, meta, minimax, moonshot, venice, xai, zai_coding};
 
 pub const PREFIX: &str = "@opencode/ai/providers/";
 

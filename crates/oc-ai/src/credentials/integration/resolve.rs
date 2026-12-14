@@ -1,6 +1,16 @@
 //! [`Integrations`] queries, credential resolution and refresh, and key/external connects.
 
-use super::*;
+use super::connections::{ConnectionInfo, ConnectionStatus, IntegrationInfo, IntegrationRef};
+use super::methods::Method;
+use super::oauth::OAuthMethod;
+use super::{
+    IntegrationError, IntegrationEvent, Integrations, PENDING_REFRESHES, defect, expiring,
+    locale_compare, refresh_stored,
+};
+use crate::credentials::form::FormAnswer;
+use crate::credentials::store::{CreateCredential, CredentialUpdate, unique_label};
+use crate::credentials::{Credential, CredentialValue, OAuthValue, form};
+use std::sync::Arc;
 
 impl Integrations {
     /// One integration with its methods and current connections.

@@ -1,6 +1,19 @@
 //! Request body assembly and the `anthropic-beta` header set the body requires.
 
-use super::*;
+use super::lower::{
+    apply_thinking_binding_default, cache_control, fit_thinking, lower_messages, lower_tool_choice,
+    text_block, thinking_off_obj, with_cc,
+};
+use super::options::decode_options;
+use super::{BREAKPOINT_CAP, DEFAULT_MAX_TOKENS, Fields};
+use crate::compile::resolve_effort_updates;
+use crate::error::AIError;
+use crate::json::{Object, num};
+use crate::protocols::shared;
+use crate::protocols::shared::{Breakpoints, THINKING_BINDING_BETA, flatten_tool_request};
+use crate::route::{Headers, Route};
+use crate::types::{LLMRequest, SystemPart};
+use serde_json::{Value, json};
 
 /// Lower a request into ordered body fields.
 pub fn body_fields(request: &LLMRequest) -> Result<Fields, AIError> {

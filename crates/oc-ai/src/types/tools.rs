@@ -1,6 +1,10 @@
 //! Tool definitions, namespaces and tool choice.
 
-use super::*;
+use super::options::CacheHint;
+use crate::json::Object;
+use oc_schema::types::Freeform;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// `ToolDefinition`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

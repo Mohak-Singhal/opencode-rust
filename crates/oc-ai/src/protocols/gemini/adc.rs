@@ -19,11 +19,9 @@ pub mod external;
 use crate::protocols::cloud_env::Env;
 use crate::route::auth::{self, AuthFailure};
 use crate::route::{Auth, Credential};
-use base64::Engine;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 mod clients;
 mod compute;
@@ -31,13 +29,11 @@ mod http;
 mod impersonated;
 
 pub(crate) use clients::Cached;
-use clients::*;
 pub use clients::{Client, ServiceAccount, UserRefresh, service_account_assertion};
 pub use compute::Compute;
-use compute::*;
-use http::*;
+use compute::is_gce;
 pub(crate) use http::{Request, js_string, oauth_error, opt, opt_str, send};
-use impersonated::*;
+use impersonated::truthy;
 pub use impersonated::{ExternalAuthorizedUser, Impersonated};
 
 pub const SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
