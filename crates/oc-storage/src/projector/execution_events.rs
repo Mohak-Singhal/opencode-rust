@@ -10,28 +10,55 @@ use oc_schema::message::*;
 use oc_schema::types::*;
 
 use super::{
-    Committing, PartMatch, append_part, clear_current_retry, current_assistant, get_assistant,
-    insert_message, merge_native, query_message, replace_parts, running_compaction,
-    terminal_snapshot, update, update_part, with_assistant,
+    Committing, clear_current_retry, insert_message, query_message, replace_parts,
+    running_compaction, update,
 };
+
+mod assistant;
+
+/// Per-event state shared by the projection helpers below.
+struct Run<'a> {
+    c: &'a Connection,
+    e: &'a Committing<'a>,
+    s: &'a str,
+    seq: i64,
+    created: u64,
+    meta: Option<Metadata>,
+    from_event: String,
+}
+
+impl Run<'_> {
+    fn append(&self, m: Message) -> rusqlite::Result<()> {
+        insert_message(self.c, self.e, self.s, self.seq, &m)
+    }
+
+    fn idle(&self, outcome: Outcome, error: Option<SessionError>) -> rusqlite::Result<()> {
+        clear_current_retry(self.c, self.e, self.s)?;
+        self.append(Message::Idle {
+            id: self.from_event.clone(),
+            metadata: self.meta.clone(),
+            time: Created {
+                created: self.created,
+            },
+            outcome,
+            error,
+        })
+    }
+}
 
 pub(super) fn run(c: &Connection, e: &Committing<'_>, seq: i64) -> anyhow::Result<()> {
     use SessionEvent as E;
     let created = e.created;
-    let meta = e.metadata.cloned();
-    let from_event = message_from_event(e.id);
     let session = e.event.session_id().to_string();
     let s = session.as_str();
-    let append = |m: Message| insert_message(c, e, s, seq, &m);
-    let idle = |outcome: Outcome, error: Option<SessionError>| -> rusqlite::Result<()> {
-        clear_current_retry(c, e, s)?;
-        append(Message::Idle {
-            id: from_event.clone(),
-            metadata: meta.clone(),
-            time: Created { created },
-            outcome,
-            error,
-        })
+    let r = Run {
+        c,
+        e,
+        s,
+        seq,
+        created,
+        meta: e.metadata.cloned(),
+        from_event: message_from_event(e.id),
     };
     match e.event {
         E::MessageContentUpdated {
@@ -41,528 +68,58 @@ pub(super) fn run(c: &Connection, e: &Committing<'_>, seq: i64) -> anyhow::Resul
         } => replace_parts(c, e, s, message_id, content)?,
         E::AgentSelected {
             agent, previous, ..
-        } => {
-            let previous = match previous {
-                Some(p) => Some(p.clone()),
-                None => c
-                    .query_row("SELECT agent FROM session_v2 WHERE id = ?", [s], |r| {
-                        r.get::<_, Option<String>>(0)
-                    })
-                    .optional()?
-                    .flatten()
-                    .filter(|a| !a.is_empty()),
-            };
-            append(Message::AgentSwitched {
-                id: from_event.clone(),
-                metadata: meta.clone(),
-                time: Created { created },
-                agent: agent.clone(),
-                previous,
-            })?;
-        }
+        } => agent_selected(&r, agent, previous)?,
         E::ModelSelected {
             model, previous, ..
-        } => {
-            let previous = match previous {
-                Some(p) => Some(p.clone()),
-                None => c
-                    .query_row("SELECT model FROM session_v2 WHERE id = ?", [s], |r| {
-                        r.get::<_, Option<String>>(0)
-                    })
-                    .optional()?
-                    .flatten()
-                    .and_then(|m| serde_json::from_str::<ModelRef>(&m).ok()),
-            };
-            append(Message::ModelSwitched {
-                id: from_event.clone(),
-                metadata: meta.clone(),
-                time: Created { created },
-                model: model.clone(),
-                previous,
-            })?;
-        }
+        } => model_selected(&r, model, previous)?,
         E::Moved {
             location,
             project_id,
             subpath,
             ..
-        } => {
-            let previous = c
-                .query_row(
-                    "SELECT directory, workspace_id, project_id, path FROM session_v2 WHERE id = ?",
-                    [s],
-                    |r| {
-                        Ok(PreviousLocation {
-                            location: LocationRef {
-                                directory: r.get(0)?,
-                                workspace_id: r
-                                    .get::<_, Option<String>>(1)?
-                                    .filter(|w| !w.is_empty()),
-                            },
-                            project_id: Some(r.get(2)?),
-                            subpath: r.get(3)?,
-                        })
-                    },
-                )
-                .optional()?;
-            append(Message::LocationSwitched {
-                id: from_event.clone(),
-                metadata: meta.clone(),
-                time: Created { created },
-                location: location.clone(),
-                project_id: Some(project_id.clone()),
-                subpath: subpath.clone(),
-                previous,
-            })?;
-        }
-        E::ExecutionSucceeded { .. } => idle(Outcome::Succeeded, None)?,
-        E::ExecutionFailed { error, .. } => idle(Outcome::Failed, Some(error.clone()))?,
+        } => moved(&r, location, project_id, subpath)?,
+        E::ExecutionSucceeded { .. } => r.idle(Outcome::Succeeded, None)?,
+        E::ExecutionFailed { error, .. } => r.idle(Outcome::Failed, Some(error.clone()))?,
         E::ExecutionInterrupted { reason, .. } => {
             if *reason == InterruptReason::Shutdown {
                 clear_current_retry(c, e, s)?
             } else {
-                idle(Outcome::Interrupted, None)?
+                r.idle(Outcome::Interrupted, None)?
             }
         }
         E::InstructionsUpdated {
             delta,
             text: Some(text),
             ..
-        } => {
-            let keys: Vec<String> = delta.keys().cloned().collect();
-            let mut m = meta.clone().unwrap_or_default();
-            m.insert("notice".into(), Value::String("instructions".into()));
-            m.insert("instructionSources".into(), serde_json::json!(keys));
-            append(Message::System {
-                id: from_event.clone(),
-                metadata: Some(m),
-                time: Created { created },
-                text: text.clone(),
-                description: Some(format!("Instructions updated: {}", keys.join(", "))),
-            })?;
-        }
+        } => instructions_updated(&r, delta, text)?,
         E::InstructionsUpdated { .. } => {}
         E::Synthetic {
             text,
             description,
             metadata,
             ..
-        } => append(Message::Synthetic {
-            id: from_event.clone(),
+        } => r.append(Message::Synthetic {
+            id: r.from_event.clone(),
             metadata: metadata.clone(),
             time: Created { created },
             text: text.clone(),
             description: description.clone(),
         })?,
-        E::SkillActivated { id, name, text, .. } => append(Message::Skill {
-            id: from_event.clone(),
-            metadata: meta.clone(),
+        E::SkillActivated { id, name, text, .. } => r.append(Message::Skill {
+            id: r.from_event.clone(),
+            metadata: r.meta.clone(),
             time: Created { created },
             skill: id.clone(),
             name: name.clone(),
             text: text.clone(),
         })?,
-        E::ShellStarted { shell, .. } => {
-            let metadata = if shell.metadata.get("background") == Some(&Value::Bool(true)) {
-                let mut m = meta.clone().unwrap_or_default();
-                m.insert("background".into(), Value::Bool(true));
-                Some(m)
-            } else {
-                meta.clone()
-            };
-            append(Message::Shell {
-                id: from_event.clone(),
-                metadata,
-                time: CompletedTime {
-                    created,
-                    completed: None,
-                },
-                shell_id: shell.id.clone(),
-                command: shell.command.clone(),
-                status: shell.status,
-                exit: None,
-                output: None,
-            })?;
-        }
-        E::ShellEnded { shell, output, .. } => {
-            let current = query_message(
-                c,
-                false,
-                "SELECT id, type, data FROM session_message WHERE session_id = ? AND type = 'shell' AND json_extract(data, '$.shellID') = ? ORDER BY seq DESC LIMIT 1",
-                params![s, shell.id],
-            )?;
-            if let Some(Message::Shell {
-                id,
-                metadata,
-                time,
-                shell_id,
-                command,
-                ..
-            }) = current
-            {
-                update(
-                    c,
-                    e,
-                    s,
-                    &Message::Shell {
-                        id,
-                        metadata,
-                        time: CompletedTime {
-                            created: time.created,
-                            completed: Some(created),
-                        },
-                        shell_id,
-                        command,
-                        status: shell.status,
-                        exit: shell.exit,
-                        output: Some(output.clone()),
-                    },
-                )?;
-            }
-        }
-        E::StepStarted {
-            assistant_message_id,
-            agent,
-            model,
-            snapshot,
-            started,
-            ..
-        } => {
-            if let Some(mut a) = get_assistant(c, e, s, assistant_message_id)? {
-                a.agent = agent.clone();
-                a.model = model.clone();
-                a.retry = None;
-                a.error = None;
-                a.finish = None;
-                a.raw_finish = None;
-                a.native = None;
-                a.time = AssistantTime {
-                    created: *started,
-                    first_token: None,
-                    streamed: None,
-                    completed: None,
-                };
-                if let Some(snap) = snapshot {
-                    let mut sn = a.snapshot.clone().unwrap_or_default();
-                    sn.start = Some(snap.clone());
-                    a.snapshot = Some(sn);
-                }
-                update(c, e, s, &Message::Assistant(a))?;
-                return Ok(());
-            }
-            if let Some(mut cur) = current_assistant(c, e, s)? {
-                cur.retry = None;
-                cur.time.completed = Some(created);
-                update(c, e, s, &Message::Assistant(cur))?;
-            }
-            append(Message::Assistant(Box::new(Assistant {
-                id: assistant_message_id.clone(),
-                metadata: meta.clone(),
-                time: AssistantTime {
-                    created: *started,
-                    first_token: None,
-                    streamed: None,
-                    completed: None,
-                },
-                agent: agent.clone(),
-                model: model.clone(),
-                content: vec![],
-                snapshot: snapshot.as_ref().map(|s| AssistantSnapshot {
-                    start: Some(s.clone()),
-                    end: None,
-                    files: None,
-                }),
-                finish: None,
-                raw_finish: None,
-                native: None,
-                cost: None,
-                tokens: None,
-                error: None,
-                retry: None,
-            })))?;
-        }
-        E::StepFirstToken {
-            assistant_message_id,
-            ..
-        } => with_assistant(c, e, s, assistant_message_id, |a| {
-            a.time.first_token = Some(created)
-        })?,
-        E::StepStreamed {
-            assistant_message_id,
-            ..
-        } => with_assistant(c, e, s, assistant_message_id, |a| {
-            a.time.streamed = Some(created)
-        })?,
-        E::StepEnded {
-            assistant_message_id,
-            finish,
-            raw_finish,
-            native,
-            cost,
-            tokens,
-            snapshot,
-            files,
-            ..
-        } => with_assistant(c, e, s, assistant_message_id, |a| {
-            a.time.completed = Some(created);
-            a.finish = Some(*finish);
-            a.raw_finish = raw_finish.clone();
-            a.native = native.clone();
-            a.cost = Some(*cost);
-            a.tokens = Some(*tokens);
-            terminal_snapshot(a, snapshot, files);
-        })?,
-        E::StepFailed {
-            assistant_message_id,
-            error,
-            finish,
-            raw_finish,
-            native,
-            cost,
-            tokens,
-            snapshot,
-            files,
-            ..
-        } => with_assistant(c, e, s, assistant_message_id, |a| {
-            a.time.completed = Some(created);
-            a.finish = Some(finish.unwrap_or(FinishReason::Error));
-            a.raw_finish = raw_finish.clone();
-            a.native = native.clone();
-            a.error = Some(error.clone());
-            a.retry = None;
-            if let (Some(cost), Some(tokens)) = (cost, tokens) {
-                a.cost = Some(*cost);
-                a.tokens = Some(*tokens);
-            }
-            terminal_snapshot(a, snapshot, files);
-        })?,
-        E::TextStarted {
-            assistant_message_id,
-            ..
-        } => append_part(
-            c,
-            e,
-            s,
-            assistant_message_id,
-            AssistantContent::Text {
-                text: String::new(),
-                native: None,
-            },
-        )?,
-        E::TextEnded {
-            assistant_message_id,
-            text,
-            native,
-            ..
-        } => update_part(c, e, s, assistant_message_id, PartMatch::Text, |part| {
-            if let AssistantContent::Text { text: t, native: n } = part {
-                *t = text.clone();
-                *n = native.clone();
-            }
-            true
-        })?,
-        E::ToolInputStarted {
-            assistant_message_id,
-            id,
-            name,
-            ..
-        } => append_part(
-            c,
-            e,
-            s,
-            assistant_message_id,
-            AssistantContent::Tool {
-                id: id.clone(),
-                name: name.clone(),
-                executed: None,
-                native: None,
-                state: Box::new(ToolState::Streaming {
-                    input: String::new(),
-                }),
-                time: ToolTime {
-                    created,
-                    ran: None,
-                    completed: None,
-                },
-            },
-        )?,
-        E::ToolInputEnded {
-            assistant_message_id,
-            id,
-            text,
-            ..
-        } => update_part(c, e, s, assistant_message_id, PartMatch::Tool(id), |part| {
-            if let AssistantContent::Tool { state: st, .. } = part
-                && let ToolState::Streaming { input } = &mut **st
-                && input.as_str() != text.as_str()
-            {
-                *input = text.clone();
-                true
-            } else {
-                false
-            }
-        })?,
-        E::ToolCalled {
-            assistant_message_id,
-            id,
-            input,
-            executed,
-            native,
-            ..
-        } => update_part(c, e, s, assistant_message_id, PartMatch::Tool(id), |part| {
-            if let AssistantContent::Tool {
-                executed: ex,
-                native: n,
-                time,
-                state: st,
-                ..
-            } = part
-            {
-                *ex = Some(*executed);
-                *n = native.clone().map(Box::new);
-                time.ran = Some(created);
-                **st = ToolState::Running {
-                    input: input.clone(),
-                    metadata: Map::new(),
-                };
-            }
-            true
-        })?,
-        E::ToolSuccess {
-            assistant_message_id,
-            id,
-            content,
-            metadata,
-            executed,
-            native,
-            ..
-        } => update_part(c, e, s, assistant_message_id, PartMatch::Tool(id), |part| {
-            let AssistantContent::Tool {
-                executed: ex,
-                native: n,
-                time,
-                state: st,
-                ..
-            } = part
-            else {
-                return false;
-            };
-            let ToolState::Running { input, .. } = &mut **st else {
-                return false;
-            };
-            let input = input.clone();
-            *ex = Some(*executed || *ex == Some(true));
-            merge_native(n, native);
-            time.completed = Some(created);
-            **st = ToolState::Completed {
-                input,
-                content: content.clone(),
-                metadata: metadata.clone(),
-            };
-            true
-        })?,
-        E::ToolFailed {
-            assistant_message_id,
-            id,
-            error,
-            content,
-            metadata,
-            executed,
-            native,
-            ..
-        } => update_part(c, e, s, assistant_message_id, PartMatch::Tool(id), |part| {
-            let AssistantContent::Tool {
-                executed: ex,
-                native: n,
-                time,
-                state: st,
-                ..
-            } = part
-            else {
-                return false;
-            };
-            let input = match &mut **st {
-                ToolState::Streaming { .. } => Map::new(),
-                ToolState::Running { input, .. } => input.clone(),
-                _ => return false,
-            };
-            *ex = Some(*executed || *ex == Some(true));
-            merge_native(n, native);
-            time.completed = Some(created);
-            **st = ToolState::Error {
-                input,
-                error: error.clone(),
-                content: content.clone(),
-                metadata: metadata.clone(),
-            };
-            true
-        })?,
-        E::ReasoningStarted {
-            assistant_message_id,
-            native,
-            ..
-        } => append_part(
-            c,
-            e,
-            s,
-            assistant_message_id,
-            AssistantContent::Reasoning {
-                text: String::new(),
-                native: native.clone(),
-                time: Some(CompletedTime {
-                    created,
-                    completed: None,
-                }),
-            },
-        )?,
-        E::ReasoningEnded {
-            assistant_message_id,
-            text,
-            native,
-            ..
-        } => update_part(
-            c,
-            e,
-            s,
-            assistant_message_id,
-            PartMatch::IncompleteReasoning,
-            |part| {
-                if let AssistantContent::Reasoning {
-                    text: t,
-                    native: n,
-                    time,
-                } = part
-                {
-                    *t = text.clone();
-                    *time = Some(CompletedTime {
-                        created: time.map(|t| t.created).unwrap_or(created),
-                        completed: Some(created),
-                    });
-                    if native.is_some() {
-                        *n = native.clone();
-                    }
-                }
-                true
-            },
-        )?,
-        E::RetryScheduled {
-            assistant_message_id,
-            attempt,
-            at,
-            error,
-            ..
-        } => with_assistant(c, e, s, assistant_message_id, |a| {
-            a.retry = Some(AssistantRetry {
-                attempt: *attempt,
-                at: *at,
-                error: error.clone(),
-            })
-        })?,
+        E::ShellStarted { shell, .. } => shell_started(&r, shell)?,
+        E::ShellEnded { shell, output, .. } => shell_ended(&r, shell, output)?,
         E::CompactionStarted {
             reason, input_id, ..
-        } => append(Message::Compaction(Box::new(Compaction {
-            id: input_id.clone().unwrap_or_else(|| from_event.clone()),
-            metadata: meta.clone(),
+        } => r.append(Message::Compaction(Box::new(Compaction {
+            id: input_id.clone().unwrap_or_else(|| r.from_event.clone()),
+            metadata: r.meta.clone(),
             time: Created { created },
             status: CompactionStatus::Running {
                 reason: *reason,
@@ -577,32 +134,17 @@ pub(super) fn run(c: &Connection, e: &Committing<'_>, seq: i64) -> anyhow::Resul
             cost,
             tokens,
             ..
-        } => {
-            let status = CompactionStatus::Completed {
+        } => compaction_ended(
+            &r,
+            CompactionStatus::Completed {
                 reason: *reason,
                 model: model.clone(),
                 native: native.clone(),
                 summary: text.clone(),
                 cost: *cost,
                 tokens: *tokens,
-            };
-            if let Some(mut cur) = running_compaction(c, s)? {
-                if let Some(m) = &meta {
-                    let mut merged = cur.metadata.clone().unwrap_or_default();
-                    merged.extend(m.clone());
-                    cur.metadata = Some(merged);
-                }
-                cur.status = status;
-                update(c, e, s, &Message::Compaction(cur))?;
-            } else {
-                append(Message::Compaction(Box::new(Compaction {
-                    id: from_event.clone(),
-                    metadata: meta.clone(),
-                    time: Created { created },
-                    status,
-                })))?;
-            }
-        }
+            },
+        )?,
         E::CompactionFailed {
             reason,
             error,
@@ -610,36 +152,226 @@ pub(super) fn run(c: &Connection, e: &Committing<'_>, seq: i64) -> anyhow::Resul
             cost,
             tokens,
             ..
-        } => {
-            let current = running_compaction(c, s)?;
-            let failed = Compaction {
-                id: current
-                    .as_ref()
-                    .map(|c| c.id.clone())
-                    .or_else(|| input_id.clone())
-                    .unwrap_or_else(|| from_event.clone()),
-                metadata: current
-                    .as_ref()
-                    .and_then(|c| c.metadata.clone())
-                    .or_else(|| meta.clone()),
-                time: current
-                    .as_ref()
-                    .map(|c| c.time)
-                    .unwrap_or(Created { created }),
-                status: CompactionStatus::Failed {
-                    reason: *reason,
-                    error: error.clone(),
-                    cost: *cost,
-                    tokens: *tokens,
-                },
-            };
-            if current.is_some() {
-                update(c, e, s, &Message::Compaction(Box::new(failed)))?;
-            } else {
-                append(Message::Compaction(Box::new(failed)))?;
-            }
+        } => compaction_failed(
+            &r,
+            input_id,
+            CompactionStatus::Failed {
+                reason: *reason,
+                error: error.clone(),
+                cost: *cost,
+                tokens: *tokens,
+            },
+        )?,
+        _ => assistant::project(&r)?,
+    }
+    Ok(())
+}
+
+fn agent_selected(r: &Run<'_>, agent: &str, previous: &Option<String>) -> anyhow::Result<()> {
+    let previous = match previous {
+        Some(p) => Some(p.clone()),
+        None => {
+            r.c.query_row("SELECT agent FROM session_v2 WHERE id = ?", [r.s], |row| {
+                row.get::<_, Option<String>>(0)
+            })
+            .optional()?
+            .flatten()
+            .filter(|a| !a.is_empty())
         }
-        _ => {}
+    };
+    r.append(Message::AgentSwitched {
+        id: r.from_event.clone(),
+        metadata: r.meta.clone(),
+        time: Created { created: r.created },
+        agent: agent.to_string(),
+        previous,
+    })?;
+    Ok(())
+}
+
+fn model_selected(
+    r: &Run<'_>,
+    model: &ModelRef,
+    previous: &Option<ModelRef>,
+) -> anyhow::Result<()> {
+    let previous = match previous {
+        Some(p) => Some(p.clone()),
+        None => {
+            r.c.query_row("SELECT model FROM session_v2 WHERE id = ?", [r.s], |row| {
+                row.get::<_, Option<String>>(0)
+            })
+            .optional()?
+            .flatten()
+            .and_then(|m| serde_json::from_str::<ModelRef>(&m).ok())
+        }
+    };
+    r.append(Message::ModelSwitched {
+        id: r.from_event.clone(),
+        metadata: r.meta.clone(),
+        time: Created { created: r.created },
+        model: model.clone(),
+        previous,
+    })?;
+    Ok(())
+}
+
+fn moved(
+    r: &Run<'_>,
+    location: &LocationRef,
+    project_id: &str,
+    subpath: &Option<String>,
+) -> anyhow::Result<()> {
+    let previous =
+        r.c.query_row(
+            "SELECT directory, workspace_id, project_id, path FROM session_v2 WHERE id = ?",
+            [r.s],
+            |row| {
+                Ok(PreviousLocation {
+                    location: LocationRef {
+                        directory: row.get(0)?,
+                        workspace_id: row.get::<_, Option<String>>(1)?.filter(|w| !w.is_empty()),
+                    },
+                    project_id: Some(row.get(2)?),
+                    subpath: row.get(3)?,
+                })
+            },
+        )
+        .optional()?;
+    r.append(Message::LocationSwitched {
+        id: r.from_event.clone(),
+        metadata: r.meta.clone(),
+        time: Created { created: r.created },
+        location: location.clone(),
+        project_id: Some(project_id.to_string()),
+        subpath: subpath.clone(),
+        previous,
+    })?;
+    Ok(())
+}
+
+fn instructions_updated(r: &Run<'_>, delta: &Map<String, Value>, text: &str) -> anyhow::Result<()> {
+    let keys: Vec<String> = delta.keys().cloned().collect();
+    let mut m = r.meta.clone().unwrap_or_default();
+    m.insert("notice".into(), Value::String("instructions".into()));
+    m.insert("instructionSources".into(), serde_json::json!(keys));
+    r.append(Message::System {
+        id: r.from_event.clone(),
+        metadata: Some(m),
+        time: Created { created: r.created },
+        text: text.to_string(),
+        description: Some(format!("Instructions updated: {}", keys.join(", "))),
+    })?;
+    Ok(())
+}
+
+fn shell_started(r: &Run<'_>, shell: &ShellInfo) -> anyhow::Result<()> {
+    let metadata = if shell.metadata.get("background") == Some(&Value::Bool(true)) {
+        let mut m = r.meta.clone().unwrap_or_default();
+        m.insert("background".into(), Value::Bool(true));
+        Some(m)
+    } else {
+        r.meta.clone()
+    };
+    r.append(Message::Shell {
+        id: r.from_event.clone(),
+        metadata,
+        time: CompletedTime {
+            created: r.created,
+            completed: None,
+        },
+        shell_id: shell.id.clone(),
+        command: shell.command.clone(),
+        status: shell.status,
+        exit: None,
+        output: None,
+    })?;
+    Ok(())
+}
+
+fn shell_ended(r: &Run<'_>, shell: &ShellInfo, output: &ShellOutput) -> anyhow::Result<()> {
+    let current = query_message(
+        r.c,
+        false,
+        "SELECT id, type, data FROM session_message WHERE session_id = ? AND type = 'shell' AND json_extract(data, '$.shellID') = ? ORDER BY seq DESC LIMIT 1",
+        params![r.s, shell.id],
+    )?;
+    if let Some(Message::Shell {
+        id,
+        metadata,
+        time,
+        shell_id,
+        command,
+        ..
+    }) = current
+    {
+        update(
+            r.c,
+            r.e,
+            r.s,
+            &Message::Shell {
+                id,
+                metadata,
+                time: CompletedTime {
+                    created: time.created,
+                    completed: Some(r.created),
+                },
+                shell_id,
+                command,
+                status: shell.status,
+                exit: shell.exit,
+                output: Some(output.clone()),
+            },
+        )?;
+    }
+    Ok(())
+}
+
+fn compaction_ended(r: &Run<'_>, status: CompactionStatus) -> anyhow::Result<()> {
+    if let Some(mut cur) = running_compaction(r.c, r.s)? {
+        if let Some(m) = &r.meta {
+            let mut merged = cur.metadata.clone().unwrap_or_default();
+            merged.extend(m.clone());
+            cur.metadata = Some(merged);
+        }
+        cur.status = status;
+        update(r.c, r.e, r.s, &Message::Compaction(cur))?;
+    } else {
+        r.append(Message::Compaction(Box::new(Compaction {
+            id: r.from_event.clone(),
+            metadata: r.meta.clone(),
+            time: Created { created: r.created },
+            status,
+        })))?;
+    }
+    Ok(())
+}
+
+fn compaction_failed(
+    r: &Run<'_>,
+    input_id: &Option<String>,
+    status: CompactionStatus,
+) -> anyhow::Result<()> {
+    let current = running_compaction(r.c, r.s)?;
+    let failed = Compaction {
+        id: current
+            .as_ref()
+            .map(|c| c.id.clone())
+            .or_else(|| input_id.clone())
+            .unwrap_or_else(|| r.from_event.clone()),
+        metadata: current
+            .as_ref()
+            .and_then(|c| c.metadata.clone())
+            .or_else(|| r.meta.clone()),
+        time: current
+            .as_ref()
+            .map(|c| c.time)
+            .unwrap_or(Created { created: r.created }),
+        status,
+    };
+    if current.is_some() {
+        update(r.c, r.e, r.s, &Message::Compaction(Box::new(failed)))?;
+    } else {
+        r.append(Message::Compaction(Box::new(failed)))?;
     }
     Ok(())
 }
