@@ -471,8 +471,8 @@ impl Run<'_> {
                         reason: self.trigger.reason(),
                         model: Some(stamped_model(
                             res.native.is_some(),
-                            self.model,
-                            &self.loaded.resolved,
+                            self.model.model_ref(),
+                            self.loaded.resolved.model_ref(),
                         )),
                         native: res.native,
                         text: res.text,
@@ -492,12 +492,11 @@ impl Run<'_> {
 /// compaction agent's model, so it belongs to the session's model (v2.4.6 compaction.ts:343-346, #68836).
 fn stamped_model(
     native: bool,
-    compaction: &ResolvedModel,
-    session: &ResolvedModel,
+    compaction: oc_schema::types::ModelRef,
+    session: oc_schema::types::ModelRef,
 ) -> oc_schema::types::ModelRef {
-    if native {
-        session.model_ref()
-    } else {
-        compaction.model_ref()
-    }
+    if native { session } else { compaction }
 }
+
+#[cfg(test)]
+mod stamped_model_tests;
