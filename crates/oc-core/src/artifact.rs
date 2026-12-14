@@ -10,7 +10,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
+
+use parking_lot::Mutex;
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -334,7 +336,7 @@ static WRITE_LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn lock_for(id: &str) -> Arc<tokio::sync::Semaphore> {
-    let mut locks = WRITE_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut locks = WRITE_LOCKS.lock();
     locks
         .entry(id.to_string())
         .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(1)))

@@ -7,8 +7,8 @@
 //! Explicit per-request count caps are shared per route (provider/model/baseURL); fallback halving, per-turn or
 //! per-message caps and byte caps stay scoped to (session, route).
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 use oc_ai::types::{ContentPart, Message, ToolContent, ToolResultValue};
 use once_cell::sync::Lazy;
@@ -217,11 +217,10 @@ impl MediaLimit {
         let session = self
             .sessions
             .lock()
-            .unwrap()
             .get(session_id)
             .and_then(|by_route| by_route.get(route))
             .cloned();
-        let routes = self.route_counts.lock().unwrap();
+        let routes = self.route_counts.lock();
         let counts = merge_counts(
             routes.get(route),
             session.as_ref().and_then(|s| s.counts.as_ref()),
@@ -246,8 +245,8 @@ impl MediaLimit {
         sent: MediaCounts,
     ) -> bool {
         let (kinds, max) = parse_media_count_limit(message);
-        let mut routes = self.route_counts.lock().unwrap();
-        let mut sessions = self.sessions.lock().unwrap();
+        let mut routes = self.route_counts.lock();
+        let mut sessions = self.sessions.lock();
         let current_route = routes.get(route).copied();
         let current_session = sessions
             .get(session_id)
@@ -309,7 +308,7 @@ impl MediaLimit {
         if sent_bytes == 0 {
             return false;
         }
-        let mut sessions = self.sessions.lock().unwrap();
+        let mut sessions = self.sessions.lock();
         let prev = sessions
             .get(session_id)
             .and_then(|by_route| by_route.get(route))
@@ -337,7 +336,7 @@ impl MediaLimit {
 
     /// `clearSession`: drops a session's learned caps after compaction shrinks its history.
     pub fn clear_session(&self, session_id: &str) {
-        self.sessions.lock().unwrap().remove(session_id);
+        self.sessions.lock().remove(session_id);
     }
 }
 

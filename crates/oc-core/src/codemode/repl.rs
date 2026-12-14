@@ -13,7 +13,9 @@
 //!   restores onto the new runtime on every identity change.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, params};
@@ -228,7 +230,6 @@ impl ReplService {
     fn entry(&self, session_id: &str) -> Arc<Entry> {
         self.entries
             .lock()
-            .unwrap()
             .entry(session_id.to_string())
             .or_insert_with(|| Arc::new(Entry::new()))
             .clone()
@@ -237,8 +238,8 @@ impl ReplService {
     /// Pure read-only emptiness check (upstream `isEmpty`): never deletes;
     /// a mode/build mismatch reads as empty and is cleared lazily on next cell.
     pub fn is_empty(&self, session_id: &str, expected_mode_key: &str) -> bool {
-        if let Some(entry) = self.entries.lock().unwrap().get(session_id).cloned() {
-            let st = entry.state.lock().unwrap();
+        if let Some(entry) = self.entries.lock().get(session_id).cloned() {
+            let st = entry.state.lock();
             if st.busy || !st.active_runs.is_empty() {
                 return false;
             }
@@ -261,20 +262,20 @@ impl ReplService {
 
     /// Drops the warm in-memory interpreter without touching persisted state.
     pub fn forget(&self, session_id: &str) {
-        if let Some(entry) = self.entries.lock().unwrap().remove(session_id)
-            && let Some(handle) = entry.state.lock().unwrap().handle.take()
+        if let Some(entry) = self.entries.lock().remove(session_id)
+            && let Some(handle) = entry.state.lock().handle.take()
         {
             forget_handle(handle, entry.cancel.clone());
         }
-        self.background.lock().unwrap().remove(session_id);
+        self.background.lock().remove(session_id);
     }
 
     /// Evicts idle warm entries tagged with `location` (directory + workspace key).
     pub fn forget_location(&self, location_key: &str) -> usize {
         let mut evicted = 0;
-        let mut map = self.entries.lock().unwrap();
+        let mut map = self.entries.lock();
         map.retain(|_, entry| {
-            let mut st = entry.state.lock().unwrap();
+            let mut st = entry.state.lock();
             let hit = st.location.as_deref() == Some(location_key)
                 && !st.busy
                 && st.active_runs.is_empty();
@@ -290,8 +291,8 @@ impl ReplService {
     }
 
     pub fn is_warm(&self, session_id: &str) -> bool {
-        match self.entries.lock().unwrap().get(session_id) {
-            Some(entry) => entry.state.lock().unwrap().handle.is_some(),
+        match self.entries.lock().get(session_id) {
+            Some(entry) => entry.state.lock().handle.is_some(),
             None => false,
         }
     }
@@ -299,9 +300,9 @@ impl ReplService {
     /// Evicts idle warm entries past their TTL (subagent entries age faster).
     pub fn sweep_idle(&self, now_ms: i64) -> usize {
         let mut evicted = 0;
-        let mut map = self.entries.lock().unwrap();
+        let mut map = self.entries.lock();
         map.retain(|_, entry| {
-            let mut st = entry.state.lock().unwrap();
+            let mut st = entry.state.lock();
             let ttl = if st.subagent {
                 SUBAGENT_IDLE_TTL_MS
             } else {
@@ -326,41 +327,36 @@ impl ReplService {
         let live = self
             .entries
             .lock()
-            .unwrap()
             .get(session_id)
             .map(|entry| {
-                let st = entry.state.lock().unwrap();
+                let st = entry.state.lock();
                 st.busy || st.active_runs.contains(run_id)
             })
             .unwrap_or(false);
         if live {
             self.background
                 .lock()
-                .unwrap()
                 .entry(session_id.to_string())
                 .or_default()
                 .insert(run_id.to_string());
-            self.pending_background.lock().unwrap().remove(run_id);
+            self.pending_background.lock().remove(run_id);
         } else {
-            self.pending_background
-                .lock()
-                .unwrap()
-                .insert(run_id.to_string());
+            self.pending_background.lock().insert(run_id.to_string());
         }
     }
 
     pub fn unmark_background(&self, run_id: &str) {
-        self.pending_background.lock().unwrap().remove(run_id);
+        self.pending_background.lock().remove(run_id);
     }
 
     pub fn background_runs(&self, session_id: &str) -> Vec<String> {
         let mut out = HashSet::new();
-        if let Some(set) = self.background.lock().unwrap().get(session_id) {
+        if let Some(set) = self.background.lock().get(session_id) {
             out.extend(set.iter().cloned());
         }
-        let pending = self.pending_background.lock().unwrap();
-        if let Some(entry) = self.entries.lock().unwrap().get(session_id) {
-            let st = entry.state.lock().unwrap();
+        let pending = self.pending_background.lock();
+        if let Some(entry) = self.entries.lock().get(session_id) {
+            let st = entry.state.lock();
             for run in &st.active_runs {
                 if pending.contains(run) {
                     out.insert(run.clone());
@@ -371,10 +367,10 @@ impl ReplService {
     }
 
     pub fn active_runs(&self, session_id: &str, run_id: Option<&str>) -> Vec<String> {
-        let Some(entry) = self.entries.lock().unwrap().get(session_id).cloned() else {
+        let Some(entry) = self.entries.lock().get(session_id).cloned() else {
             return Vec::new();
         };
-        let st = entry.state.lock().unwrap();
+        let st = entry.state.lock();
         if let Some(run) = run_id
             && !st.active_runs.contains(run)
         {

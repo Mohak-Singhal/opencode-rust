@@ -242,7 +242,7 @@ struct GitCache {
     order: std::collections::VecDeque<String>,
 }
 
-static GIT_CACHE: std::sync::LazyLock<std::sync::Mutex<GitCache>> =
+static GIT_CACHE: std::sync::LazyLock<parking_lot::Mutex<GitCache>> =
     std::sync::LazyLock::new(Default::default);
 
 async fn git_lookup(dot_git: &Path) -> Option<Resolved> {
@@ -250,18 +250,12 @@ async fn git_lookup(dot_git: &Path) -> Option<Resolved> {
         return git_discover(dot_git).await.0;
     };
     let key = format!("{}\0{fingerprint}", dot_git.display());
-    if let Some(hit) = GIT_CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .entries
-        .get(&key)
-        .cloned()
-    {
+    if let Some(hit) = GIT_CACHE.lock().entries.get(&key).cloned() {
         return Some(hit);
     }
     let (resolved, cacheable) = git_discover(dot_git).await;
     if cacheable && let Some(resolved) = &resolved {
-        let mut cache = GIT_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = GIT_CACHE.lock();
         if cache
             .entries
             .insert(key.clone(), resolved.clone())

@@ -1,7 +1,9 @@
 //! Persisted REPL sessions: the tracked session store, row load/save, orphan blobs, and warm handles.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
 
 use oc_codemode::codemode::{CodeMode, ExecutionBackend};
 use oc_codemode::repl::{ReplSessionHandle, SessionStore};
@@ -42,7 +44,6 @@ impl TrackedStore {
     pub(super) fn staged_live(&self, live: &HashSet<String>) -> Vec<(String, usize, Vec<u8>)> {
         self.inner
             .lock()
-            .unwrap()
             .pending
             .iter()
             .filter(|(hash, _)| live.contains(*hash))
@@ -51,20 +52,20 @@ impl TrackedStore {
     }
 
     pub(super) fn finish_commit(&self, keys: HashSet<String>) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         inner.pending.clear();
         inner.committed = Some(keys);
     }
 
     pub(super) fn discard_pending(&self) {
-        self.inner.lock().unwrap().pending.clear();
+        self.inner.lock().pending.clear();
     }
 }
 
 impl SessionStore for TrackedStore {
     fn put(&self, bytes: &[u8]) -> String {
         let hash = oc_codemode::repl::repl_hash(bytes);
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         if inner.pending.contains_key(&hash) {
             return hash;
         }
@@ -83,7 +84,7 @@ impl SessionStore for TrackedStore {
 
     fn get(&self, hash: &str) -> Result<Vec<u8>, String> {
         {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock();
             if let Some((_, data)) = inner.pending.get(hash) {
                 return decompress(data);
             }
@@ -249,7 +250,7 @@ pub(super) fn save_row_in_tx(
         ],
     )
     .map_err(|e| e.to_string())?;
-    let prev_keys: HashSet<String> = match store.inner.lock().unwrap().committed.clone() {
+    let prev_keys: HashSet<String> = match store.inner.lock().committed.clone() {
         Some(keys) => keys,
         None => {
             let mut stmt = conn

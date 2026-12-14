@@ -2,8 +2,8 @@
 //! block sent back with an empty signature keeps failing until the request stops sending one. One refusal teaches
 //! the route, so every Session on it drops unsigned thinking from then on.
 
+use parking_lot::Mutex;
 use std::collections::HashSet;
-use std::sync::Mutex;
 
 use oc_ai::types::{Compatibility, LLMRequest, Role};
 
@@ -39,7 +39,7 @@ impl ThinkingSignature {
         {
             return;
         }
-        if !self.rejected.lock().unwrap().contains(&route_key(request)) {
+        if !self.rejected.lock().contains(&route_key(request)) {
             return;
         }
         request.model.compatibility = Some(match &request.model.compatibility {
@@ -56,7 +56,7 @@ impl ThinkingSignature {
 
     /// `reject`: records that this route rejected a thinking block sent back with an empty signature.
     pub fn reject(&self, request: &LLMRequest) {
-        self.rejected.lock().unwrap().insert(route_key(request));
+        self.rejected.lock().insert(route_key(request));
     }
 
     /// `sendsEmptySignature`: the request replays a non-empty thinking block whose signature is empty. A route

@@ -1,6 +1,8 @@
 //! Unattended Code Mode runs (`check`) with their restricted host.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
 
 use futures::future::BoxFuture;
 use oc_codemode::codemode::{CodeMode, CompatibilityProfile, ExecutionLimits};
@@ -38,7 +40,7 @@ impl Host for CheckHost {
             .find(|(qualified, _, _)| qualified == path)
             .cloned();
         let index = {
-            let mut calls = self.calls.lock().unwrap();
+            let mut calls = self.calls.lock();
             let index = *calls;
             *calls += 1;
             index

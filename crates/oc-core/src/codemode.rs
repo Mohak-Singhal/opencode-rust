@@ -2,7 +2,9 @@
 //! (`core/src/codemode/{tool,catalog,instructions,fetch}.ts`). The interpreter lives in `oc-codemode`.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
 
 use futures::future::BoxFuture;
 use oc_codemode::catalog::{self, Summary};
@@ -254,7 +256,7 @@ struct Stopper {
 
 impl Stopper {
     fn stop(&self, error: ToolError) {
-        self.defect.lock().unwrap().get_or_insert(error);
+        self.defect.lock().get_or_insert(error);
         self.token.cancel();
     }
 }

@@ -1,6 +1,8 @@
 //! The `execute` tool's host and its execution paths (`execute`, `execute_in`, `execute_env`).
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
 
 use futures::future::BoxFuture;
 use oc_codemode::codemode::{CodeMode, ExecResult, ExecutionBackend};
@@ -71,7 +73,7 @@ impl ExecuteHost {
             "toolCalls".into(),
             serde_json::to_value(self.rows.rows()).unwrap_or(Value::Array(Vec::new())),
         );
-        let diffs = self.diffs.lock().unwrap();
+        let diffs = self.diffs.lock();
         if !diffs.is_empty() {
             metadata.insert("files".into(), diffs.to_json());
         }
@@ -84,7 +86,7 @@ impl ExecuteHost {
         if !changed {
             return;
         }
-        let mut throttle = self.throttle.lock().unwrap();
+        let mut throttle = self.throttle.lock();
         if throttle.trailing.is_some() {
             return;
         }
@@ -100,7 +102,7 @@ impl ExecuteHost {
         throttle.trailing = Some(tokio::spawn(async move {
             tokio::time::sleep_until(due).await;
             if let Some(host) = this.upgrade() {
-                let mut throttle = host.throttle.lock().unwrap();
+                let mut throttle = host.throttle.lock();
                 if throttle.trailing.is_some() {
                     host.publish_locked(&mut throttle);
                 }
@@ -110,7 +112,7 @@ impl ExecuteHost {
 
     /// A success drops the pending update, since the result carries the final rows.
     pub(super) fn drop_trailing(&self) {
-        if let Some(handle) = self.throttle.lock().unwrap().trailing.take() {
+        if let Some(handle) = self.throttle.lock().trailing.take() {
             handle.abort();
         }
     }
@@ -123,7 +125,7 @@ impl ExecuteHost {
 
     /// A failed or interrupted execution keeps its last progress, so pending rows are sent before it settles.
     pub(super) fn flush_trailing(&self) {
-        let mut throttle = self.throttle.lock().unwrap();
+        let mut throttle = self.throttle.lock();
         if let Some(handle) = throttle.trailing.take() {
             handle.abort();
             self.publish_locked(&mut throttle);
@@ -190,7 +192,7 @@ impl Host for ExecuteHost {
             .find(|(qualified, _, _)| qualified == path)
             .cloned();
         let index = {
-            let mut calls = self.calls.lock().unwrap();
+            let mut calls = self.calls.lock();
             let index = *calls;
             *calls += 1;
             index
@@ -202,7 +204,6 @@ impl Host for ExecuteHost {
         ctx.call_id = oc_schema::id::ascending("call");
         self.nested
             .lock()
-            .unwrap()
             .push(crate::permission::nested(&ctx.call_id, &self.ctx.call_id));
         // Progress replaces the execute call's own, so an inner tool's updates would hide the call rows (#60480).
         ctx.progress = Arc::new(|_| {});
@@ -242,7 +243,7 @@ impl Host for ExecuteHost {
             // The name the program called, so a namespaced tool that happens to be named edit or write records nothing.
             let changed = crate::codemode::diffs::changes(&name, &called, &executed);
             if !changed.is_empty() {
-                let mut collector = diffs.lock().unwrap();
+                let mut collector = diffs.lock();
                 for change in changed {
                     collector.record(change);
                 }
@@ -253,7 +254,7 @@ impl Host for ExecuteHost {
             }
             let collected = output_files(&executed.content);
             if !collected.is_empty() {
-                files.lock().unwrap().push(Collected {
+                files.lock().push(Collected {
                     index,
                     files: collected,
                 });
@@ -350,7 +351,7 @@ pub(super) async fn execute_dispatch(
         );
         tokio::select! {
             result = cell => {
-                if let Some(defect) = stop.defect.lock().unwrap().take() {
+                if let Some(defect) = stop.defect.lock().take() {
                     host.interrupt();
                     return Err(defect);
                 }
@@ -364,7 +365,7 @@ pub(super) async fn execute_dispatch(
             _ = stop.token.cancelled() => {
                 flag.store(true, std::sync::atomic::Ordering::Relaxed);
                 host.interrupt();
-                let defect = stop.defect.lock().unwrap().take();
+                let defect = stop.defect.lock().take();
                 return Err(defect.unwrap_or_else(ToolError::declined));
             }
         }
@@ -377,7 +378,7 @@ pub(super) async fn execute_dispatch(
         }
         _ = stop.token.cancelled() => {
             host.interrupt();
-            let defect = stop.defect.lock().unwrap().take();
+            let defect = stop.defect.lock().take();
             Err(defect.unwrap_or_else(ToolError::declined))
         }
     }
@@ -442,7 +443,7 @@ pub async fn execute_env(
         let diffs = host.diffs.clone();
         let weak = Arc::downgrade(&host);
         let record = Arc::new(move |change| {
-            diffs.lock().unwrap().record(change);
+            diffs.lock().record(change);
             if let Some(host) = weak.upgrade() {
                 host.record(true);
             }
@@ -482,7 +483,7 @@ pub async fn execute_env(
     struct Unnest(Arc<ExecuteHost>);
     impl Drop for Unnest {
         fn drop(&mut self) {
-            self.0.nested.lock().unwrap().clear();
+            self.0.nested.lock().clear();
         }
     }
     let _unnest = Unnest(host.clone());
@@ -500,13 +501,13 @@ pub async fn execute_env(
         Ok(result) => result,
         Err(e) => return Err(e),
     };
-    if let Some(defect) = stop.defect.lock().unwrap().take() {
+    if let Some(defect) = stop.defect.lock().take() {
         host.interrupt();
         return Err(defect);
     }
     host.drop_trailing();
     let tool_calls = host.rows.rows();
-    let mut collected = std::mem::take(&mut *files.lock().unwrap());
+    let mut collected = std::mem::take(&mut *files.lock());
     collected.sort_by_key(|c| c.index);
     let files: Vec<ExecuteFile> = collected.into_iter().flat_map(|c| c.files).collect();
     let value = execute_tool::output(&result, tool_calls, files);
@@ -528,7 +529,7 @@ pub async fn execute_env(
     if value.error == Some(true) {
         metadata.insert("error".into(), Value::Bool(true));
     }
-    let changed = host.diffs.lock().unwrap().clone();
+    let changed = host.diffs.lock().clone();
     if !changed.is_empty() {
         metadata.insert("files".into(), changed.to_json());
     }
