@@ -1,6 +1,9 @@
 //! Collecting child sessions and background commands to mention in a summary.
 
-use super::*;
+use std::collections::HashSet;
+
+use oc_tools::host::JobRecovery;
+use serde_json::{Value, json};
 
 pub(super) const COMPACTION_SUBAGENTS_MAX_IDLE: usize = 10;
 

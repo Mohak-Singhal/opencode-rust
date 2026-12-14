@@ -1,6 +1,20 @@
 //! The `/goal` command, the idle hook, and the event watcher that keeps goals in sync with their sessions.
 
-use super::*;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use oc_schema::event::Delivery;
+use oc_schema::types::{Metadata, SessionInfo};
+use serde_json::{Value, json};
+
+use super::{
+    Admit, Background, Goal, KICKOFF, MAX_OBJECTIVE, MAX_ROUNDS, PLUGIN_ID, USAGE, WAIT_LIMIT,
+    WATCHED, goal_metadata, key, now, number, pause_active, read, settle, write,
+};
+use crate::goal::text::{
+    continuation, describe, escape, js_trim, render, truncate, unquote, utf16_len,
+};
+use crate::runner::Engine;
 
 impl Engine {
     /// Whether the built-in goal plugin runs at the session's location (`-opencode.goal` removes it).

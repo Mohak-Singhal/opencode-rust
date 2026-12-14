@@ -1,6 +1,9 @@
 //! Catalog state, hook triggers, catalog transforms, and native function calls.
 
-use super::*;
+use oc_plugin::{ApiError, HookError, LocationRef};
+use serde_json::{Value, json};
+
+use super::{DomainChange, NativeFn, Plugins, hash_value};
 
 impl Plugins {
     /// Records the catalog location `key` serves (`None`: the location closed).

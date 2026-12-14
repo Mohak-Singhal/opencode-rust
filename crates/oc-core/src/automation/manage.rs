@@ -1,6 +1,14 @@
 //! Creating, listing, pausing, resuming, running, and removing automations.
 
-use super::*;
+use oc_schema::types::SessionInfo;
+use rusqlite::types::Value as Sql;
+use serde_json::{Value, json};
+
+use super::{
+    AutomationError, Automations, Invocation, ListInput, code, is_absolute, opt, shell, text, time,
+};
+use crate::automation::record::{COLUMNS, CreateInput, Row, kind, pick};
+use crate::automation::timing::{expired, finished, following, parse_time};
 
 impl Automations {
     /// `resolveAction`: resolves a prompt's target and checks a code action, both in the automation's directory.

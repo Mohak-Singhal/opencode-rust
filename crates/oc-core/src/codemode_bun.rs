@@ -8,7 +8,6 @@ use oc_tools::{
     ToolContext,
     file_access::{self, Kind, Target},
 };
-use parking_lot::Mutex;
 
 mod file;
 mod glob;

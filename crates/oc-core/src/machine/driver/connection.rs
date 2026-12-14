@@ -1,6 +1,15 @@
 //! Attaching a machine connection and handling its messages and filesystem calls.
 
-use super::*;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+use tokio::sync::{oneshot, watch};
+
+use super::{ActiveLink, ConnectionInput, FsReplyPayload, MachineDriver, MachineError};
+use crate::environment::EnvironmentError;
+use crate::machine::wire;
+use crate::machine::wire::{FileCallOp, FromWorker, FsCall, OutputStream, ProcessState, ToWorker};
 
 impl MachineDriver {
     /// Synchronously installs `conn` as the current link and returns the async message-pump

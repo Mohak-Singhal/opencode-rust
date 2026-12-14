@@ -1,7 +1,21 @@
 //! Plugin-contributed records: agents, skills, references, MCP servers, policies, commands, providers, models,
 //! integrations, and search providers.
 
-use super::*;
+use std::collections::HashSet;
+use std::hash::Hasher;
+use std::path::Path;
+use std::sync::Arc;
+
+use oc_plugin::{ApiError, LocationRef};
+use serde_json::{Value, json};
+
+use super::{NativeFn, Plugins, command_handle, evict_catalog_cache};
+use crate::location::Location;
+use crate::plugins::adapters::{PluginOAuth, PluginSearch, RenamedSearch};
+use crate::plugins::catalog::{
+    CatalogValue, HashWriter, record_from_json, record_json, skill_files_from_json,
+    skill_files_json, skill_from_json, skill_json,
+};
 
 impl Plugins {
     /// Agents: built-in (`opencode.agent`, `opencode.plan`) → plugins → configuration and browser.

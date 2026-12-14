@@ -1,22 +1,17 @@
 //! Providers, credentials and model resolution (`core/provider.ts`, `credential.ts`,
 //! `model-resolver.ts`, `session/runner/model.ts`) on top of oc-ai's catalog.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rusqlite::params;
 use serde_json::Value;
 
 use oc_ai::catalog::{
-    self, Access, Catalog, CatalogCache, ConfigProviders, IntegrationMethod, ModelsDev,
-    ModelsDevOptions, ResolvedModel,
+    self, Access, Catalog, IntegrationMethod, ModelsDev, ModelsDevOptions, ResolvedModel,
 };
-use oc_ai::credentials::store::{
-    CreateCredential, CredentialEvent, CredentialUpdate, Row, plan_create, replacement, selected,
-};
-use oc_ai::credentials::{Credential, CredentialStore, CredentialValue, Integrations, Method};
-use oc_config::schema::Entry;
+use oc_ai::credentials::store::CredentialEvent;
+use oc_ai::credentials::{CredentialStore, CredentialValue, Integrations, Method};
 use oc_schema::types::ModelRef;
 use oc_storage::Database;
 

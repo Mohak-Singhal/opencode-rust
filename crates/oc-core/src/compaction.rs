@@ -17,34 +17,9 @@
 //! Native compaction supports OpenAI Responses streaming checkpoints where available,
 //! retaining real recent user messages, with a compact endpoint otherwise.
 
-use std::collections::HashSet;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::Duration;
-
-use futures::StreamExt;
-use oc_ai::catalog::ResolvedModel;
-use oc_ai::error::FailureClassification;
-use oc_ai::route::transport::HttpHook;
-use oc_ai::types::{
-    ContentPart, GenerationOptions, Message as LlmMessage, Role, SystemPart,
-    ToolContent as LlmToolContent, ToolEntry, ToolResultValue,
-};
-use oc_ai::{AIError, ErrorKind, LLMEvent, LLMRequest};
 use oc_config::schema::CompactionBuffer;
-use oc_schema::Message;
-use oc_schema::event::SessionEvent;
-use oc_schema::message::{CompactionReason, CompactionStatus};
-use oc_schema::types::{FinishReason, Metadata, ModelRef, SessionError, TokenUsage};
-use oc_tools::host::JobRecovery;
-use parking_lot::Mutex;
-use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
-
-use crate::bus::Durable1;
-use crate::history::is_native_compaction;
-use crate::recent_text::{kept, message_to_text};
-use crate::runner::{Engine, Loaded};
+use oc_schema::message::CompactionReason;
+use oc_schema::types::SessionError;
 
 mod engine;
 mod estimate;
@@ -59,20 +34,11 @@ pub use estimate::{
     estimate_request, estimate_tool, has_measured_prompt, oldest_to_drop, previous_compaction,
     summary_room, token_estimate,
 };
-use estimate::{
-    estimate_llm_request, is_completed_compaction, js_len, json_encode, previous_summary,
-};
 pub use flatten::{
     Split, clip, estimate_prompt, fit_output, flatten_and_drop_oldest, flatten_message,
     split_conversation, without_tail,
 };
-use flatten::{costs, metadata_key};
-use run::{
-    AbortOnDrop, Background, Fail, Mode, Prepared, Res, Run, Streamed, failure, held_index,
-    prompt_tokens, tail_limit, tail_tokens,
-};
 pub use run::{Precomputed, cache_lifetime};
-use subagents::{collect_compaction_background, collect_compaction_subagents};
 
 // ---------------------------------------------------------------------------------------------
 // Constants (verbatim)

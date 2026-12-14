@@ -1,6 +1,26 @@
 //! Splitting a conversation, flattening messages into a transcript, and fitting the summary output.
 
-use super::*;
+use oc_ai::LLMRequest;
+use oc_ai::catalog::ResolvedModel;
+use oc_ai::types::{
+    ContentPart, Message as LlmMessage, Role, ToolContent as LlmToolContent, ToolEntry,
+    ToolResultValue,
+};
+use oc_schema::Message;
+use oc_schema::types::ModelRef;
+use serde_json::Value;
+
+use super::{
+    OMITTED, OUTPUTS_CLIPPED, OUTPUTS_REMOVED, SUMMARY_OUTPUT_FLOOR, TRANSCRIPT_CLIP,
+    TRANSCRIPT_LEVELS, USER_ONLY,
+};
+use crate::compaction::estimate::{
+    PromptView, estimate_llm_request, estimate_prompt_view, estimate_request, js_len, json_encode,
+    oldest_to_drop, previous_compaction, token_estimate,
+};
+use crate::history::is_native_compaction;
+use crate::recent_text::{kept, message_to_text};
+use crate::runner::Loaded;
 
 pub(super) fn serialize_llm_tool_content(content: &[LlmToolContent]) -> String {
     content

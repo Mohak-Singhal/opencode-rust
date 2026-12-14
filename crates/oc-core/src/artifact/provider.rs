@@ -1,6 +1,10 @@
 //! Artifact providers: plugin-backed providers, the provider set, and the `create` tool description.
 
-use super::*;
+use std::cmp::Ordering;
+
+use serde_json::{Map, Value, json};
+
+use super::{DOMAIN, LOCAL, LOCAL_NAME, LOCAL_PROMPT};
 
 // ---- providers ------------------------------------------------------------------------------
 

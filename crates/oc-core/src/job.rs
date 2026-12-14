@@ -10,18 +10,16 @@ use std::sync::Arc;
 use futures::future::BoxFuture;
 use indexmap::IndexMap;
 use parking_lot::Mutex;
-use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use oc_storage::Database;
-use oc_tools::host::{JobBlockResult, JobInfo, JobRecovery, JobStatus};
+use oc_tools::host::{JobInfo, JobRecovery, JobStatus};
 
 mod background;
 mod control;
 mod subagent;
 
-use background::listed;
 pub use background::{ListFilter, ListedJob, list_background};
 pub use subagent::{
     SubagentNotice, deliver_subagent, format_body, outstanding, parse_status, start_subagent,

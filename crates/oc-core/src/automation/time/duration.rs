@@ -1,6 +1,6 @@
 //! Parsing interval durations into milliseconds.
 
-use super::*;
+use crate::automation::time::lexer::js_space;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Durations

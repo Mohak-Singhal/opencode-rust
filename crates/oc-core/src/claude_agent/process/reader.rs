@@ -1,6 +1,17 @@
 //! Reading the CLI's stdout: run bookkeeping, the end-of-run ceiling, and control-request handlers.
 
-use super::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+use tokio::io::AsyncBufReadExt;
+use tokio::sync::mpsc;
+
+use super::{Delivered, Exit, ProcessIo, Query, RUN_END_CEILING, exit_error};
+use crate::claude_agent::js;
+use crate::claude_agent::process::tools::{McpReply, PendingTools, ToolServer};
 
 impl Query {
     pub(super) fn cleanup(&self, error: Option<String>) {

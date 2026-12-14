@@ -1,6 +1,16 @@
 //! Plugin activation and reload: ensuring a location's plugins are loaded, generations, and shutdown.
 
-use super::*;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use oc_plugin::{LoadRequest, LocationRef, Operation};
+use serde_json::{Value, json};
+
+use super::{
+    BUILTIN_PLUGINS, PendingActivation, Plugins, RELEASE_TIMEOUT, activation_notifications,
+    builtin_info, internal_plugins, operations,
+};
+use crate::location::Location;
 
 impl Plugins {
     /// Activates the location's plugins when its configuration changed since the last load

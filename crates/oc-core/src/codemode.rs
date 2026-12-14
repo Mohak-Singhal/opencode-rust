@@ -3,23 +3,15 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
-use tokio_util::sync::CancellationToken;
 
 use futures::future::BoxFuture;
 use oc_codemode::catalog::{self, Summary};
-use oc_codemode::codemode::{
-    CodeMode, CompatibilityProfile, ExecResult, ExecutionBackend, ExecutionLimits,
-};
-use oc_codemode::execute_tool::{self, ExecuteFile, ProgressRows};
-use oc_codemode::host::{
-    CallResult, Extension, ExtensionInvocation, Host, HostValue, Json, ToolCallError,
-    ToolInvocation,
-};
+use oc_codemode::codemode::{CodeMode, CompatibilityProfile, ExecutionLimits};
+use oc_codemode::execute_tool;
+use oc_codemode::host::{Extension, Host, Json, ToolCallError};
 use oc_codemode::tool_runtime::{ToolDef, ToolEntry};
 use oc_codemode::tool_schema::ToolSchema;
-use oc_schema::{Metadata, ToolContent};
-use oc_tools::host::PermissionError;
-use oc_tools::registry::{ExecuteHooks, NoHooks, execute_tool as run_tool};
+use oc_tools::registry::ExecuteHooks;
 use oc_tools::tool::{DefinitionContext, normalized_name};
 use oc_tools::{Snapshot, Tool, ToolContext, ToolDefinition, ToolError, ToolResult};
 use serde_json::{Value, json};
@@ -35,8 +27,6 @@ mod fetch;
 
 pub use check::check;
 pub use execute::{ExecuteEnv, execute, execute_env, execute_in, execute_with};
-use execute::{ToolList, ToolListItem, renamed, result_value};
-use fetch::{fetch_authorize, fetch_redirect_check, opencode_api_authorize, opencode_api_fetch};
 
 pub const KEY: &str = "core/codemode";
 

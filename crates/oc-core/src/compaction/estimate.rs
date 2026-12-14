@@ -1,6 +1,17 @@
 //! Token estimates for parts, messages, tools, and requests, and the compaction ceiling.
 
-use super::*;
+use oc_ai::LLMRequest;
+use oc_ai::types::{
+    ContentPart, Message as LlmMessage, Role, SystemPart, ToolContent as LlmToolContent, ToolEntry,
+    ToolResultValue,
+};
+use oc_config::schema::CompactionBuffer;
+use oc_schema::Message;
+use oc_schema::message::CompactionStatus;
+use oc_schema::types::ModelRef;
+use serde_json::Value;
+
+use super::{IMAGE_TOKEN_ESTIMATE, PDF_TOKEN_ESTIMATE, RESERVE_MIN, RESERVE_SHARE};
 
 // ---------------------------------------------------------------------------------------------
 // Token estimates (`util/token.ts` + compaction.ts:925-963)

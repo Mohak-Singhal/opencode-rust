@@ -22,7 +22,6 @@ mod lexer;
 pub use cron::{Cron, cron_parse, cron_parse_tz};
 pub use date_parse::parse_at;
 pub use duration::duration_millis;
-use lexer::{K_NONE, Kw, Scanner, Tok, between, js_space, parser_bytes};
 
 const SECOND_MS: i64 = 1_000;
 const MINUTE_MS: i64 = 60_000;

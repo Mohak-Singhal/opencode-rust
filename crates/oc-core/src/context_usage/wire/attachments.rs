@@ -1,6 +1,10 @@
 //! Rendering file and media attachments the way they reach the model.
 
-use super::*;
+use std::collections::{HashMap, HashSet};
+
+use serde_json::{Value, json};
+
+use super::{RowMsg, is_media_mime, str_at};
 
 /// `stubFile`: a ref file (`uri` present) loses uri/bytes/width/height and carries the uri
 /// as its data for media mimes, "" otherwise.

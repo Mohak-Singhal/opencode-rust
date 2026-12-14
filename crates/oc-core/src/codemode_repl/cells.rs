@@ -1,6 +1,22 @@
 //! Running cells: spawning and acquiring handles, evaluation, and committing results.
 
-use super::*;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use oc_codemode::codemode::{CodeMode, ExecResult};
+use oc_codemode::repl::{CellOutcome, SessionStore, is_untouched_global_this};
+use rusqlite::{OptionalExtension, params};
+use serde_json::Value as Json;
+use tokio_util::sync::CancellationToken;
+
+use super::{
+    Entry, EntryState, ReplService, UNLOAD_AFTER_CELLS, UNLOAD_IMMEDIATE_SIZE_HINT, build_id_for,
+    decompress, now_ms,
+};
+use crate::codemode::codemode_repl::store::{
+    TrackedStore, delete_persisted_in_tx, forget_handle, format_matches_backend, load_row_db,
+    save_row_in_tx, spawn_warm_handle,
+};
 
 impl ReplService {
     /// Spawns (or restores) the warm handle for `st` using `runtime`.

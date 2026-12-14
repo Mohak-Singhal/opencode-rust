@@ -16,15 +16,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
 
 use futures::future::BoxFuture;
-use oc_plugin::{
-    ApiError, HookError, HostEvent, HostOptions, InternalPlugins, LoadRequest, LoadResult,
-    LocationRef, Operation, PluginApi, PluginHost,
-};
-use oc_tools::{Registry, Tool, ToolContext};
+use oc_plugin::{ApiError, InternalPlugins, LoadResult, Operation, PluginApi, PluginHost};
+use oc_tools::{Tool, ToolContext};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
@@ -160,15 +157,8 @@ mod hosts;
 pub use adapters::{
     EditedTool, PluginTool, config_websearch_selection, declined_tool_error, with_cause,
 };
-use adapters::{
-    PluginOAuth, PluginSearch, PluginStrategy, PluginVcs, RenamedSearch, native_tool_error,
-    native_vcs, native_worktree,
-};
 pub use api::CoreApi;
-use catalog::{
-    CatalogValue, HashWriter, record_from_json, record_json, result_json, same_definition,
-    skill_files_from_json, skill_files_json, skill_from_json,
-};
+use catalog::CatalogValue;
 pub use catalog::{skill_json, tool_json, tool_value};
 
 /// The opencode-rs-native internal plugins in upstream order.

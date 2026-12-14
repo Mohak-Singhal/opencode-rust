@@ -1,6 +1,17 @@
 //! Reading one legacy session and writing it into the current database.
 
-use super::*;
+use std::path::Path;
+
+use anyhow::{Context, anyhow};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
+
+use super::{
+    GLOBAL_PROJECT, MIGRATION_STATE_KEY, NextSession, Owner, SESSION_JSON_COLUMNS, SessionRow,
+    SessionTarget, SourceMessage, SourcePart,
+};
+use crate::v1_import::js::js_stringify;
+use crate::v1_import::transform::transform_session;
 
 /// `storedAbsolutePath` (`database/path.ts`): absolute POSIX, `C:/` or `//server` paths, which can move
 /// between operating systems during migration.

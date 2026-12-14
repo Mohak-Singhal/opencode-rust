@@ -4,22 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use parking_lot::Mutex;
 use serde_json::Value;
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::environment::{
-    DirEntry, DriverOptions, EnvironmentDriver, EnvironmentError, FileInfo, ReadRange, SpawnOutput,
-    SpawnSpec,
-};
-
 use super::frames::ConnectionInfo;
-use super::wire::{
-    self, FileCallOp, FromWorker, FsCall, FsError, Hello, MAX_STDIN_CHUNK_SIZE, OutputStream,
-    ProcessState, ReadResult, ToWorker,
-};
+use super::wire::{self, FromWorker, FsError, Hello, ToWorker};
 
 mod connection;
 mod environment;

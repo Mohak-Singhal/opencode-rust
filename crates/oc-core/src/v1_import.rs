@@ -9,18 +9,15 @@
 //! formatting, integer-like keys first), IDs are reused from v1 and synthetic ones derived with the same SHA-256
 //! scheme, and V1 rows are validated against the same `SessionV1.Info` / `SessionV1.Part` schemas.
 
-use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use anyhow::{Context as _, anyhow};
-use base64::Engine as _;
+use anyhow::Context as _;
 use oc_storage::Database;
 use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 
 mod js;
 mod migrate;
@@ -29,17 +26,11 @@ mod schema;
 mod session;
 mod transform;
 
-use js::{decode_uri_component, node_base64_decode, serialize_recent};
 pub use js::{js_f64, js_number, js_stringify};
 pub use migrate::synthetic_id;
-use migrate::{
-    legacy_tool_notice, migrate_error, migrate_file, migrate_tool, normalize_finish,
-    unavailable_file,
-};
 use next_db::{count_next_sessions, import_next_database};
 use session::{import_session, resolve_directory, stored_absolute_path};
 pub use transform::transform_session;
-use transform::{Msg, get_bool, get_obj, get_str, ptype};
 
 pub const MIGRATION_STATE_KEY: &str = "migration.v1-v2";
 const EVENT_DELETE_BATCH_SIZE: i64 = 1_000;

@@ -1,6 +1,7 @@
 //! Unit tests for `context_usage`.
 
 use super::*;
+use oc_storage::Database;
 
 const T0: i64 = 1_700_000_000_000;
 const CLAUDE: &str = r#"{"id":"claude-sonnet-4","providerID":"anthropic"}"#;

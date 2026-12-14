@@ -1,6 +1,6 @@
 //! Automation rows: create input, trigger/action encoding, and the SQLite row mapping.
 
-use super::*;
+use serde_json::{Map, Value, json};
 
 /// `Automation.CreateInput`: the decoded request (`trigger` and `action` in their JSON forms).
 #[derive(Debug, Clone, Default)]

@@ -16,15 +16,13 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use oc_ai::AIError;
-use oc_ai::error::{ErrorKind, TransportOperation};
+use oc_ai::error::TransportOperation;
 use oc_ai::route::Headers;
 use oc_ai::route::websocket::{
-    ChannelCheckpoint, ChannelExchange, ChannelExecution, ChannelExecutor, ChannelMode,
-    ChannelObservation, DirectConnector, FrameStream, WebSocketConnection, WebSocketConnector,
-    WsError, WsMessage, annotate, transport_error,
+    ChannelExchange, ChannelExecution, ChannelExecutor, ChannelMode, ChannelObservation,
+    WebSocketConnector, WsError, WsMessage, annotate, transport_error,
 };
 use parking_lot::Mutex;
-use sha2::Digest;
 use tokio::sync::mpsc;
 
 mod channel;

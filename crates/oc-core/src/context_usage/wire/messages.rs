@@ -1,6 +1,14 @@
 //! Converting stored messages and parts to their wire form and estimating their size.
 
-use super::*;
+use oc_schema::types::ModelRef;
+use serde_json::{Value, json};
+
+use super::{RowMsg, estimate_media, safe_json, same_model, str_at, to_model_ref};
+use crate::context_usage::RawRole;
+use crate::context_usage::wire::attachments::{
+    stubbed, user_attachment_content, wire_msg, wire_text,
+};
+use crate::context_usage_classify::{estimate_tokens, js_len};
 
 pub(super) fn variant_effort(variant: Option<&str>) -> Option<Option<String>> {
     match variant {

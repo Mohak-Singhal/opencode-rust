@@ -1,6 +1,18 @@
 //! Discovery rounds per location: refresh, reload on credential switch or config change, and subscriptions.
 
-use super::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+
+use futures::StreamExt;
+use oc_ai::catalog::local::{Discovered, Kind, Source};
+use serde_json::Value;
+
+use super::{Cached, Loaded, LocalProviders, Location, Shows, Slot};
+use crate::local_providers::discovery::{
+    Client, has, index, lmstudio, model, ollama_show, ollama_tags, sort_by_key, str_of, vllm,
+};
 
 impl LocalProviders {
     /// The discovered providers of location `key` the catalog applies (non-empty inventories, plugin order).

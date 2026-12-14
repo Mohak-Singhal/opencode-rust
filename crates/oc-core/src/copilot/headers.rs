@@ -1,6 +1,11 @@
 //! Headers and metadata for Copilot model requests.
 
-use super::*;
+use indexmap::IndexMap;
+use oc_ai::catalog::copilot::API_VERSION;
+use oc_ai::route::transport::WireRequest;
+use serde_json::Value;
+
+use crate::plugin_request::Kind;
 
 /// `interactionType`: the Copilot client's `X-Interaction-Type` vocabulary.
 pub fn interaction_type(kind: Kind, child: bool) -> &'static str {

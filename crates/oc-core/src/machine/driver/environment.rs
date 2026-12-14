@@ -1,6 +1,15 @@
 //! `EnvironmentDriver` for `MachineDriver`: the environment operations forwarded to the connected machine.
 
-use super::*;
+use async_trait::async_trait;
+use tokio::sync::{mpsc, oneshot};
+
+use super::{MachineDriver, MachineError, ProcessTrack, START_GRACE};
+use crate::environment::{
+    DirEntry, DriverOptions, EnvironmentDriver, EnvironmentError, FileInfo, ReadRange, SpawnOutput,
+    SpawnSpec,
+};
+use crate::machine::wire;
+use crate::machine::wire::{FileCallOp, MAX_STDIN_CHUNK_SIZE, ReadResult, ToWorker};
 
 #[async_trait]
 impl EnvironmentDriver for MachineDriver {

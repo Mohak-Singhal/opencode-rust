@@ -1,6 +1,6 @@
 //! Unit tests for `local_providers`.
 
-use super::discovery::{decode, lmstudio_response, vllm_response};
+use super::discovery::{decode, lmstudio_response, model, vllm_response};
 use super::*;
 use serde_json::json;
 

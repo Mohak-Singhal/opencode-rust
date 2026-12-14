@@ -1,6 +1,18 @@
 //! Calling plugin handles: VCS and worktree strategies, commands, and plugin tools.
 
-use super::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use oc_plugin::{ApiError, LocationRef};
+use oc_tools::{Registry, Tool};
+use serde_json::{Value, json};
+
+use super::{NativeFn, Plugins, tool_handle};
+use crate::plugins::adapters::{
+    EditedTool, PluginStrategy, PluginTool, PluginVcs, native_tool_error, native_vcs,
+    native_worktree,
+};
+use crate::plugins::catalog::{result_json, same_definition, tool_value};
 
 impl Plugins {
     /// Calls a function handle: native (`rs:`) ones in process, plugin ones in the sidecar.

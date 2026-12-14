@@ -1,6 +1,7 @@
 //! Unit tests for `copilot`.
 
 use super::*;
+use oc_ai::route::transport::WireRequest;
 
 #[test]
 fn interaction_headers() {

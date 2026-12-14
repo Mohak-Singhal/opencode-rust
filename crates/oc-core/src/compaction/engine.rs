@@ -1,6 +1,33 @@
 //! The `Engine` entry points: compaction checks, compaction, and background precompute.
 
-use super::*;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use oc_ai::catalog::ResolvedModel;
+use oc_ai::types::Message as LlmMessage;
+use oc_schema::Message;
+use oc_schema::event::SessionEvent;
+use oc_schema::message::CompactionReason;
+use oc_schema::types::{Metadata, ModelRef, SessionError};
+use parking_lot::Mutex;
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+use super::{
+    CACHE_MARGIN, CompactOutcome, Interrupted, PRECOMPUTE_LEAD, PRECOMPUTE_MAX_FAILURES,
+    SHRINK_STEPS, Settings, Trigger, UNKNOWN_WINDOW,
+};
+use crate::compaction::estimate::{
+    calculate_ceiling, estimate_message, has_measured_prompt, is_completed_compaction,
+    oldest_to_drop,
+};
+use crate::compaction::flatten::estimate_prompt;
+use crate::compaction::run::{
+    AbortOnDrop, Background, Fail, Precomputed, Res, Run, cache_lifetime, held_index,
+    prompt_tokens, tail_limit, tail_tokens,
+};
+use crate::history::is_native_compaction;
+use crate::runner::{Engine, Loaded};
 
 impl Engine {
     /// `estimatePrompt(context)` with the snapshot's tool definitions (before request hooks, see

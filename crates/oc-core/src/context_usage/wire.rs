@@ -1,13 +1,15 @@
 //! Wire-level context usage processing.
 
-use super::*;
+use oc_schema::types::ModelRef;
+use serde_json::Value;
+
+use super::{ItemRef, MediaDim, RawRole, RawSlot};
+use crate::context_usage_classify::BucketID;
 
 mod attachments;
 mod messages;
 mod project;
 
-use attachments::{mention_text, stubbed, user_attachment_content, wire_msg, wire_text};
-use messages::{estimate_part_wire, part_chars, to_role, wire_messages};
 pub(super) use project::project_messages;
 
 pub(super) fn non_neg(v: Option<&Value>) -> i64 {
