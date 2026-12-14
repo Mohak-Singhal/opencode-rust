@@ -146,7 +146,8 @@ async fn http_attempt(setup: &HttpSetup) -> Result<Identity, ProviderError> {
     let mut request = client.get(setup.url.clone()).timeout(TIMEOUT);
     let token = match &setup.token_file {
         Some(file) => Some(
-            std::fs::read_to_string(file)
+            tokio::fs::read_to_string(file)
+                .await
                 .map_err(|e| ProviderError::stop(fs_error(&e, "open", file)))?,
         ),
         None => setup.token.clone(),

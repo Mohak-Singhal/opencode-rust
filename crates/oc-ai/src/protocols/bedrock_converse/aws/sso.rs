@@ -301,7 +301,7 @@ pub async fn token_from_sso(env: &Env, name: &str) -> Result<SsoToken, TokenErro
                 }
             }
             if let Ok(text) = serde_json::to_string_pretty(&updated) {
-                let _ = std::fs::write(token_path(env, session_name), text);
+                let _ = tokio::fs::write(token_path(env, session_name), text).await;
             }
             Ok(SsoToken {
                 token: access_token,
