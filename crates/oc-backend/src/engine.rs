@@ -254,7 +254,10 @@ impl Engine {
     pub fn shell(&self) -> &Arc<oc_tools::shell::service::ShellService> {
         match &self.runner {
             Some(r) => &r.shell,
-            None => self.own_shell.as_ref().expect("shell service"),
+            None => self
+                .own_shell
+                .as_ref()
+                .expect("own_shell is always set when no runner is attached"),
         }
     }
 
@@ -262,7 +265,10 @@ impl Engine {
     pub fn models(&self) -> &oc_core::models::Models {
         match &self.runner {
             Some(r) => &r.models,
-            None => self.own_models.as_ref().expect("models"),
+            None => self
+                .own_models
+                .as_ref()
+                .expect("own_models is always set when no runner is attached"),
         }
     }
 
