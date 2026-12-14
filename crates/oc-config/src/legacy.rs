@@ -225,7 +225,6 @@ pub fn decode_plugin_spec(value: &Value) -> Option<Value> {
     Some(json!({ "package": package, "options": options }))
 }
 
-#[allow(dead_code)]
 fn _int_unused(v: &Value) -> Option<i64> {
     int(v)
 }
