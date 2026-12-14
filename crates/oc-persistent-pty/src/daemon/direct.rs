@@ -9,7 +9,7 @@ use tokio::io::AsyncWriteExt;
 use crate::frame::{FrameReader, encode_envelope};
 use crate::wire::{Registration, WireResponse};
 
-use super::{DaemonError, ErrorKind, TIMEOUT, connect_socket, error_kind, exchange, failure};
+use super::{DaemonError, ErrorKind, TIMEOUT, connect_socket, error_kind, failure};
 
 pub(super) fn terminate(child: &mut tokio::process::Child) {
     #[cfg(unix)]

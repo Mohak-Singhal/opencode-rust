@@ -30,7 +30,7 @@ use self::direct::terminate;
 pub(crate) use self::direct::{discover_in, now_ms, one_shot};
 pub use self::error::{DaemonError, ErrorKind};
 use self::error::{error_kind, failure};
-use self::owner::{Owner, OwnerCall, exchange, open_owner, owner_actor};
+use self::owner::{Owner, OwnerCall, open_owner, owner_actor};
 use self::socket::{Stream, connect_socket};
 pub use self::subscribe::SubscribeInput;
 use self::subscribe::{subscribe_raw, wait_raw};

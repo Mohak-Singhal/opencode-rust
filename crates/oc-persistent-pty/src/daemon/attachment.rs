@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{Notify, mpsc};
 
 use crate::frame::{FrameReader, parse_output_frame};
-use crate::wire::{Exited, ProcessInfo, Role, StreamEvent, WireResponse, stream_event};
+use crate::wire::{ProcessInfo, Role, StreamEvent, WireResponse, stream_event};
 
 use super::{EventHook, Stream};
 

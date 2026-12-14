@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::handoff::Handoff;
-use crate::wire::{Exited, Registration, WireResponse};
+use crate::wire::{Exited, WireResponse};
 
 use super::{
     DaemonAttachment, DaemonError, DaemonTransport, ErrorKind, OwnerCall, POLL, SubscribeInput,

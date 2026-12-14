@@ -1,7 +1,5 @@
 //! Daemon error kinds and constructors.
 
-use crate::wire::Registration;
-
 /// `DaemonError.kind`. `Connect`, `Spawn`, `Registration` and `Protocol` mean the daemon could not be reached or
 /// started and the request never ran; `Response` means the request was sent but its reply was lost; `Request` is
 /// the daemon's own `error` reply.
