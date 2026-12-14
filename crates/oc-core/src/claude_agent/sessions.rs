@@ -809,6 +809,110 @@ async fn open(
     Ok(live)
 }
 
+/// Records one Claude message in the turn log (reply parts, tool calls awaiting results) and passes it on.
+fn observe_message(
+    message: &Value,
+    tools: &[Value],
+    pending: &PendingTools,
+    log: &Mutex<TurnLog>,
+    emit_out: &Mutex<Box<EmitFn>>,
+) -> Result<(), String> {
+    let kind = message
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if kind == "system"
+        && message.get("subtype").and_then(Value::as_str) == Some("init")
+        && !tools.is_empty()
+    {
+        let connected = message
+            .get("mcp_servers")
+            .and_then(Value::as_array)
+            .is_some_and(|s| {
+                s.iter().any(|s| {
+                    s.get("name").and_then(Value::as_str) == Some("opencode")
+                        && s.get("status").and_then(Value::as_str) == Some("connected")
+                })
+            });
+        if !connected {
+            return Err("The OpenCode tool server did not connect to Claude Code".into());
+        }
+    }
+    let top = message.get("parent_tool_use_id").is_none_or(Value::is_null);
+    let uuid = message
+        .get("uuid")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if kind == "assistant"
+        && top
+        && !message.get("error").is_some_and(oc_ai::json::truthy)
+        && !log.lock().seen.contains(&uuid)
+    {
+        let mut log = log.lock();
+        log.seen.insert(uuid.clone());
+        log.message_id = Some(uuid.clone());
+        for part in message
+            .get("message")
+            .and_then(|m| m.get("content"))
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+        {
+            match part.get("type").and_then(Value::as_str) {
+                Some("text") => log.reply.push(json!({ "type": "text", "text": part.get("text").cloned().unwrap_or(Value::Null) })),
+                Some("tool_use") => {
+                    let full = part.get("name").and_then(Value::as_str).unwrap_or_default();
+                    let original = convert::original(full, tools);
+                    if original.is_none() && full.starts_with(convert::PREFIX) {
+                        // A tool removed after this process started is still on its tool server; answer here so
+                        // the turn goes on.
+                        let id = part.get("id").and_then(Value::as_str).unwrap_or_default();
+                        pending.expect(id, full)?;
+                        let removed = json!({ "isError": true, "content": [{ "type": "text", "text": "This tool is no longer available." }] });
+                        pending.resolve(id, convert::ToolResult { mcp: removed, replacement: None })?;
+                    }
+                    let Some(name) = original else { continue };
+                    let id = part.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+                    pending.expect(&id, full)?;
+                    log.waiting.push(id.clone());
+                    let mut call = serde_json::Map::new();
+                    call.insert("type".into(), json!("tool-call"));
+                    call.insert("toolCallId".into(), json!(id));
+                    call.insert("toolName".into(), json!(name));
+                    if let Some(input) = part.get("input") {
+                        call.insert("input".into(), input.clone());
+                    }
+                    log.reply.push(Value::Object(call));
+                }
+                _ => {}
+            }
+        }
+    }
+    if kind == "user"
+        && !uuid.is_empty()
+        && let Some(content) = message
+            .get("message")
+            .and_then(|m| m.get("content"))
+            .and_then(Value::as_array)
+    {
+        let mut log = log.lock();
+        for part in content {
+            if part.get("type").and_then(Value::as_str) == Some("tool_result") {
+                let id = part
+                    .get("tool_use_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                log.tool_messages.insert(id, uuid.clone());
+            }
+        }
+    }
+    let mut emit_out = emit_out.lock();
+    emit_out(message);
+    Ok(())
+}
+
 async fn turn(
     ctx: &Context,
     entry: &Arc<Entry>,
@@ -851,69 +955,7 @@ async fn turn(
         let pending = live.pending.clone();
         let emit_out = request.emit.clone();
         let mut emit = |message: &Value| -> Result<(), String> {
-            let kind = message.get("type").and_then(Value::as_str).unwrap_or_default();
-            if kind == "system" && message.get("subtype").and_then(Value::as_str) == Some("init") && !tools.is_empty() {
-                let connected = message.get("mcp_servers").and_then(Value::as_array).is_some_and(|s| {
-                    s.iter().any(|s| {
-                        s.get("name").and_then(Value::as_str) == Some("opencode") && s.get("status").and_then(Value::as_str) == Some("connected")
-                    })
-                });
-                if !connected {
-                    return Err("The OpenCode tool server did not connect to Claude Code".into());
-                }
-            }
-            let top = message.get("parent_tool_use_id").is_none_or(Value::is_null);
-            let uuid = message.get("uuid").and_then(Value::as_str).unwrap_or_default().to_string();
-            if kind == "assistant" && top && !message.get("error").is_some_and(oc_ai::json::truthy) && !log.lock().seen.contains(&uuid) {
-                let mut log = log.lock();
-                log.seen.insert(uuid.clone());
-                log.message_id = Some(uuid.clone());
-                for part in message.get("message").and_then(|m| m.get("content")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]) {
-                    match part.get("type").and_then(Value::as_str) {
-                        Some("text") => log.reply.push(json!({ "type": "text", "text": part.get("text").cloned().unwrap_or(Value::Null) })),
-                        Some("tool_use") => {
-                            let full = part.get("name").and_then(Value::as_str).unwrap_or_default();
-                            let original = convert::original(full, &tools);
-                            if original.is_none() && full.starts_with(convert::PREFIX) {
-                                // A tool removed after this process started is still on its tool server; answer here so
-                                // the turn goes on.
-                                let id = part.get("id").and_then(Value::as_str).unwrap_or_default();
-                                pending.expect(id, full)?;
-                                let removed = json!({ "isError": true, "content": [{ "type": "text", "text": "This tool is no longer available." }] });
-                                pending.resolve(id, convert::ToolResult { mcp: removed, replacement: None })?;
-                            }
-                            let Some(name) = original else { continue };
-                            let id = part.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-                            pending.expect(&id, full)?;
-                            log.waiting.push(id.clone());
-                            let mut call = serde_json::Map::new();
-                            call.insert("type".into(), json!("tool-call"));
-                            call.insert("toolCallId".into(), json!(id));
-                            call.insert("toolName".into(), json!(name));
-                            if let Some(input) = part.get("input") {
-                                call.insert("input".into(), input.clone());
-                            }
-                            log.reply.push(Value::Object(call));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            if kind == "user"
-                && !uuid.is_empty()
-                && let Some(content) = message.get("message").and_then(|m| m.get("content")).and_then(Value::as_array)
-            {
-                let mut log = log.lock();
-                for part in content {
-                    if part.get("type").and_then(Value::as_str) == Some("tool_result") {
-                        let id = part.get("tool_use_id").and_then(Value::as_str).unwrap_or_default().to_string();
-                        log.tool_messages.insert(id, uuid.clone());
-                    }
-                }
-            }
-            let mut emit_out = emit_out.lock();
-            emit_out(message);
-            Ok(())
+            observe_message(message, &tools, &pending, &log, &emit_out)
         };
         let outcome = tokio::select! {
             outcome = session.read_step(&mut emit, &tools) => outcome?,
@@ -932,7 +974,11 @@ async fn turn(
         }
         parked = matches!(outcome, Step::Tools);
         completed = true;
-        *live.waiting.lock() = if parked { Some(log.lock().waiting.clone()) } else { None };
+        *live.waiting.lock() = if parked {
+            Some(log.lock().waiting.clone())
+        } else {
+            None
+        };
         Ok(())
     }
     .await;

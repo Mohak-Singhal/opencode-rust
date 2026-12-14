@@ -546,50 +546,74 @@ impl Automations {
         let late = now - due >= LATE_AFTER;
 
         if kind(action) == "prompt" {
-            let prompt = action
-                .get("prompt")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let prompt = match event {
-                Some(message) => event::prompt(prompt, message),
-                None => prompt.to_string(),
-            };
-            if event.is_some() && prompt.len() > 32_768 {
-                return Err(AutomationError::Invalid(
-                    "Event prompt exceeds 32 KiB".into(),
-                ));
-            }
-            let to = action.get("to").cloned().unwrap_or(Value::Null);
-            let target = self.prompt_target(row, &to).await?;
-            // Only an unchanging timer prompt can be coalesced. Re-wake it in case the first wake was lost.
-            if event.is_none()
-                && to.get("session").is_some()
-                && let Some(last) = &row.last_message_id
-                && self.pending(last)
-            {
-                self.wake(&target);
-                let mut values = vec![("last_outcome", text("skipped")), ("retry_at", Sql::Null)];
-                values.extend(Self::advance(row, self.clock.now(), false, None, manual));
-                values.push(("time_updated", Sql::Integer(now)));
-                self.settle(row, &values, false);
-                return Ok(());
-            }
-            let summary = delivery_summary(&target, to.get("subagent").is_some());
-            return self
-                .admit(
-                    row,
-                    now,
-                    late,
-                    &target,
-                    &prompt,
-                    vec![("last_output", Sql::Text(summary))],
-                    false,
-                    event,
-                    manual,
-                )
-                .await;
+            return self.run_prompt_action(row, now, event, manual, late).await;
         }
+        self.run_code_action(row, now, event, manual, late).await
+    }
 
+    /// A `prompt` action: delivers the (event) prompt to its target session or subagent.
+    async fn run_prompt_action(
+        &self,
+        row: &Row,
+        now: i64,
+        event: Option<&event::Message>,
+        manual: bool,
+        late: bool,
+    ) -> Result<(), AutomationError> {
+        let action = &row.action;
+        let prompt = action
+            .get("prompt")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let prompt = match event {
+            Some(message) => event::prompt(prompt, message),
+            None => prompt.to_string(),
+        };
+        if event.is_some() && prompt.len() > 32_768 {
+            return Err(AutomationError::Invalid(
+                "Event prompt exceeds 32 KiB".into(),
+            ));
+        }
+        let to = action.get("to").cloned().unwrap_or(Value::Null);
+        let target = self.prompt_target(row, &to).await?;
+        // Only an unchanging timer prompt can be coalesced. Re-wake it in case the first wake was lost.
+        if event.is_none()
+            && to.get("session").is_some()
+            && let Some(last) = &row.last_message_id
+            && self.pending(last)
+        {
+            self.wake(&target);
+            let mut values = vec![("last_outcome", text("skipped")), ("retry_at", Sql::Null)];
+            values.extend(Self::advance(row, self.clock.now(), false, None, manual));
+            values.push(("time_updated", Sql::Integer(now)));
+            self.settle(row, &values, false);
+            return Ok(());
+        }
+        let summary = delivery_summary(&target, to.get("subagent").is_some());
+        self.admit(
+            row,
+            now,
+            late,
+            &target,
+            &prompt,
+            vec![("last_output", Sql::Text(summary))],
+            false,
+            event,
+            manual,
+        )
+        .await
+    }
+
+    /// A `code` action: runs its script as the owning session and delivers what it asks to send.
+    async fn run_code_action(
+        &self,
+        row: &Row,
+        now: i64,
+        event: Option<&event::Message>,
+        manual: bool,
+        late: bool,
+    ) -> Result<(), AutomationError> {
+        let action = &row.action;
         // The tools were authorized for the creating session's agent and permissions, so a run needs that session.
         let Some(owner) = row.session_id.as_deref().and_then(|id| self.existing(id)) else {
             self.pause_with(

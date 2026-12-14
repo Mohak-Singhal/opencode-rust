@@ -74,6 +74,214 @@ pub struct CoreHost {
     pub opencode_api_enabled: bool,
 }
 
+impl CoreHost {
+    /// The agent `agent_id`, if it may run as a subagent of `parent` at this depth.
+    fn subagent_allowed(
+        &self,
+        request: &CodeModeAgentRequest,
+        parent: &oc_schema::types::SessionInfo,
+        agent_id: &str,
+    ) -> Result<crate::agent::Agent, String> {
+        let agent = self
+            .app
+            .agents
+            .read()
+            .items
+            .get(agent_id)
+            .cloned()
+            .ok_or_else(|| format!("Unknown agent: {agent_id}"))?;
+        if !matches!(
+            agent.mode,
+            crate::agent::Mode::Subagent | crate::agent::Mode::All
+        ) {
+            return Err(format!("Agent {agent_id} cannot run as a subagent"));
+        }
+        let mut depth = 0usize;
+        let mut cursor = parent.parent_id.clone();
+        while let Some(id) = cursor {
+            depth += 1;
+            cursor = self.app.sessions.get(&id).ok().and_then(|s| s.parent_id);
+        }
+        if request.max_depth.is_some_and(|limit| depth >= limit) {
+            return Err(format!(
+                "agent() cannot start agents this deep (limit {}).",
+                request.max_depth.unwrap()
+            ));
+        }
+        Ok(agent)
+    }
+
+    /// The subagent's model: the request's, else the agent's, else the parent's, with the effort variant applied.
+    async fn subagent_model(
+        &self,
+        request: &CodeModeAgentRequest,
+        parent: &oc_schema::types::SessionInfo,
+        agent: &crate::agent::Agent,
+    ) -> Result<Option<ModelRef>, String> {
+        let mut model = if let Some(specifier) = request.model.as_deref() {
+            let (spec, hash_variant) = specifier
+                .split_once('#')
+                .map_or((specifier, None), |(m, v)| (m, Some(v)));
+            let (provider_id, model_id) = spec.split_once('/').ok_or_else(|| format!("Invalid model \"{specifier}\". Use \"providerID/modelID\" or \"providerID/modelID#variant\"."))?;
+            Some(ModelRef {
+                id: model_id.into(),
+                provider_id: provider_id.into(),
+                variant: hash_variant.map(str::to_string),
+            })
+        } else {
+            agent.model.clone().or(parent.model.clone())
+        };
+        if let (Some(model_ref), Some(engine)) = (
+            model.as_mut(),
+            self.engine.as_ref().and_then(std::sync::Weak::upgrade),
+        ) {
+            let location = engine
+                .location(&parent.location.directory)
+                .await
+                .map_err(|e| e.to_string())?;
+            let catalog = engine
+                .models
+                .catalog_at(&location.entries, self.location.as_deref())
+                .await
+                .map_err(|e| e.to_string())?;
+            if let Some(info) = catalog.model(&model_ref.provider_id, &model_ref.id) {
+                model_ref.variant = apply_effort_variant(
+                    &info.variants,
+                    model_ref.variant.as_deref(),
+                    request.effort.as_deref(),
+                    false,
+                );
+            }
+        }
+        Ok(model)
+    }
+
+    /// Creates the child session the subagent runs in, marked as an `agent()` session.
+    async fn create_child_session(
+        &self,
+        request: &CodeModeAgentRequest,
+        parent: &oc_schema::types::SessionInfo,
+        agent_id: &str,
+        model: Option<ModelRef>,
+    ) -> Result<oc_schema::types::SessionInfo, String> {
+        let title = request
+            .label
+            .clone()
+            .unwrap_or_else(|| request.prompt.chars().take(80).collect());
+        let child_id = oc_schema::id::session();
+        let mut metadata = parent.metadata.clone().unwrap_or_default();
+        metadata.insert(
+            crate::codemode::agents::METADATA_KEY.into(),
+            crate::codemode::agents::marker(&child_id, request.schema.as_ref()),
+        );
+        let mut permissions = parent.permissions.clone().unwrap_or_default();
+        if request.schema.is_some() {
+            permissions.push(oc_schema::types::PermissionRule {
+                action: crate::codemode::agents::OUTPUT_TOOL.into(),
+                resource: "*".into(),
+                effect: oc_schema::types::Effect::Allow,
+            });
+        }
+        self.app
+            .sessions
+            .create(crate::session::CreateInput {
+                id: Some(child_id),
+                parent_id: Some(parent.id.clone()),
+                title: Some(title),
+                agent: Some(agent_id.into()),
+                model,
+                metadata: Some(metadata),
+                permissions: Some(permissions),
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// The child ended without calling the output tool: ask once more, then read its structured result.
+    async fn remind_for_structured_result(
+        &self,
+        coordinator: &crate::coordinator::Coordinator,
+        child_id: &str,
+        schema: &Value,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Value, String> {
+        let reminder = format!(
+            "You ended without calling {}. Call it now with your final result, and do nothing else.",
+            crate::codemode::agents::OUTPUT_TOOL
+        );
+        self.app
+            .sessions
+            .prompt(
+                child_id,
+                crate::session::PromptInput {
+                    text: reminder,
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        coordinator.wake(child_id, crate::inbox::Scope::Input);
+        wait_child_idle(coordinator, child_id, cancel).await?;
+        let messages = self
+            .app
+            .db
+            .session_messages(child_id)
+            .map_err(|e| e.to_string())?;
+        if let Some(output) = crate::codemode::agents::structured_result(&messages, schema) {
+            return Ok(output);
+        }
+        Err(format!(
+            "The agent finished without returning a result matching the schema (session {child_id})."
+        ))
+    }
+}
+
+/// Waits for the child session to go idle; a cancel interrupts it and fails the `agent()` call.
+async fn wait_child_idle(
+    coordinator: &crate::coordinator::Coordinator,
+    child_id: &str,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Result<(), String> {
+    tokio::select! {
+        _ = coordinator.await_idle(child_id) => {},
+        _ = cancel.cancelled() => {
+            let _ = coordinator.interrupt(child_id, Some(crate::coordinator::Reason::User), true).await;
+            return Err("agent() was interrupted".into());
+        }
+    }
+    Ok(())
+}
+
+/// The text of the last completed assistant message, or its error.
+fn last_answer(messages: Vec<(i64, oc_schema::Message)>) -> Result<String, String> {
+    messages
+        .into_iter()
+        .rev()
+        .find_map(|(_, message)| match message {
+            oc_schema::Message::Assistant(assistant) if assistant.time.completed.is_some() => {
+                if let Some(error) = assistant.error {
+                    Some(Err(format!("{}: {}", error.kind, error.message)))
+                } else {
+                    let text = assistant
+                        .content
+                        .iter()
+                        .filter_map(|part| match part {
+                            oc_schema::message::AssistantContent::Text { text, .. } => {
+                                Some(text.as_str())
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    Some(Ok(text))
+                }
+            }
+            _ => None,
+        })
+        .ok_or_else(|| "The agent finished without a text response.".to_string())?
+}
+
 #[async_trait]
 impl ToolHost for CoreHost {
     fn code_mode_api_enabled(&self) -> bool {
@@ -565,32 +773,7 @@ impl ToolHost for CoreHost {
             .get(&request.session_id)
             .map_err(|e| e.to_string())?;
         let agent_id = request.agent.as_deref().unwrap_or("general");
-        let agent = self
-            .app
-            .agents
-            .read()
-            .items
-            .get(agent_id)
-            .cloned()
-            .ok_or_else(|| format!("Unknown agent: {agent_id}"))?;
-        if !matches!(
-            agent.mode,
-            crate::agent::Mode::Subagent | crate::agent::Mode::All
-        ) {
-            return Err(format!("Agent {agent_id} cannot run as a subagent"));
-        }
-        let mut depth = 0usize;
-        let mut cursor = parent.parent_id.clone();
-        while let Some(id) = cursor {
-            depth += 1;
-            cursor = self.app.sessions.get(&id).ok().and_then(|s| s.parent_id);
-        }
-        if request.max_depth.is_some_and(|limit| depth >= limit) {
-            return Err(format!(
-                "agent() cannot start agents this deep (limit {}).",
-                request.max_depth.unwrap()
-            ));
-        }
+        let agent = self.subagent_allowed(&request, &parent, agent_id)?;
         self.ask_permission(PermissionRequest {
             session_id: parent.id.clone(),
             agent: parent.agent.clone(),
@@ -606,74 +789,10 @@ impl ToolHost for CoreHost {
         .await
         .map_err(|e| format!("Subagent permission denied: {e:?}"))?;
 
-        let mut model = if let Some(specifier) = request.model.as_deref() {
-            let (spec, hash_variant) = specifier
-                .split_once('#')
-                .map_or((specifier, None), |(m, v)| (m, Some(v)));
-            let (provider_id, model_id) = spec.split_once('/').ok_or_else(|| format!("Invalid model \"{specifier}\". Use \"providerID/modelID\" or \"providerID/modelID#variant\"."))?;
-            Some(ModelRef {
-                id: model_id.into(),
-                provider_id: provider_id.into(),
-                variant: hash_variant.map(str::to_string),
-            })
-        } else {
-            agent.model.clone().or(parent.model.clone())
-        };
-        if let (Some(model_ref), Some(engine)) = (
-            model.as_mut(),
-            self.engine.as_ref().and_then(std::sync::Weak::upgrade),
-        ) {
-            let location = engine
-                .location(&parent.location.directory)
-                .await
-                .map_err(|e| e.to_string())?;
-            let catalog = engine
-                .models
-                .catalog_at(&location.entries, self.location.as_deref())
-                .await
-                .map_err(|e| e.to_string())?;
-            if let Some(info) = catalog.model(&model_ref.provider_id, &model_ref.id) {
-                model_ref.variant = apply_effort_variant(
-                    &info.variants,
-                    model_ref.variant.as_deref(),
-                    request.effort.as_deref(),
-                    false,
-                );
-            }
-        }
-        let title = request
-            .label
-            .clone()
-            .unwrap_or_else(|| request.prompt.chars().take(80).collect());
-        let child_id = oc_schema::id::session();
-        let mut metadata = parent.metadata.clone().unwrap_or_default();
-        metadata.insert(
-            crate::codemode::agents::METADATA_KEY.into(),
-            crate::codemode::agents::marker(&child_id, request.schema.as_ref()),
-        );
-        let mut permissions = parent.permissions.clone().unwrap_or_default();
-        if request.schema.is_some() {
-            permissions.push(oc_schema::types::PermissionRule {
-                action: crate::codemode::agents::OUTPUT_TOOL.into(),
-                resource: "*".into(),
-                effect: oc_schema::types::Effect::Allow,
-            });
-        }
+        let model = self.subagent_model(&request, &parent, &agent).await?;
         let child = self
-            .app
-            .sessions
-            .create(crate::session::CreateInput {
-                id: Some(child_id),
-                parent_id: Some(parent.id.clone()),
-                title: Some(title),
-                agent: Some(agent_id.into()),
-                model,
-                metadata: Some(metadata),
-                permissions: Some(permissions),
-                ..Default::default()
-            })
-            .await
-            .map_err(|e| e.to_string())?;
+            .create_child_session(&request, &parent, agent_id, model)
+            .await?;
         let prompt = structured_prompt(&request.prompt, request.schema.as_ref());
         self.app
             .sessions
@@ -690,13 +809,7 @@ impl ToolHost for CoreHost {
             return Err("Subagent coordinator is unavailable".into());
         };
         coordinator.wake(&child.id, crate::inbox::Scope::Input);
-        tokio::select! {
-            _ = coordinator.await_idle(&child.id) => {},
-            _ = cancel.cancelled() => {
-                let _ = coordinator.interrupt(&child.id, Some(crate::coordinator::Reason::User), true).await;
-                return Err("agent() was interrupted".into());
-            }
-        }
+        wait_child_idle(coordinator, &child.id, &cancel).await?;
         let messages = self
             .app
             .db
@@ -708,68 +821,11 @@ impl ToolHost for CoreHost {
             return Ok(output);
         }
         if let Some(ref schema) = request.schema {
-            let reminder = format!(
-                "You ended without calling {}. Call it now with your final result, and do nothing else.",
-                crate::codemode::agents::OUTPUT_TOOL
-            );
-            self.app
-                .sessions
-                .prompt(
-                    &child.id,
-                    crate::session::PromptInput {
-                        text: reminder,
-                        ..Default::default()
-                    },
-                )
-                .await
-                .map_err(|e| e.to_string())?;
-            coordinator.wake(&child.id, crate::inbox::Scope::Input);
-            tokio::select! {
-                _ = coordinator.await_idle(&child.id) => {},
-                _ = cancel.cancelled() => {
-                    let _ = coordinator.interrupt(&child.id, Some(crate::coordinator::Reason::User), true).await;
-                    return Err("agent() was interrupted".into());
-                }
-            }
-            let messages = self
-                .app
-                .db
-                .session_messages(&child.id)
-                .map_err(|e| e.to_string())?;
-            if let Some(output) = crate::codemode::agents::structured_result(&messages, schema) {
-                return Ok(output);
-            }
-            return Err(format!(
-                "The agent finished without returning a result matching the schema (session {}).",
-                child.id
-            ));
+            return self
+                .remind_for_structured_result(coordinator, &child.id, schema, &cancel)
+                .await;
         }
-        let answer = messages
-            .into_iter()
-            .rev()
-            .find_map(|(_, message)| match message {
-                oc_schema::Message::Assistant(assistant) if assistant.time.completed.is_some() => {
-                    if let Some(error) = assistant.error {
-                        Some(Err(format!("{}: {}", error.kind, error.message)))
-                    } else {
-                        let text = assistant
-                            .content
-                            .iter()
-                            .filter_map(|part| match part {
-                                oc_schema::message::AssistantContent::Text { text, .. } => {
-                                    Some(text.as_str())
-                                }
-                                _ => None,
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n\n");
-                        Some(Ok(text))
-                    }
-                }
-                _ => None,
-            })
-            .ok_or_else(|| "The agent finished without a text response.".to_string())??;
-        Ok(Value::String(answer))
+        Ok(Value::String(last_answer(messages)?))
     }
 
     async fn code_mode_llm(

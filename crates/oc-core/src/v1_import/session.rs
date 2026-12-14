@@ -129,38 +129,8 @@ pub(super) fn import_session(
     )?;
     let next = read_session_row(tx, session_id)?
         .ok_or_else(|| anyhow!("Failed to copy V1 session {session_id}"))?;
-    let messages: Vec<SourceMessage> = {
-        let mut s =
-            tx.prepare("SELECT id, session_id, time_created, time_updated, data FROM message WHERE session_id = ?")?;
-
-        s.query_map([&next.id], |r| {
-            Ok(SourceMessage {
-                id: r.get(0)?,
-                session_id: r.get(1)?,
-                time_created: r.get(2)?,
-                time_updated: r.get(3)?,
-                data: r.get(4)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    let parts: Vec<SourcePart> = {
-        let mut s = tx.prepare(
-            "SELECT id, message_id, session_id, time_created, time_updated, data FROM part WHERE session_id = ?",
-        )?;
-
-        s.query_map([&next.id], |r| {
-            Ok(SourcePart {
-                id: r.get(0)?,
-                message_id: r.get(1)?,
-                session_id: r.get(2)?,
-                time_created: r.get(3)?,
-                time_updated: r.get(4)?,
-                data: r.get(5)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?
-    };
+    let messages = read_source_messages(tx, &next.id)?;
+    let parts = read_source_parts(tx, &next.id)?;
     let transformed = transform_session(&next, &messages, &parts).map_err(|e| anyhow!(e))?;
     for w in &transformed.warnings {
         tracing::warn!(
@@ -218,6 +188,44 @@ pub(super) fn import_session(
         params![next.id, transformed.watermark],
     )?;
     Ok(())
+}
+
+fn read_source_messages(tx: &Connection, session_id: &str) -> anyhow::Result<Vec<SourceMessage>> {
+    Ok({
+        let mut s =
+            tx.prepare("SELECT id, session_id, time_created, time_updated, data FROM message WHERE session_id = ?")?;
+
+        s.query_map([session_id], |r| {
+            Ok(SourceMessage {
+                id: r.get(0)?,
+                session_id: r.get(1)?,
+                time_created: r.get(2)?,
+                time_updated: r.get(3)?,
+                data: r.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    })
+}
+
+fn read_source_parts(tx: &Connection, session_id: &str) -> anyhow::Result<Vec<SourcePart>> {
+    Ok({
+        let mut s = tx.prepare(
+            "SELECT id, message_id, session_id, time_created, time_updated, data FROM part WHERE session_id = ?",
+        )?;
+
+        s.query_map([session_id], |r| {
+            Ok(SourcePart {
+                id: r.get(0)?,
+                message_id: r.get(1)?,
+                session_id: r.get(2)?,
+                time_created: r.get(3)?,
+                time_updated: r.get(4)?,
+                data: r.get(5)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    })
 }
 
 /// How bun:sqlite binds a JS number: safe integers as INTEGER, everything else as REAL.

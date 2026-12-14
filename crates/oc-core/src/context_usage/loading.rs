@@ -564,21 +564,18 @@ fn hydrate_recent_text(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn load_and_prepare(
-    db: &Database,
-    paths: &GlobalPaths,
-    session_id: &str,
-    include_text: bool,
-    live: Option<&LivePrompt>,
-    catalog: Option<CatalogLookup>,
-) -> Result<Prepared> {
-    struct Header {
-        model: Option<ModelRef>,
-        epoch_start: Option<i64>,
-        initial_values: Option<Value>,
-    }
-    let header: Option<Header> = db.with(|c| {
+/// What the loader reads from `session_v2` and `instruction_state`.
+struct SessionHeader {
+    model: Option<ModelRef>,
+    epoch_start: Option<i64>,
+    initial_values: Option<Value>,
+}
+
+/// The last assistant model text and the completed compactions (newest first) up to `max_seq`.
+type CompactionRows = (Option<String>, Vec<(i64, Option<String>, bool)>);
+
+fn load_header(db: &Database, session_id: &str) -> Result<SessionHeader> {
+    let header: Option<SessionHeader> = db.with(|c| {
         c.query_row(
             "SELECT session.model, state.epoch_start, state.initial_values \
              FROM session_v2 AS session \
@@ -588,7 +585,7 @@ fn load_and_prepare(
             |r| {
                 let model_text: Option<String> = r.get(0)?;
                 let initial_text: Option<String> = r.get(2)?;
-                Ok(Header {
+                Ok(SessionHeader {
                     model: model_text
                         .as_deref()
                         .and_then(|t| serde_json::from_str::<Value>(t).ok())
@@ -602,19 +599,15 @@ fn load_and_prepare(
         )
         .optional()
     })?;
-    let Some(header) = header else {
-        return Err(Error::NotFound(session_id.to_string()));
-    };
+    header.ok_or_else(|| Error::NotFound(session_id.to_string()))
+}
 
-    let max_seq: Option<i64> = db.with(|c| {
-        c.query_row(
-            "SELECT max(seq) FROM session_message WHERE session_id = ?",
-            [session_id],
-            |r| r.get::<_, Option<i64>>(0),
-        )
-    })?;
-    type CompactionRows = (Option<String>, Vec<(i64, Option<String>, bool)>);
-    let (last_model_row, comp_rows): CompactionRows = match max_seq {
+fn load_compaction_rows(
+    db: &Database,
+    session_id: &str,
+    max_seq: Option<i64>,
+) -> Result<CompactionRows> {
+    Ok(match max_seq {
         None => (None, Vec::new()),
         Some(hi) => {
             let last: Option<String> = db
@@ -643,12 +636,58 @@ fn load_and_prepare(
                 })?;
             (last, comps)
         }
-    };
-    let decode_model_json = |text: &Option<String>| -> Option<ModelRef> {
-        text.as_deref()
-            .and_then(|t| serde_json::from_str::<Value>(t).ok())
-            .and_then(|v| to_model_ref(&v))
-    };
+    })
+}
+
+fn decode_model_json(text: &Option<String>) -> Option<ModelRef> {
+    text.as_deref()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .and_then(|v| to_model_ref(&v))
+}
+
+/// The rows after the newest compaction bound whose window can be replayed (all rows when none can).
+fn load_active_rows(
+    db: &Database,
+    session_id: &str,
+    max_seq: Option<i64>,
+    bounds: &[Option<i64>],
+    can_replay: &dyn Fn(&RowMsg) -> bool,
+) -> Result<Vec<(i64, RowMsg)>> {
+    let mut active: Vec<(i64, RowMsg)> = Vec::new();
+    if let Some(hi) = max_seq {
+        for bound in bounds {
+            let rows = fetch_rows(db, session_id, *bound, Some(hi))?;
+            if bound.is_some() {
+                match rows.first() {
+                    Some((_, first)) if can_replay(first) => {}
+                    _ => continue,
+                }
+            }
+            active = rows;
+            break;
+        }
+    }
+    Ok(active)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn load_and_prepare(
+    db: &Database,
+    paths: &GlobalPaths,
+    session_id: &str,
+    include_text: bool,
+    live: Option<&LivePrompt>,
+    catalog: Option<CatalogLookup>,
+) -> Result<Prepared> {
+    let header = load_header(db, session_id)?;
+    let max_seq: Option<i64> = db.with(|c| {
+        c.query_row(
+            "SELECT max(seq) FROM session_message WHERE session_id = ?",
+            [session_id],
+            |r| r.get::<_, Option<i64>>(0),
+        )
+    })?;
+    let (last_model_row, comp_rows) = load_compaction_rows(db, session_id, max_seq)?;
     let model = decode_model_json(&last_model_row).or(header.model.clone());
     let same = |m: Option<&ModelRef>| -> bool {
         match &model {
@@ -671,20 +710,7 @@ fn load_and_prepare(
         .collect();
     bounds.push(None);
 
-    let mut active: Vec<(i64, RowMsg)> = Vec::new();
-    if let Some(hi) = max_seq {
-        for bound in &bounds {
-            let rows = fetch_rows(db, session_id, *bound, Some(hi))?;
-            if bound.is_some() {
-                match rows.first() {
-                    Some((_, first)) if can_replay(first) => {}
-                    _ => continue,
-                }
-            }
-            active = rows;
-            break;
-        }
-    }
+    let mut active = load_active_rows(db, session_id, max_seq, &bounds, &can_replay)?;
     if let Some((first_seq, first_msg)) = active.first_mut()
         && first_msg.kind == "compaction"
         && str_at(&first_msg.data, "status") == "completed"

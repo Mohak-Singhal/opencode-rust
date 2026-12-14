@@ -99,164 +99,22 @@ impl Parser {
 
     fn handle(&mut self, event: &Value) -> Result<Vec<LLMEvent>, AIError> {
         let mut events = vec![];
-        let raw = |e: &Value| {
-            e.get("rawBody")
-                .and_then(Value::as_str)
-                .map(String::from)
-                .unwrap_or_else(|| encode(e))
-        };
         if let Some(start) = event.get("contentBlockStart")
             && let Some(tool) = start.get("start").and_then(|s| s.get("toolUse"))
         {
-            let index = start
-                .get("contentBlockIndex")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            let id = tool
-                .get("toolUseId")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let name = tool
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            self.lifecycle.step_start(&mut events);
-            events.push(LLMEvent::ToolInputStart {
-                id: id.clone(),
-                name: name.clone(),
-                namespace: None,
-                provider_executed: None,
-                provider_metadata: None,
-            });
-            self.tools.start(index, PendingTool::new(id, name));
+            self.on_tool_start(start, tool, &mut events);
             return Ok(events);
         }
         if let Some(delta_event) = event.get("contentBlockDelta") {
-            let index = delta_event
-                .get("contentBlockIndex")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            let delta = delta_event.get("delta");
-            if let Some(text) = delta
-                .and_then(|d| d.get("text"))
-                .and_then(Value::as_str)
-                .filter(|t| !t.is_empty())
-            {
-                self.lifecycle
-                    .text_delta(&mut events, &format!("text-{index}"), text, None);
-                return Ok(events);
-            }
-            if let Some(reasoning) = delta
-                .and_then(|d| d.get("reasoningContent"))
-                .filter(|r| r.is_object())
-            {
-                let chunk = match reasoning.get("redactedContent").and_then(Value::as_str) {
-                    None => None,
-                    Some(b) => Some(base64::engine::general_purpose::STANDARD.decode(b).map_err(|_| {
-                        AIError::invalid_output(ADAPTER, "Bedrock Converse reasoningContent.redactedContent contains invalid base64 data")
-                    })?),
-                };
-                let signature = reasoning
-                    .get("signature")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty());
-                let data = reasoning.get("data").and_then(Value::as_str);
-                let metadata = if let Some(sig) = signature {
-                    Some(self.pm(json!({"signature": sig})))
-                } else if chunk.is_none()
-                    && let Some(data) = data
-                {
-                    Some(self.pm(json!({"redactedData": data})))
-                } else {
-                    None
-                };
-                let id = format!("reasoning-{index}");
-                let text = reasoning.get("text").and_then(Value::as_str);
-                if text.is_some() || metadata.is_some() {
-                    self.lifecycle
-                        .reasoning_delta(&mut events, &id, text.unwrap_or(""), metadata);
-                } else if chunk.is_some() {
-                    self.lifecycle.reasoning_start(&mut events, &id, None);
-                }
-                match chunk {
-                    Some(c) => self.redacted.entry(index).or_default().extend(c),
-                    None => {
-                        if data.is_some() {
-                            self.redacted.remove(&index);
-                        }
-                    }
-                }
-                if let Some(sig) = signature {
-                    self.signatures.insert(index, sig.into());
-                }
-                return Ok(events);
-            }
-            if let Some(input) = delta
-                .and_then(|d| d.get("toolUse"))
-                .and_then(|t| t.get("input"))
-                .and_then(Value::as_str)
-            {
-                let mut out = vec![];
-                if self.tools.append(index, input, &mut out).is_some() && !out.is_empty() {
-                    self.lifecycle.step_start(&mut events);
-                }
-                events.extend(out);
-                return Ok(events);
-            }
+            self.on_block_delta(delta_event, &mut events)?;
             return Ok(events);
         }
         if let Some(stop) = event.get("contentBlockStop") {
-            let index = stop
-                .get("contentBlockIndex")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            let mut out = vec![];
-            self.tools.finish(index, &mut out)?;
-            if !out.is_empty() {
-                self.lifecycle.step_start(&mut events);
-            } else {
-                let metadata = if let Some(sig) = self.signatures.get(&index) {
-                    Some(self.pm(json!({"signature": sig})))
-                } else {
-                    self.redacted.get(&index).map(|chunks| self.pm(json!({"redactedData": base64::engine::general_purpose::STANDARD.encode(chunks)})))
-                };
-                self.lifecycle
-                    .text_end(&mut events, &format!("text-{index}"), None, None);
-                self.lifecycle.reasoning_end(
-                    &mut events,
-                    &format!("reasoning-{index}"),
-                    metadata,
-                    None,
-                );
-            }
-            if out.iter().any(|e| {
-                matches!(
-                    e,
-                    LLMEvent::ToolCall { .. } | LLMEvent::ToolInputError { .. }
-                )
-            }) {
-                self.has_tool_calls = true;
-            }
-            events.extend(out);
-            self.signatures.remove(&index);
-            self.redacted.remove(&index);
+            self.on_block_stop(stop, &mut events)?;
             return Ok(events);
         }
         if let Some(stop) = event.get("messageStop") {
-            let reason = stop.get("stopReason").and_then(Value::as_str).unwrap_or("");
-            if reason == "malformed_model_output" || reason == "malformed_tool_use" {
-                return Err(AIError::invalid_output(
-                    ADAPTER,
-                    format!("Bedrock Converse stopped with {reason}"),
-                )
-                .with_body(raw(event)));
-            }
-            self.finish = Some(FinishReasonDetails::raw(
-                map_finish(reason),
-                Some(reason.into()),
-            ));
+            self.on_message_stop(event, stop)?;
             return Ok(events);
         }
         if let Some(metadata) = event.get("metadata") {
@@ -266,35 +124,201 @@ impl Parser {
             return Ok(events);
         }
         if let Some(exception) = event.get("exception") {
-            let details = exception.get("details");
-            let message = details
-                .and_then(|d| d.get("message"))
-                .and_then(Value::as_str)
-                .or_else(|| {
-                    details
-                        .and_then(|d| d.get("originalMessage"))
-                        .and_then(Value::as_str)
-                })
-                .unwrap_or("Bedrock Converse stream error");
-            let mut clean = event.clone();
-            if let Some(o) = clean.as_object_mut() {
-                o.shift_remove("rawBody");
-            }
-            // The original HTTP status lets throttling and server errors classify like HTTP failures.
-            let status = details
-                .and_then(|d| d.get("originalStatusCode"))
-                .and_then(Value::as_f64)
-                .filter(|s| s.fract() == 0.0 && (0.0..=f64::from(u16::MAX)).contains(s))
-                .map(|s| s as u16);
-            return Err(classify_provider_failure(
-                ProviderFailure::new(message)
-                    .status(status)
-                    .raw_body(encode(&clean)),
-            )
-            .with_body(raw(event)));
+            return Err(stream_exception(event, exception));
         }
         Ok(events)
     }
+
+    fn on_tool_start(&mut self, start: &Value, tool: &Value, events: &mut Vec<LLMEvent>) {
+        let index = start
+            .get("contentBlockIndex")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let id = tool
+            .get("toolUseId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let name = tool
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        self.lifecycle.step_start(events);
+        events.push(LLMEvent::ToolInputStart {
+            id: id.clone(),
+            name: name.clone(),
+            namespace: None,
+            provider_executed: None,
+            provider_metadata: None,
+        });
+        self.tools.start(index, PendingTool::new(id, name));
+    }
+
+    fn on_block_delta(
+        &mut self,
+        delta_event: &Value,
+        events: &mut Vec<LLMEvent>,
+    ) -> Result<(), AIError> {
+        let index = delta_event
+            .get("contentBlockIndex")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let delta = delta_event.get("delta");
+        if let Some(text) = delta
+            .and_then(|d| d.get("text"))
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+        {
+            self.lifecycle
+                .text_delta(events, &format!("text-{index}"), text, None);
+            return Ok(());
+        }
+        if let Some(reasoning) = delta
+            .and_then(|d| d.get("reasoningContent"))
+            .filter(|r| r.is_object())
+        {
+            let chunk = match reasoning.get("redactedContent").and_then(Value::as_str) {
+                None => None,
+                Some(b) => Some(base64::engine::general_purpose::STANDARD.decode(b).map_err(|_| {
+                    AIError::invalid_output(ADAPTER, "Bedrock Converse reasoningContent.redactedContent contains invalid base64 data")
+                })?),
+            };
+            let signature = reasoning
+                .get("signature")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            let data = reasoning.get("data").and_then(Value::as_str);
+            let metadata = if let Some(sig) = signature {
+                Some(self.pm(json!({"signature": sig})))
+            } else if chunk.is_none()
+                && let Some(data) = data
+            {
+                Some(self.pm(json!({"redactedData": data})))
+            } else {
+                None
+            };
+            let id = format!("reasoning-{index}");
+            let text = reasoning.get("text").and_then(Value::as_str);
+            if text.is_some() || metadata.is_some() {
+                self.lifecycle
+                    .reasoning_delta(events, &id, text.unwrap_or(""), metadata);
+            } else if chunk.is_some() {
+                self.lifecycle.reasoning_start(events, &id, None);
+            }
+            match chunk {
+                Some(c) => self.redacted.entry(index).or_default().extend(c),
+                None => {
+                    if data.is_some() {
+                        self.redacted.remove(&index);
+                    }
+                }
+            }
+            if let Some(sig) = signature {
+                self.signatures.insert(index, sig.into());
+            }
+            return Ok(());
+        }
+        if let Some(input) = delta
+            .and_then(|d| d.get("toolUse"))
+            .and_then(|t| t.get("input"))
+            .and_then(Value::as_str)
+        {
+            let mut out = vec![];
+            if self.tools.append(index, input, &mut out).is_some() && !out.is_empty() {
+                self.lifecycle.step_start(events);
+            }
+            events.extend(out);
+            return Ok(());
+        }
+        Ok(())
+    }
+
+    fn on_block_stop(&mut self, stop: &Value, events: &mut Vec<LLMEvent>) -> Result<(), AIError> {
+        let index = stop
+            .get("contentBlockIndex")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let mut out = vec![];
+        self.tools.finish(index, &mut out)?;
+        if !out.is_empty() {
+            self.lifecycle.step_start(events);
+        } else {
+            let metadata = if let Some(sig) = self.signatures.get(&index) {
+                Some(self.pm(json!({"signature": sig})))
+            } else {
+                self.redacted.get(&index).map(|chunks| self.pm(json!({"redactedData": base64::engine::general_purpose::STANDARD.encode(chunks)})))
+            };
+            self.lifecycle
+                .text_end(events, &format!("text-{index}"), None, None);
+            self.lifecycle
+                .reasoning_end(events, &format!("reasoning-{index}"), metadata, None);
+        }
+        if out.iter().any(|e| {
+            matches!(
+                e,
+                LLMEvent::ToolCall { .. } | LLMEvent::ToolInputError { .. }
+            )
+        }) {
+            self.has_tool_calls = true;
+        }
+        events.extend(out);
+        self.signatures.remove(&index);
+        self.redacted.remove(&index);
+        Ok(())
+    }
+
+    fn on_message_stop(&mut self, event: &Value, stop: &Value) -> Result<(), AIError> {
+        let reason = stop.get("stopReason").and_then(Value::as_str).unwrap_or("");
+        if reason == "malformed_model_output" || reason == "malformed_tool_use" {
+            return Err(AIError::invalid_output(
+                ADAPTER,
+                format!("Bedrock Converse stopped with {reason}"),
+            )
+            .with_body(raw_body(event)));
+        }
+        self.finish = Some(FinishReasonDetails::raw(
+            map_finish(reason),
+            Some(reason.into()),
+        ));
+        Ok(())
+    }
+}
+
+fn raw_body(e: &Value) -> String {
+    e.get("rawBody")
+        .and_then(Value::as_str)
+        .map(String::from)
+        .unwrap_or_else(|| encode(e))
+}
+
+fn stream_exception(event: &Value, exception: &Value) -> AIError {
+    let details = exception.get("details");
+    let message = details
+        .and_then(|d| d.get("message"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            details
+                .and_then(|d| d.get("originalMessage"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("Bedrock Converse stream error");
+    let mut clean = event.clone();
+    if let Some(o) = clean.as_object_mut() {
+        o.shift_remove("rawBody");
+    }
+    // The original HTTP status lets throttling and server errors classify like HTTP failures.
+    let status = details
+        .and_then(|d| d.get("originalStatusCode"))
+        .and_then(Value::as_f64)
+        .filter(|s| s.fract() == 0.0 && (0.0..=f64::from(u16::MAX)).contains(s))
+        .map(|s| s as u16);
+    classify_provider_failure(
+        ProviderFailure::new(message)
+            .status(status)
+            .raw_body(encode(&clean)),
+    )
+    .with_body(raw_body(event))
 }
 
 impl StreamParser for Parser {

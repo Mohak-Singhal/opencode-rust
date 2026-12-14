@@ -48,6 +48,18 @@ impl Engine {
     ) -> Registry {
         let key = location.key.as_str();
         let mut registry = self.registry.clone();
+        self.apply_flags(&mut registry, location);
+        self.prune_generators(&mut registry, location).await;
+        self.apply_plugin_selection(&mut registry, location);
+        self.add_plugin_tools(&mut registry, location, mcp);
+        self.add_console_and_mcp_tools(&mut registry, key, mcp);
+        registry
+    }
+}
+
+impl Engine {
+    /// Removes the tools whose flag is off and registers the machine tools.
+    fn apply_flags(&self, registry: &mut Registry, location: &Location) {
         // `opencode.tool.todo` adds `todowrite` only while the `todo` flag is on (`Flag.enabled("todo")`).
         if !oc_config::flag::enabled(&location.entries, "todo") {
             registry.remove(oc_tools::tools::todo::NAME);
@@ -58,7 +70,7 @@ impl Engine {
             registry.remove(oc_tools::tools::cd::NAME);
         }
         crate::machine::tools::register(
-            &mut registry,
+            registry,
             self.app.machines.clone(),
             machines_enabled
                 && self
@@ -66,6 +78,11 @@ impl Engine {
                     .plugins
                     .builtin_enabled(&location.key, "opencode.tool.machine"),
         );
+    }
+
+    /// Removes the image and video generation tools while no such model is available or config turned them off.
+    async fn prune_generators(&self, registry: &mut Registry, location: &Location) {
+        let key = location.key.as_str();
         // `opencode.tool.image-generate` registers its tool only while an image model is available. It is on by
         // default; `experimental.image_generate: false` is still honored for configs from when it was opt-in.
         let catalog = self
@@ -95,6 +112,11 @@ impl Engine {
         if !video_models || video_off {
             registry.remove(oc_tools::tools::video_generate::NAME);
         }
+    }
+
+    /// Applies plugin selection (`-opencode.tool.read`, `-*`, ...) and the full Code Mode tool variants.
+    fn apply_plugin_selection(&self, registry: &mut Registry, location: &Location) {
+        let key = location.key.as_str();
         // Built-in tool plugins removed by configuration (`-opencode.tool.read`, `-*`, ...).
         if let Some(enabled) = self.app.plugins.enabled(key) {
             for (id, tool) in registry.list() {
@@ -118,6 +140,16 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// Adds the built-in tool plugins that depend on the location's plugins, flags and models.
+    fn add_plugin_tools(
+        &self,
+        registry: &mut Registry,
+        location: &Location,
+        mcp: &Arc<oc_mcp::manager::McpManager>,
+    ) {
+        let key = location.key.as_str();
         // v2.4.2 (`core/src/tool/plugin/mcp-events.ts`): registers only `list_mcp_events` (not `watch_mcp_event`).
         if self
             .app
@@ -126,7 +158,7 @@ impl Engine {
             .is_none_or(|enabled| enabled.iter().any(|e| e == crate::mcp_events::PLUGIN_ID))
         {
             let tool: Arc<dyn oc_tools::Tool> = crate::mcp_events::ListMcpEvents::new(mcp.clone());
-            crate::plugins::insert_tools(&mut registry, crate::mcp_events::PLUGIN_ID, vec![tool]);
+            crate::plugins::insert_tools(registry, crate::mcp_events::PLUGIN_ID, vec![tool]);
         }
         // `opencode.tool.automation` adds its tools only while automations are enabled.
         if crate::automation::settings_of(&location.entries).enabled
@@ -138,7 +170,7 @@ impl Engine {
         {
             let _ = registry.namespace(crate::automation::tools::namespace());
             crate::plugins::insert_tools(
-                &mut registry,
+                registry,
                 crate::automation::PLUGIN_ID,
                 crate::automation::tools::tools(&self.automations),
             );
@@ -158,7 +190,7 @@ impl Engine {
             })
         {
             crate::plugins::insert_tools(
-                &mut registry,
+                registry,
                 oc_tools::tools::classify::PLUGIN,
                 vec![Arc::new(oc_tools::tools::classify::ClassifyTool)],
             );
@@ -171,7 +203,7 @@ impl Engine {
                 .any(|e| e == oc_tools::tools::session_interrupt::PLUGIN)
         }) {
             crate::plugins::insert_tools(
-                &mut registry,
+                registry,
                 oc_tools::tools::session_interrupt::PLUGIN,
                 vec![Arc::new(
                     oc_tools::tools::session_interrupt::SessionInterruptTool,
@@ -187,16 +219,25 @@ impl Engine {
             })
         {
             crate::plugins::insert_tools(
-                &mut registry,
+                registry,
                 oc_tools::tools::session_search::PLUGIN,
                 oc_tools::tools::session_search::tools(),
             );
         }
+    }
+
+    /// Adds the Console watch tools, the extra tools and the MCP server tools.
+    fn add_console_and_mcp_tools(
+        &self,
+        registry: &mut Registry,
+        key: &str,
+        mcp: &Arc<oc_mcp::manager::McpManager>,
+    ) {
         // The OpenCode Console plugin's `console_watch` tools, while the location watches (`opencode-watches.ts`).
         if let Some((namespace, tools)) = crate::console_watches::tools(key) {
             // The provider plugins register before every tool plugin, whose namespaces follow.
             let _ = registry.insert_namespace(0, namespace);
-            crate::plugins::insert_tools(&mut registry, crate::console_config::PLUGIN_ID, tools);
+            crate::plugins::insert_tools(registry, crate::console_config::PLUGIN_ID, tools);
         }
         for tool in self.extra_tools.lock().iter() {
             let _ = registry.add(tool.clone());
@@ -213,6 +254,5 @@ impl Engine {
                 },
             )));
         }
-        registry
     }
 }

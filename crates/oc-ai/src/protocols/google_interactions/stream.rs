@@ -116,233 +116,22 @@ impl Parser {
         AIError::invalid_output(ADAPTER, message).with_body(encode(body))
     }
 
+    fn invalid_event(&self, event: &Value) -> AIError {
+        AIError::invalid_output(ADAPTER, format!("Invalid {} stream event", self.label))
+            .with_body(encode(event))
+    }
+
     fn handle(&mut self, event: &Value) -> Result<Step, AIError> {
         let mut events = vec![];
-        let invalid = || {
-            AIError::invalid_output(ADAPTER, format!("Invalid {} stream event", self.label))
-                .with_body(encode(event))
-        };
         let kind = event
             .get("event_type")
             .and_then(Value::as_str)
-            .ok_or_else(invalid)?;
+            .ok_or_else(|| self.invalid_event(event))?;
         let index = event.get("index").and_then(Value::as_i64);
         match kind {
-            "step.start" => {
-                let index = index.ok_or_else(invalid)?;
-                let step = event
-                    .get("step")
-                    .filter(|s| s.get("type").map(Value::is_string).unwrap_or(false))
-                    .ok_or_else(invalid)?
-                    .clone();
-                self.lifecycle.step_start(&mut events);
-                let id = self.block_id(index);
-                match step["type"].as_str().unwrap() {
-                    "thought" => {
-                        let meta = self.meta(&step);
-                        self.lifecycle.reasoning_start(&mut events, &id, Some(meta));
-                        for part in step
-                            .get("summary")
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default()
-                        {
-                            let text = part.get("text").and_then(Value::as_str).unwrap_or("");
-                            self.lifecycle.reasoning_delta(&mut events, &id, text, None);
-                        }
-                    }
-                    "model_output" => {
-                        self.lifecycle.text_start(&mut events, &id, None);
-                        for part in step
-                            .get("content")
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default()
-                        {
-                            let ptype = part.get("type").and_then(Value::as_str).unwrap_or("");
-                            if ptype != "text" {
-                                return Err(Self::err(
-                                    format!("Unsupported Interactions output: {ptype}"),
-                                    &step,
-                                ));
-                            }
-                            if let Some(t) = part
-                                .get("text")
-                                .and_then(Value::as_str)
-                                .filter(|t| !t.is_empty())
-                            {
-                                self.lifecycle.text_delta(&mut events, &id, t, None);
-                            }
-                        }
-                    }
-                    "function_call" => {
-                        let (Some(call_id), Some(name)) = (
-                            step.get("id")
-                                .and_then(Value::as_str)
-                                .filter(|s| !s.is_empty()),
-                            step.get("name")
-                                .and_then(Value::as_str)
-                                .filter(|s| !s.is_empty()),
-                        ) else {
-                            return Err(Self::err(
-                                "Interactions function call lacks id or name",
-                                &step,
-                            ));
-                        };
-                        let meta = self.meta(&step);
-                        let input = match step.get("arguments").and_then(Value::as_object) {
-                            Some(a) if !a.is_empty() => encode(&step["arguments"]),
-                            _ => String::new(),
-                        };
-                        self.tools.start(
-                            index,
-                            PendingTool {
-                                id: call_id.into(),
-                                name: name.into(),
-                                namespace: None,
-                                input,
-                                provider_executed: false,
-                                provider_metadata: Some(meta.clone()),
-                            },
-                        );
-                        events.push(LLMEvent::ToolInputStart {
-                            id: call_id.into(),
-                            name: name.into(),
-                            namespace: None,
-                            provider_executed: None,
-                            provider_metadata: Some(meta),
-                        });
-                    }
-                    other => {
-                        return Err(Self::err(
-                            format!("Unsupported Interactions step: {other}"),
-                            &step,
-                        ));
-                    }
-                }
-                self.has_tool_calls |= step["type"] == "function_call";
-                self.steps.insert(index, step);
-            }
-            "step.delta" => {
-                let index = index.ok_or_else(invalid)?;
-                let delta = event
-                    .get("delta")
-                    .filter(|d| d.get("type").map(Value::is_string).unwrap_or(false))
-                    .ok_or_else(invalid)?
-                    .clone();
-                let Some(step) = self.steps.get(&index).cloned() else {
-                    return Err(Self::err("Interactions delta without step.start", &delta));
-                };
-                let step_type = step.get("type").and_then(Value::as_str).unwrap_or("");
-                let id = self.block_id(index);
-                let dtype = delta["type"].as_str().unwrap();
-                // A known delta must have its fields; an unknown one fails explicitly below, so new
-                // output modalities never disappear from a successful response.
-                let is_str = |v: Option<&Value>| v.map(Value::is_string).unwrap_or(false);
-                let well_formed = match dtype {
-                    "text" => is_str(delta.get("text")),
-                    "arguments_delta" => is_str(delta.get("arguments")),
-                    "thought_signature" => is_str(delta.get("signature")),
-                    "thought_summary" => delta.get("content").is_some_and(|c| {
-                        c.get("type").and_then(Value::as_str) == Some("text")
-                            && is_str(c.get("text"))
-                    }),
-                    other => {
-                        return Err(Self::err(
-                            format!("Unsupported Interactions delta: {other}"),
-                            &json!({"type": "unknown", "rawType": other}),
-                        ));
-                    }
-                };
-                if !well_formed {
-                    return Err(invalid());
-                }
-                match dtype {
-                    "text"
-                        if step_type == "model_output"
-                            && delta.get("text").map(Value::is_string).unwrap_or(false) =>
-                    {
-                        self.lifecycle.text_delta(
-                            &mut events,
-                            &id,
-                            delta["text"].as_str().unwrap(),
-                            None,
-                        );
-                    }
-                    "thought_summary"
-                        if step_type == "thought"
-                            && delta
-                                .get("content")
-                                .and_then(|c| c.get("text"))
-                                .map(Value::is_string)
-                                .unwrap_or(false) =>
-                    {
-                        self.lifecycle.reasoning_delta(
-                            &mut events,
-                            &id,
-                            delta["content"]["text"].as_str().unwrap(),
-                            None,
-                        );
-                    }
-                    "thought_signature"
-                        if delta
-                            .get("signature")
-                            .map(Value::is_string)
-                            .unwrap_or(false) =>
-                    {
-                        let mut next = step.clone();
-                        next.as_object_mut()
-                            .unwrap()
-                            .insert("signature".into(), delta["signature"].clone());
-                        let meta = self.meta(&next);
-                        if let Some(tool) = self.tools.tools.get_mut(&StreamKey::Index(index)) {
-                            tool.provider_metadata = Some(meta);
-                        }
-                        self.steps.insert(index, next);
-                    }
-                    "arguments_delta"
-                        if step_type == "function_call"
-                            && delta
-                                .get("arguments")
-                                .map(Value::is_string)
-                                .unwrap_or(false) =>
-                    {
-                        self.tools.append_existing(
-                            index,
-                            delta["arguments"].as_str().unwrap(),
-                            "Interactions arguments without function call",
-                            &mut events,
-                        )?;
-                    }
-                    other => {
-                        return Err(Self::err(
-                            format!("Unsupported Interactions delta: {other}"),
-                            &delta,
-                        ));
-                    }
-                }
-            }
-            "step.stop" => {
-                let index = index.ok_or_else(invalid)?;
-                let Some(step) = self.steps.get(&index).cloned() else {
-                    return Err(AIError::invalid_output(
-                        ADAPTER,
-                        "Interactions step.stop without step.start",
-                    ));
-                };
-                let id = self.block_id(index);
-                match step.get("type").and_then(Value::as_str) {
-                    Some("thought") => {
-                        let meta = self.meta(&step);
-                        self.lifecycle
-                            .reasoning_end(&mut events, &id, Some(meta), None);
-                    }
-                    Some("model_output") => self.lifecycle.text_end(&mut events, &id, None, None),
-                    _ => {
-                        self.tools.finish(index, &mut events)?;
-                    }
-                }
-            }
+            "step.start" => self.on_step_start(event, index, &mut events)?,
+            "step.delta" => self.on_step_delta(event, index, &mut events)?,
+            "step.stop" => self.on_step_stop(index, &mut events)?,
             // Google may add stream event types: unknown ones are ignored, while a malformed known
             // one still fails.
             "interaction.status_update" => {
@@ -351,113 +140,348 @@ impl Parser {
                 }
             }
             "interaction.created" => {}
-            "error" => {
-                let raw = encode(event);
-                // `{code?, error_type?, message?}`: a malformed field reads as absent.
-                let error = event.get("error").filter(|e| e.is_object());
-                let field = |k: &str| error.and_then(|e| e.get(k)).and_then(Value::as_str);
-                let code = field("code").or_else(|| field("error_type"));
-                let message = field("message")
-                    .map(str::trim)
-                    .filter(|m| !m.is_empty())
-                    .map(String::from)
-                    .or_else(|| provider_error_message(&raw).filter(|m| !m.is_empty()))
-                    .unwrap_or_else(|| "Google Interactions stream error".into());
-                return Err(failure_reason(
-                    &self.label,
-                    code,
-                    message,
-                    event.get("error").cloned(),
-                    raw,
-                ));
-            }
-            "interaction.completed" => {
-                let interaction = event
-                    .get("interaction")
-                    .filter(|i| i.get("status").map(Value::is_string).unwrap_or(false))
-                    .ok_or_else(invalid)?;
-                let status = interaction["status"].as_str().unwrap();
-                // `errors: [{code?, message?}]`
-                let errors = match interaction.get("errors") {
-                    None => vec![],
-                    Some(Value::Array(errors))
-                        if errors.iter().all(|e| {
-                            e.as_object().is_some_and(|o| {
-                                o.get("code").map(Value::is_string).unwrap_or(true)
-                                    && o.get("message").map(Value::is_string).unwrap_or(true)
-                            })
-                        }) =>
-                    {
-                        errors.clone()
-                    }
-                    Some(_) => return Err(invalid()),
-                };
-                if status == CONTINUATION {
-                    if let Some(usage) = interaction.get("usage").filter(|u| u.is_object()) {
-                        self.usage = Some(usage.clone());
-                    }
-                    return Ok(Step::events(events));
-                }
-                if status == "failed" || status == "cancelled" {
-                    let messages: Vec<&str> = errors
-                        .iter()
-                        .filter_map(|e| e.get("message").and_then(Value::as_str))
-                        .filter(|m| !m.trim().is_empty())
-                        .collect();
-                    let coded = errors.iter().find(|e| {
-                        e.get("code")
-                            .and_then(Value::as_str)
-                            .is_some_and(|c| !c.is_empty())
-                    });
-                    return Err(failure_reason(
-                        &self.label,
-                        coded.and_then(|e| e.get("code")).and_then(Value::as_str),
-                        if messages.is_empty() {
-                            format!("Google Interactions {status}")
-                        } else {
-                            messages.join("\n")
-                        },
-                        // The first coded error decides the classification; every message stays visible.
-                        Some(coded.unwrap_or(interaction).clone()),
-                        encode(event),
-                    ));
-                }
-                let has_tool_calls = self.has_tool_calls;
-                let normalized = match status {
-                    "completed" if has_tool_calls => FinishReason::ToolCalls,
-                    "completed" => FinishReason::Stop,
-                    "requires_action" => FinishReason::ToolCalls,
-                    "incomplete" => FinishReason::Length,
-                    other => {
-                        return Err(Self::err(
-                            format!("Unexpected terminal Interactions status: {other}"),
-                            event,
-                        ));
-                    }
-                };
-                self.tools.finish_all(&mut events)?;
-                let usage = interaction
-                    .get("usage")
-                    .filter(|u| u.is_object())
-                    .or(self.usage.as_ref());
-                let usage = map_usage(usage, &self.key, &self.continued_usage);
-                let mut inner = Object::new();
-                if let Some(id) = interaction.get("id") {
-                    inner.insert("interactionId".into(), id.clone());
-                }
-                let mut pm = Object::new();
-                pm.insert(self.key.clone(), Value::Object(inner));
-                self.lifecycle.finish(
-                    &mut events,
-                    FinishReasonDetails::raw(normalized, Some(status.into())),
-                    usage,
-                    Some(pm),
-                );
-                return Ok(Step::terminal(events));
-            }
+            "error" => return Err(self.stream_error(event)),
+            "interaction.completed" => return self.on_completed(event, events),
             _ => {}
         }
         Ok(Step::events(events))
+    }
+
+    fn on_step_start(
+        &mut self,
+        event: &Value,
+        index: Option<i64>,
+        events: &mut Vec<LLMEvent>,
+    ) -> Result<(), AIError> {
+        let index = index.ok_or_else(|| self.invalid_event(event))?;
+        let step = event
+            .get("step")
+            .filter(|s| s.get("type").map(Value::is_string).unwrap_or(false))
+            .ok_or_else(|| self.invalid_event(event))?
+            .clone();
+        self.lifecycle.step_start(events);
+        let id = self.block_id(index);
+        match step["type"].as_str().unwrap() {
+            "thought" => {
+                let meta = self.meta(&step);
+                self.lifecycle.reasoning_start(events, &id, Some(meta));
+                for part in step
+                    .get("summary")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+                {
+                    let text = part.get("text").and_then(Value::as_str).unwrap_or("");
+                    self.lifecycle.reasoning_delta(events, &id, text, None);
+                }
+            }
+            "model_output" => {
+                self.lifecycle.text_start(events, &id, None);
+                for part in step
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+                {
+                    let ptype = part.get("type").and_then(Value::as_str).unwrap_or("");
+                    if ptype != "text" {
+                        return Err(Self::err(
+                            format!("Unsupported Interactions output: {ptype}"),
+                            &step,
+                        ));
+                    }
+                    if let Some(t) = part
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .filter(|t| !t.is_empty())
+                    {
+                        self.lifecycle.text_delta(events, &id, t, None);
+                    }
+                }
+            }
+            "function_call" => self.start_function_call(index, &step, events)?,
+            other => {
+                return Err(Self::err(
+                    format!("Unsupported Interactions step: {other}"),
+                    &step,
+                ));
+            }
+        }
+        self.has_tool_calls |= step["type"] == "function_call";
+        self.steps.insert(index, step);
+        Ok(())
+    }
+
+    fn start_function_call(
+        &mut self,
+        index: i64,
+        step: &Value,
+        events: &mut Vec<LLMEvent>,
+    ) -> Result<(), AIError> {
+        let (Some(call_id), Some(name)) = (
+            step.get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty()),
+            step.get("name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty()),
+        ) else {
+            return Err(Self::err(
+                "Interactions function call lacks id or name",
+                step,
+            ));
+        };
+        let meta = self.meta(step);
+        let input = match step.get("arguments").and_then(Value::as_object) {
+            Some(a) if !a.is_empty() => encode(&step["arguments"]),
+            _ => String::new(),
+        };
+        self.tools.start(
+            index,
+            PendingTool {
+                id: call_id.into(),
+                name: name.into(),
+                namespace: None,
+                input,
+                provider_executed: false,
+                provider_metadata: Some(meta.clone()),
+            },
+        );
+        events.push(LLMEvent::ToolInputStart {
+            id: call_id.into(),
+            name: name.into(),
+            namespace: None,
+            provider_executed: None,
+            provider_metadata: Some(meta),
+        });
+        Ok(())
+    }
+
+    fn on_step_delta(
+        &mut self,
+        event: &Value,
+        index: Option<i64>,
+        events: &mut Vec<LLMEvent>,
+    ) -> Result<(), AIError> {
+        let index = index.ok_or_else(|| self.invalid_event(event))?;
+        let delta = event
+            .get("delta")
+            .filter(|d| d.get("type").map(Value::is_string).unwrap_or(false))
+            .ok_or_else(|| self.invalid_event(event))?
+            .clone();
+        let Some(step) = self.steps.get(&index).cloned() else {
+            return Err(Self::err("Interactions delta without step.start", &delta));
+        };
+        let step_type = step.get("type").and_then(Value::as_str).unwrap_or("");
+        let id = self.block_id(index);
+        let dtype = delta["type"].as_str().unwrap();
+        // A known delta must have its fields; an unknown one fails explicitly below, so new
+        // output modalities never disappear from a successful response.
+        let is_str = |v: Option<&Value>| v.map(Value::is_string).unwrap_or(false);
+        let well_formed = match dtype {
+            "text" => is_str(delta.get("text")),
+            "arguments_delta" => is_str(delta.get("arguments")),
+            "thought_signature" => is_str(delta.get("signature")),
+            "thought_summary" => delta.get("content").is_some_and(|c| {
+                c.get("type").and_then(Value::as_str) == Some("text") && is_str(c.get("text"))
+            }),
+            other => {
+                return Err(Self::err(
+                    format!("Unsupported Interactions delta: {other}"),
+                    &json!({"type": "unknown", "rawType": other}),
+                ));
+            }
+        };
+        if !well_formed {
+            return Err(self.invalid_event(event));
+        }
+        match dtype {
+            "text"
+                if step_type == "model_output"
+                    && delta.get("text").map(Value::is_string).unwrap_or(false) =>
+            {
+                self.lifecycle
+                    .text_delta(events, &id, delta["text"].as_str().unwrap(), None);
+            }
+            "thought_summary"
+                if step_type == "thought"
+                    && delta
+                        .get("content")
+                        .and_then(|c| c.get("text"))
+                        .map(Value::is_string)
+                        .unwrap_or(false) =>
+            {
+                self.lifecycle.reasoning_delta(
+                    events,
+                    &id,
+                    delta["content"]["text"].as_str().unwrap(),
+                    None,
+                );
+            }
+            "thought_signature"
+                if delta
+                    .get("signature")
+                    .map(Value::is_string)
+                    .unwrap_or(false) =>
+            {
+                let mut next = step.clone();
+                next.as_object_mut()
+                    .unwrap()
+                    .insert("signature".into(), delta["signature"].clone());
+                let meta = self.meta(&next);
+                if let Some(tool) = self.tools.tools.get_mut(&StreamKey::Index(index)) {
+                    tool.provider_metadata = Some(meta);
+                }
+                self.steps.insert(index, next);
+            }
+            "arguments_delta"
+                if step_type == "function_call"
+                    && delta
+                        .get("arguments")
+                        .map(Value::is_string)
+                        .unwrap_or(false) =>
+            {
+                self.tools.append_existing(
+                    index,
+                    delta["arguments"].as_str().unwrap(),
+                    "Interactions arguments without function call",
+                    events,
+                )?;
+            }
+            other => {
+                return Err(Self::err(
+                    format!("Unsupported Interactions delta: {other}"),
+                    &delta,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn on_step_stop(
+        &mut self,
+        index: Option<i64>,
+        events: &mut Vec<LLMEvent>,
+    ) -> Result<(), AIError> {
+        let index = index.ok_or_else(|| self.invalid_event(event))?;
+        let Some(step) = self.steps.get(&index).cloned() else {
+            return Err(AIError::invalid_output(
+                ADAPTER,
+                "Interactions step.stop without step.start",
+            ));
+        };
+        let id = self.block_id(index);
+        match step.get("type").and_then(Value::as_str) {
+            Some("thought") => {
+                let meta = self.meta(&step);
+                self.lifecycle.reasoning_end(events, &id, Some(meta), None);
+            }
+            Some("model_output") => self.lifecycle.text_end(events, &id, None, None),
+            _ => {
+                self.tools.finish(index, events)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn stream_error(&self, event: &Value) -> AIError {
+        let raw = encode(event);
+        // `{code?, error_type?, message?}`: a malformed field reads as absent.
+        let error = event.get("error").filter(|e| e.is_object());
+        let field = |k: &str| error.and_then(|e| e.get(k)).and_then(Value::as_str);
+        let code = field("code").or_else(|| field("error_type"));
+        let message = field("message")
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(String::from)
+            .or_else(|| provider_error_message(&raw).filter(|m| !m.is_empty()))
+            .unwrap_or_else(|| "Google Interactions stream error".into());
+        failure_reason(&self.label, code, message, event.get("error").cloned(), raw)
+    }
+
+    fn on_completed(&mut self, event: &Value, mut events: Vec<LLMEvent>) -> Result<Step, AIError> {
+        let interaction = event
+            .get("interaction")
+            .filter(|i| i.get("status").map(Value::is_string).unwrap_or(false))
+            .ok_or_else(|| self.invalid_event(event))?;
+        let status = interaction["status"].as_str().unwrap();
+        // `errors: [{code?, message?}]`
+        let errors = match interaction.get("errors") {
+            None => vec![],
+            Some(Value::Array(errors))
+                if errors.iter().all(|e| {
+                    e.as_object().is_some_and(|o| {
+                        o.get("code").map(Value::is_string).unwrap_or(true)
+                            && o.get("message").map(Value::is_string).unwrap_or(true)
+                    })
+                }) =>
+            {
+                errors.clone()
+            }
+            Some(_) => return Err(self.invalid_event(event)),
+        };
+        if status == CONTINUATION {
+            if let Some(usage) = interaction.get("usage").filter(|u| u.is_object()) {
+                self.usage = Some(usage.clone());
+            }
+            return Ok(Step::events(events));
+        }
+        if status == "failed" || status == "cancelled" {
+            let messages: Vec<&str> = errors
+                .iter()
+                .filter_map(|e| e.get("message").and_then(Value::as_str))
+                .filter(|m| !m.trim().is_empty())
+                .collect();
+            let coded = errors.iter().find(|e| {
+                e.get("code")
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| !c.is_empty())
+            });
+            return Err(failure_reason(
+                &self.label,
+                coded.and_then(|e| e.get("code")).and_then(Value::as_str),
+                if messages.is_empty() {
+                    format!("Google Interactions {status}")
+                } else {
+                    messages.join("\n")
+                },
+                // The first coded error decides the classification; every message stays visible.
+                Some(coded.unwrap_or(interaction).clone()),
+                encode(event),
+            ));
+        }
+        let has_tool_calls = self.has_tool_calls;
+        let normalized = match status {
+            "completed" if has_tool_calls => FinishReason::ToolCalls,
+            "completed" => FinishReason::Stop,
+            "requires_action" => FinishReason::ToolCalls,
+            "incomplete" => FinishReason::Length,
+            other => {
+                return Err(Self::err(
+                    format!("Unexpected terminal Interactions status: {other}"),
+                    event,
+                ));
+            }
+        };
+        self.tools.finish_all(&mut events)?;
+        let usage = interaction
+            .get("usage")
+            .filter(|u| u.is_object())
+            .or(self.usage.as_ref());
+        let usage = map_usage(usage, &self.key, &self.continued_usage);
+        let mut inner = Object::new();
+        if let Some(id) = interaction.get("id") {
+            inner.insert("interactionId".into(), id.clone());
+        }
+        let mut pm = Object::new();
+        pm.insert(self.key.clone(), Value::Object(inner));
+        self.lifecycle.finish(
+            &mut events,
+            FinishReasonDetails::raw(normalized, Some(status.into())),
+            usage,
+            Some(pm),
+        );
+        return Ok(Step::terminal(events));
     }
 }
 

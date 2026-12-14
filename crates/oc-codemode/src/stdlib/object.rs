@@ -12,7 +12,7 @@ use crate::interp::function::{
 };
 use crate::interp::iteration::{self, preserve_consumer_error};
 use crate::interp::references::reject_circular_insertion_seen;
-use crate::interp::{Rt, describe_value};
+use crate::interp::{Rt, Site, describe_value};
 use crate::object::{
     HIDDEN, Obj, ObjKind, Slot, define, define_data, entries, enumerable_keys, get, get_own,
     has_own, has_prototype, keys, own, own_keys, set,
@@ -186,6 +186,231 @@ async fn object_from_entries(rt: Rt, source: Value, site: crate::interp::Site) -
     }
 }
 
+fn object_keys(rt: &Rt, _site: Site, _this: Value, args: Vec<Value>) -> NResult {
+    NResult::Ready((|| {
+        let list: Vec<Value> = match &arg(&args, 0) {
+            Value::Tool(t) => rt
+                .tools
+                .keys(t.path())?
+                .into_iter()
+                .map(Value::from)
+                .collect(),
+            other => keys(&enumerable_source(rt, "Object.keys(...)", other, None)?)
+                .into_iter()
+                .map(Value::String)
+                .collect(),
+        };
+        Ok(Value::Object(Obj::array(&rt.builtins.array, list)))
+    })())
+}
+
+fn object_get_own_property_names(rt: &Rt, _site: Site, _this: Value, args: Vec<Value>) -> NResult {
+    NResult::Ready((|| {
+        let source =
+            enumerable_source(rt, "Object.getOwnPropertyNames(...)", &arg(&args, 0), None)?;
+        let names = own_keys(&source)
+            .into_iter()
+            .filter_map(|key| match key {
+                PropKey::Str(name) => Some(Value::String(name)),
+                PropKey::Sym(_) => None,
+            })
+            .collect();
+        Ok(Value::Object(Obj::array(&rt.builtins.array, names)))
+    })())
+}
+
+fn object_get_own_property_symbols(
+    rt: &Rt,
+    _site: Site,
+    _this: Value,
+    args: Vec<Value>,
+) -> NResult {
+    NResult::Ready((|| {
+        let source = enumerable_source(
+            rt,
+            "Object.getOwnPropertySymbols(...)",
+            &arg(&args, 0),
+            None,
+        )?;
+        let symbols = own_keys(&source)
+            .into_iter()
+            .filter_map(|key| match key {
+                PropKey::Sym(symbol) => Some(Value::Symbol(symbol)),
+                PropKey::Str(_) => None,
+            })
+            .collect();
+        Ok(Value::Object(Obj::array(&rt.builtins.array, symbols)))
+    })())
+}
+
+fn object_get_own_property_descriptor(
+    rt: &Rt,
+    _site: Site,
+    _this: Value,
+    args: Vec<Value>,
+) -> NResult {
+    NResult::Ready((|| {
+        let source = enumerable_source(
+            rt,
+            "Object.getOwnPropertyDescriptor(...)",
+            &arg(&args, 0),
+            None,
+        )?;
+        let key = property_key(&arg(&args, 1));
+        let Some(slot) = own(&source, &key) else {
+            return Ok(Value::Undefined);
+        };
+        let descriptor = Obj::ordinary(&rt.builtins.object);
+        match slot {
+            Slot::Data { attrs, .. } | Slot::LazyData { attrs, .. } => {
+                define_data(&descriptor, "value", get_own(&source, &key)?);
+                define_data(&descriptor, "writable", attrs.writable.into());
+                define_data(&descriptor, "enumerable", attrs.enumerable.into());
+                define_data(&descriptor, "configurable", attrs.configurable.into());
+            }
+            Slot::Accessor {
+                get,
+                set,
+                enumerable,
+                configurable,
+            } => {
+                let getter = get
+                    .map(|getter| {
+                        Value::Object(fn_(
+                            &rt.builtins.function,
+                            &format!("get {}", key.display()),
+                            0,
+                            move |_, _, this, _| NResult::Ready(getter(&this)),
+                        ))
+                    })
+                    .unwrap_or(Value::Undefined);
+                let setter = set
+                    .map(|setter| {
+                        Value::Object(fn_(
+                            &rt.builtins.function,
+                            &format!("set {}", key.display()),
+                            1,
+                            move |_, _, this, args| {
+                                NResult::Ready(
+                                    setter(&this, arg(&args, 0)).map(|_| Value::Undefined),
+                                )
+                            },
+                        ))
+                    })
+                    .unwrap_or(Value::Undefined);
+                define_data(&descriptor, "get", getter);
+                define_data(&descriptor, "set", setter);
+                define_data(&descriptor, "enumerable", enumerable.into());
+                define_data(&descriptor, "configurable", configurable.into());
+            }
+            Slot::JsAccessor {
+                get,
+                set,
+                enumerable,
+                configurable,
+            } => {
+                define_data(&descriptor, "get", get.unwrap_or(Value::Undefined));
+                define_data(&descriptor, "set", set.unwrap_or(Value::Undefined));
+                define_data(&descriptor, "enumerable", enumerable.into());
+                define_data(&descriptor, "configurable", configurable.into());
+            }
+        }
+        Ok(Value::Object(descriptor))
+    })())
+}
+
+fn object_entries(rt: &Rt, _site: Site, _this: Value, args: Vec<Value>) -> NResult {
+    NResult::Ready((|| {
+        let source = enumerable_source(rt, "Object.entries(...)", &arg(&args, 0), None)?;
+        let list = entries(&source)?
+            .into_iter()
+            .map(|(k, v)| Value::Object(Obj::array(&rt.builtins.array, vec![Value::String(k), v])))
+            .collect();
+        Ok(Value::Object(Obj::array(&rt.builtins.array, list)))
+    })())
+}
+
+fn object_get_prototype_of(rt: &Rt, _site: Site, _this: Value, args: Vec<Value>) -> NResult {
+    let v = arg(&args, 0);
+    if let Value::Object(o) = &v {
+        return NResult::ok(o.proto().map(Value::Object).unwrap_or(Value::Null));
+    }
+    match rt.builtins.primitive_prototype(&v) {
+        Some(p) => NResult::ok(Value::Object(p.clone())),
+        None => NResult::err(type_error(format!(
+            "Object.getPrototypeOf cannot convert {} to an object.",
+            describe_value(&v)
+        ))),
+    }
+}
+
+fn object_create(_rt: &Rt, _site: Site, _this: Value, args: Vec<Value>) -> NResult {
+    let proto = match arg(&args, 0) {
+        Value::Null => None,
+        Value::Object(o) => Some(o),
+        _ => {
+            return NResult::err(type_error(
+                "Object prototype may only be an Object or null.",
+            ));
+        }
+    };
+    if !arg(&args, 1).is_undefined() {
+        return NResult::err(type_error(
+            "Object.create property descriptors are not supported; assign the fields after creating the object.",
+        ));
+    }
+    NResult::ok(Value::Object(Obj::new(proto, ObjKind::Ordinary)))
+}
+
+fn object_property_is_enumerable(_rt: &Rt, _site: Site, this: Value, args: Vec<Value>) -> NResult {
+    NResult::Ready(
+        receiver(&this, "Object.prototype.propertyIsEnumerable", |_| true).map(|o| {
+            Value::Bool(
+                own(&o, &property_key(&arg(&args, 0)))
+                    .map(|s| s.enumerable())
+                    .unwrap_or(false),
+            )
+        }),
+    )
+}
+
+fn object_to_string(_rt: &Rt, _site: Site, this: Value, _args: Vec<Value>) -> NResult {
+    NResult::Ready((|| {
+        let tag = if let Value::Object(object) = &this {
+            match get(object, &PropKey::Sym(Sym::ToStringTag))? {
+                Value::String(name) => name.to_rust(),
+                _ => object.tag().to_string(),
+            }
+        } else {
+            class_tag(&this).to_string()
+        };
+        Ok(Value::from(format!("[object {tag}]")))
+    })())
+}
+
+fn object_to_locale_string(rt: &Rt, site: Site, this: Value, _args: Vec<Value>) -> NResult {
+    let rt = rt.clone();
+    NResult::future(async move {
+        invoke(
+            &rt,
+            &this,
+            "toString",
+            "Object.prototype.toLocaleString",
+            site,
+        )
+        .await
+    })
+}
+
+fn object_value_of(_rt: &Rt, _site: Site, this: Value, _args: Vec<Value>) -> NResult {
+    if this.is_nullish() {
+        return NResult::err(type_error(
+            "Object.prototype.valueOf called on null or undefined.",
+        ));
+    }
+    NResult::ok(this)
+}
+
 // Object constructs identically with or without new, like JS.
 pub fn object_global(rt: &Rt) -> Value {
     let b = &rt.builtins;
@@ -216,130 +441,14 @@ pub fn object_global(rt: &Rt) -> Value {
         &b.function,
         &object,
         vec![
-            method("keys", 1, |rt, _, _, args| {
-                NResult::Ready((|| {
-                    let list: Vec<Value> = match &arg(&args, 0) {
-                        Value::Tool(t) => rt
-                            .tools
-                            .keys(t.path())?
-                            .into_iter()
-                            .map(Value::from)
-                            .collect(),
-                        other => keys(&enumerable_source(rt, "Object.keys(...)", other, None)?)
-                            .into_iter()
-                            .map(Value::String)
-                            .collect(),
-                    };
-                    Ok(Value::Object(Obj::array(&rt.builtins.array, list)))
-                })())
-            }),
-            method("getOwnPropertyNames", 1, |rt, _, _, args| {
-                NResult::Ready((|| {
-                    let source = enumerable_source(
-                        rt,
-                        "Object.getOwnPropertyNames(...)",
-                        &arg(&args, 0),
-                        None,
-                    )?;
-                    let names = own_keys(&source)
-                        .into_iter()
-                        .filter_map(|key| match key {
-                            PropKey::Str(name) => Some(Value::String(name)),
-                            PropKey::Sym(_) => None,
-                        })
-                        .collect();
-                    Ok(Value::Object(Obj::array(&rt.builtins.array, names)))
-                })())
-            }),
-            method("getOwnPropertySymbols", 1, |rt, _, _, args| {
-                NResult::Ready((|| {
-                    let source = enumerable_source(
-                        rt,
-                        "Object.getOwnPropertySymbols(...)",
-                        &arg(&args, 0),
-                        None,
-                    )?;
-                    let symbols = own_keys(&source)
-                        .into_iter()
-                        .filter_map(|key| match key {
-                            PropKey::Sym(symbol) => Some(Value::Symbol(symbol)),
-                            PropKey::Str(_) => None,
-                        })
-                        .collect();
-                    Ok(Value::Object(Obj::array(&rt.builtins.array, symbols)))
-                })())
-            }),
-            method("getOwnPropertyDescriptor", 2, |rt, _, _, args| {
-                NResult::Ready((|| {
-                    let source = enumerable_source(
-                        rt,
-                        "Object.getOwnPropertyDescriptor(...)",
-                        &arg(&args, 0),
-                        None,
-                    )?;
-                    let key = property_key(&arg(&args, 1));
-                    let Some(slot) = own(&source, &key) else {
-                        return Ok(Value::Undefined);
-                    };
-                    let descriptor = Obj::ordinary(&rt.builtins.object);
-                    match slot {
-                        Slot::Data { attrs, .. } | Slot::LazyData { attrs, .. } => {
-                            define_data(&descriptor, "value", get_own(&source, &key)?);
-                            define_data(&descriptor, "writable", attrs.writable.into());
-                            define_data(&descriptor, "enumerable", attrs.enumerable.into());
-                            define_data(&descriptor, "configurable", attrs.configurable.into());
-                        }
-                        Slot::Accessor {
-                            get,
-                            set,
-                            enumerable,
-                            configurable,
-                        } => {
-                            let getter = get
-                                .map(|getter| {
-                                    Value::Object(fn_(
-                                        &rt.builtins.function,
-                                        &format!("get {}", key.display()),
-                                        0,
-                                        move |_, _, this, _| NResult::Ready(getter(&this)),
-                                    ))
-                                })
-                                .unwrap_or(Value::Undefined);
-                            let setter = set
-                                .map(|setter| {
-                                    Value::Object(fn_(
-                                        &rt.builtins.function,
-                                        &format!("set {}", key.display()),
-                                        1,
-                                        move |_, _, this, args| {
-                                            NResult::Ready(
-                                                setter(&this, arg(&args, 0))
-                                                    .map(|_| Value::Undefined),
-                                            )
-                                        },
-                                    ))
-                                })
-                                .unwrap_or(Value::Undefined);
-                            define_data(&descriptor, "get", getter);
-                            define_data(&descriptor, "set", setter);
-                            define_data(&descriptor, "enumerable", enumerable.into());
-                            define_data(&descriptor, "configurable", configurable.into());
-                        }
-                        Slot::JsAccessor {
-                            get,
-                            set,
-                            enumerable,
-                            configurable,
-                        } => {
-                            define_data(&descriptor, "get", get.unwrap_or(Value::Undefined));
-                            define_data(&descriptor, "set", set.unwrap_or(Value::Undefined));
-                            define_data(&descriptor, "enumerable", enumerable.into());
-                            define_data(&descriptor, "configurable", configurable.into());
-                        }
-                    }
-                    Ok(Value::Object(descriptor))
-                })())
-            }),
+            method("keys", 1, object_keys),
+            method("getOwnPropertyNames", 1, object_get_own_property_names),
+            method("getOwnPropertySymbols", 1, object_get_own_property_symbols),
+            method(
+                "getOwnPropertyDescriptor",
+                2,
+                object_get_own_property_descriptor,
+            ),
             method("values", 1, |rt, _, _, args| {
                 NResult::Ready((|| {
                     let source = enumerable_source(rt, "Object.values(...)", &arg(&args, 0), None)?;
@@ -347,19 +456,7 @@ pub fn object_global(rt: &Rt) -> Value {
                     Ok(Value::Object(Obj::array(&rt.builtins.array, list)))
                 })())
             }),
-            method("entries", 1, |rt, _, _, args| {
-                NResult::Ready((|| {
-                    let source =
-                        enumerable_source(rt, "Object.entries(...)", &arg(&args, 0), None)?;
-                    let list = entries(&source)?
-                        .into_iter()
-                        .map(|(k, v)| {
-                            Value::Object(Obj::array(&rt.builtins.array, vec![Value::String(k), v]))
-                        })
-                        .collect();
-                    Ok(Value::Object(Obj::array(&rt.builtins.array, list)))
-                })())
-            }),
+            method("entries", 1, object_entries),
             method("hasOwn", 2, |rt, _, _, args| {
                 NResult::Ready(
                     enumerable_source(rt, "Object.hasOwn(...)", &arg(&args, 0), None)
@@ -393,36 +490,8 @@ pub fn object_global(rt: &Rt) -> Value {
             method("isExtensible", 1, |_, _, _, args| {
                 NResult::ok(matches!(arg(&args, 0), Value::Object(o) if o.extensible()))
             }),
-            method("getPrototypeOf", 1, |rt, _, _, args| {
-                let v = arg(&args, 0);
-                if let Value::Object(o) = &v {
-                    return NResult::ok(o.proto().map(Value::Object).unwrap_or(Value::Null));
-                }
-                match rt.builtins.primitive_prototype(&v) {
-                    Some(p) => NResult::ok(Value::Object(p.clone())),
-                    None => NResult::err(type_error(format!(
-                        "Object.getPrototypeOf cannot convert {} to an object.",
-                        describe_value(&v)
-                    ))),
-                }
-            }),
-            method("create", 2, |_, _, _, args| {
-                let proto = match arg(&args, 0) {
-                    Value::Null => None,
-                    Value::Object(o) => Some(o),
-                    _ => {
-                        return NResult::err(type_error(
-                            "Object prototype may only be an Object or null.",
-                        ));
-                    }
-                };
-                if !arg(&args, 1).is_undefined() {
-                    return NResult::err(type_error(
-                        "Object.create property descriptors are not supported; assign the fields after creating the object.",
-                    ));
-                }
-                NResult::ok(Value::Object(Obj::new(proto, ObjKind::Ordinary)))
-            }),
+            method("getPrototypeOf", 1, object_get_prototype_of),
+            method("create", 2, object_create),
         ],
     );
     define(
@@ -447,51 +516,10 @@ pub fn object_global(rt: &Rt) -> Value {
                         .map(|o| Value::Bool(has_prototype(&arg(&args, 0), &o))),
                 )
             }),
-            method("propertyIsEnumerable", 1, |_, _, this, args| {
-                NResult::Ready(
-                    receiver(&this, "Object.prototype.propertyIsEnumerable", |_| true).map(|o| {
-                        Value::Bool(
-                            own(&o, &property_key(&arg(&args, 0)))
-                                .map(|s| s.enumerable())
-                                .unwrap_or(false),
-                        )
-                    }),
-                )
-            }),
-            method("toString", 0, |_, _, this, _| {
-                NResult::Ready((|| {
-                    let tag = if let Value::Object(object) = &this {
-                        match get(object, &PropKey::Sym(Sym::ToStringTag))? {
-                            Value::String(name) => name.to_rust(),
-                            _ => object.tag().to_string(),
-                        }
-                    } else {
-                        class_tag(&this).to_string()
-                    };
-                    Ok(Value::from(format!("[object {tag}]")))
-                })())
-            }),
-            method("toLocaleString", 0, |rt, site, this, _| {
-                let rt = rt.clone();
-                NResult::future(async move {
-                    invoke(
-                        &rt,
-                        &this,
-                        "toString",
-                        "Object.prototype.toLocaleString",
-                        site,
-                    )
-                    .await
-                })
-            }),
-            method("valueOf", 0, |_, _, this, _| {
-                if this.is_nullish() {
-                    return NResult::err(type_error(
-                        "Object.prototype.valueOf called on null or undefined.",
-                    ));
-                }
-                NResult::ok(this)
-            }),
+            method("propertyIsEnumerable", 1, object_property_is_enumerable),
+            method("toString", 0, object_to_string),
+            method("toLocaleString", 0, object_to_locale_string),
+            method("valueOf", 0, object_value_of),
         ],
     );
     Value::Object(object)

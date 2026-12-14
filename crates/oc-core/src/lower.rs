@@ -235,13 +235,11 @@ fn ran_tool(item: &AssistantContent) -> bool {
     matches!(item, AssistantContent::Tool { time, state, .. } if time.ran.is_some() || matches!(&**state, ToolState::Completed { .. }))
 }
 
-fn assistant(m: &Assistant, model: &ModelRef, key: &str) -> Vec<Message> {
-    let same_provider = m.model.provider_id == model.provider_id;
-    let same_model = same_provider && m.model.id == model.id;
-    // A failed stream is retried from what had already happened: the local calls that ran and everything before
-    // them. Cutting after a local call's result keeps the retried request from ending on an assistant reply; hosted
-    // calls after it are provider-side reads, so the retry can redo them.
-    let kept: &[AssistantContent] = match &m.error {
+/// A failed stream is retried from what had already happened: the local calls that ran and everything before
+/// them. Cutting after a local call's result keeps the retried request from ending on an assistant reply; hosted
+/// calls after it are provider-side reads, so the retry can redo them.
+fn kept_content(m: &Assistant) -> &[AssistantContent] {
+    match &m.error {
         None => &m.content,
         Some(e) if e.kind == "aborted" => &m.content,
         Some(_) => {
@@ -251,17 +249,12 @@ fn assistant(m: &Assistant, model: &ModelRef, key: &str) -> Vec<Message> {
             });
             &m.content[..last.map_or(0, |i| i + 1)]
         }
-    };
-    // A stream cut by Esc, a crash or a failure may end mid-block, so its last block's provider state is not
-    // replayed, and reasoning is only replayed once the model moved on to output. Calls it cut off before they ran
-    // are dropped; input errors stay so the model can reissue the call.
-    let cut = m.error.is_some() || m.finish.is_none();
-    let tail = if cut {
-        m.content.len().checked_sub(1)
-    } else {
-        None
-    };
-    let items: Vec<(usize, &AssistantContent)> = kept
+    }
+}
+
+/// The kept items with their positions; a cut message drops calls that did not run (input errors stay).
+fn replayable_items(kept: &[AssistantContent], cut: bool) -> Vec<(usize, &AssistantContent)> {
+    kept
         .iter()
         .enumerate()
         .filter(|(_, item)| {
@@ -272,7 +265,28 @@ fn assistant(m: &Assistant, model: &ModelRef, key: &str) -> Vec<Message> {
                 _ => true,
             }
         })
-        .collect();
+        .collect()
+}
+
+/// What `assistant` decided about replaying one message.
+struct Replay<'a> {
+    same_provider: bool,
+    same_model: bool,
+    key: &'a str,
+    cut: bool,
+    /// Index of the last block of a cut message.
+    tail: Option<usize>,
+}
+
+/// The assistant content parts to replay, with their hosted tool results.
+fn replay_parts(items: &[(usize, &AssistantContent)], replay: &Replay<'_>) -> Vec<ContentPart> {
+    let Replay {
+        same_provider,
+        same_model,
+        key,
+        cut,
+        tail,
+    } = *replay;
     let mut content: Vec<ContentPart> = Vec::new();
     for (position, (index, item)) in items.iter().enumerate() {
         match item {
@@ -356,6 +370,31 @@ fn assistant(m: &Assistant, model: &ModelRef, key: &str) -> Vec<Message> {
             }
         }
     }
+    content
+}
+
+fn assistant(m: &Assistant, model: &ModelRef, key: &str) -> Vec<Message> {
+    let same_provider = m.model.provider_id == model.provider_id;
+    let same_model = same_provider && m.model.id == model.id;
+    let kept = kept_content(m);
+    // A stream cut by Esc, a crash or a failure may end mid-block, so its last block's provider state is not
+    // replayed, and reasoning is only replayed once the model moved on to output. Calls it cut off before they ran
+    // are dropped; input errors stay so the model can reissue the call.
+    let cut = m.error.is_some() || m.finish.is_none();
+    let tail = if cut {
+        m.content.len().checked_sub(1)
+    } else {
+        None
+    };
+    let items = replayable_items(kept, cut);
+    let replay = Replay {
+        same_provider,
+        same_model,
+        key,
+        cut,
+        tail,
+    };
+    let content = replay_parts(&items, &replay);
     let meaningful: Vec<ContentPart> = content
         .into_iter()
         .filter(|p| match p {

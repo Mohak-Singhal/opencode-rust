@@ -98,6 +98,49 @@ fn env(names: &[&str]) -> Method {
 /// Data registrations of the provider and web-search plugins, in plugin order. Idempotent.
 pub fn register(integrations: &Integrations, environment: &Environment) {
     // opencode.provider.amazon.bedrock (amazon-bedrock.ts:48-83)
+    register_bedrock(integrations, environment);
+
+    // opencode.provider.azure (azure.ts:139-188)
+    register_azure(integrations, environment);
+
+    // opencode.provider.cloudflare.ai.gateway (cloudflare-ai-gateway.ts:29-48)
+    register_cloudflare_gateway(integrations, environment);
+
+    // opencode.provider.cloudflare.workers.ai (cloudflare-workers-ai.ts:13-38)
+    register_cloudflare_workers(integrations, environment);
+
+    // opencode.provider.databricks (databricks.ts:7-10)
+    integrations.register_method("databricks", env(&["DATABRICKS_TOKEN"]));
+
+    // opencode.provider.github.copilot (github-copilot.ts:254-261): no API key method. models.dev lists
+    // GITHUB_TOKEN, which git and Actions usually set without Copilot access. GitHub's Copilot CLI reads a
+    // dedicated token from COPILOT_GITHUB_TOKEN first.
+    integrations.remove_method("github-copilot", &key(None, None));
+    integrations.register_method("github-copilot", env(&["COPILOT_GITHUB_TOKEN"]));
+
+    // opencode.provider.google.vertex (google-vertex.ts:116-160)
+    register_vertex(integrations, environment);
+
+    // opencode.provider.neon (neon.ts:7-10)
+    integrations.register_method("neon", env(&["NEON_AI_GATEWAY_TOKEN"]));
+
+    // opencode.provider.opencode (opencode.ts:248-254)
+    integrations.update("opencode", |r| r.name = "OpenCode".into());
+    integrations.register_method("opencode", key(Some("API key (service account)"), None));
+
+    // opencode.provider.snowflake.cortex (snowflake-cortex.ts:82-91)
+    register_snowflake(integrations);
+
+    // opencode.provider.xai (xai.ts:91-97)
+    integrations.update("xai", |r| r.name = "xAI".into());
+    integrations.register_method("xai", key(Some("Manually enter API Key"), None));
+
+    // opencode.websearch.* (websearch/{exa,firecrawl,parallel,tavily,tinyfish}.ts), `WebSearchPlugins` order.
+    register_websearch(integrations);
+}
+
+/// opencode.provider.amazon.bedrock (amazon-bedrock.ts:48-83)
+fn register_bedrock(integrations: &Integrations, environment: &Environment) {
     let profiles = aws_profiles(environment);
     integrations.register_method("amazon-bedrock", env(&["AWS_BEARER_TOKEN_BEDROCK"]));
     integrations.register_method("amazon-bedrock", key(Some("Bedrock API key"), None));
@@ -125,8 +168,10 @@ pub fn register(integrations: &Integrations, environment: &Environment) {
             })]),
         },
     );
+}
 
-    // opencode.provider.azure (azure.ts:139-188)
+/// opencode.provider.azure (azure.ts:139-188)
+fn register_azure(integrations: &Integrations, environment: &Environment) {
     let azure_resource = azure_resource_configured(environment);
     integrations.register_method(
         "azure",
@@ -150,8 +195,10 @@ pub fn register(integrations: &Integrations, environment: &Environment) {
     if environment.azure_cli {
         integrations.register_method("azure", azure_cli_method(azure_resource));
     }
+}
 
-    // opencode.provider.cloudflare.ai.gateway (cloudflare-ai-gateway.ts:29-48)
+/// opencode.provider.cloudflare.ai.gateway (cloudflare-ai-gateway.ts:29-48)
+fn register_cloudflare_gateway(integrations: &Integrations, environment: &Environment) {
     let gateway = "cloudflare-ai-gateway";
     let mut fields = vec![];
     if !environment
@@ -196,8 +243,10 @@ pub fn register(integrations: &Integrations, environment: &Environment) {
             (!fields.is_empty()).then_some(fields),
         ),
     );
+}
 
-    // opencode.provider.cloudflare.workers.ai (cloudflare-workers-ai.ts:13-38)
+/// opencode.provider.cloudflare.workers.ai (cloudflare-workers-ai.ts:13-38)
+fn register_cloudflare_workers(integrations: &Integrations, environment: &Environment) {
     let workers = "cloudflare-workers-ai";
     let account = environment
         .setting_str(workers, "accountId")
@@ -225,17 +274,10 @@ pub fn register(integrations: &Integrations, environment: &Environment) {
         ]),
     );
     integrations.register_method(workers, key(Some("API key"), workers_form));
+}
 
-    // opencode.provider.databricks (databricks.ts:7-10)
-    integrations.register_method("databricks", env(&["DATABRICKS_TOKEN"]));
-
-    // opencode.provider.github.copilot (github-copilot.ts:254-261): no API key method. models.dev lists
-    // GITHUB_TOKEN, which git and Actions usually set without Copilot access. GitHub's Copilot CLI reads a
-    // dedicated token from COPILOT_GITHUB_TOKEN first.
-    integrations.remove_method("github-copilot", &key(None, None));
-    integrations.register_method("github-copilot", env(&["COPILOT_GITHUB_TOKEN"]));
-
-    // opencode.provider.google.vertex (google-vertex.ts:116-160)
+/// opencode.provider.google.vertex (google-vertex.ts:116-160)
+fn register_vertex(integrations: &Integrations, environment: &Environment) {
     let (projects, locations) = vertex_choices(environment);
     let mut project = json!({
         "key": "project",
@@ -288,15 +330,10 @@ pub fn register(integrations: &Integrations, environment: &Environment) {
             form: Some(vec![project, location]),
         },
     );
+}
 
-    // opencode.provider.neon (neon.ts:7-10)
-    integrations.register_method("neon", env(&["NEON_AI_GATEWAY_TOKEN"]));
-
-    // opencode.provider.opencode (opencode.ts:248-254)
-    integrations.update("opencode", |r| r.name = "OpenCode".into());
-    integrations.register_method("opencode", key(Some("API key (service account)"), None));
-
-    // opencode.provider.snowflake.cortex (snowflake-cortex.ts:82-91)
+/// opencode.provider.snowflake.cortex (snowflake-cortex.ts:82-91)
+fn register_snowflake(integrations: &Integrations) {
     integrations.register_method(
         "snowflake-cortex",
         key(
@@ -314,12 +351,10 @@ pub fn register(integrations: &Integrations, environment: &Environment) {
         "snowflake-cortex",
         env(&["SNOWFLAKE_CORTEX_TOKEN", "SNOWFLAKE_CORTEX_PAT"]),
     );
+}
 
-    // opencode.provider.xai (xai.ts:91-97)
-    integrations.update("xai", |r| r.name = "xAI".into());
-    integrations.register_method("xai", key(Some("Manually enter API Key"), None));
-
-    // opencode.websearch.* (websearch/{exa,firecrawl,parallel,tavily,tinyfish}.ts), `WebSearchPlugins` order.
+/// opencode.websearch.* (websearch/{exa,firecrawl,parallel,tavily,tinyfish}.ts), `WebSearchPlugins` order.
+fn register_websearch(integrations: &Integrations) {
     for (id, name, var) in [
         ("exa", "Exa", "EXA_API_KEY"),
         ("firecrawl", "Firecrawl", "FIRECRAWL_API_KEY"),

@@ -320,6 +320,181 @@ fn string_raw(rt: &Rt, site: Site, args: Vec<Value>) -> NResult {
 
 // ----- the String global -----
 
+fn string_locale_compare(v: &JsStr, args: &[Value]) -> JsResult<Value> {
+    let that = str_arg("localeCompare", &args, 0)?;
+    let mut prefs = collator_locale(args.get(1))?;
+    let mut options = CollatorOptions::default();
+    if let Some(Value::Object(obj)) = args.get(2) {
+        let read = |key: &str| get(obj, &PropKey::str(key));
+        let sensitivity = read("sensitivity")?;
+        if !matches!(sensitivity, Value::Undefined) {
+            let sensitivity = coerce_to_string(&sensitivity).to_rust();
+            options.strength = Some(match sensitivity.as_str() {
+                "base" => Strength::Primary,
+                "accent" => Strength::Secondary,
+                "case" => Strength::Primary,
+                "variant" => Strength::Tertiary,
+                _ => return Err(range_error("Invalid collation sensitivity")),
+            });
+            if sensitivity == "case" {
+                options.case_level = Some(CaseLevel::On);
+            }
+        }
+        let case_first = read("caseFirst")?;
+        if !matches!(case_first, Value::Undefined) {
+            match coerce_to_string(&case_first).to_rust().as_str() {
+                "upper" => prefs.case_first = Some(CollationCaseFirst::Upper),
+                "lower" => prefs.case_first = Some(CollationCaseFirst::Lower),
+                "false" => prefs.case_first = Some(CollationCaseFirst::False),
+                _ => return Err(range_error("Invalid collation caseFirst option")),
+            }
+        }
+        let numeric = read("numeric")?;
+        if !matches!(numeric, Value::Undefined) {
+            prefs.numeric_ordering = Some(if truthy(&numeric) {
+                CollationNumericOrdering::True
+            } else {
+                CollationNumericOrdering::False
+            });
+        }
+        let ignore = read("ignorePunctuation")?;
+        if !matches!(ignore, Value::Undefined) {
+            options.alternate_handling = Some(if truthy(&ignore) {
+                AlternateHandling::Shifted
+            } else {
+                AlternateHandling::NonIgnorable
+            });
+        }
+    }
+    let result = if let (true, Ok(collator)) = (
+        well_formed_utf16(v.units()) && well_formed_utf16(that.units()),
+        Collator::try_new(prefs, options),
+    ) {
+        let left = String::from_utf16_lossy(v.units());
+        let right = String::from_utf16_lossy(that.units());
+        match collator.compare(&left, &right) {
+            std::cmp::Ordering::Less => -1.0,
+            std::cmp::Ordering::Equal => 0.0,
+            std::cmp::Ordering::Greater => 1.0,
+        }
+    } else {
+        locale_compare(v.units(), that.units())
+    };
+    Ok(Value::Number(result))
+}
+fn string_normalize(v: &JsStr, args: &[Value]) -> JsResult<Value> {
+    let form = opt_str("normalize", args, 0)?;
+    let name = form
+        .as_ref()
+        .map(|f| f.to_rust())
+        .unwrap_or_else(|| "NFC".into());
+    if !matches!(name.as_str(), "NFC" | "NFD" | "NFKC" | "NFKD")
+        || form
+            .as_ref()
+            .is_some_and(|f| f.units().iter().any(|&u| u > 0x7F))
+    {
+        let mut shown = String::new();
+        quote_units(form.as_ref().map(|f| f.units()).unwrap_or(&[]), &mut shown);
+        return Err(range_error(format!(
+            "String.normalize expects the form \"NFC\", \"NFD\", \"NFKC\", or \"NFKD\" (got {shown})."
+        )));
+    }
+    Ok(units_value(normalize(v.units(), &name)))
+}
+
+fn string_slice(v: &JsStr, args: &[Value]) -> JsResult<Value> {
+    let len = v.len();
+    let start = relative(
+        to_integer_or_infinity(opt_num("slice", args, 0)?.unwrap_or(0.0)),
+        len,
+    );
+    let end = match opt_num("slice", args, 1)? {
+        None => len,
+        Some(n) => relative(to_integer_or_infinity(n), len),
+    };
+    Ok(Value::String(if start < end {
+        v.slice(start, end)
+    } else {
+        JsStr::empty()
+    }))
+}
+
+fn string_index_of(v: &JsStr, args: &[Value]) -> JsResult<Value> {
+    let search = str_arg("indexOf", args, 0)?;
+    let start = clamp(opt_num("indexOf", args, 1)?.unwrap_or(0.0), v.len());
+    Ok(Value::Number(
+        index_of(v.units(), search.units(), start).map_or(-1.0, |i| i as f64),
+    ))
+}
+
+fn string_last_index_of(v: &JsStr, args: &[Value]) -> JsResult<Value> {
+    let search = str_arg("lastIndexOf", args, 0)?;
+    let position = opt_num("lastIndexOf", args, 1)?;
+    Ok(Value::Number(last_index_of(
+        v.units(),
+        search.units(),
+        position,
+    )))
+}
+
+fn string_repeat(v: &JsStr, args: &[Value]) -> JsResult<Value> {
+    let count = num_arg("repeat", args, 0)?;
+    if !count.is_finite() || count < 0.0 {
+        return Err(range_error(
+            "String.repeat expects a finite non-negative count.",
+        ));
+    }
+    check_length(v.len() as f64 * count)?;
+    Ok(units_value(v.units().repeat(count as usize)))
+}
+
+fn string_char_at(v: &JsStr, args: &[Value]) -> JsResult<Value> {
+    let pos = to_integer_or_infinity(opt_num("charAt", args, 0)?.unwrap_or(0.0));
+    Ok(Value::String(if pos >= 0.0 && pos < v.len() as f64 {
+        v.slice(pos as usize, pos as usize + 1)
+    } else {
+        JsStr::empty()
+    }))
+}
+
+fn string_at(v: &JsStr, args: &[Value]) -> JsResult<Value> {
+    let n = to_integer_or_infinity(opt_num("at", args, 0)?.unwrap_or(0.0));
+    let k = if n >= 0.0 { n } else { v.len() as f64 + n };
+    Ok(if k < 0.0 || k >= v.len() as f64 {
+        Value::Undefined
+    } else {
+        Value::String(v.slice(k as usize, k as usize + 1))
+    })
+}
+
+fn string_substring(v: &JsStr, args: &[Value]) -> JsResult<Value> {
+    let len = v.len();
+    let start = clamp(opt_num("substring", args, 0)?.unwrap_or(0.0), len);
+    let end = match opt_num("substring", args, 1)? {
+        None => len,
+        Some(n) => clamp(n, len),
+    };
+    Ok(Value::String(v.slice(start.min(end), start.max(end))))
+}
+
+fn string_char_code_at(v: &JsStr, args: &[Value]) -> JsResult<Value> {
+    let pos = to_integer_or_infinity(opt_num("charCodeAt", args, 0)?.unwrap_or(0.0));
+    Ok(Value::Number(if pos >= 0.0 && pos < v.len() as f64 {
+        v.units()[pos as usize] as f64
+    } else {
+        f64::NAN
+    }))
+}
+
+fn string_code_point_at(v: &JsStr, args: &[Value]) -> JsResult<Value> {
+    let pos = to_integer_or_infinity(opt_num("codePointAt", args, 0)?.unwrap_or(0.0));
+    Ok(if pos >= 0.0 && pos < v.len() as f64 {
+        Value::Number(code_point_at(v.units(), pos as usize).0 as f64)
+    } else {
+        Value::Undefined
+    })
+}
+
 pub fn string_global(rt: &Rt) -> Value {
     let b = &rt.builtins;
     let string = constructor(
@@ -390,126 +565,15 @@ pub fn string_global(rt: &Rt) -> Value {
             simple_sync("trimRight", 0, &[], |v, _| {
                 Ok(Value::String(JsStr::from_slice(trim_end(v.units()))))
             }),
-            simple("localeCompare", 3, &[S], |_, _, v, args| {
-                let result = (|| -> JsResult<Value> {
-                    let that = str_arg("localeCompare", &args, 0)?;
-                    let mut prefs = collator_locale(args.get(1))?;
-                    let mut options = CollatorOptions::default();
-                    if let Some(Value::Object(obj)) = args.get(2) {
-                        let read = |key: &str| get(obj, &PropKey::str(key));
-                        let sensitivity = read("sensitivity")?;
-                        if !matches!(sensitivity, Value::Undefined) {
-                            let sensitivity = coerce_to_string(&sensitivity).to_rust();
-                            options.strength = Some(match sensitivity.as_str() {
-                                "base" => Strength::Primary,
-                                "accent" => Strength::Secondary,
-                                "case" => Strength::Primary,
-                                "variant" => Strength::Tertiary,
-                                _ => return Err(range_error("Invalid collation sensitivity")),
-                            });
-                            if sensitivity == "case" {
-                                options.case_level = Some(CaseLevel::On);
-                            }
-                        }
-                        let case_first = read("caseFirst")?;
-                        if !matches!(case_first, Value::Undefined) {
-                            match coerce_to_string(&case_first).to_rust().as_str() {
-                                "upper" => prefs.case_first = Some(CollationCaseFirst::Upper),
-                                "lower" => prefs.case_first = Some(CollationCaseFirst::Lower),
-                                "false" => prefs.case_first = Some(CollationCaseFirst::False),
-                                _ => return Err(range_error("Invalid collation caseFirst option")),
-                            }
-                        }
-                        let numeric = read("numeric")?;
-                        if !matches!(numeric, Value::Undefined) {
-                            prefs.numeric_ordering = Some(if truthy(&numeric) {
-                                CollationNumericOrdering::True
-                            } else {
-                                CollationNumericOrdering::False
-                            });
-                        }
-                        let ignore = read("ignorePunctuation")?;
-                        if !matches!(ignore, Value::Undefined) {
-                            options.alternate_handling = Some(if truthy(&ignore) {
-                                AlternateHandling::Shifted
-                            } else {
-                                AlternateHandling::NonIgnorable
-                            });
-                        }
-                    }
-                    let result = if let (true, Ok(collator)) = (
-                        well_formed_utf16(v.units()) && well_formed_utf16(that.units()),
-                        Collator::try_new(prefs, options),
-                    ) {
-                        let left = String::from_utf16_lossy(v.units());
-                        let right = String::from_utf16_lossy(that.units());
-                        match collator.compare(&left, &right) {
-                            std::cmp::Ordering::Less => -1.0,
-                            std::cmp::Ordering::Equal => 0.0,
-                            std::cmp::Ordering::Greater => 1.0,
-                        }
-                    } else {
-                        locale_compare(v.units(), that.units())
-                    };
-                    Ok(Value::Number(result))
-                })();
-                ready(result)
-            }),
-            simple_sync("normalize", 0, &[S], |v, args| {
-                let form = opt_str("normalize", args, 0)?;
-                let name = form
-                    .as_ref()
-                    .map(|f| f.to_rust())
-                    .unwrap_or_else(|| "NFC".into());
-                if !matches!(name.as_str(), "NFC" | "NFD" | "NFKC" | "NFKD")
-                    || form
-                        .as_ref()
-                        .is_some_and(|f| f.units().iter().any(|&u| u > 0x7F))
-                {
-                    let mut shown = String::new();
-                    quote_units(form.as_ref().map(|f| f.units()).unwrap_or(&[]), &mut shown);
-                    return Err(range_error(format!(
-                        "String.normalize expects the form \"NFC\", \"NFD\", \"NFKC\", or \"NFKD\" (got {shown})."
-                    )));
-                }
-                Ok(units_value(normalize(v.units(), &name)))
-            }),
+            simple_sync("localeCompare", 3, &[S], string_locale_compare),
+            simple_sync("normalize", 0, &[S], string_normalize),
             split_method(),
-            simple_sync("slice", 2, &[N, N], |v, args| {
-                let len = v.len();
-                let start = relative(
-                    to_integer_or_infinity(opt_num("slice", args, 0)?.unwrap_or(0.0)),
-                    len,
-                );
-                let end = match opt_num("slice", args, 1)? {
-                    None => len,
-                    Some(n) => relative(to_integer_or_infinity(n), len),
-                };
-                Ok(Value::String(if start < end {
-                    v.slice(start, end)
-                } else {
-                    JsStr::empty()
-                }))
-            }),
+            simple_sync("slice", 2, &[N, N], string_slice),
             searching("includes", includes),
             searching("startsWith", starts_with),
             searching("endsWith", ends_with),
-            simple_sync("indexOf", 1, &[S, N], |v, args| {
-                let search = str_arg("indexOf", args, 0)?;
-                let start = clamp(opt_num("indexOf", args, 1)?.unwrap_or(0.0), v.len());
-                Ok(Value::Number(
-                    index_of(v.units(), search.units(), start).map_or(-1.0, |i| i as f64),
-                ))
-            }),
-            simple_sync("lastIndexOf", 1, &[S, N], |v, args| {
-                let search = str_arg("lastIndexOf", args, 0)?;
-                let position = opt_num("lastIndexOf", args, 1)?;
-                Ok(Value::Number(last_index_of(
-                    v.units(),
-                    search.units(),
-                    position,
-                )))
-            }),
+            simple_sync("indexOf", 1, &[S, N], string_index_of),
+            simple_sync("lastIndexOf", 1, &[S, N], string_last_index_of),
             replace_method("replace"),
             replace_method("replaceAll"),
             simple("match", 1, &[], |rt, site, value, args| {
@@ -526,16 +590,7 @@ pub fn string_global(rt: &Rt) -> Value {
                     Ok(Value::Number(symbol_search(host.data(), &value)))
                 })
             }),
-            simple_sync("repeat", 1, &[N], |v, args| {
-                let count = num_arg("repeat", args, 0)?;
-                if !count.is_finite() || count < 0.0 {
-                    return Err(range_error(
-                        "String.repeat expects a finite non-negative count.",
-                    ));
-                }
-                check_length(v.len() as f64 * count)?;
-                Ok(units_value(v.units().repeat(count as usize)))
-            }),
+            simple_sync("repeat", 1, &[N], string_repeat),
             simple_sync("padStart", 1, &[N, S], |v, args| {
                 let length = num_arg("padStart", args, 0)?;
                 check_length(length)?;
@@ -548,32 +603,9 @@ pub fn string_global(rt: &Rt) -> Value {
                 let filler = opt_str("padEnd", args, 1)?;
                 Ok(units_value(pad(v.units(), length, filler.as_ref(), false)))
             }),
-            simple_sync("charAt", 1, &[N], |v, args| {
-                let pos = to_integer_or_infinity(opt_num("charAt", args, 0)?.unwrap_or(0.0));
-                Ok(Value::String(if pos >= 0.0 && pos < v.len() as f64 {
-                    v.slice(pos as usize, pos as usize + 1)
-                } else {
-                    JsStr::empty()
-                }))
-            }),
-            simple_sync("at", 1, &[N], |v, args| {
-                let n = to_integer_or_infinity(opt_num("at", args, 0)?.unwrap_or(0.0));
-                let k = if n >= 0.0 { n } else { v.len() as f64 + n };
-                Ok(if k < 0.0 || k >= v.len() as f64 {
-                    Value::Undefined
-                } else {
-                    Value::String(v.slice(k as usize, k as usize + 1))
-                })
-            }),
-            simple_sync("substring", 2, &[N, N], |v, args| {
-                let len = v.len();
-                let start = clamp(opt_num("substring", args, 0)?.unwrap_or(0.0), len);
-                let end = match opt_num("substring", args, 1)? {
-                    None => len,
-                    Some(n) => clamp(n, len),
-                };
-                Ok(Value::String(v.slice(start.min(end), start.max(end))))
-            }),
+            simple_sync("charAt", 1, &[N], string_char_at),
+            simple_sync("at", 1, &[N], string_at),
+            simple_sync("substring", 2, &[N, N], string_substring),
             simple_sync("substr", 2, &[N, N], |v, args| {
                 let start = opt_num("substr", args, 0)?.unwrap_or(0.0);
                 let length = opt_num("substr", args, 1)?;
@@ -585,22 +617,8 @@ pub fn string_global(rt: &Rt) -> Value {
             simple_sync("toWellFormed", 0, &[], |v, _| {
                 Ok(units_value(to_well_formed(v.units())))
             }),
-            simple_sync("charCodeAt", 1, &[N], |v, args| {
-                let pos = to_integer_or_infinity(opt_num("charCodeAt", args, 0)?.unwrap_or(0.0));
-                Ok(Value::Number(if pos >= 0.0 && pos < v.len() as f64 {
-                    v.units()[pos as usize] as f64
-                } else {
-                    f64::NAN
-                }))
-            }),
-            simple_sync("codePointAt", 1, &[N], |v, args| {
-                let pos = to_integer_or_infinity(opt_num("codePointAt", args, 0)?.unwrap_or(0.0));
-                Ok(if pos >= 0.0 && pos < v.len() as f64 {
-                    Value::Number(code_point_at(v.units(), pos as usize).0 as f64)
-                } else {
-                    Value::Undefined
-                })
-            }),
+            simple_sync("charCodeAt", 1, &[N], string_char_code_at),
+            simple_sync("codePointAt", 1, &[N], string_code_point_at),
             simple("concat", 1, &[], |rt, site, value, args| {
                 with_prims(rt, site, vec![Hint::String], args, move |parts| {
                     let mut joined: Vec<u16> = value.units().to_vec();

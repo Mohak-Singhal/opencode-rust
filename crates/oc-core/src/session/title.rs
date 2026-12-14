@@ -37,6 +37,17 @@ pub fn is_untitled(s: &SessionInfo) -> bool {
     }
 }
 
+/// What reading a title stream produced.
+#[derive(Default)]
+struct TitleRun {
+    chunks: Vec<(String, String)>,
+    commentary: std::collections::HashSet<String>,
+    failed: bool,
+    tokens: TokenUsage,
+    cost: f64,
+    any_usage: bool,
+}
+
 impl Engine {
     async fn title_attempt(
         &self,
@@ -95,11 +106,6 @@ impl Engine {
             }
         };
         let metadata_key = req.metadata_key();
-        let mut chunks: Vec<(String, String)> = vec![];
-        let mut commentary: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut failed = false;
-        let mut tokens = TokenUsage::default();
-        let mut cost = 0.0;
         let costs: Vec<crate::usage::Cost> = model
             .cost()
             .iter()
@@ -111,21 +117,55 @@ impl Engine {
                 cache_write: c.cache.write,
             })
             .collect();
-        let mut any_usage = false;
+        let run = self
+            .read_title_stream(req, http, &metadata_key, &costs)
+            .await;
+        if run.any_usage {
+            let _ = self.app.bus.commit_one(SessionEvent::UsageRecorded {
+                session_id: session.id.clone(),
+                source: "title".into(),
+                cost: run.cost,
+                tokens: run.tokens,
+            });
+        }
+        if run.failed {
+            return None;
+        }
+        let out: String = run
+            .chunks
+            .into_iter()
+            .filter(|(id, _)| !run.commentary.contains(id))
+            .map(|(_, text)| text)
+            .collect();
+        out.split('\n')
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .map(str::to_string)
+    }
+
+    /// Streams the title request and gathers its text chunks, commentary blocks and usage.
+    async fn read_title_stream(
+        &self,
+        req: LLMRequest,
+        http: Option<Arc<dyn oc_ai::route::transport::HttpHook>>,
+        metadata_key: &str,
+        costs: &[crate::usage::Cost],
+    ) -> TitleRun {
+        let mut run = TitleRun::default();
         match self
             .client
             .stream_with(req, CancellationToken::new(), http)
             .await
         {
-            Err(_) => failed = true,
+            Err(_) => run.failed = true,
             Ok(mut stream) => {
                 while let Some(ev) = stream.next().await {
                     match ev {
                         Err(_) => {
-                            failed = true;
+                            run.failed = true;
                             break;
                         }
-                        Ok(LLMEvent::ProviderError { .. }) => failed = true,
+                        Ok(LLMEvent::ProviderError { .. }) => run.failed = true,
                         // Responses can classify a text block only when it ends; filter after the stream completes.
                         Ok(
                             LLMEvent::TextStart {
@@ -139,10 +179,10 @@ impl Engine {
                             },
                         ) => {
                             phase(
-                                &mut commentary,
+                                &mut run.commentary,
                                 &id,
                                 provider_metadata.as_ref(),
-                                &metadata_key,
+                                metadata_key,
                             );
                         }
                         Ok(LLMEvent::TextDelta {
@@ -151,44 +191,25 @@ impl Engine {
                             provider_metadata,
                         }) => {
                             phase(
-                                &mut commentary,
+                                &mut run.commentary,
                                 &id,
                                 provider_metadata.as_ref(),
-                                &metadata_key,
+                                metadata_key,
                             );
-                            chunks.push((id, text));
+                            run.chunks.push((id, text));
                         }
                         Ok(LLMEvent::StepFinish { usage, .. }) => {
-                            let (c, t) = crate::usage::record(usage.as_ref(), &costs);
-                            cost += c;
-                            tokens.add(&t);
-                            any_usage = true;
+                            let (c, t) = crate::usage::record(usage.as_ref(), costs);
+                            run.cost += c;
+                            run.tokens.add(&t);
+                            run.any_usage = true;
                         }
                         Ok(_) => {}
                     }
                 }
             }
         }
-        if any_usage {
-            let _ = self.app.bus.commit_one(SessionEvent::UsageRecorded {
-                session_id: session.id.clone(),
-                source: "title".into(),
-                cost,
-                tokens,
-            });
-        }
-        if failed {
-            return None;
-        }
-        let out: String = chunks
-            .into_iter()
-            .filter(|(id, _)| !commentary.contains(id))
-            .map(|(_, text)| text)
-            .collect();
-        out.split('\n')
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .map(str::to_string)
+        run
     }
 
     pub async fn generate_title(self: &Arc<Self>, session_id: &str) -> anyhow::Result<()> {
