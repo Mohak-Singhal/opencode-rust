@@ -38,6 +38,18 @@ pub fn is_mermaid_gitgraph_diagram(content: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Branches, commits and branch heads built up while parsing.
+struct GitState {
+    branches: Vec<GitGraphBranch>,
+    commits: Vec<GitGraphCommit>,
+    heads: HashMap<String, Option<String>>,
+    ids: HashSet<String>,
+    current: String,
+    generated: usize,
+}
+
+type ParseResult<T = ()> = Result<T, MermaidSyntaxError>;
+
 pub fn parse_mermaid_gitgraph_diagram(
     content: &str,
 ) -> Result<GitGraphDiagram, MermaidSyntaxError> {
@@ -45,18 +57,8 @@ pub fn parse_mermaid_gitgraph_diagram(
     if !header_re().is_match(&first).unwrap_or(false) {
         return Err(err_r(1, &first, "GitGraph header is required"));
     }
-    let mut branches: Vec<GitGraphBranch> = vec![GitGraphBranch {
-        name: "main".into(),
-        order: Some(0),
-        head: None,
-    }];
-    let mut commits: Vec<GitGraphCommit> = Vec::new();
-    let mut heads: HashMap<String, Option<String>> = HashMap::new();
-    heads.insert("main".into(), None);
-    let mut ids: HashSet<String> = HashSet::new();
+    let mut st = GitState::new();
     let mut direction = GitGraphDirection::Lr;
-    let mut current = "main".to_string();
-    let mut generated = 1usize;
     let mut in_acc = false;
     let mut header_seen = false;
 
@@ -107,243 +109,230 @@ pub fn parse_mermaid_gitgraph_diagram(
         }
         let command = toks.remove(0);
         let op = command.to_ascii_lowercase();
+        let ln = source.line_number;
         match op.as_str() {
-            "commit" => {
-                let shorthand = if !toks.is_empty() && is_quoted(&toks[0]) {
-                    Some(strip_mermaid_quotes(&toks.remove(0)))
-                } else {
-                    None
-                };
-                let attrs = parse_attributes(
-                    &toks,
-                    source.line_number,
-                    &line,
-                    &["id", "msg", "tag", "type"],
-                )?;
-                let id = single(&attrs, "id", source.line_number, &line)?.unwrap_or_else(|| {
-                    let v = format!("commit-{generated}");
-                    generated += 1;
-                    v
-                });
-                if id.is_empty() {
-                    return Err(err_r(
-                        source.line_number,
-                        &line,
-                        "GitGraph commit id cannot be empty",
-                    ));
-                }
-                if ids.contains(&id) {
-                    return Err(err_r(
-                        source.line_number,
-                        &line,
-                        &format!("Duplicate commit id \"{id}\""),
-                    ));
-                }
-                let ctype = parse_commit_type(
-                    single(&attrs, "type", source.line_number, &line)?,
-                    source.line_number,
-                    &line,
-                )?;
-                let parent = heads.get(&current).cloned().flatten();
-                let message = single(&attrs, "msg", source.line_number, &line)?.or(shorthand);
-                let commit = GitGraphCommit {
-                    id: id.clone(),
-                    message,
-                    tags: attrs.get("tag").cloned().unwrap_or_default(),
-                    commit_type: ctype,
-                    branch: current.clone(),
-                    parents: parent.map(|p| vec![p]).unwrap_or_default(),
-                };
-                commits.push(commit);
-                ids.insert(id.clone());
-                heads.insert(current.clone(), Some(id));
-            }
-            "branch" => {
-                if toks.is_empty() {
-                    return Err(err_r(
-                        source.line_number,
-                        &line,
-                        "GitGraph branch name cannot be empty",
-                    ));
-                }
-                let name = strip_mermaid_quotes(&toks[0]);
-                if name.is_empty() {
-                    return Err(err_r(
-                        source.line_number,
-                        &line,
-                        "GitGraph branch name cannot be empty",
-                    ));
-                }
-                if heads.contains_key(&name) {
-                    return Err(err_r(
-                        source.line_number,
-                        &line,
-                        &format!("Duplicate branch \"{name}\""),
-                    ));
-                }
-                let attrs = parse_attributes(&toks[1..], source.line_number, &line, &["order"])?;
-                let order_raw = single(&attrs, "order", source.line_number, &line)?;
-                let order = match &order_raw {
-                    None => None,
-                    Some(v) => {
-                        let n: i64 = v.parse().map_err(|_| {
-                            err_r(
-                                source.line_number,
-                                &line,
-                                "GitGraph branch order must be a non-negative integer",
-                            )
-                        })?;
-                        if n < 0 {
-                            return Err(err_r(
-                                source.line_number,
-                                &line,
-                                "GitGraph branch order must be a non-negative integer",
-                            ));
-                        }
-                        Some(n)
-                    }
-                };
-                branches.push(GitGraphBranch {
-                    name: name.clone(),
-                    order,
-                    head: None,
-                });
-                let head = heads.get(&current).cloned().flatten();
-                heads.insert(name.clone(), head);
-                current = name;
-            }
-            "checkout" | "switch" => {
-                if toks.len() != 1 {
-                    return Err(err_r(
-                        source.line_number,
-                        &line,
-                        &format!("GitGraph {op} requires one branch"),
-                    ));
-                }
-                let name = strip_mermaid_quotes(&toks[0]);
-                if !heads.contains_key(&name) {
-                    return Err(err_r(
-                        source.line_number,
-                        &line,
-                        &format!("Unknown branch \"{name}\""),
-                    ));
-                }
-                current = name;
-            }
-            "merge" => {
-                if toks.is_empty() {
-                    return Err(err_r(
-                        source.line_number,
-                        &line,
-                        "GitGraph merge requires a branch",
-                    ));
-                }
-                let branch = strip_mermaid_quotes(&toks[0]);
-                if !heads.contains_key(&branch) {
-                    return Err(err_r(
-                        source.line_number,
-                        &line,
-                        &format!("Unknown branch \"{branch}\""),
-                    ));
-                }
-                if branch == current {
-                    return Err(err_r(
-                        source.line_number,
-                        &line,
-                        "GitGraph cannot merge a branch into itself",
-                    ));
-                }
-                let cur_head = heads.get(&current).cloned().flatten();
-                let merged_head = heads.get(&branch).cloned().flatten();
-                let Some(cur_head) = cur_head else {
-                    return Err(err_r(
-                        source.line_number,
-                        &line,
-                        &format!("Branch \"{current}\" has no commits"),
-                    ));
-                };
-                let Some(merged_head) = merged_head else {
-                    return Err(err_r(
-                        source.line_number,
-                        &line,
-                        &format!("Branch \"{branch}\" has no commits"),
-                    ));
-                };
-                if cur_head == merged_head {
-                    return Err(err_r(
-                        source.line_number,
-                        &line,
-                        &format!("Branches already share head \"{merged_head}\""),
-                    ));
-                }
-                let attrs = parse_attributes(
-                    &toks[1..],
-                    source.line_number,
-                    &line,
-                    &["id", "tag", "type"],
-                )?;
-                let id = single(&attrs, "id", source.line_number, &line)?.unwrap_or_else(|| {
-                    let v = format!("commit-{generated}");
-                    generated += 1;
-                    v
-                });
-                if ids.contains(&id) {
-                    return Err(err_r(
-                        source.line_number,
-                        &line,
-                        &format!("Duplicate commit id \"{id}\""),
-                    ));
-                }
-                let ctype = parse_commit_type(
-                    single(&attrs, "type", source.line_number, &line)?,
-                    source.line_number,
-                    &line,
-                )?;
-                let commit = GitGraphCommit {
-                    id: id.clone(),
-                    message: None,
-                    tags: attrs.get("tag").cloned().unwrap_or_default(),
-                    commit_type: ctype,
-                    branch: current.clone(),
-                    parents: vec![cur_head, merged_head],
-                };
-                commits.push(commit);
-                ids.insert(id.clone());
-                heads.insert(current.clone(), Some(id));
-            }
+            "commit" => st.commit(toks, ln, &line)?,
+            "branch" => st.branch(&toks, ln, &line)?,
+            "checkout" | "switch" => st.checkout(&op, &toks, ln, &line)?,
+            "merge" => st.merge(&toks, ln, &line)?,
             "cherry-pick" => {
-                return Err(err_r(
-                    source.line_number,
-                    &line,
-                    "Cherry-pick is not supported",
-                ));
+                return Err(err_r(ln, &line, "Cherry-pick is not supported"));
             }
-            _ => return Err(err(source.line_number, &line)),
+            _ => return Err(err(ln, &line)),
         }
     }
 
-    for b in branches.iter_mut() {
-        b.head = heads.get(&b.name).cloned().flatten();
-    }
-    // orderBranches: main first, then unordered in creation order, then ordered by (order, index).
-    let mut unordered: Vec<GitGraphBranch> = Vec::new();
-    let mut ordered: Vec<(i64, usize, GitGraphBranch)> = Vec::new();
-    for (idx, b) in branches.iter().enumerate().skip(1) {
-        match b.order {
-            None => unordered.push(b.clone()),
-            Some(o) => ordered.push((o, idx, b.clone())),
-        }
-    }
-    let main = branches[0].clone();
-    let mut out = vec![main];
-    out.extend(unordered);
-    ordered.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-    out.extend(ordered.into_iter().map(|(_, _, b)| b));
     Ok(GitGraphDiagram {
         direction,
-        branches: out,
-        commits,
+        branches: st.ordered_branches(),
+        commits: st.commits,
     })
+}
+
+impl GitState {
+    fn new() -> Self {
+        let mut heads: HashMap<String, Option<String>> = HashMap::new();
+        heads.insert("main".into(), None);
+        GitState {
+            branches: vec![GitGraphBranch {
+                name: "main".into(),
+                order: Some(0),
+                head: None,
+            }],
+            commits: Vec::new(),
+            heads,
+            ids: HashSet::new(),
+            current: "main".to_string(),
+            generated: 1,
+        }
+    }
+
+    /// `explicit`, or the next generated `commit-N` id.
+    fn commit_id(&mut self, explicit: Option<String>) -> String {
+        explicit.unwrap_or_else(|| {
+            let v = format!("commit-{}", self.generated);
+            self.generated += 1;
+            v
+        })
+    }
+
+    fn current_head(&self) -> Option<String> {
+        self.heads.get(&self.current).cloned().flatten()
+    }
+
+    /// Appends a commit on the current branch and moves its head.
+    fn push_commit(&mut self, commit: GitGraphCommit) {
+        let id = commit.id.clone();
+        self.commits.push(commit);
+        self.ids.insert(id.clone());
+        self.heads.insert(self.current.clone(), Some(id));
+    }
+
+    fn commit(&mut self, mut toks: Vec<String>, ln: usize, line: &str) -> ParseResult {
+        let shorthand = if !toks.is_empty() && is_quoted(&toks[0]) {
+            Some(strip_mermaid_quotes(&toks.remove(0)))
+        } else {
+            None
+        };
+        let attrs = parse_attributes(&toks, ln, line, &["id", "msg", "tag", "type"])?;
+        let id = self.commit_id(single(&attrs, "id", ln, line)?);
+        if id.is_empty() {
+            return Err(err_r(ln, line, "GitGraph commit id cannot be empty"));
+        }
+        if self.ids.contains(&id) {
+            return Err(err_r(ln, line, &format!("Duplicate commit id \"{id}\"")));
+        }
+        let ctype = parse_commit_type(single(&attrs, "type", ln, line)?, ln, line)?;
+        let parent = self.current_head();
+        let message = single(&attrs, "msg", ln, line)?.or(shorthand);
+        self.push_commit(GitGraphCommit {
+            id,
+            message,
+            tags: attrs.get("tag").cloned().unwrap_or_default(),
+            commit_type: ctype,
+            branch: self.current.clone(),
+            parents: parent.map(|p| vec![p]).unwrap_or_default(),
+        });
+        Ok(())
+    }
+
+    fn branch(&mut self, toks: &[String], ln: usize, line: &str) -> ParseResult {
+        if toks.is_empty() {
+            return Err(err_r(ln, line, "GitGraph branch name cannot be empty"));
+        }
+        let name = strip_mermaid_quotes(&toks[0]);
+        if name.is_empty() {
+            return Err(err_r(ln, line, "GitGraph branch name cannot be empty"));
+        }
+        if self.heads.contains_key(&name) {
+            return Err(err_r(ln, line, &format!("Duplicate branch \"{name}\"")));
+        }
+        let attrs = parse_attributes(&toks[1..], ln, line, &["order"])?;
+        let order_raw = single(&attrs, "order", ln, line)?;
+        let order = match &order_raw {
+            None => None,
+            Some(v) => {
+                let n: i64 = v.parse().map_err(|_| {
+                    err_r(
+                        ln,
+                        line,
+                        "GitGraph branch order must be a non-negative integer",
+                    )
+                })?;
+                if n < 0 {
+                    return Err(err_r(
+                        ln,
+                        line,
+                        "GitGraph branch order must be a non-negative integer",
+                    ));
+                }
+                Some(n)
+            }
+        };
+        self.branches.push(GitGraphBranch {
+            name: name.clone(),
+            order,
+            head: None,
+        });
+        let head = self.current_head();
+        self.heads.insert(name.clone(), head);
+        self.current = name;
+        Ok(())
+    }
+
+    fn checkout(&mut self, op: &str, toks: &[String], ln: usize, line: &str) -> ParseResult {
+        if toks.len() != 1 {
+            return Err(err_r(
+                ln,
+                line,
+                &format!("GitGraph {op} requires one branch"),
+            ));
+        }
+        let name = strip_mermaid_quotes(&toks[0]);
+        if !self.heads.contains_key(&name) {
+            return Err(err_r(ln, line, &format!("Unknown branch \"{name}\"")));
+        }
+        self.current = name;
+        Ok(())
+    }
+
+    fn merge(&mut self, toks: &[String], ln: usize, line: &str) -> ParseResult {
+        if toks.is_empty() {
+            return Err(err_r(ln, line, "GitGraph merge requires a branch"));
+        }
+        let branch = strip_mermaid_quotes(&toks[0]);
+        if !self.heads.contains_key(&branch) {
+            return Err(err_r(ln, line, &format!("Unknown branch \"{branch}\"")));
+        }
+        if branch == self.current {
+            return Err(err_r(
+                ln,
+                line,
+                "GitGraph cannot merge a branch into itself",
+            ));
+        }
+        let cur_head = self.current_head();
+        let merged_head = self.heads.get(&branch).cloned().flatten();
+        let Some(cur_head) = cur_head else {
+            return Err(err_r(
+                ln,
+                line,
+                &format!("Branch \"{}\" has no commits", self.current),
+            ));
+        };
+        let Some(merged_head) = merged_head else {
+            return Err(err_r(
+                ln,
+                line,
+                &format!("Branch \"{branch}\" has no commits"),
+            ));
+        };
+        if cur_head == merged_head {
+            return Err(err_r(
+                ln,
+                line,
+                &format!("Branches already share head \"{merged_head}\""),
+            ));
+        }
+        let attrs = parse_attributes(&toks[1..], ln, line, &["id", "tag", "type"])?;
+        let id = self.commit_id(single(&attrs, "id", ln, line)?);
+        if self.ids.contains(&id) {
+            return Err(err_r(ln, line, &format!("Duplicate commit id \"{id}\"")));
+        }
+        let ctype = parse_commit_type(single(&attrs, "type", ln, line)?, ln, line)?;
+        self.push_commit(GitGraphCommit {
+            id,
+            message: None,
+            tags: attrs.get("tag").cloned().unwrap_or_default(),
+            commit_type: ctype,
+            branch: self.current.clone(),
+            parents: vec![cur_head, merged_head],
+        });
+        Ok(())
+    }
+
+    /// Branches with their final heads, in `orderBranches` order: main first, then unordered in creation
+    /// order, then ordered by (order, index).
+    fn ordered_branches(&mut self) -> Vec<GitGraphBranch> {
+        for b in self.branches.iter_mut() {
+            b.head = self.heads.get(&b.name).cloned().flatten();
+        }
+        let branches = &self.branches;
+        let mut unordered: Vec<GitGraphBranch> = Vec::new();
+        let mut ordered: Vec<(i64, usize, GitGraphBranch)> = Vec::new();
+        for (idx, b) in branches.iter().enumerate().skip(1) {
+            match b.order {
+                None => unordered.push(b.clone()),
+                Some(o) => ordered.push((o, idx, b.clone())),
+            }
+        }
+        let main = branches[0].clone();
+        let mut out = vec![main];
+        out.extend(unordered);
+        ordered.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        out.extend(ordered.into_iter().map(|(_, _, b)| b));
+        out
+    }
 }
 
 fn is_quoted(s: &str) -> bool {
