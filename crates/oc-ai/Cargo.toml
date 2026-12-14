@@ -26,6 +26,7 @@ url.workspace = true
 indexmap.workspace = true
 rand.workspace = true
 regex.workspace = true
+fancy-regex = "0.16"
 once_cell.workspace = true
 parking_lot.workspace = true
 dirs.workspace = true

@@ -95,7 +95,12 @@ pub(crate) fn encode_questions(questions: &[Object]) -> Result<Object, AIError> 
                 for (choice, key) in choices.iter().zip(keys) {
                     criteria.insert(
                         key,
-                        choice.get("description").cloned().unwrap_or(Value::Null),
+                        // `choice.description ?? ""` (v2.4.6 `system-one.ts:105`, #68743).
+                        choice
+                            .get("description")
+                            .filter(|d| !d.is_null())
+                            .cloned()
+                            .unwrap_or_else(|| json!("")),
                     );
                 }
                 json!({ "type": "choice", "instructions": instructions, "criteria": criteria })

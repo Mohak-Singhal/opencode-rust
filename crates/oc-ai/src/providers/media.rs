@@ -166,8 +166,7 @@ fn google_video(model_id: &str, s: &mut Settings) -> Result<VideoModel> {
     let auth = if keyless {
         auth::none()
     } else {
-        let credential = Credential::optional(api_key, "apiKey")
-            .or_else(Credential::env("GOOGLE_GENERATIVE_AI_API_KEY"));
+        let credential = crate::route::auth::key_credential(api_key, super::GOOGLE_API_KEY_ENV);
         auth::header("x-goog-api-key", credential)
     };
     let deployment = Deployment::new(auth, base, headers, body);
@@ -471,8 +470,7 @@ fn google(model_id: &str, s: &mut Settings) -> Result<ImageModel> {
     let base = s.string("baseURL");
     let headers = s.headers();
     let body = s.body();
-    let credential = Credential::optional(api_key, "apiKey")
-        .or_else(Credential::env("GOOGLE_GENERATIVE_AI_API_KEY"));
+    let credential = crate::route::auth::key_credential(api_key, super::GOOGLE_API_KEY_ENV);
     let deployment = Deployment::new(
         auth::header("x-goog-api-key", credential),
         base,
@@ -736,8 +734,7 @@ fn google_decision(model_id: &str, s: &mut Settings) -> Result<DecisionModel> {
     let base = s.string("baseURL");
     let headers = s.headers();
     let body = s.body();
-    let credential = Credential::optional(api_key, "apiKey")
-        .or_else(Credential::env("GOOGLE_GENERATIVE_AI_API_KEY"));
+    let credential = crate::route::auth::key_credential(api_key, super::GOOGLE_API_KEY_ENV);
     let route = google_decisions::route()
         .with_base_url(base)
         .with_auth(auth::header("x-goog-api-key", credential))
