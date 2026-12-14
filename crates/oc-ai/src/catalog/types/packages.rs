@@ -34,7 +34,7 @@ pub fn package_name(value: &str) -> String {
 
 /// Native `@opencode/ai/providers/*` entrypoints bundled with Core and loadable by name from config
 /// (`packages/core/src/provider.ts` `builtinPackages`) as chat packages; the image and decision entrypoints are
-/// in [`CATALOG_PACKAGES`] and load through [`super::resolve::from_catalog_media`]. The legacy hyphenated Vertex names and `amazon-bedrock-mantle` are not listed:
+/// in [`CATALOG_PACKAGES`] and load through [`crate::catalog::resolve::from_catalog_media`]. The legacy hyphenated Vertex names and `amazon-bedrock-mantle` are not listed:
 /// [`super::native::resolve`] rewrites them to the nested entrypoints, though the loader still accepts
 /// them.
 pub const BUILTIN_PACKAGES: &[&str] = &[
