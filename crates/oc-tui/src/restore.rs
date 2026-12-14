@@ -67,6 +67,7 @@ pub fn restore_now() {
     if let Some(t) = SAVED.get() {
         let fd = TTY.load(Ordering::SeqCst);
         if fd >= 0 {
+            // SAFETY: `t` is a termios previously filled by a successful `tcgetattr` on this same `fd` (checked >= 0 above).
             unsafe {
                 libc::tcsetattr(fd, libc::TCSANOW, t);
             }
@@ -78,6 +79,7 @@ pub fn restore_now() {
 fn out(bytes: &[u8]) {
     let mut rest = bytes;
     while !rest.is_empty() {
+        // SAFETY: `rest` is a live slice and the length passed is `rest.len()`.
         let n = unsafe { libc::write(libc::STDOUT_FILENO, rest.as_ptr().cast(), rest.len()) };
         if n <= 0 {
             if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
@@ -103,6 +105,7 @@ fn save_termios() {
     if SAVED.get().is_some() {
         return;
     }
+    // SAFETY: The raw libc calls below use stack locals; `t` is read only after `tcgetattr` succeeds, and `fd` is closed only if this block opened it.
     unsafe {
         let fd = if libc::isatty(libc::STDIN_FILENO) == 1 {
             libc::STDIN_FILENO
@@ -138,6 +141,7 @@ fn install() {
             signals.push(libc::SIGBUS);
         }
         for sig in signals {
+            // SAFETY: `old` and `act` are zeroed `sigaction` structs (a valid bit pattern) passed by valid pointers, and `on_signal` has the `extern "C" fn(c_int)` signature the handler slot expects.
             unsafe {
                 let mut old: libc::sigaction = std::mem::zeroed();
                 if libc::sigaction(sig, std::ptr::null(), &mut old) != 0
@@ -161,6 +165,7 @@ fn install() {
 #[cfg(unix)]
 extern "C" fn on_signal(sig: libc::c_int) {
     restore_now();
+    // SAFETY: `_exit`, `signal` and `raise` are plain libc calls with valid arguments.
     unsafe {
         match sig {
             libc::SIGINT => libc::_exit(130),
