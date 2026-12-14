@@ -3,7 +3,6 @@
 use super::protocol::{MediaResponse, MediaStreamResponse};
 use super::request::MediaCall;
 use crate::error::{AIError, HttpContext, TransportOperation, http_failure, http_status_message};
-use bytes::Bytes;
 use futures::StreamExt;
 use indexmap::IndexMap;
 

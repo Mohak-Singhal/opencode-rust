@@ -55,13 +55,13 @@ pub struct ResolveOptions {
 }
 
 impl ResolveOptions {
-    fn env(&self, name: &str) -> Option<String> {
+    pub(super) fn env(&self, name: &str) -> Option<String> {
         match &self.env {
             Some(f) => f(name),
             None => std::env::var(name).ok(),
         }
     }
-    fn supports_native_compaction(&self, route: &Route) -> bool {
+    pub(super) fn supports_native_compaction(&self, route: &Route) -> bool {
         match &self.native_compaction {
             Some(f) => f(route),
             None => route.protocol.id() == "openai-responses",

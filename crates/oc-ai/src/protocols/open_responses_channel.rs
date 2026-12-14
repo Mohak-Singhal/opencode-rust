@@ -30,7 +30,7 @@ use crate::route::websocket::{
     ChannelCheckpoint, ChannelCreate, ChannelDriver, ChannelMode, ChannelObservation,
 };
 #[cfg(test)]
-use continuation::{CheckpointValue, incremental, invariant, rejected};
+use continuation::{CheckpointValue, incremental};
 
 /// Fields to send next to `previous_response_id` on an incremental step, or `None` to send the step in
 /// full (`OpenResponsesContinuation.Shape`).

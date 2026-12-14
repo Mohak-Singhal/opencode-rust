@@ -24,7 +24,7 @@ use crate::protocols::tool_stream::{StreamKey, ToolStream};
 #[cfg(test)]
 use crate::types::LLMEvent;
 #[cfg(test)]
-use lark::{escape_lark_regex_slashes, minimum};
+use lark::escape_lark_regex_slashes;
 #[cfg(test)]
 use serde_json::json;
 

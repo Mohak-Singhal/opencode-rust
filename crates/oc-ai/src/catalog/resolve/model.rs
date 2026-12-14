@@ -4,7 +4,7 @@ use super::error::{InitializationPhase, ResolveError};
 use super::runtime::{NativePackages, PackageLoader, ResolveOptions};
 use crate::catalog::types::{
     ModelInfo, encoding, headers_to_object, is_aisdk, merge_headers, merge_overlay, model_settings,
-    native_settings, omit, package_name,
+    native_settings, omit, package_name, timeouts,
 };
 use crate::credentials::CredentialValue;
 use crate::json::Object;

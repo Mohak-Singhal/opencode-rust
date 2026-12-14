@@ -25,8 +25,6 @@ pub use models::{Endpoint, Route, auto_model, build, derive, route_for};
 #[cfg(test)]
 use super::types::Limit;
 #[cfg(test)]
-use models::{advertised, variants};
-#[cfg(test)]
 use serde_json::Value;
 
 pub const PROVIDER_ID: &str = "github-copilot";

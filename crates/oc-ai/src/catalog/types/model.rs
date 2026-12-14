@@ -60,7 +60,7 @@ pub struct PartialCapabilities {
     pub temperature: Option<bool>,
     /// `Config.Model.Reasoning` (models.dev v2 shape): rebuilds the variants.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reasoning: Option<super::config::ConfigReasoning>,
+    pub reasoning: Option<crate::catalog::config::ConfigReasoning>,
 }
 
 /// `Model.mergeCapabilities`: partial config capabilities over a base, defaulting unset fields.

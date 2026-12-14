@@ -6,7 +6,7 @@ use super::model::{native_credential_settings, prepare_provider_settings, with_v
 use super::runtime::{NativePackages, PackageLoader, ResolveOptions};
 use crate::catalog::types::{
     Activation, ModelInfo, ProviderInfo, headers_to_object, is_aisdk, merge_overlay,
-    model_settings, native_settings, omit, package_name, timeouts,
+    model_settings, native_settings, omit, package_name,
 };
 use crate::credentials::CredentialValue;
 use crate::error::ProviderConfigurationError;

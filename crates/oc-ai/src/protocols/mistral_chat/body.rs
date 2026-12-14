@@ -3,7 +3,7 @@
 use super::NAME;
 use super::lower::lower_messages;
 use crate::error::AIError;
-use crate::json::{Object, num};
+use crate::json::num;
 use crate::protocols::shared::{self, ToolChoiceMode, flatten_tool_request, match_tool_choice};
 use crate::types::*;
 use indexmap::IndexMap;
