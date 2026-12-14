@@ -196,7 +196,7 @@ pub struct UpdateInput {
 
 /// Ephemeral bus events (`persistent-pty.added` / `persistent-pty.removed`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(clippy::large_enum_variant)]
+#[allow(clippy::large_enum_variant)] // reason: boxing the large variant would change the public type
 pub enum BusEvent {
     Added {
         session_id: String,

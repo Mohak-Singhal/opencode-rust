@@ -48,7 +48,12 @@ pub enum Outbound {
 pub fn outbound(event: StreamEvent) -> Outbound {
     match event {
         StreamEvent::Output { data, .. } => Outbound::Binary(data),
-        other => Outbound::Text(other.to_ws_json().expect("non-output event").to_string()),
+        other => Outbound::Text(
+            other
+                .to_ws_json()
+                .expect("the Output variant was matched above")
+                .to_string(),
+        ),
     }
 }
 
