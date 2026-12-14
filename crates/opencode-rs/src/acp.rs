@@ -337,6 +337,136 @@ use protocol::{Attached, Caps, Catalog, Conn, TurnCtl, s};
 use tools::{completed_update, error_update, pending_tool_call, running_update};
 use turn::TurnState;
 
+/// Reads stdin lines on a blocking thread; an oversized message is reported as an `Err` and ends the reader.
+fn spawn_stdin_reader() -> mpsc::UnboundedReceiver<Result<String, String>> {
+    let (line_tx, line_rx) = mpsc::unbounded_channel::<Result<String, String>>();
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        let mut reader = std::io::BufReader::new(stdin.lock());
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if buf.len() > MAX_MESSAGE_BYTES {
+                        let _ = line_tx.send(Err(format!(
+                            "incoming message exceeded the {} MiB limit",
+                            MAX_MESSAGE_BYTES / 1024 / 1024
+                        )));
+                        return;
+                    }
+                    let line = String::from_utf8_lossy(&buf).trim().to_string();
+                    if !line.is_empty() {
+                        let _ = line_tx.send(Ok(line));
+                    }
+                }
+            }
+        }
+    });
+    line_rx
+}
+
+/// Polls the standalone server process and describes how it exited.
+async fn wait_for_server_exit(standalone: Arc<Mutex<Standalone>>) -> String {
+    loop {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let status = standalone.lock().child_mut().try_wait();
+        match status {
+            Ok(Some(s)) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::ExitStatusExt;
+                    if let Some(sig) = s.signal() {
+                        return format!("signal {}", crate::service::signal_name(sig));
+                    }
+                }
+                return format!("code {}", s.code().unwrap_or(1));
+            }
+            Ok(None) => {}
+            Err(e) => return e.to_string(),
+        }
+    }
+}
+
+/// Handles stdin lines until they end (`None`) or one fails (`Some(reason)`).
+async fn read_messages(
+    agent: &Arc<Agent>,
+    line_rx: &mut mpsc::UnboundedReceiver<Result<String, String>>,
+) -> Option<String> {
+    while let Some(line) = line_rx.recv().await {
+        let line = match line {
+            Ok(l) => l,
+            Err(e) => return Some(e),
+        };
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+            agent.conn.send(&json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "Parse error"}}));
+            continue;
+        };
+        handle_message(agent, msg);
+    }
+    None
+}
+
+/// Routes one parsed JSON-RPC message: requests run on their own task, notifications cancel turns, responses
+/// complete pending outgoing requests.
+fn handle_message(agent: &Arc<Agent>, msg: Value) {
+    let method = msg.get("method").and_then(Value::as_str).map(String::from);
+    let id = msg.get("id").cloned();
+    match (method, id) {
+        (Some(method), Some(id)) => {
+            let agent = agent.clone();
+            let params = msg.get("params").cloned().unwrap_or(json!({}));
+            tokio::spawn(async move {
+                let result = agent.handle(&method, params, &id).await;
+                let ok = result.is_ok();
+                agent.conn.respond(&id, result);
+                if let Some(responded) = agent.responded.lock().remove(&id.to_string()) {
+                    let _ = responded.send(true);
+                }
+                let after = AFTER.lock().remove(&id.to_string());
+                if ok && let Some((sid, catalog)) = after {
+                    agent.after_attach(&sid, &catalog);
+                }
+            });
+        }
+        (Some(method), None) => {
+            let params = msg.get("params").cloned().unwrap_or(Value::Null);
+            match method.as_str() {
+                "session/cancel" => {
+                    let a = agent.clone();
+                    let sid = s(&params, "sessionId").to_string();
+                    tokio::spawn(async move { a.cancel_turn(&sid, false).await });
+                }
+                "$/cancel_request" => {
+                    let rid = params
+                        .get("requestId")
+                        .cloned()
+                        .unwrap_or(Value::Null)
+                        .to_string();
+                    let sid = agent.prompt_requests.lock().get(&rid).cloned();
+                    if let Some(sid) = sid {
+                        let a = agent.clone();
+                        tokio::spawn(async move { a.cancel_turn(&sid, false).await });
+                    }
+                }
+                _ => {}
+            }
+        }
+        (None, Some(id)) => {
+            if let Some(n) = id.as_i64()
+                && let Some(tx) = agent.conn.pending.lock().remove(&n)
+            {
+                let _ = tx.send(match msg.get("error") {
+                    Some(e) => Err(e.clone()),
+                    None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
+                });
+            }
+        }
+        (None, None) => {}
+    }
+}
+
 pub async fn run(global: &Global, input: &Input) -> anyhow::Result<i32> {
     if input.flag("login") {
         return Ok(crate::commands::auth::handle(
@@ -372,123 +502,10 @@ pub async fn run(global: &Global, input: &Input) -> anyhow::Result<i32> {
     });
     tokio::spawn(watch_events(agent.clone()));
 
-    // stdin reader (blocking thread)
-    let (line_tx, mut line_rx) = mpsc::unbounded_channel::<Result<String, String>>();
-    std::thread::spawn(move || {
-        let stdin = std::io::stdin();
-        let mut reader = std::io::BufReader::new(stdin.lock());
-        let mut buf = Vec::new();
-        loop {
-            buf.clear();
-            match reader.read_until(b'\n', &mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    if buf.len() > MAX_MESSAGE_BYTES {
-                        let _ = line_tx.send(Err(format!(
-                            "incoming message exceeded the {} MiB limit",
-                            MAX_MESSAGE_BYTES / 1024 / 1024
-                        )));
-                        return;
-                    }
-                    let line = String::from_utf8_lossy(&buf).trim().to_string();
-                    if !line.is_empty() {
-                        let _ = line_tx.send(Ok(line));
-                    }
-                }
-            }
-        }
-    });
+    let mut line_rx = spawn_stdin_reader();
 
-    let exited = {
-        let standalone = standalone.clone();
-        async move {
-            loop {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                let status = standalone.lock().child_mut().try_wait();
-                match status {
-                    Ok(Some(s)) => {
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::process::ExitStatusExt;
-                            if let Some(sig) = s.signal() {
-                                return format!("signal {}", crate::service::signal_name(sig));
-                            }
-                        }
-                        return format!("code {}", s.code().unwrap_or(1));
-                    }
-                    Ok(None) => {}
-                    Err(e) => return e.to_string(),
-                }
-            }
-        }
-    };
-    let read = async {
-        while let Some(line) = line_rx.recv().await {
-            let line = match line {
-                Ok(l) => l,
-                Err(e) => return Some(e),
-            };
-            let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-                conn.send(&json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "Parse error"}}));
-                continue;
-            };
-            let method = msg.get("method").and_then(Value::as_str).map(String::from);
-            let id = msg.get("id").cloned();
-            match (method, id) {
-                (Some(method), Some(id)) => {
-                    let agent = agent.clone();
-                    let params = msg.get("params").cloned().unwrap_or(json!({}));
-                    tokio::spawn(async move {
-                        let result = agent.handle(&method, params, &id).await;
-                        let ok = result.is_ok();
-                        agent.conn.respond(&id, result);
-                        if let Some(responded) = agent.responded.lock().remove(&id.to_string()) {
-                            let _ = responded.send(true);
-                        }
-                        let after = AFTER.lock().remove(&id.to_string());
-                        if ok && let Some((sid, catalog)) = after {
-                            agent.after_attach(&sid, &catalog);
-                        }
-                    });
-                }
-                (Some(method), None) => {
-                    let params = msg.get("params").cloned().unwrap_or(Value::Null);
-                    match method.as_str() {
-                        "session/cancel" => {
-                            let a = agent.clone();
-                            let sid = s(&params, "sessionId").to_string();
-                            tokio::spawn(async move { a.cancel_turn(&sid, false).await });
-                        }
-                        "$/cancel_request" => {
-                            let rid = params
-                                .get("requestId")
-                                .cloned()
-                                .unwrap_or(Value::Null)
-                                .to_string();
-                            let sid = agent.prompt_requests.lock().get(&rid).cloned();
-                            if let Some(sid) = sid {
-                                let a = agent.clone();
-                                tokio::spawn(async move { a.cancel_turn(&sid, false).await });
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                (None, Some(id)) => {
-                    if let Some(n) = id.as_i64()
-                        && let Some(tx) = conn.pending.lock().remove(&n)
-                    {
-                        let _ = tx.send(match msg.get("error") {
-                            Some(e) => Err(e.clone()),
-                            None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
-                        });
-                    }
-                }
-                (None, None) => {}
-            }
-        }
-        None
-    };
+    let exited = wait_for_server_exit(standalone.clone());
+    let read = read_messages(&agent, &mut line_rx);
     let failure = tokio::select! {
         f = read => f,
         reason = exited => Some(format!("server exited unexpectedly ({reason})")),
