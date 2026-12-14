@@ -1,6 +1,19 @@
 //! Call dispatch, argument evaluation, and function invocation.
 
-use super::*;
+use std::rc::Rc;
+
+use futures::future::LocalBoxFuture;
+
+use super::analysis::{pattern_names, uses_arguments};
+use super::{Completion, Frame, callee_description, located, tool_call};
+use crate::ast::{Expr, ExprOrSpread, Function, FunctionBody, FunctionKind, Loc, Pat};
+use crate::interp::errors::{JsResult, Thrown, locate, range_error, type_error, type_error_at};
+use crate::interp::function::Closure;
+use crate::interp::limits::MAX_CALL_DEPTH;
+use crate::interp::{Binding, Env, iteration, new_env};
+use crate::object;
+use crate::object::{HIDDEN, Obj, ObjKind, define};
+use crate::value::Value;
 
 impl Frame {
     /// The single dispatch for every invocation: call expressions and callbacks share it.

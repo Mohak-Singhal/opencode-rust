@@ -1,6 +1,15 @@
 //! Destructuring patterns for declarations, assignments, and parameters.
 
-use super::*;
+use futures::future::LocalBoxFuture;
+
+use super::{BindMode, EvKey, Frame, MemberRef};
+use crate::ast::{Expr, LitValue, Loc, ObjectPatMember, Pat};
+use crate::interp::coerce::coerce_to_string;
+use crate::interp::errors::{JsResult, type_error_at, unsupported_syntax};
+use crate::interp::{Env, iteration};
+use crate::object;
+use crate::object::Obj;
+use crate::value::{JsStr, PropKey, Value};
 
 impl Frame {
     pub(super) fn declare_pattern<'a>(

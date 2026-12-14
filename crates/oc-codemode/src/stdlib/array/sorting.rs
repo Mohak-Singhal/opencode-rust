@@ -1,7 +1,16 @@
 //! `Array.prototype.sort` and the shared [`sort_array`]: built-in string ordering or a stable merge sort with a
 //! comparator.
 
-use super::*;
+use std::rc::Rc;
+
+use futures::future::LocalBoxFuture;
+
+use crate::interp::callback::{Callback, apply_collection_callback};
+use crate::interp::coerce::{Hint, coerce_to_string, to_primitive};
+use crate::interp::errors::{JsResult, invalid_data};
+use crate::interp::references::is_opaque;
+use crate::interp::{Rt, Site};
+use crate::value::{JsStr, Value};
 
 fn merge_sort(
     rt: Rt,

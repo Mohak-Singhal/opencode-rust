@@ -1,7 +1,16 @@
 //! The shared callback methods (`map`, `filter`, `find*`, `some`, `every`, `forEach`, `reduce*`) over an
 //! [`Elements`] accessor set; see the parent module docs.
 
-use super::*;
+use std::rc::Rc;
+
+use futures::future::LocalBoxFuture;
+
+use crate::interp::callback::{Callback, apply_collection_callback};
+use crate::interp::errors::{JsResult, type_error};
+use crate::interp::function::{Method, NResult, arg, method};
+use crate::interp::{Rt, Site};
+use crate::object::Obj;
+use crate::value::Value;
 
 /// How [`callback_methods`] reads its receiver; see the module docs.
 pub type ReceiverFn = dyn Fn(&Value, &str) -> JsResult<Obj>;

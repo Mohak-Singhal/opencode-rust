@@ -1,6 +1,6 @@
 //! Parsing a program with the interpreter's parser options and turning parse errors into diagnostics.
 
-use super::*;
+use crate::interp::errors::{Diagnostic, DiagnosticKind};
 
 /// `parseProgram`: acorn with `allowImportExportEverywhere` (imports bind globals by module name; scripts keep
 /// sloppy-mode semantics), and a top-level export is a located `ParseError`.

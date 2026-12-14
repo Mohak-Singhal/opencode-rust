@@ -1,6 +1,14 @@
 //! The methods handed to the host Buffer: number reads and writes, swaps, search, `write`, `fill`, `copy`, and `compare`.
 
-use super::*;
+use super::args::{
+    Arg, arg_at, bounds_error, check_bounds, index, integer_arg, invalid_type, number_arg,
+    number_text, offset_or_zero, out_of_range, received, to_number,
+};
+use super::codecs::{encode, hex_decode, utf8_chars};
+use super::{Encoding, MAX_LENGTH, fail, unknown_encoding};
+use crate::interp::errors::{ErrorType, JsResult};
+use crate::object::{BytesData, to_uint8};
+use crate::value::Value;
 
 /// What a host method gives back: the receiver itself, or a value.
 pub(super) enum Out {

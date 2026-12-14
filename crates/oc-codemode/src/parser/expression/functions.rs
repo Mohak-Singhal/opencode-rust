@@ -1,6 +1,13 @@
 //! Function and arrow-function expressions, function bodies, and parameter checks.
 
-use super::*;
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use super::{FUNC_HANGING_STATEMENT, FUNC_NULLABLE_ID, FUNC_STATEMENT, is_simple_param_list};
+use crate::ast::{Block, Expr, Function, FunctionBody, FunctionKind, Ident, Pat};
+use crate::parser::node::{ArrowParam, InFor};
+use crate::parser::state::{BIND_OUTSIDE, BIND_VAR, Parser, Pos, R, SCOPE_ARROW, function_flags};
+use crate::parser::tokentype::TT;
 
 impl Parser {
     /// Parses a function declaration or expression (after the `function` keyword).

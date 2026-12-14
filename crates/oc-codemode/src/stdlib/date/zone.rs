@@ -1,7 +1,12 @@
 //! The host's local time zone: UTC offsets (chrono reads `TZ` or the system zone, like the host engine) and
 //! zone display names.
 
-use super::*;
+use chrono::{DateTime, Local, LocalResult, Offset, TimeZone};
+
+use super::{
+    MAX_TIME, MS_PER_DAY, MS_PER_MINUTE, MS_PER_SECOND, day, day_from_year, fields, is_leap,
+    make_date, make_day, month_start, year_from_time,
+};
 
 /// chrono's calendar ends near year ±262143; times beyond it shift by whole 400-year Gregorian cycles, which keep the
 /// calendar (and so the zone's recurring rules) identical.

@@ -1,6 +1,22 @@
 //! Expression evaluation: operators, assignment, calls, literals, and templates.
 
-use super::*;
+use futures::future::LocalBoxFuture;
+
+use super::operators::{apply_binary_operator, is_primitive_operator};
+use super::{EvKey, Frame, MemberRef, callee_description, instanceof_value, literal, literal_key};
+use crate::ast::{
+    AssignOp, BinaryOp, Expr, ExprOrSpread, LitValue, Loc, LogicalOp, Member, ObjectMember, Pat,
+    PropKind, Template, UnaryOp, UpdateOp,
+};
+use crate::interp::coerce::{Hint, coerce_to_number, coerce_to_string, to_primitive};
+use crate::interp::errors::{
+    JsResult, Thrown, invalid_data_at, locate, type_error_at, unsupported_syntax,
+};
+use crate::interp::limits::check_string_length;
+use crate::interp::{Env, iteration};
+use crate::object;
+use crate::object::{FROZEN, Obj, ObjKind, define, has};
+use crate::value::{JsStr, Sym, Value};
 
 impl Frame {
     pub fn eval<'a>(&'a self, env: &'a Env, node: &'a Expr) -> LocalBoxFuture<'a, JsResult<Value>> {

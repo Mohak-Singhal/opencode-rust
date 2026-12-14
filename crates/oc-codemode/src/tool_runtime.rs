@@ -5,32 +5,23 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value as Json, json};
+use serde_json::Value as Json;
 
-use crate::data::{from_json, quote};
-use crate::host::HostValue;
-use crate::host::{CallResult, Host, ToolCallError, ToolInvocation};
-use crate::interp::extensions::Crossed;
-use futures::future::LocalBoxFuture;
+use crate::data::quote;
+use crate::host::Host;
 
-use crate::ast::Loc;
-use crate::interp::errors::{DiagnosticKind, JsResult, Thrown, locate, tool_runtime_error};
-use crate::interp::runner::Resolving;
-use crate::interp::{Rt, Site};
+use crate::interp::errors::{DiagnosticKind, JsResult, tool_runtime_error};
 use crate::tool_schema::{
-    StringParameter, ToolSchema, input_properties, is_empty_input, is_identifier_segment,
-    output_typescript, schema_to_typescript, string_parameter,
+    StringParameter, ToolSchema, is_empty_input, is_identifier_segment, output_typescript,
+    schema_to_typescript, string_parameter,
 };
-use crate::value::Value;
 
 mod calls;
 mod prepared;
 mod ranking;
 
-use calls::decode_search_input;
 pub use calls::{SEARCH_SUGGESTION, host_to_json, run_search, start_tool};
-use prepared::canonical_segments;
-use ranking::{WordIndex, split_words};
+use ranking::WordIndex;
 
 /// One schema-described tool exposed to programs as `tools.<path>`.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

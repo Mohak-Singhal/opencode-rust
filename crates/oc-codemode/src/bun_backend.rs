@@ -3,35 +3,21 @@
 
 use serde::Serialize;
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Command, Stdio};
-use std::sync::{
-    Arc, Mutex, OnceLock,
-    atomic::{AtomicBool, Ordering},
-    mpsc,
-};
+use std::path::PathBuf;
+use std::process::ChildStdin;
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value as Json;
-use tokio::runtime::Handle;
 
-use crate::codemode::{ExecResult, ResolvedLimits, ToolCall};
-use crate::host::{Extension, Host};
-use crate::interp::errors::{Diagnostic, DiagnosticKind};
-use crate::tool_runtime::{Prepared, ToolEntry};
-use crate::worker_rpc::{execute_extension_getter, execute_extension_rpc, execute_tool_rpc};
+use crate::tool_runtime::ToolEntry;
 
 mod ops;
 mod process;
 mod wire;
 
 pub(crate) use ops::{execute, execute_op_raw};
-use process::{
-    can_keep_worker, spawn_worker, take_reusable_worker, worker_cpu_limit_seconds, worker_rusage,
-};
-use wire::{b64_encode, decode_result, encode_extensions, failure, write_json_line};
 
 static NEXT_REQ_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 

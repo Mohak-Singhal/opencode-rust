@@ -1,18 +1,11 @@
 //! Spec analysis: references, directional (`readOnly`/`writeOnly`) projection, schema normalization, parameters,
 //! bodies, responses, operation paths, servers, and security. Port of `openapi/spec.ts`.
 
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::collections::HashSet;
 
-use serde_json::{Map, Value as Json, json};
+use serde_json::{Map, Value as Json};
 
-use super::json_schema::{from_schema_open_api_3_0, from_schema_open_api_3_1};
-use super::types::{
-    ApiKeyLocation, Body, BodyMode, InputField, InputLocation, OpenApiError, ParameterStyle,
-    Parsed, SecurityRequirement, SecurityScheme,
-};
-use crate::data::js_ordered;
+use super::types::{Body, InputField, InputLocation, ParameterStyle};
 
 mod directional;
 mod operations;

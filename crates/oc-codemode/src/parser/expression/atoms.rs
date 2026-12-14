@@ -1,6 +1,12 @@
 //! Atomic expressions: literals, `import(...)`, parenthesized expressions, `new`, and template literals.
 
-use super::*;
+use std::rc::Rc;
+
+use super::is_simple_assign_target;
+use crate::ast::{Expr, Lit, LitValue, Template, TemplateElement};
+use crate::parser::node::{ArrowParam, InFor};
+use crate::parser::state::{DestructuringErrors, Parser, R, TokVal};
+use crate::parser::tokentype::{Ctx, TT};
 
 impl Parser {
     /// Parses an atomic expression.

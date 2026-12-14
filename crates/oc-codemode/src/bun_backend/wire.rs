@@ -1,6 +1,15 @@
 //! The worker wire format: decoding results, encoding extensions, and writing JSON lines.
 
-use super::*;
+use std::io::Write;
+use std::sync::Arc;
+
+use serde::Serialize;
+use serde_json::Value as Json;
+
+use super::ExtensionDefinition;
+use crate::codemode::{ExecResult, ToolCall};
+use crate::host::Extension;
+use crate::interp::errors::{Diagnostic, DiagnosticKind};
 
 pub(super) fn decode_result(value: Json) -> ExecResult {
     let logs = value.get("logs").and_then(Json::as_array).map(|items| {

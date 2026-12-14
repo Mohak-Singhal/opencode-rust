@@ -1,6 +1,18 @@
 //! `RegExp.escape` and the `RegExp` global with its prototype accessors and methods.
 
-use super::*;
+use std::rc::Rc;
+
+use super::RegExpData;
+use super::compile::{construct_regexp, regexp_data};
+use super::matching::{exec_raw, match_to_value};
+use crate::interp::Rt;
+use crate::interp::coerce::coerce_to_string;
+use crate::interp::errors::{JsResult, type_error};
+use crate::interp::function::{
+    NResult, NativeFn, arg, constructor, method, methods, prototype_from, receiver,
+};
+use crate::object::{Obj, ObjKind, define_accessor};
+use crate::value::{JsStr, Value};
 
 fn is_escape_whitespace(c: u32) -> bool {
     matches!(

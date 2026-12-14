@@ -1,6 +1,11 @@
 //! Expression lists, identifiers and reserved-word checks, `yield`, `await`, and directive prologues.
 
-use super::*;
+use std::rc::Rc;
+
+use crate::ast::{Expr, ExprOrSpread, Ident, Lit, LitValue, Stmt};
+use crate::parser::node::InFor;
+use crate::parser::state::{DestructuringErrors, Parser, R, SCOPE_VAR};
+use crate::parser::tokentype::TT;
 
 impl Parser {
     /// Parses a comma-separated expression list up to `close` (which it consumes).

@@ -19,12 +19,8 @@
 
 use std::rc::Rc;
 
-use futures::future::LocalBoxFuture;
-
 use crate::interp::callback::{Callback, apply_collection_callback, invoke};
-use crate::interp::coerce::{
-    Hint, coerce_to_integer, coerce_to_string, to_primitive, with_primitives,
-};
+use crate::interp::coerce::{Hint, coerce_to_integer, coerce_to_string, with_primitives};
 use crate::interp::errors::{JsResult, invalid_data, range_error, type_error};
 use crate::interp::function::{
     Method, NResult, NativeFn, arg, constructor, method, methods, prototype_from, receiver,
@@ -33,7 +29,7 @@ use crate::interp::iteration::{self, ArrayCursor, Mode, iterator_object, preserv
 use crate::interp::limits::{
     MAX_ARRAY_LENGTH, MAX_STRING_LENGTH, check_array_length, check_string_length,
 };
-use crate::interp::references::{is_opaque, reject_circular_insertion};
+use crate::interp::references::reject_circular_insertion;
 use crate::interp::{Rt, Site, describe_value};
 use crate::object::{HIDDEN, Obj, ObjKind, define, get, get_str, index_key, reject_addition};
 use crate::value::{JsStr, PropKey, Sym, Value};

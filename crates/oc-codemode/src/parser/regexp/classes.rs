@@ -1,6 +1,10 @@
 //! Character classes and `v`-mode class sets, plus the hex, decimal, and octal digit readers escapes share.
 
-use super::*;
+use super::{
+    BACKSLASH, CharSet, R, State, hex_to_int, is_class_set_reserved_double_punctuator_character,
+    is_class_set_reserved_punctuator, is_class_set_syntax_character, is_decimal_digit,
+    is_hex_digit, is_octal_digit, raise,
+};
 
 impl State<'_> {
     pub(super) fn eat_character_class(&mut self) -> R<bool> {

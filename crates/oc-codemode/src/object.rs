@@ -6,9 +6,8 @@ use std::rc::{Rc, Weak};
 
 use indexmap::IndexMap;
 
-use crate::interp::errors::{JsResult, PendingThrow, type_error};
-use crate::interp::limits::check_array_length;
-use crate::value::{JsStr, PropKey, Sym, Value};
+use crate::interp::errors::{JsResult, PendingThrow};
+use crate::value::{PropKey, Value};
 
 mod properties;
 

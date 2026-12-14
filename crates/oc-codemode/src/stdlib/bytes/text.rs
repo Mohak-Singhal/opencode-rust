@@ -1,6 +1,19 @@
 //! `TextEncoder` and `TextDecoder`: UTF-8 encoding, and streaming UTF-8 decoding with per-object decoder state.
 
-use super::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+
+use super::{bytes_obj, view_of};
+use crate::interp::coerce::coerce_to_string;
+use crate::interp::errors::{JsResult, range_error, type_error};
+use crate::interp::function::{
+    NResult, NativeFn, arg, constructor, method, methods, prototype_from, receiver, requires_new,
+};
+use crate::interp::limits::check_array_length;
+use crate::interp::{Rt, describe_value};
+use crate::object::{Getter, HIDDEN, Obj, ObjData, define, define_accessor, get};
+use crate::value::{JsStr, PropKey, Sym, Value};
 
 pub fn text_encoder_global(rt: &Rt) -> Value {
     let proto = rt.builtins.text_encoder.clone();

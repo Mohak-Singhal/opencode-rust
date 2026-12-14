@@ -1,6 +1,6 @@
 //! Character classes: Yarr's range state machine outside v-mode, and v-mode class sets and string disjunctions.
 
-use super::*;
+use super::{ClassAtom, ClassState, ErrorCode, MAX_NESTING, Parser, R, ch};
 
 impl Parser<'_> {
     /// `[...]` outside v-mode, with Yarr's range state machine.

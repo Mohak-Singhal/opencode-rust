@@ -4,21 +4,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use futures::future::LocalBoxFuture;
-
-use super::coerce::{Hint, coerce_to_number, coerce_to_string, to_primitive};
+use super::coerce::coerce_to_string;
 use super::errors::*;
-use super::function::{Closure, FuncImpl, NResult, make_function};
-use super::generators::{GeneratorHandle, ReqKind, suspend_body};
-use super::iteration::{self, builtin_cursor};
-use super::limits::{MAX_CALL_DEPTH, check_string_length};
-use super::references::reject_circular_insertion;
-use super::{Binding, Env, Rt, Site, new_env};
+use super::function::NResult;
+use super::generators::GeneratorHandle;
+use super::{Rt, Site};
 use crate::ast::*;
-use crate::object::{
-    self, FROZEN, HIDDEN, Obj, ObjKind, define, get_with_receiver, has, has_prototype, record,
-    remove, set,
-};
+use crate::object;
+use crate::object::{Obj, ObjKind, has_prototype, record};
 use crate::value::{JsStr, PropKey, Sym, ToolRef, Value};
 
 mod analysis;
@@ -33,8 +26,6 @@ mod statements;
 mod yielding;
 
 pub use analysis::collect_pattern_names;
-use analysis::{collect_var_names, pattern_names, uses_arguments};
-use operators::is_primitive_operator;
 pub use operators::{apply_binary_operator, js_mod, js_pow};
 
 /// A statement's completion.

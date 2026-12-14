@@ -8,9 +8,6 @@
 //! with JavaScript numbers, and long digit runs lose precision or overflow to `Infinity` the same way here.
 
 use super::chars::{is_identifier_char, is_identifier_start};
-use super::unicode_data::{
-    BINARY_PROPERTIES, BINARY_PROPERTIES_OF_STRINGS, GENERAL_CATEGORY_VALUES, SCRIPT_VALUES,
-};
 use std::collections::HashMap;
 
 mod classes;

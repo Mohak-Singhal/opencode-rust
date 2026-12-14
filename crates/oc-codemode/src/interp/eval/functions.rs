@@ -1,6 +1,16 @@
 //! Function and class value creation, class fields, and class construction.
 
-use super::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use super::{Frame, class_key_expr, field_assignment, literal_key};
+use crate::ast::{Block, Class, Expr, Function, FunctionBody, FunctionKind, Loc, Pat, PropKind};
+use crate::interp::errors::{JsResult, type_error_at, unsupported_syntax};
+use crate::interp::function::{Closure, FuncImpl, make_function};
+use crate::interp::{Binding, Env, new_env};
+use crate::object;
+use crate::object::{HIDDEN, Obj, ObjKind, define};
+use crate::value::{PropKey, Value};
 
 impl Frame {
     pub(super) fn create_function(

@@ -1,6 +1,8 @@
 //! The host Buffer's text codecs: encoding strings to bytes, decoding bytes to strings, and `inspect` output.
 
-use super::*;
+use super::Encoding;
+use crate::stdlib::bytes::encode_base64;
+use crate::value::JsStr;
 
 /// A string's bytes in an encoding (`Buffer.from(string, encoding)`).
 pub fn encode(units: &[u16], enc: Encoding) -> Vec<u8> {

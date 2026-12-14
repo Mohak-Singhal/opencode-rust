@@ -1,6 +1,20 @@
 //! The JavaScriptCore context wrapper: global context lifetime, property access, evaluation, and JSON round-trips.
 
-use super::*;
+use std::ffi::CString;
+use std::ptr;
+use std::rc::Rc;
+
+use objc2_javascript_core::{
+    JSClassCreate, JSClassRef, JSClassRelease, JSContextRef, JSEvaluateScript,
+    JSGlobalContextCreate, JSGlobalContextRef, JSGlobalContextRelease, JSObjectCallAsFunction,
+    JSObjectMake, JSObjectRef, JSObjectSetProperty, JSStringCreateWithUTF8CString,
+    JSStringGetMaximumUTF8CStringSize, JSStringGetUTF8CString, JSStringRef, JSStringRelease,
+    JSValueCreateJSONString, JSValueMakeFromJSONString, JSValueRef, kJSClassDefinitionEmpty,
+};
+use serde_json::Value as Json;
+
+use super::natives::{call_native, finalize_native};
+use super::{Bridge, FunctionData, Target};
 
 pub(super) struct Runtime {
     pub(super) context: JSGlobalContextRef,

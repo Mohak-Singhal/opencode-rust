@@ -1,6 +1,14 @@
 //! Node's argument checks and error texts for Buffer methods (each error carries Node's `code`).
 
-use super::*;
+use std::rc::Rc;
+
+use super::fail;
+use super::global::utf8_text;
+use crate::interp::coerce::coerce_to_number;
+use crate::interp::errors::{ErrorType, JsResult, Thrown, type_error};
+use crate::number;
+use crate::object::BytesData;
+use crate::value::{JsStr, Value};
 
 /// A value as it reaches a host Buffer method (upstream `argument`).
 #[derive(Clone)]

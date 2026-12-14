@@ -1,6 +1,25 @@
 //! The isolated worker subprocess: spawning it under a CPU limit, and its stdio entry point.
 
-use super::*;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use rand::RngCore;
+use serde_json::{Value as Json, json};
+use tokio::runtime::Handle;
+
+use super::in_process::execute;
+use super::{
+    MAX_CRYPTO_RANDOM_BYTES, WorkerChild, WorkerMessage, WorkerRequest, WorkerResponse, failure,
+};
+use crate::codemode::{ExecResult, ResolvedLimits};
+use crate::host::Host;
+use crate::interp::errors::{Diagnostic, DiagnosticKind};
+use crate::tool_runtime::Prepared;
+use crate::worker_rpc::execute_tool_rpc;
 
 fn worker_executable() -> Result<std::path::PathBuf, String> {
     if let Some(path) = std::env::var_os("OPENCODE_RS_CODEMODE_JSC_WORKER") {

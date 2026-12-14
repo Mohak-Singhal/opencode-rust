@@ -6,32 +6,19 @@
 //! offset. `Date.parse` follows the host engine (Bun ships V8's date parser): ES5 ISO strings first, then the legacy
 //! heuristics for RFC 2822, `toString`, `M/D/Y`, and month-name forms.
 
-use std::cmp::Ordering;
 use std::rc::Rc;
-
-use chrono::{
-    DateTime, Datelike, FixedOffset, Local, LocalResult, NaiveDate, Offset, TimeZone, Timelike,
-};
-use chrono_tz::Tz;
-use icu_datetime::{
-    DateTimeFormatter, DateTimeFormatterPreferences,
-    fieldsets::builder::{DateFields, FieldSetBuilder, ZoneStyle},
-    options::{Alignment, Length, SubsecondDigits, TimePrecision, YearStyle},
-};
-use icu_locale_core::Locale;
-use writeable::Writeable;
 
 use crate::interp::coerce::{
     Hint, coerce_to_number, coerce_to_string, obj_to_string, to_primitive,
 };
-use crate::interp::errors::{JsResult, range_error, type_error};
+use crate::interp::errors::{JsResult, range_error};
 use crate::interp::function::{
     Method, NResult, NativeFn, arg, constructor, method, methods, prototype_from, receiver,
 };
 use crate::interp::{Rt, Site};
 use crate::object::{Obj, ObjKind, get};
 use crate::stdlib::number::to_number;
-use crate::value::{PropKey, Value};
+use crate::value::Value;
 
 mod format;
 mod parse;
@@ -42,7 +29,6 @@ use format::{date_string, locale_string, time_string, utc_string};
 pub use format::{iso_string, to_display};
 pub use parse::parse;
 pub use zone::{local_time, utc};
-use zone::{offset_at_utc, zone_name};
 
 // ---------------------------------------------------------------------------------------------------------------
 // Time-value algebra (ECMA-262 §21.4.1).

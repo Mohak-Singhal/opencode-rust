@@ -1,6 +1,6 @@
 //! Escapes: unicode escapes, property escapes, atom and character escapes, and escapes inside classes.
 
-use super::*;
+use super::{ClassAtom, ErrorCode, Parser, R, Token, ch, hex_value, is_syntax_char, property_kind};
 
 impl Parser<'_> {
     /// After `\u`: `{hex}` (when allowed) or four hex digits, joining an escaped surrogate pair in Unicode mode.

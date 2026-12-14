@@ -1,6 +1,20 @@
 //! Conversions between JavaScriptCore values, JSON, and host values.
 
-use super::*;
+use std::ptr;
+use std::rc::Rc;
+
+use objc2_javascript_core::{
+    JSContextRef, JSObjectMake, JSObjectMakeArray, JSObjectMakeDate, JSObjectMakeError,
+    JSObjectMakeRegExp, JSObjectRef, JSObjectSetProperty, JSValueIsUndefined, JSValueMakeBoolean,
+    JSValueMakeFromJSONString, JSValueMakeNumber, JSValueMakeString, JSValueMakeUndefined,
+    JSValueRef,
+};
+use serde_json::{Value as Json, json};
+
+use super::natives::host_error_text;
+use super::runtime::{JsString, stringify_value, wrap_promise};
+use super::{Bridge, FunctionData, Target};
+use crate::host::{HostKey, HostProperty, HostValue};
 
 pub(super) fn js_to_host(context: JSContextRef, value: JSValueRef) -> Result<HostValue, String> {
     if unsafe { JSValueIsUndefined(context, value) } {

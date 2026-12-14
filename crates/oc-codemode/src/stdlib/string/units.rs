@@ -1,7 +1,12 @@
 //! UTF-16 code-unit algorithms behind `String.prototype`: indexing, case mapping, trimming, padding, splitting, and
 //! `replace` templates.
 
-use super::*;
+use unicode_normalization::UnicodeNormalization;
+
+use crate::interp::limits::MAX_ARRAY_LENGTH;
+use crate::number::to_integer_or_infinity;
+use crate::stdlib::regexp::get_substitution;
+use crate::value::{JsStr, Value};
 
 /// A relative index (`slice`, `at`): negative counts from the end; clamped to `0..=len`.
 pub(super) fn relative(n: f64, len: usize) -> usize {

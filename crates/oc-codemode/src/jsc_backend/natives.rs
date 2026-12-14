@@ -1,6 +1,27 @@
 //! Native callbacks installed in the JavaScriptCore context: tools, search, crypto, console, input, and extensions.
 
-use super::*;
+use std::ffi::CString;
+use std::ptr;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use objc2_javascript_core::{
+    JSContextRef, JSObjectCallAsFunction, JSObjectGetPrivate, JSObjectRef,
+    JSStringCreateWithUTF8CString, JSStringRelease, JSValueIsUndefined, JSValueMakeNumber,
+    JSValueMakeString, JSValueMakeUndefined, JSValueRef,
+};
+use rand::RngCore;
+use serde_json::{Value as Json, json};
+
+use super::convert::{host_to_js, host_to_json, js_to_host, json_to_js};
+use super::runtime::stringify_value;
+use super::{
+    Bridge, ExtensionCompletion, FunctionData, MAX_CRYPTO_RANDOM_BYTES, Target, WorkerMessage,
+};
+use crate::host::{
+    CallResult, ExtensionInvocation, Host, HostCall, HostFunction, HostValue, ToolCallError,
+    ToolInvocation,
+};
 
 pub(super) unsafe extern "C-unwind" fn finalize_native(object: JSObjectRef) {
     let data = unsafe { JSObjectGetPrivate(object) } as *mut FunctionData;

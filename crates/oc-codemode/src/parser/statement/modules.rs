@@ -1,6 +1,15 @@
 //! Module syntax: `import` and `export` declarations, specifiers, and `with` clauses.
 
-use super::*;
+use std::rc::Rc;
+
+use crate::ast::{
+    ExportDecl, ExportDefault, ExportSpec, ImportAttr, ImportDecl, ImportSpec, Lit, LitValue,
+    ModuleName, ObjectPatMember, Pat, Stmt,
+};
+use crate::parser::expression::{FUNC_NULLABLE_ID, FUNC_STATEMENT};
+use crate::parser::node::InFor;
+use crate::parser::state::{BIND_LEXICAL, Parser, R};
+use crate::parser::tokentype::TT;
 
 /// A string holding an unpaired surrogate (acorn's `loneSurrogate`).
 fn has_lone_surrogate(units: &[u16]) -> bool {

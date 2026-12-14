@@ -1,6 +1,10 @@
 //! Shaping results: JSON number normalization and bounding the result and logs to the output budget.
 
-use super::*;
+use serde_json::Value as Json;
+
+use super::ExecResult;
+use crate::data::json_number;
+use crate::interp::errors::{Diagnostic, DiagnosticKind};
 
 pub(super) fn normalize_numbers(value: Json) -> Json {
     match value {

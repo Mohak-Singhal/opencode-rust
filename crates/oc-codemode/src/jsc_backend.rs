@@ -2,43 +2,24 @@
 //! subprocess, bridging tools and host values over JSON.
 
 use std::cell::{Cell, RefCell};
-use std::ffi::CString;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Command, Stdio};
 use std::ptr;
 use std::rc::Rc;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-    mpsc,
-};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, mpsc};
 
 use objc2_javascript_core::{
-    JSClassCreate, JSClassRef, JSClassRelease, JSContextRef, JSEvaluateScript,
-    JSGlobalContextCreate, JSGlobalContextRef, JSGlobalContextRelease, JSObjectCallAsFunction,
-    JSObjectGetPrivate, JSObjectMake, JSObjectMakeArray, JSObjectMakeDate, JSObjectMakeError,
-    JSObjectMakeRegExp, JSObjectRef, JSObjectSetProperty, JSStringCreateWithUTF8CString,
-    JSStringGetMaximumUTF8CStringSize, JSStringGetUTF8CString, JSStringRef, JSStringRelease,
-    JSValueCreateJSONString, JSValueIsUndefined, JSValueMakeBoolean, JSValueMakeFromJSONString,
-    JSValueMakeNumber, JSValueMakeString, JSValueMakeUndefined, JSValueRef,
-    kJSClassDefinitionEmpty,
+    JSClassRef, JSContextRef, JSObjectCallAsFunction, JSObjectRef, JSValueMakeNumber,
+    JSValueMakeUndefined, JSValueRef,
 };
-use rand::RngCore;
-use serde_json::{Value as Json, json};
+use serde_json::Value as Json;
 use tokio::runtime::Handle;
 
 const MAX_CRYPTO_RANDOM_BYTES: usize = 1_048_576;
 
-use crate::codemode::{ExecResult, ResolvedLimits, ToolCall, bound_output};
-use crate::host::{
-    CallResult, ExtensionInvocation, Host, HostCall, HostFunction, HostKey, HostProperty,
-    HostValue, ToolCallError, ToolInvocation,
-};
+use crate::codemode::{ExecResult, ToolCall};
+use crate::host::{HostFunction, HostValue};
 use crate::interp::errors::{Diagnostic, DiagnosticKind};
-use crate::tool_runtime::{Prepared, ToolRuntime};
-use crate::worker_rpc::execute_tool_rpc;
+use crate::tool_runtime::ToolRuntime;
 
 mod convert;
 mod in_process;
@@ -46,11 +27,8 @@ mod natives;
 mod runtime;
 mod worker;
 
-use convert::{host_to_js, host_to_json, js_to_host, json_to_js};
+use convert::json_to_js;
 pub(crate) use in_process::execute;
-use natives::{call_native, finalize_native, host_error_text};
-use runtime::{JsString, Runtime, stringify_value, wrap_promise};
-use worker::execute_isolated;
 pub use worker::run_stdio_worker;
 
 #[derive(serde::Serialize, serde::Deserialize)]

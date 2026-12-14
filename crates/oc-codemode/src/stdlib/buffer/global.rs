@@ -1,6 +1,22 @@
 //! The `Buffer` global: construction from strings, arrays, and buffers, its statics, and `Buffer.prototype`.
 
-use super::*;
+use std::rc::Rc;
+
+use super::args::{
+    Arg, argument, check_bounds, invalid_type, number_arg, offset_or_zero, out_of_range,
+    specific_type,
+};
+use super::codecs::{byte_length, decode, encode};
+use super::host::{NUMERIC, Out, fill, host_method, write_bytes};
+use super::{Encoding, encoding, fail, is_encoding};
+use crate::interp::coerce::{coerce_to_number, coerce_to_string};
+use crate::interp::errors::{ErrorType, JsResult, type_error};
+use crate::interp::function::{
+    Method, NResult, NativeFn, arg, constructor, method, methods, prototype_from, receiver,
+};
+use crate::interp::{Rt, describe_value};
+use crate::object::{BytesData, HIDDEN, Obj, ObjKind, define, get_str, record, to_uint8};
+use crate::value::{JsStr, Value};
 
 /// A Buffer of `bytes`.
 pub fn buffer_value(rt: &Rt, bytes: Vec<u8>) -> Value {

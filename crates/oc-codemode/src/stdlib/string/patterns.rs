@@ -1,6 +1,22 @@
 //! The regular-expression halves of `String.prototype`: `match`, `matchAll`, `replace`/`replaceAll`, and `split`.
 
-use super::*;
+use super::units::{replace_string_template, split_string, string_positions};
+use super::{num_arg, ready, require_data, simple, str_arg, units_value, with_prims};
+use crate::interp::callback::{apply_collection_callback, is_supported_callback};
+use crate::interp::coerce::{Hint, coerce_to_string, to_primitive_string};
+use crate::interp::errors::{JsResult, type_error};
+use crate::interp::function::{Method, NResult, arg};
+use crate::interp::iteration::{ListCursor, iterator_object};
+use crate::interp::limits::check_array_length;
+use crate::interp::{Rt, Site};
+use crate::number::to_uint32;
+use crate::object::Obj;
+use crate::stdlib::regexp::{
+    MatchOutcome, RegExpData, as_regexp, capture_values, match_to_value, replace_matches,
+    replace_with_template, replacer_groups, symbol_match, symbol_match_all, symbol_split,
+    to_host_regex,
+};
+use crate::value::{JsStr, Value};
 
 fn replace_all_needs_global(rx: &RegExpData) -> JsResult<()> {
     if !rx.flag_set().global {

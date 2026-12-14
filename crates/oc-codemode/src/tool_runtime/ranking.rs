@@ -1,7 +1,9 @@
 //! Search ranking: field-weighted BM25 with a brevity boost, word splitting and stemming, prefix matches, and exact
 //! path lookup.
 
-use super::*;
+use std::collections::HashMap;
+
+use super::{ExactLookup, Prepared, SearchEntry, compare_text, tool_expression};
 
 // Standard field-weighted BM25 (k1 1.2, b 0.75) plus a preference for short names: name, namespace, description,
 // namespace description, parameter names.

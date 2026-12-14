@@ -14,10 +14,8 @@ use icu_collator::{
     preferences::{CollationCaseFirst, CollationNumericOrdering},
 };
 use icu_locale_core::Locale;
-use unicode_normalization::UnicodeNormalization;
 
 use crate::data::quote_units;
-use crate::interp::callback::{apply_collection_callback, is_supported_callback};
 use crate::interp::coerce::{
     Hint, coerce_to_integer, coerce_to_number, coerce_to_string, needs_conversion, primitives,
     to_primitive_string,
@@ -25,16 +23,12 @@ use crate::interp::coerce::{
 use crate::interp::errors::{JsResult, invalid_data, range_error, type_error};
 use crate::interp::function::{Method, NResult, NativeFn, arg, constructor, fn_, method, methods};
 use crate::interp::iteration::{ListCursor, iterator_object, string_code_points};
-use crate::interp::limits::{MAX_ARRAY_LENGTH, MAX_STRING_LENGTH, check_array_length};
+use crate::interp::limits::{MAX_STRING_LENGTH, check_array_length};
 use crate::interp::references::contains_opaque_reference;
 use crate::interp::{Rt, Site};
 use crate::number::{to_integer_or_infinity, to_uint32, trim_units};
-use crate::object::{HIDDEN, Obj, define, get, index_key};
-use crate::stdlib::regexp::{
-    MatchOutcome, RegExpData, as_regexp, capture_values, get_substitution, match_to_value,
-    replace_matches, replace_with_template, replacer_groups, symbol_match, symbol_match_all,
-    symbol_search, symbol_split, to_host_regex,
-};
+use crate::object::{HIDDEN, define, get, index_key};
+use crate::stdlib::regexp::{symbol_search, to_host_regex};
 use crate::value::{JsStr, PropKey, Sym, Value};
 
 macro_rules! tri {
@@ -55,8 +49,7 @@ pub use collation::locale_compare;
 use patterns::{replace_method, split_method, string_match, string_match_all, with_pattern};
 use search::{ends_with, includes, last_index_of, searching, starts_with, substr};
 use units::{
-    Run, clamp, code_point_at, index_of, is_well_formed, normalize, pad, relative,
-    replace_string_template, runs, split_string, string_positions, to_lower, to_upper,
+    clamp, code_point_at, index_of, is_well_formed, normalize, pad, relative, to_lower, to_upper,
     to_well_formed, trim_end, trim_start,
 };
 
