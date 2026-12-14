@@ -104,6 +104,46 @@ pub(crate) fn execute(
             Vec::new(),
         );
     }
+    if let Err(error) = install_globals(
+        &runtime,
+        &bridge,
+        &prepared,
+        &extensions,
+        &bindings,
+        &custom_globals,
+    ) {
+        return failure(&error, Vec::new());
+    }
+    run_wrapped(&runtime, &bridge, code, limits)
+}
+
+/// Installs `tools`, `search`, `console`, the extension values and the bindings as globals.
+fn install_globals(
+    runtime: &Runtime,
+    bridge: &Rc<Bridge>,
+    prepared: &Prepared,
+    extensions: &[Arc<dyn crate::host::Extension>],
+    bindings: &[(String, Json)],
+    custom_globals: &[(String, Json)],
+) -> Result<(), String> {
+    let global = bridge.global;
+    install_tools(runtime, bridge, prepared, global)?;
+    let search = runtime.function(bridge.clone(), Target::Search);
+    runtime.set(global, "search", search)?;
+    install_console(runtime, bridge, global)?;
+    install_extension_values(runtime, bridge, extensions, global)?;
+    install_json_globals(runtime, global, bindings)?;
+    install_json_globals(runtime, global, custom_globals)?;
+    Ok(())
+}
+
+/// `tools.<namespace>.<name>` functions, one promise-returning function per catalog entry.
+fn install_tools(
+    runtime: &Runtime,
+    bridge: &Rc<Bridge>,
+    prepared: &Prepared,
+    global: JSObjectRef,
+) -> Result<(), String> {
     let tools_object = runtime.object();
     for descriptor in prepared.catalog() {
         let segments = descriptor.path.split('.').collect::<Vec<_>>();
@@ -111,7 +151,7 @@ pub(crate) fn execute(
         for segment in &segments[..segments.len() - 1] {
             let key = match JsString::new(segment) {
                 Ok(value) => value,
-                Err(error) => return failure(&error, Vec::new()),
+                Err(error) => return Err(error),
             };
             let child = unsafe {
                 objc2_javascript_core::JSObjectGetProperty(
@@ -126,7 +166,7 @@ pub(crate) fn execute(
             } {
                 let child_object = runtime.object();
                 if let Err(error) = runtime.set(namespace, segment, child_object as JSValueRef) {
-                    return failure(&error, Vec::new());
+                    return Err(error);
                 }
                 child_object
             } else {
@@ -137,29 +177,37 @@ pub(crate) fn execute(
         let function = runtime.function(bridge.clone(), Target::Tool(descriptor.path.clone()));
         let function = match runtime.promise_wrap(function) {
             Ok(function) => function,
-            Err(error) => return failure(&error, Vec::new()),
+            Err(error) => return Err(error),
         };
         if let Err(error) = runtime.set(namespace, segments[segments.len() - 1], function) {
-            return failure(&error, Vec::new());
+            return Err(error);
         }
     }
     if let Err(error) = runtime.set(global, "tools", tools_object as JSValueRef) {
-        return failure(&error, Vec::new());
+        return Err(error);
     }
-    let search = runtime.function(bridge.clone(), Target::Search);
-    if let Err(error) = runtime.set(global, "search", search) {
-        return failure(&error, Vec::new());
-    }
+    runtime.set(global, "tools", tools_object as JSValueRef)
+}
+
+fn install_console(
+    runtime: &Runtime,
+    bridge: &Rc<Bridge>,
+    global: JSObjectRef,
+) -> Result<(), String> {
     let console = runtime.object();
     for method in ["log", "info", "debug", "warn", "error", "dir", "table"] {
         let function = runtime.function(bridge.clone(), Target::Console(method.into()));
-        if let Err(error) = runtime.set(console, method, function) {
-            return failure(&error, Vec::new());
-        }
+        runtime.set(console, method, function)?;
     }
-    if let Err(error) = runtime.set(global, "console", console as JSValueRef) {
-        return failure(&error, Vec::new());
-    }
+    runtime.set(global, "console", console as JSValueRef)
+}
+
+fn install_extension_values(
+    runtime: &Runtime,
+    bridge: &Rc<Bridge>,
+    extensions: &[Arc<dyn crate::host::Extension>],
+    global: JSObjectRef,
+) -> Result<(), String> {
     for extension in extensions.iter() {
         for (name, value) in extension.values() {
             match host_to_js(
@@ -171,68 +219,53 @@ pub(crate) fn execute(
             ) {
                 Ok(value) => {
                     if let Err(error) = runtime.set(global, &name, value) {
-                        return failure(&error, Vec::new());
+                        return Err(error);
                     }
                 }
-                Err(error) => return failure(&error, Vec::new()),
+                Err(error) => return Err(error),
             }
         }
     }
-    for (name, binding) in bindings.iter() {
-        match runtime.json_value(binding) {
-            Ok(value) => {
-                if let Err(error) = runtime.set(global, name, value) {
-                    return failure(&error, Vec::new());
-                }
-            }
-            Err(error) => return failure(&error, Vec::new()),
-        }
+    Ok(())
+}
+
+/// Sets each JSON value as a global of that name.
+fn install_json_globals(
+    runtime: &Runtime,
+    global: JSObjectRef,
+    values: &[(String, Json)],
+) -> Result<(), String> {
+    for (name, value) in values {
+        let value = runtime.json_value(value)?;
+        runtime.set(global, name, value)?;
     }
-    for (name, value) in &custom_globals {
-        match runtime.json_value(value) {
-            Ok(value) => {
-                if let Err(error) = runtime.set(global, name, value) {
-                    return failure(&error, Vec::new());
-                }
-            }
-            Err(error) => return failure(&error, Vec::new()),
-        }
-    }
+    Ok(())
+}
+
+fn tool_calls(bridge: &Bridge) -> Vec<ToolCall> {
+    tool_calls(bridge)
+}
+
+/// Runs the program wrapped in an async function and turns the settled result into an `ExecResult`.
+fn run_wrapped(
+    runtime: &Runtime,
+    bridge: &Rc<Bridge>,
+    code: &str,
+    limits: ResolvedLimits,
+) -> ExecResult {
     let wrapped = format!(
         "(() => {{ globalThis.__opencode_rs_result = null; (async () => {{\n'use strict';\n{code}\n}})().then(value => {{ globalThis.__opencode_rs_result = {{ ok: true, value: value === undefined ? null : value }}; }}, error => {{ globalThis.__opencode_rs_result = {{ ok: false, message: error && error.__opencode_rs_kind ? error.message : String(error), kind: error && error.__opencode_rs_kind }}; }}); return undefined; }})()"
     );
     match runtime.evaluate(&wrapped) {
         Ok(_) => {}
         Err(error) => {
-            return failure_with_logs(
-                &error,
-                bridge
-                    .tools
-                    .calls
-                    .borrow()
-                    .iter()
-                    .cloned()
-                    .map(|name| ToolCall { name })
-                    .collect(),
-                &bridge.logs,
-            );
+            return failure_with_logs(&error, tool_calls(bridge), &bridge.logs);
         }
     }
     let result_state = match settle_worker_promises(&runtime, &bridge) {
         Ok(result) => result,
         Err(error) => {
-            return failure_with_logs(
-                &error,
-                bridge
-                    .tools
-                    .calls
-                    .borrow()
-                    .iter()
-                    .cloned()
-                    .map(|name| ToolCall { name })
-                    .collect(),
-                &bridge.logs,
-            );
+            return failure_with_logs(&error, tool_calls(bridge), &bridge.logs);
         }
     };
     if result_state.get("ok") != Some(&Json::Bool(true)) {
@@ -240,14 +273,7 @@ pub(crate) fn execute(
             .get("message")
             .and_then(Json::as_str)
             .unwrap_or("JavaScript program rejected its top-level Promise.");
-        let tool_calls = bridge
-            .tools
-            .calls
-            .borrow()
-            .iter()
-            .cloned()
-            .map(|name| ToolCall { name })
-            .collect();
+        let tool_calls = tool_calls(bridge);
         let kind = result_state
             .get("kind")
             .and_then(Json::as_str)
@@ -265,14 +291,7 @@ pub(crate) fn execute(
             Some(bridge.logs.borrow().clone())
         },
         truncated: false,
-        tool_calls: bridge
-            .tools
-            .calls
-            .borrow()
-            .iter()
-            .cloned()
-            .map(|name| ToolCall { name })
-            .collect(),
+        tool_calls: tool_calls(bridge),
     };
     match limits.max_output_bytes {
         Some(max) => bound_output(result, max),

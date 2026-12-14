@@ -188,6 +188,321 @@ fn callback_methods() -> Vec<Method> {
     )
 }
 
+fn uint8_array_construct(
+    rt: &Rt,
+    site: Site,
+    args: Vec<Value>,
+    new_target: Obj,
+    construct_proto: &Obj,
+) -> NResult {
+    let into = prototype_from(&new_target, construct_proto);
+    let source = arg(&args, 0);
+    // Upstream tests `typeof source === "object"`, which every interpreter object (functions included)
+    // and tool reference passes.
+    if matches!(source, Value::Object(_) | Value::Tool(_)) {
+        let rt = rt.clone();
+        return NResult::future(async move {
+            let bytes =
+                collect_bytes(&rt, &source, "new Uint8Array(...)", site, None, true).await?;
+            Ok(Value::Object(bytes_obj(&into, bytes)))
+        });
+    }
+    let requested_length = if source.is_undefined() {
+        0.0
+    } else {
+        match crate::stdlib::number::to_number(&source) {
+            Ok(n) => n,
+            Err(e) => return NResult::err(e),
+        }
+    };
+    if !requested_length.is_finite() || requested_length < 0.0 {
+        return NResult::err(range_error(format!(
+            "Invalid typed array length: {}",
+            coerce_to_string(&source).to_rust()
+        )));
+    }
+    // Typed array lengths use ToIndex, which truncates finite fractions toward zero.
+    let length = requested_length.trunc();
+    if let Err(e) = check_array_length(length) {
+        return NResult::err(e);
+    }
+    NResult::ok(Value::Object(bytes_obj(&into, vec![0; length as usize])))
+}
+
+fn decode_static(name: &'static str, rt: &Rt, args: Vec<Value>) -> NResult {
+    let Value::String(text) = arg(&args, 0) else {
+        return NResult::err(type_error(format!("Uint8Array.{name} expects a string.")));
+    };
+    let decoded = if name == "fromHex" {
+        Ok(from_hex(text.units()))
+    } else {
+        let options = match base64_options(&arg(&args, 1), "Uint8Array.fromBase64") {
+            Ok(options) => options,
+            Err(error) => return NResult::err(error),
+        };
+        let alphabet = match option_text(
+            options.as_ref(),
+            "alphabet",
+            &["base64", "base64url"],
+            "Uint8Array.fromBase64",
+        ) {
+            Ok("base64") => Base64Alphabet::Standard,
+            Ok(_) => Base64Alphabet::Url,
+            Err(error) => return NResult::err(error),
+        };
+        let handling = match option_text(
+            options.as_ref(),
+            "lastChunkHandling",
+            &["loose", "strict", "stop-before-partial"],
+            "Uint8Array.fromBase64",
+        ) {
+            Ok("strict") => LastChunkHandling::Strict,
+            Ok("stop-before-partial") => LastChunkHandling::StopBeforePartial,
+            Ok(_) => LastChunkHandling::Loose,
+            Err(error) => return NResult::err(error),
+        };
+        Ok(from_base64(text.units(), alphabet, handling))
+    };
+    match decoded {
+        Ok(Some(bytes)) => NResult::ok(Value::Object(bytes_obj(&rt.builtins.uint8_array, bytes))),
+        Ok(None) => NResult::err(syntax_error(format!(
+            "Uint8Array.{name}: the string is not valid {}.",
+            if name == "fromHex" { "hex" } else { "base64" }
+        ))),
+        Err(error) => NResult::err(error),
+    }
+}
+fn bytes_from(rt: &Rt, site: Site, _this: Value, args: Vec<Value>) -> NResult {
+    let mapper = match arg(&args, 1) {
+        Value::Undefined => None,
+        mapper => match apply_collection_callback(&mapper, "Uint8Array.from") {
+            Ok(apply) => Some((apply, arg(&args, 2))),
+            Err(e) => return NResult::err(e),
+        },
+    };
+    let rt = rt.clone();
+    NResult::future(async move {
+        let bytes =
+            collect_bytes(&rt, &arg(&args, 0), "Uint8Array.from", site, mapper, true).await?;
+        Ok(Value::Object(bytes_obj(&rt.builtins.uint8_array, bytes)))
+    })
+}
+
+fn bytes_at(_rt: &Rt, _site: Site, this: Value, args: Vec<Value>) -> NResult {
+    NResult::from(bytes_receiver(&this, "at").map(|o| {
+        let view = view_of(&o);
+        let n = opt_number(&arg(&args, 0)).unwrap_or(0.0);
+        let k = if n >= 0.0 { n } else { view.length as f64 + n };
+        if k < 0.0 || k >= view.length as f64 {
+            Value::Undefined
+        } else {
+            view.get(k as usize)
+                .map(|b| Value::Number(b as f64))
+                .unwrap_or_default()
+        }
+    }))
+}
+
+fn bytes_slice(rt: &Rt, _site: Site, this: Value, args: Vec<Value>) -> NResult {
+    NResult::from(bytes_receiver(&this, "slice").map(|o| {
+        let view = view_of(&o);
+        let start = relative(opt_number(&arg(&args, 0)), view.length, 0);
+        let end = relative(opt_number(&arg(&args, 1)), view.length, view.length);
+        let bytes = view.to_vec();
+        let slice = if start < end {
+            bytes[start..end].to_vec()
+        } else {
+            Vec::new()
+        };
+        Value::Object(bytes_obj(&rt.builtins.uint8_array, slice))
+    }))
+}
+
+fn bytes_subarray(rt: &Rt, _site: Site, this: Value, args: Vec<Value>) -> NResult {
+    NResult::from(bytes_receiver(&this, "subarray").map(|o| {
+        let view = view_of(&o);
+        let start = relative(opt_number(&arg(&args, 0)), view.length, 0);
+        let end = relative(opt_number(&arg(&args, 1)), view.length, view.length);
+        let sub = BytesData {
+            buffer: view.buffer.clone(),
+            offset: view.offset + start,
+            length: end.saturating_sub(start),
+            node: false,
+        };
+        Value::Object(Obj::new(
+            Some(rt.builtins.uint8_array.clone()),
+            ObjKind::Bytes(sub),
+        ))
+    }))
+}
+
+fn bytes_set(rt: &Rt, site: Site, this: Value, args: Vec<Value>) -> NResult {
+    let target = match bytes_receiver(&this, "set") {
+        Ok(t) => t,
+        Err(e) => return NResult::err(e),
+    };
+    let offset = opt_number(&arg(&args, 1)).unwrap_or(0.0);
+    let rt = rt.clone();
+    NResult::future(async move {
+        let source =
+            collect_bytes(&rt, &arg(&args, 0), "Uint8Array.set", site, None, false).await?;
+        let view = view_of(&target);
+        if !(offset.is_finite() && offset >= 0.0)
+            || source.len() as f64 + offset > view.length as f64
+        {
+            return Err(range_error(
+                "Uint8Array.set: the source does not fit at that offset.",
+            ));
+        }
+        for (i, b) in source.iter().enumerate() {
+            view.set(offset as usize + i, *b);
+        }
+        Ok(Value::Undefined)
+    })
+}
+
+fn bytes_fill(_rt: &Rt, _site: Site, this: Value, args: Vec<Value>) -> NResult {
+    NResult::from(bytes_receiver(&this, "fill").map(|o| {
+        let view = view_of(&o);
+        let value = to_uint8(coerce_to_number(&arg(&args, 0)));
+        let start = relative(opt_number(&arg(&args, 1)), view.length, 0);
+        let end = relative(opt_number(&arg(&args, 2)), view.length, view.length);
+        for i in start..end.max(start) {
+            view.set(i, value);
+        }
+        Value::Object(o)
+    }))
+}
+
+fn bytes_copy_within(_rt: &Rt, _site: Site, this: Value, args: Vec<Value>) -> NResult {
+    NResult::from(bytes_receiver(&this, "copyWithin").map(|o| {
+        let view = view_of(&o);
+        let len = view.length;
+        let to = relative(opt_number(&arg(&args, 0)), len, 0);
+        let from = relative(opt_number(&arg(&args, 1)), len, 0);
+        let final_ = relative(opt_number(&arg(&args, 2)), len, len);
+        let count = final_.saturating_sub(from).min(len.saturating_sub(to));
+        if count > 0 {
+            let bytes = view.to_vec();
+            for i in 0..count {
+                view.set(to + i, bytes[from + i]);
+            }
+        }
+        Value::Object(o)
+    }))
+}
+
+fn bytes_with(rt: &Rt, _site: Site, this: Value, args: Vec<Value>) -> NResult {
+    NResult::from(bytes_receiver(&this, "with").and_then(|o| {
+        let mut bytes = view_of(&o).to_vec();
+        let index = opt_number(&arg(&args, 0)).unwrap_or(0.0);
+        let len = bytes.len() as f64;
+        let resolved = if index < 0.0 { len + index } else { index };
+        if resolved < 0.0 || resolved >= len {
+            return Err(range_error("Uint8Array.with index is out of range."));
+        }
+        bytes[resolved as usize] = to_uint8(coerce_to_number(&arg(&args, 1)));
+        Ok(Value::Object(bytes_obj(&rt.builtins.uint8_array, bytes)))
+    }))
+}
+
+fn bytes_sort(rt: &Rt, site: Site, this: Value, args: Vec<Value>) -> NResult {
+    let target = match bytes_receiver(&this, "sort") {
+        Ok(t) => t,
+        Err(e) => return NResult::err(e),
+    };
+    let comparator = arg(&args, 0);
+    if comparator.is_undefined() {
+        let view = view_of(&target);
+        let mut bytes = view.to_vec();
+        bytes.sort_unstable();
+        for (i, b) in bytes.into_iter().enumerate() {
+            view.set(i, b);
+        }
+        return NResult::ok(Value::Object(target));
+    }
+    let rt = rt.clone();
+    NResult::future(async move {
+        let sorted = sorted_bytes(&rt, &target, &comparator, "Uint8Array.sort", site).await?;
+        let view = view_of(&target);
+        for (i, b) in sorted.into_iter().enumerate() {
+            view.set(i, b);
+        }
+        Ok(Value::Object(target))
+    })
+}
+
+fn bytes_to_sorted(rt: &Rt, site: Site, this: Value, args: Vec<Value>) -> NResult {
+    let target = match bytes_receiver(&this, "toSorted") {
+        Ok(t) => t,
+        Err(e) => return NResult::err(e),
+    };
+    let comparator = arg(&args, 0);
+    if comparator.is_undefined() {
+        let mut bytes = view_of(&target).to_vec();
+        bytes.sort_unstable();
+        return NResult::ok(Value::Object(bytes_obj(&rt.builtins.uint8_array, bytes)));
+    }
+    let rt = rt.clone();
+    NResult::future(async move {
+        let sorted = sorted_bytes(&rt, &target, &comparator, "Uint8Array.toSorted", site).await?;
+        Ok(Value::Object(bytes_obj(&rt.builtins.uint8_array, sorted)))
+    })
+}
+
+fn bytes_last_index_of(_rt: &Rt, _site: Site, this: Value, args: Vec<Value>) -> NResult {
+    NResult::from(bytes_receiver(&this, "lastIndexOf").map(|o| {
+        let bytes = view_of(&o).to_vec();
+        let search = search_value(&arg(&args, 0));
+        let len = bytes.len() as f64;
+        if bytes.is_empty() {
+            return Value::Number(-1.0);
+        }
+        let n = if args.len() < 2 {
+            len - 1.0
+        } else {
+            coerce_to_integer(&arg(&args, 1))
+        };
+        if n == f64::NEG_INFINITY {
+            return Value::Number(-1.0);
+        }
+        let mut k = if n >= 0.0 { n.min(len - 1.0) } else { len + n };
+        while k >= 0.0 {
+            if bytes[k as usize] as f64 == search {
+                return Value::Number(k);
+            }
+            k -= 1.0;
+        }
+        Value::Number(-1.0)
+    }))
+}
+
+fn bytes_to_base64(_rt: &Rt, _site: Site, this: Value, args: Vec<Value>) -> NResult {
+    let made = bytes_receiver(&this, "toBase64").and_then(|o| {
+        let options = base64_options(&arg(&args, 0), "Uint8Array.prototype.toBase64")?;
+        let alphabet = match option_text(
+            options.as_ref(),
+            "alphabet",
+            &["base64", "base64url"],
+            "Uint8Array.prototype.toBase64",
+        )? {
+            "base64" => Base64Alphabet::Standard,
+            _ => Base64Alphabet::Url,
+        };
+        let omit_padding = options
+            .as_ref()
+            .map(|options| get(options, &PropKey::str("omitPadding")))
+            .transpose()?
+            .is_some_and(|value| value.truthy());
+        Ok(Value::from(encode_base64_options(
+            &view_of(&o).to_vec(),
+            alphabet,
+            omit_padding,
+        )))
+    });
+    NResult::from(made)
+}
+
 pub fn uint8_array_global(rt: &Rt) -> Value {
     let proto = rt.builtins.uint8_array.clone();
     let fp = rt.builtins.function.clone();
@@ -200,110 +515,19 @@ pub fn uint8_array_global(rt: &Rt) -> Value {
         NativeFn {
             call: requires_new("Uint8Array"),
             construct: Some(Rc::new(move |rt, site, args, new_target| {
-                let into = prototype_from(&new_target, &construct_proto);
-                let source = arg(&args, 0);
-                // Upstream tests `typeof source === "object"`, which every interpreter object (functions included)
-                // and tool reference passes.
-                if matches!(source, Value::Object(_) | Value::Tool(_)) {
-                    let rt = rt.clone();
-                    return NResult::future(async move {
-                        let bytes =
-                            collect_bytes(&rt, &source, "new Uint8Array(...)", site, None, true)
-                                .await?;
-                        Ok(Value::Object(bytes_obj(&into, bytes)))
-                    });
-                }
-                let requested_length = if source.is_undefined() {
-                    0.0
-                } else {
-                    match crate::stdlib::number::to_number(&source) {
-                        Ok(n) => n,
-                        Err(e) => return NResult::err(e),
-                    }
-                };
-                if !requested_length.is_finite() || requested_length < 0.0 {
-                    return NResult::err(range_error(format!(
-                        "Invalid typed array length: {}",
-                        coerce_to_string(&source).to_rust()
-                    )));
-                }
-                // Typed array lengths use ToIndex, which truncates finite fractions toward zero.
-                let length = requested_length.trunc();
-                if let Err(e) = check_array_length(length) {
-                    return NResult::err(e);
-                }
-                NResult::ok(Value::Object(bytes_obj(&into, vec![0; length as usize])))
+                uint8_array_construct(rt, site, args, new_target, &construct_proto)
             })),
             callback: true,
         },
     );
     let decode = |name: &'static str| -> Method {
-        method(name, 1, move |rt, _, _, args| {
-            let Value::String(text) = arg(&args, 0) else {
-                return NResult::err(type_error(format!("Uint8Array.{name} expects a string.")));
-            };
-            let decoded = if name == "fromHex" {
-                Ok(from_hex(text.units()))
-            } else {
-                let options = match base64_options(&arg(&args, 1), "Uint8Array.fromBase64") {
-                    Ok(options) => options,
-                    Err(error) => return NResult::err(error),
-                };
-                let alphabet = match option_text(
-                    options.as_ref(),
-                    "alphabet",
-                    &["base64", "base64url"],
-                    "Uint8Array.fromBase64",
-                ) {
-                    Ok("base64") => Base64Alphabet::Standard,
-                    Ok(_) => Base64Alphabet::Url,
-                    Err(error) => return NResult::err(error),
-                };
-                let handling = match option_text(
-                    options.as_ref(),
-                    "lastChunkHandling",
-                    &["loose", "strict", "stop-before-partial"],
-                    "Uint8Array.fromBase64",
-                ) {
-                    Ok("strict") => LastChunkHandling::Strict,
-                    Ok("stop-before-partial") => LastChunkHandling::StopBeforePartial,
-                    Ok(_) => LastChunkHandling::Loose,
-                    Err(error) => return NResult::err(error),
-                };
-                Ok(from_base64(text.units(), alphabet, handling))
-            };
-            match decoded {
-                Ok(Some(bytes)) => {
-                    NResult::ok(Value::Object(bytes_obj(&rt.builtins.uint8_array, bytes)))
-                }
-                Ok(None) => NResult::err(syntax_error(format!(
-                    "Uint8Array.{name}: the string is not valid {}.",
-                    if name == "fromHex" { "hex" } else { "base64" }
-                ))),
-                Err(error) => NResult::err(error),
-            }
-        })
+        method(name, 1, move |rt, _, _, args| decode_static(name, rt, args))
     };
     methods(
         &fp,
         &ctor,
         vec![
-            method("from", 1, |rt, site, _, args| {
-                let mapper = match arg(&args, 1) {
-                    Value::Undefined => None,
-                    mapper => match apply_collection_callback(&mapper, "Uint8Array.from") {
-                        Ok(apply) => Some((apply, arg(&args, 2))),
-                        Err(e) => return NResult::err(e),
-                    },
-                };
-                let rt = rt.clone();
-                NResult::future(async move {
-                    let bytes =
-                        collect_bytes(&rt, &arg(&args, 0), "Uint8Array.from", site, mapper, true)
-                            .await?;
-                    Ok(Value::Object(bytes_obj(&rt.builtins.uint8_array, bytes)))
-                })
-            }),
+            method("from", 1, bytes_from),
             method("of", 0, |rt, _, _, args| {
                 let bytes: JsResult<Vec<u8>> = args
                     .iter()
@@ -331,105 +555,13 @@ pub fn uint8_array_global(rt: &Rt) -> Value {
     });
     define_accessor(&proto, "byteLength", Some(byte_length), None);
     let mut table = vec![
-        method("at", 1, |_, _, this, args| {
-            NResult::from(bytes_receiver(&this, "at").map(|o| {
-                let view = view_of(&o);
-                let n = opt_number(&arg(&args, 0)).unwrap_or(0.0);
-                let k = if n >= 0.0 { n } else { view.length as f64 + n };
-                if k < 0.0 || k >= view.length as f64 {
-                    Value::Undefined
-                } else {
-                    view.get(k as usize)
-                        .map(|b| Value::Number(b as f64))
-                        .unwrap_or_default()
-                }
-            }))
-        }),
-        method("slice", 2, |rt, _, this, args| {
-            NResult::from(bytes_receiver(&this, "slice").map(|o| {
-                let view = view_of(&o);
-                let start = relative(opt_number(&arg(&args, 0)), view.length, 0);
-                let end = relative(opt_number(&arg(&args, 1)), view.length, view.length);
-                let bytes = view.to_vec();
-                let slice = if start < end {
-                    bytes[start..end].to_vec()
-                } else {
-                    Vec::new()
-                };
-                Value::Object(bytes_obj(&rt.builtins.uint8_array, slice))
-            }))
-        }),
+        method("at", 1, bytes_at),
+        method("slice", 2, bytes_slice),
         // A view on the same bytes, as in JS: writes through one are visible through the other.
-        method("subarray", 2, |rt, _, this, args| {
-            NResult::from(bytes_receiver(&this, "subarray").map(|o| {
-                let view = view_of(&o);
-                let start = relative(opt_number(&arg(&args, 0)), view.length, 0);
-                let end = relative(opt_number(&arg(&args, 1)), view.length, view.length);
-                let sub = BytesData {
-                    buffer: view.buffer.clone(),
-                    offset: view.offset + start,
-                    length: end.saturating_sub(start),
-                    node: false,
-                };
-                Value::Object(Obj::new(
-                    Some(rt.builtins.uint8_array.clone()),
-                    ObjKind::Bytes(sub),
-                ))
-            }))
-        }),
-        method("set", 1, |rt, site, this, args| {
-            let target = match bytes_receiver(&this, "set") {
-                Ok(t) => t,
-                Err(e) => return NResult::err(e),
-            };
-            let offset = opt_number(&arg(&args, 1)).unwrap_or(0.0);
-            let rt = rt.clone();
-            NResult::future(async move {
-                let source =
-                    collect_bytes(&rt, &arg(&args, 0), "Uint8Array.set", site, None, false).await?;
-                let view = view_of(&target);
-                if !(offset.is_finite() && offset >= 0.0)
-                    || source.len() as f64 + offset > view.length as f64
-                {
-                    return Err(range_error(
-                        "Uint8Array.set: the source does not fit at that offset.",
-                    ));
-                }
-                for (i, b) in source.iter().enumerate() {
-                    view.set(offset as usize + i, *b);
-                }
-                Ok(Value::Undefined)
-            })
-        }),
-        method("fill", 1, |_, _, this, args| {
-            NResult::from(bytes_receiver(&this, "fill").map(|o| {
-                let view = view_of(&o);
-                let value = to_uint8(coerce_to_number(&arg(&args, 0)));
-                let start = relative(opt_number(&arg(&args, 1)), view.length, 0);
-                let end = relative(opt_number(&arg(&args, 2)), view.length, view.length);
-                for i in start..end.max(start) {
-                    view.set(i, value);
-                }
-                Value::Object(o)
-            }))
-        }),
-        method("copyWithin", 2, |_, _, this, args| {
-            NResult::from(bytes_receiver(&this, "copyWithin").map(|o| {
-                let view = view_of(&o);
-                let len = view.length;
-                let to = relative(opt_number(&arg(&args, 0)), len, 0);
-                let from = relative(opt_number(&arg(&args, 1)), len, 0);
-                let final_ = relative(opt_number(&arg(&args, 2)), len, len);
-                let count = final_.saturating_sub(from).min(len.saturating_sub(to));
-                if count > 0 {
-                    let bytes = view.to_vec();
-                    for i in 0..count {
-                        view.set(to + i, bytes[from + i]);
-                    }
-                }
-                Value::Object(o)
-            }))
-        }),
+        method("subarray", 2, bytes_subarray),
+        method("set", 1, bytes_set),
+        method("fill", 1, bytes_fill),
+        method("copyWithin", 2, bytes_copy_within),
         method("reverse", 0, |_, _, this, _| {
             NResult::from(bytes_receiver(&this, "reverse").map(|o| {
                 let view = view_of(&o);
@@ -448,63 +580,9 @@ pub fn uint8_array_global(rt: &Rt) -> Value {
                 Value::Object(bytes_obj(&rt.builtins.uint8_array, bytes))
             }))
         }),
-        method("with", 2, |rt, _, this, args| {
-            NResult::from(bytes_receiver(&this, "with").and_then(|o| {
-                let mut bytes = view_of(&o).to_vec();
-                let index = opt_number(&arg(&args, 0)).unwrap_or(0.0);
-                let len = bytes.len() as f64;
-                let resolved = if index < 0.0 { len + index } else { index };
-                if resolved < 0.0 || resolved >= len {
-                    return Err(range_error("Uint8Array.with index is out of range."));
-                }
-                bytes[resolved as usize] = to_uint8(coerce_to_number(&arg(&args, 1)));
-                Ok(Value::Object(bytes_obj(&rt.builtins.uint8_array, bytes)))
-            }))
-        }),
-        method("sort", 1, |rt, site, this, args| {
-            let target = match bytes_receiver(&this, "sort") {
-                Ok(t) => t,
-                Err(e) => return NResult::err(e),
-            };
-            let comparator = arg(&args, 0);
-            if comparator.is_undefined() {
-                let view = view_of(&target);
-                let mut bytes = view.to_vec();
-                bytes.sort_unstable();
-                for (i, b) in bytes.into_iter().enumerate() {
-                    view.set(i, b);
-                }
-                return NResult::ok(Value::Object(target));
-            }
-            let rt = rt.clone();
-            NResult::future(async move {
-                let sorted =
-                    sorted_bytes(&rt, &target, &comparator, "Uint8Array.sort", site).await?;
-                let view = view_of(&target);
-                for (i, b) in sorted.into_iter().enumerate() {
-                    view.set(i, b);
-                }
-                Ok(Value::Object(target))
-            })
-        }),
-        method("toSorted", 1, |rt, site, this, args| {
-            let target = match bytes_receiver(&this, "toSorted") {
-                Ok(t) => t,
-                Err(e) => return NResult::err(e),
-            };
-            let comparator = arg(&args, 0);
-            if comparator.is_undefined() {
-                let mut bytes = view_of(&target).to_vec();
-                bytes.sort_unstable();
-                return NResult::ok(Value::Object(bytes_obj(&rt.builtins.uint8_array, bytes)));
-            }
-            let rt = rt.clone();
-            NResult::future(async move {
-                let sorted =
-                    sorted_bytes(&rt, &target, &comparator, "Uint8Array.toSorted", site).await?;
-                Ok(Value::Object(bytes_obj(&rt.builtins.uint8_array, sorted)))
-            })
-        }),
+        method("with", 2, bytes_with),
+        method("sort", 1, bytes_sort),
+        method("toSorted", 1, bytes_to_sorted),
         method("indexOf", 1, |_, _, this, args| {
             NResult::from(bytes_receiver(&this, "indexOf").map(|o| {
                 let bytes = view_of(&o).to_vec();
@@ -516,32 +594,7 @@ pub fn uint8_array_global(rt: &Rt) -> Value {
                 )
             }))
         }),
-        method("lastIndexOf", 1, |_, _, this, args| {
-            NResult::from(bytes_receiver(&this, "lastIndexOf").map(|o| {
-                let bytes = view_of(&o).to_vec();
-                let search = search_value(&arg(&args, 0));
-                let len = bytes.len() as f64;
-                if bytes.is_empty() {
-                    return Value::Number(-1.0);
-                }
-                let n = if args.len() < 2 {
-                    len - 1.0
-                } else {
-                    coerce_to_integer(&arg(&args, 1))
-                };
-                if n == f64::NEG_INFINITY {
-                    return Value::Number(-1.0);
-                }
-                let mut k = if n >= 0.0 { n.min(len - 1.0) } else { len + n };
-                while k >= 0.0 {
-                    if bytes[k as usize] as f64 == search {
-                        return Value::Number(k);
-                    }
-                    k -= 1.0;
-                }
-                Value::Number(-1.0)
-            }))
-        }),
+        method("lastIndexOf", 1, bytes_last_index_of),
         method("includes", 1, |_, _, this, args| {
             NResult::from(bytes_receiver(&this, "includes").map(|o| {
                 let bytes = view_of(&o).to_vec();
@@ -566,31 +619,7 @@ pub fn uint8_array_global(rt: &Rt) -> Value {
                 )?))
             }))
         }),
-        method("toBase64", 0, |_, _, this, args| {
-            let made = bytes_receiver(&this, "toBase64").and_then(|o| {
-                let options = base64_options(&arg(&args, 0), "Uint8Array.prototype.toBase64")?;
-                let alphabet = match option_text(
-                    options.as_ref(),
-                    "alphabet",
-                    &["base64", "base64url"],
-                    "Uint8Array.prototype.toBase64",
-                )? {
-                    "base64" => Base64Alphabet::Standard,
-                    _ => Base64Alphabet::Url,
-                };
-                let omit_padding = options
-                    .as_ref()
-                    .map(|options| get(options, &PropKey::str("omitPadding")))
-                    .transpose()?
-                    .is_some_and(|value| value.truthy());
-                Ok(Value::from(encode_base64_options(
-                    &view_of(&o).to_vec(),
-                    alphabet,
-                    omit_padding,
-                )))
-            });
-            NResult::from(made)
-        }),
+        method("toBase64", 0, bytes_to_base64),
         method("toHex", 0, |_, _, this, _| {
             NResult::from(
                 bytes_receiver(&this, "toHex").map(|o| Value::from(to_hex(&view_of(&o).to_vec()))),
