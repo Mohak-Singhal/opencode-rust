@@ -37,7 +37,6 @@ impl Engine {
         cancel: CancellationToken,
     ) -> Result<(), DrainError> {
         let bus = &self.app.bus;
-        let locks = &self.app.sessions.locks;
         let mut continuing = false;
         let mut step: u32 = 1;
         let mut entering = true;
@@ -68,62 +67,17 @@ impl Engine {
             }
             // ---- advanceToStep ----
             let ready = loop {
-                if let Ok(session) = self.app.sessions.get(session_id)
-                    && self
-                        .locations
-                        .lock()
-                        .get(&session.location.directory)
-                        .is_some_and(|l| l.is_closed())
-                {
-                    self.app.model_transport.close(session_id);
-                    self.locations.lock().retain(|_, l| !l.is_closed());
-                    oc_util::trace::reroot();
+                if self.drop_closed_location(session_id) {
                     continue;
                 }
-                let pending = {
-                    let lock = locks.get(session_id);
-                    let _g = lock.lock().await;
-                    let next = inbox::next_promotable(
-                        bus,
-                        session_id,
-                        if entering || !continuing {
-                            Scope::Input
-                        } else {
-                            Scope::Steer
-                        },
-                    )?;
-                    if let Some(n) = &next {
-                        if n.kind == "compaction" {
-                            bus.commit(vec![
-                                Durable1::from(SessionEvent::InboxDelivered {
-                                    session_id: session_id.into(),
-                                    inbox_id: n.id.clone(),
-                                }),
-                                Durable1::from(SessionEvent::CompactionStarted {
-                                    session_id: session_id.into(),
-                                    reason: oc_schema::message::CompactionReason::Manual,
-                                    input_id: Some(n.id.clone()),
-                                }),
-                            ])?;
-                        } else if n.kind == "move" {
-                            self.app.model_transport.close(session_id);
-                            let p = &n.payload;
-                            bus.commit(vec![
-                                Durable1::from(SessionEvent::InboxDelivered {
-                                    session_id: session_id.into(),
-                                    inbox_id: n.id.clone(),
-                                }),
-                                Durable1::from(SessionEvent::Moved {
-                                    session_id: session_id.into(),
-                                    location: serde_json::from_value(p["location"].clone())?,
-                                    project_id: p["projectID"].as_str().unwrap_or_default().into(),
-                                    subpath: p["subpath"].as_str().map(str::to_string),
-                                }),
-                            ])?;
-                        }
-                    }
-                    next
+                let delivery_scope = if entering || !continuing {
+                    Scope::Input
+                } else {
+                    Scope::Steer
                 };
+                let pending = self
+                    .deliver_next_control(session_id, delivery_scope)
+                    .await?;
                 if !continuing
                     && pending.as_ref().map(|p| p.delivery)
                         != Some(oc_schema::event::Delivery::Steer)
@@ -140,50 +94,8 @@ impl Engine {
                         continue;
                     }
                     if p.kind == "compaction" {
-                        let input_id = p.id.clone();
-                        let fail = |error: SessionError| {
-                            bus.commit_one(SessionEvent::CompactionFailed {
-                                session_id: session_id.into(),
-                                reason: oc_schema::message::CompactionReason::Manual,
-                                error,
-                                input_id: Some(input_id.clone()),
-                                cost: None,
-                                tokens: None,
-                            })
-                        };
-                        let result = async {
-                            let sel = self.select(session_id).await?;
-                            let loaded = self
-                                .load_for(sel, crate::plugin_request::Kind::Compaction)
-                                .await?;
-                            self.compact(
-                                &loaded,
-                                crate::compaction::Trigger::Manual {
-                                    input_id: input_id.clone(),
-                                },
-                                cancel.clone(),
-                            )
-                            .await
-                        }
-                        .await;
-                        match result {
-                            Ok(outcome) => {
-                                // v2.4.6 llm.ts:174: a completed manual compaction clears learned media caps.
-                                if matches!(outcome, crate::compaction::CompactOutcome::Completed) {
-                                    crate::media_limit::MEDIA_LIMITS.clear_session(session_id);
-                                }
-                            }
-                            Err(e)
-                                if e.downcast_ref::<crate::compaction::Interrupted>().is_some()
-                                    || cancel.is_cancelled() =>
-                            {
-                                fail(SessionError::new("aborted", "Compaction cancelled"))?;
-                                return Err(DrainError::Interrupted);
-                            }
-                            Err(e) => {
-                                fail(crate::errors::unknown(&e))?;
-                            }
-                        }
+                        self.run_manual_compaction(session_id, p.id.clone(), &cancel)
+                            .await?;
                         force = false;
                         continue;
                     }
@@ -199,41 +111,23 @@ impl Engine {
                     if pending.is_some() || !stepped {
                         return Ok(());
                     }
-                    // The session would go idle; a plugin may admit input to keep this execution working.
-                    tokio::select! {
-                        biased;
-                        _ = cancel.cancelled() => return Err(DrainError::Interrupted),
-                        result = Box::pin(self.idle_hook(session_id)) => result.map_err(DrainError::Failed)?,
-                    }
-                    if !inbox::has(bus, session_id, None)? {
+                    if !self.idle_keeps_working(session_id, &cancel).await? {
                         return Ok(());
                     }
                     continue;
                 }
-                let selected = self.prepare_context(session_id).await?;
                 let scope = if entering && !continuing {
                     promotable
                 } else {
                     Scope::Steer
                 };
-                let Some(promoted) = inbox::promote(bus, locks, session_id, scope).await? else {
+                let Some((loaded, promoted)) = self.promote_and_load(session_id, scope).await?
+                else {
                     continue;
                 };
-                if promoted > 0
-                    && selected.session.parent_id.is_none()
-                    && crate::title::is_untitled(&selected.session)
-                    && self.spawn_title(session_id)
-                {
-                    // Upstream's forked title fiber gets its turn at the step's next yield point, before the
-                    // step's model context is loaded. A task spawned from a tokio worker waits in that worker's
-                    // LIFO slot (not stealable) until this task yields, which can be only once the step's request
-                    // is out; yield once so the title starts first.
-                    tokio::task::yield_now().await;
-                }
-                if promoted > 0 {
+                if promoted {
                     step = 1;
                 }
-                let loaded = self.load(selected).await?;
                 break loaded;
             };
             // Boxed: a step (its compaction, the provider stream, the tools) is the turn's largest future.
@@ -243,6 +137,164 @@ impl Engine {
             force = false;
             entering = false;
         }
+    }
+
+    /// Closes the model transport and forgets locations that shut down under the session. Returns whether the
+    /// session's own location was closed (the caller then starts the advance over).
+    fn drop_closed_location(&self, session_id: &str) -> bool {
+        if let Ok(session) = self.app.sessions.get(session_id)
+            && self
+                .locations
+                .lock()
+                .get(&session.location.directory)
+                .is_some_and(|l| l.is_closed())
+        {
+            self.app.model_transport.close(session_id);
+            self.locations.lock().retain(|_, l| !l.is_closed());
+            oc_util::trace::reroot();
+            return true;
+        }
+        false
+    }
+
+    /// The next promotable inbox row, under the session lock; a `compaction` or `move` row is delivered here.
+    async fn deliver_next_control(
+        &self,
+        session_id: &str,
+        scope: Scope,
+    ) -> Result<Option<crate::inbox::InboxRow>, DrainError> {
+        let bus = &self.app.bus;
+        let lock = self.app.sessions.locks.get(session_id);
+        let _g = lock.lock().await;
+        let next = inbox::next_promotable(bus, session_id, scope)?;
+        if let Some(n) = &next {
+            if n.kind == "compaction" {
+                bus.commit(vec![
+                    Durable1::from(SessionEvent::InboxDelivered {
+                        session_id: session_id.into(),
+                        inbox_id: n.id.clone(),
+                    }),
+                    Durable1::from(SessionEvent::CompactionStarted {
+                        session_id: session_id.into(),
+                        reason: oc_schema::message::CompactionReason::Manual,
+                        input_id: Some(n.id.clone()),
+                    }),
+                ])?;
+            } else if n.kind == "move" {
+                self.app.model_transport.close(session_id);
+                let p = &n.payload;
+                bus.commit(vec![
+                    Durable1::from(SessionEvent::InboxDelivered {
+                        session_id: session_id.into(),
+                        inbox_id: n.id.clone(),
+                    }),
+                    Durable1::from(SessionEvent::Moved {
+                        session_id: session_id.into(),
+                        location: serde_json::from_value(p["location"].clone())?,
+                        project_id: p["projectID"].as_str().unwrap_or_default().into(),
+                        subpath: p["subpath"].as_str().map(str::to_string),
+                    }),
+                ])?;
+            }
+        }
+        Ok(next)
+    }
+
+    /// Runs a delivered manual compaction; a failure is recorded on the inbox row, a cancel interrupts the drain.
+    async fn run_manual_compaction(
+        self: &Arc<Self>,
+        session_id: &str,
+        input_id: String,
+        cancel: &CancellationToken,
+    ) -> Result<(), DrainError> {
+        let bus = &self.app.bus;
+        let fail = |error: SessionError| {
+            bus.commit_one(SessionEvent::CompactionFailed {
+                session_id: session_id.into(),
+                reason: oc_schema::message::CompactionReason::Manual,
+                error,
+                input_id: Some(input_id.clone()),
+                cost: None,
+                tokens: None,
+            })
+        };
+        let result = async {
+            let sel = self.select(session_id).await?;
+            let loaded = self
+                .load_for(sel, crate::plugin_request::Kind::Compaction)
+                .await?;
+            self.compact(
+                &loaded,
+                crate::compaction::Trigger::Manual {
+                    input_id: input_id.clone(),
+                },
+                cancel.clone(),
+            )
+            .await
+        }
+        .await;
+        match result {
+            Ok(outcome) => {
+                // v2.4.6 llm.ts:174: a completed manual compaction clears learned media caps.
+                if matches!(outcome, crate::compaction::CompactOutcome::Completed) {
+                    crate::media_limit::MEDIA_LIMITS.clear_session(session_id);
+                }
+            }
+            Err(e)
+                if e.downcast_ref::<crate::compaction::Interrupted>().is_some()
+                    || cancel.is_cancelled() =>
+            {
+                fail(SessionError::new("aborted", "Compaction cancelled"))?;
+                return Err(DrainError::Interrupted);
+            }
+            Err(e) => {
+                fail(crate::errors::unknown(&e))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The session would go idle: a plugin may admit input to keep this execution working. Returns whether
+    /// there is input to continue with.
+    async fn idle_keeps_working(
+        self: &Arc<Self>,
+        session_id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<bool, DrainError> {
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(DrainError::Interrupted),
+            result = Box::pin(self.idle_hook(session_id)) => result.map_err(DrainError::Failed)?,
+        }
+        Ok(inbox::has(&self.app.bus, session_id, None)?)
+    }
+
+    /// Prepares the step's context, promotes pending input and loads the model context. `None`: nothing was
+    /// promoted. The flag says whether input was promoted (the step counter restarts).
+    async fn promote_and_load(
+        self: &Arc<Self>,
+        session_id: &str,
+        scope: Scope,
+    ) -> Result<Option<(crate::runner::Loaded, bool)>, DrainError> {
+        let selected = self.prepare_context(session_id).await?;
+        let Some(promoted) =
+            inbox::promote(&self.app.bus, &self.app.sessions.locks, session_id, scope).await?
+        else {
+            return Ok(None);
+        };
+        if promoted > 0
+            && selected.session.parent_id.is_none()
+            && crate::title::is_untitled(&selected.session)
+            && self.spawn_title(session_id)
+        {
+            // Upstream's forked title fiber gets its turn at the step's next yield point, before the
+            // step's model context is loaded. A task spawned from a tokio worker waits in that worker's
+            // LIFO slot (not stealable) until this task yields, which can be only once the step's request
+            // is out; yield once so the title starts first.
+            tokio::task::yield_now().await;
+        }
+        let loaded = self.load(selected).await?;
+        Ok(Some((loaded, promoted > 0)))
     }
 
     /// `hooks.trigger("session", "experimental.idle", {sessionID, background})`: the built-in goal plugin's hook,

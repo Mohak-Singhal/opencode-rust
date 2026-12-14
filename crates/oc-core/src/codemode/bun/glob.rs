@@ -68,49 +68,25 @@ pub(super) fn names_hidden(segment: &str) -> bool {
         || segment.contains("|.")
 }
 
+/// The options of a `Bun.Glob` scan.
+struct ScanOptions {
+    cwd: String,
+    dot: bool,
+    absolute: bool,
+    only_files: bool,
+}
+
 pub(super) async fn scan_glob(
     ctx: &ToolContext,
     given: &str,
     input: Option<&HostValue>,
 ) -> Result<HostValue, HostValue> {
-    if let Some(HostValue::Object(_)) = input {
-        supports(
-            "A Bun.Glob scan",
-            input,
-            &["cwd", "dot", "absolute", "onlyFiles"],
-        )?;
-    }
-    let mut cwd = ".".to_string();
-    let mut dot = false;
-    let mut absolute = false;
-    let mut only_files = true;
-    match input {
-        Some(HostValue::String(s)) => cwd = s.clone(),
-        Some(HostValue::Object(options)) => {
-            for (key, value) in options {
-                match (key.as_str(), value) {
-                    ("cwd", HostValue::String(v)) => cwd = v.clone(),
-                    ("dot", HostValue::Bool(v)) => dot = *v,
-                    ("absolute", HostValue::Bool(v)) => absolute = *v,
-                    ("onlyFiles", HostValue::Bool(v)) => only_files = *v,
-                    ("cwd" | "dot" | "absolute" | "onlyFiles", HostValue::Undefined) => {}
-                    (name, _) => {
-                        return Err(HostValue::error(
-                            "TypeError",
-                            format!("Invalid value for Bun.Glob.scan option: {name}"),
-                        ));
-                    }
-                }
-            }
-        }
-        Some(HostValue::Undefined) | None => {}
-        _ => {
-            return Err(HostValue::error(
-                "TypeError",
-                "Bun.Glob.scan expects a cwd string or options object.",
-            ));
-        }
-    }
+    let ScanOptions {
+        cwd,
+        dot,
+        absolute,
+        only_files,
+    } = parse_scan_options(input)?;
 
     let mut pattern = given;
     while let Some(rest) = pattern.strip_prefix("./") {
@@ -119,23 +95,7 @@ pub(super) async fn scan_glob(
     let is_abs_pattern = Path::new(pattern).is_absolute();
     let segments: Vec<&str> = pattern.split('/').collect();
     let wild = segments.iter().position(|s| has_glob_magic(s));
-    let fixed = match wild {
-        Some(idx) => {
-            let joined = segments[..idx].join("/");
-            if joined.is_empty() {
-                if is_abs_pattern { "/" } else { "." }.to_string()
-            } else {
-                joined
-            }
-        }
-        None => {
-            if pattern.is_empty() {
-                ".".to_string()
-            } else {
-                pattern.to_string()
-            }
-        }
-    };
+    let fixed = fixed_prefix(pattern, &segments, wild, is_abs_pattern);
     let base = if is_abs_pattern {
         fixed.clone()
     } else if fixed == "." {
@@ -158,30 +118,11 @@ pub(super) async fn scan_glob(
         .await
         .map_err(permission_error)?;
 
-    if wild.is_none() {
-        let mut results = Vec::new();
-        if let Ok(meta) = fs::symlink_metadata(&target.absolute)
-            && (!only_files || meta.is_file())
-        {
-            if absolute {
-                let cwd_target = file_access::resolve(ctx, &cwd, Some(Kind::Directory));
-                results.push(
-                    cwd_target
-                        .absolute
-                        .join(pattern)
-                        .to_string_lossy()
-                        .into_owned(),
-                );
-            } else {
-                results.push(pattern.to_string());
-            }
-        }
-        return Ok(HostValue::Array(
-            results.into_iter().map(HostValue::String).collect(),
+    let Some(wild_idx) = wild else {
+        return Ok(scan_literal(
+            ctx, pattern, &target, &cwd, absolute, only_files,
         ));
-    }
-
-    let wild_idx = wild.unwrap();
+    };
     let max_depth = if pattern.contains("**") {
         usize::MAX
     } else {
@@ -254,6 +195,106 @@ pub(super) async fn scan_glob(
     Ok(HostValue::Array(
         out.into_iter().map(HostValue::String).collect(),
     ))
+}
+
+/// Reads the scan's cwd string or options object, rejecting anything `Bun.Glob.scan` does not support.
+fn parse_scan_options(input: Option<&HostValue>) -> Result<ScanOptions, HostValue> {
+    if let Some(HostValue::Object(_)) = input {
+        supports(
+            "A Bun.Glob scan",
+            input,
+            &["cwd", "dot", "absolute", "onlyFiles"],
+        )?;
+    }
+    let mut options = ScanOptions {
+        cwd: ".".to_string(),
+        dot: false,
+        absolute: false,
+        only_files: true,
+    };
+    match input {
+        Some(HostValue::String(s)) => options.cwd = s.clone(),
+        Some(HostValue::Object(entries)) => {
+            for (key, value) in entries {
+                match (key.as_str(), value) {
+                    ("cwd", HostValue::String(v)) => options.cwd = v.clone(),
+                    ("dot", HostValue::Bool(v)) => options.dot = *v,
+                    ("absolute", HostValue::Bool(v)) => options.absolute = *v,
+                    ("onlyFiles", HostValue::Bool(v)) => options.only_files = *v,
+                    ("cwd" | "dot" | "absolute" | "onlyFiles", HostValue::Undefined) => {}
+                    (name, _) => {
+                        return Err(HostValue::error(
+                            "TypeError",
+                            format!("Invalid value for Bun.Glob.scan option: {name}"),
+                        ));
+                    }
+                }
+            }
+        }
+        Some(HostValue::Undefined) | None => {}
+        _ => {
+            return Err(HostValue::error(
+                "TypeError",
+                "Bun.Glob.scan expects a cwd string or options object.",
+            ));
+        }
+    }
+    Ok(options)
+}
+
+/// The literal directory prefix of the pattern, before its first wildcard segment.
+fn fixed_prefix(
+    pattern: &str,
+    segments: &[&str],
+    wild: Option<usize>,
+    is_abs_pattern: bool,
+) -> String {
+    match wild {
+        Some(idx) => {
+            let joined = segments[..idx].join("/");
+            if joined.is_empty() {
+                if is_abs_pattern { "/" } else { "." }.to_string()
+            } else {
+                joined
+            }
+        }
+        None => {
+            if pattern.is_empty() {
+                ".".to_string()
+            } else {
+                pattern.to_string()
+            }
+        }
+    }
+}
+
+/// A pattern without wildcards names at most one path: it matches when that path exists.
+fn scan_literal(
+    ctx: &ToolContext,
+    pattern: &str,
+    target: &file_access::Target,
+    cwd: &str,
+    absolute: bool,
+    only_files: bool,
+) -> HostValue {
+    let mut results = Vec::new();
+    if let Ok(meta) = fs::symlink_metadata(&target.absolute)
+        && (!only_files || meta.is_file())
+    {
+        if absolute {
+            let cwd_target = file_access::resolve(ctx, cwd, Some(Kind::Directory));
+            results.push(
+                cwd_target
+                    .absolute
+                    .join(pattern)
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        } else {
+            results.push(pattern.to_string());
+        }
+    }
+    HostValue::Array(results.into_iter().map(HostValue::String).collect())
 }
 
 pub(super) fn glob_matches_with_dot(pattern: &str, path: &str, dot: bool) -> bool {

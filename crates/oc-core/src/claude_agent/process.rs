@@ -241,39 +241,135 @@ static SIGNALLED: once_cell::sync::Lazy<Mutex<HashMap<u32, i32>>> =
 #[cfg(not(any(unix, windows)))]
 fn signal(_pid: u32, _signal: i32) {}
 
+/// The `claude` command line and environment for `options`, with all three pipes.
+fn build_command(options: &Options) -> tokio::process::Command {
+    let args = args(options);
+    let env = final_env(options.env.clone());
+    let (command, argv) = if is_script(&options.executable) {
+        let bun = options
+            .bun
+            .clone()
+            .map(|b| b.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "bun".into());
+        (
+            bun,
+            std::iter::once(options.executable.clone())
+                .chain(args)
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        (options.executable.clone(), args)
+    };
+    let mut cmd = tokio::process::Command::new(&command);
+    cmd.args(&argv)
+        .env_clear()
+        .envs(&env)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(false);
+    if let Some(cwd) = &options.cwd {
+        cmd.current_dir(cwd);
+    }
+    cmd
+}
+
+/// Keeps the tail of the process's stderr for exit errors.
+fn spawn_stderr_tail(mut stderr: tokio::process::ChildStderr, tail: Arc<Mutex<String>>) {
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; 8192];
+        let mut pending: Vec<u8> = vec![];
+        loop {
+            match stderr.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    pending.extend_from_slice(&buf[..n]);
+                    let valid = match std::str::from_utf8(&pending) {
+                        Ok(_) => pending.len(),
+                        Err(e) => e.valid_up_to(),
+                    };
+                    let text = String::from_utf8_lossy(&pending[..valid]).into_owned();
+                    pending.drain(..valid);
+                    let mut tail = tail.lock();
+                    tail.push_str(&text);
+                    if js::utf16_len(&tail) > 2 * STDERR_TAIL {
+                        let len = js::utf16_len(&tail);
+                        *tail = js::utf16_suffix(&tail, len - STDERR_TAIL);
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Writes queued lines to the process's stdin; `Write::End` closes it.
+fn spawn_stdin_writer(
+    mut stdin: Option<tokio::process::ChildStdin>,
+    mut writes: mpsc::UnboundedReceiver<Write>,
+) {
+    tokio::spawn(async move {
+        while let Some(write) = writes.recv().await {
+            match write {
+                Write::Line(line) => {
+                    let Some(input) = stdin.as_mut() else {
+                        continue;
+                    };
+                    if input.write_all(line.as_bytes()).await.is_err()
+                        || input.flush().await.is_err()
+                    {
+                        stdin = None;
+                    }
+                }
+                Write::End => {
+                    if let Some(mut input) = stdin.take() {
+                        let _ = input.shutdown().await;
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Waits for the process to exit and reports how.
+fn spawn_exit_watcher(
+    mut child: tokio::process::Child,
+    pid: Option<u32>,
+    exit_tx: watch::Sender<Option<Exit>>,
+    exited_tx: watch::Sender<bool>,
+) {
+    tokio::spawn(async move {
+        let status = child.wait().await;
+        untrack(pid);
+        let exit = match status {
+            #[cfg(unix)]
+            Ok(status) => {
+                use std::os::unix::process::ExitStatusExt;
+                match (status.code(), status.signal()) {
+                    (Some(code), _) => Exit::Code(code),
+                    (None, Some(signal)) => Exit::Signal(signal),
+                    _ => Exit::Code(0),
+                }
+            }
+            #[cfg(windows)]
+            Ok(status) => match pid.and_then(|pid| SIGNALLED.lock().remove(&pid)) {
+                Some(signal) => Exit::Signal(signal),
+                None => Exit::Code(status.code().unwrap_or(0)),
+            },
+            #[cfg(not(any(unix, windows)))]
+            Ok(status) => Exit::Code(status.code().unwrap_or(0)),
+            Err(_) => Exit::Code(-1),
+        };
+        let _ = exit_tx.send(Some(exit));
+        let _ = exited_tx.send(true);
+    });
+}
+
 impl Query {
     /// `query({prompt, options})`: spawns `claude` and writes `initialize`.
     pub fn start(options: Options) -> Arc<Query> {
         // The SDK version is injected into this child by `final_env`; do not mutate the
         // parent process environment from a potentially concurrent runtime task.
-        let args = args(&options);
-        let env = final_env(options.env.clone());
-        let (command, argv) = if is_script(&options.executable) {
-            let bun = options
-                .bun
-                .clone()
-                .map(|b| b.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "bun".into());
-            (
-                bun,
-                std::iter::once(options.executable.clone())
-                    .chain(args)
-                    .collect::<Vec<_>>(),
-            )
-        } else {
-            (options.executable.clone(), args)
-        };
-        let mut cmd = tokio::process::Command::new(&command);
-        cmd.args(&argv)
-            .env_clear()
-            .envs(&env)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(false);
-        if let Some(cwd) = &options.cwd {
-            cmd.current_dir(cwd);
-        }
+        let mut cmd = build_command(&options);
         let (exit_tx, exit_rx) = watch::channel(None);
         let (exited_tx, exited_rx) = watch::channel(false);
         let stderr_tail = Arc::new(Mutex::new(String::new()));
@@ -297,80 +393,11 @@ impl Query {
                 track(pid);
                 let stdout = child.stdout.take();
                 let mut stdin = child.stdin.take();
-                if let Some(mut stderr) = child.stderr.take() {
-                    let tail = stderr_tail.clone();
-                    tokio::spawn(async move {
-                        let mut buf = vec![0u8; 8192];
-                        let mut pending: Vec<u8> = vec![];
-                        loop {
-                            match stderr.read(&mut buf).await {
-                                Ok(0) | Err(_) => break,
-                                Ok(n) => {
-                                    pending.extend_from_slice(&buf[..n]);
-                                    let valid = match std::str::from_utf8(&pending) {
-                                        Ok(_) => pending.len(),
-                                        Err(e) => e.valid_up_to(),
-                                    };
-                                    let text =
-                                        String::from_utf8_lossy(&pending[..valid]).into_owned();
-                                    pending.drain(..valid);
-                                    let mut tail = tail.lock();
-                                    tail.push_str(&text);
-                                    if js::utf16_len(&tail) > 2 * STDERR_TAIL {
-                                        let len = js::utf16_len(&tail);
-                                        *tail = js::utf16_suffix(&tail, len - STDERR_TAIL);
-                                    }
-                                }
-                            }
-                        }
-                    });
+                if let Some(stderr) = child.stderr.take() {
+                    spawn_stderr_tail(stderr, stderr_tail.clone());
                 }
-                tokio::spawn(async move {
-                    while let Some(write) = writes.recv().await {
-                        match write {
-                            Write::Line(line) => {
-                                let Some(input) = stdin.as_mut() else {
-                                    continue;
-                                };
-                                if input.write_all(line.as_bytes()).await.is_err()
-                                    || input.flush().await.is_err()
-                                {
-                                    stdin = None;
-                                }
-                            }
-                            Write::End => {
-                                if let Some(mut input) = stdin.take() {
-                                    let _ = input.shutdown().await;
-                                }
-                            }
-                        }
-                    }
-                });
-                tokio::spawn(async move {
-                    let status = child.wait().await;
-                    untrack(pid);
-                    let exit = match status {
-                        #[cfg(unix)]
-                        Ok(status) => {
-                            use std::os::unix::process::ExitStatusExt;
-                            match (status.code(), status.signal()) {
-                                (Some(code), _) => Exit::Code(code),
-                                (None, Some(signal)) => Exit::Signal(signal),
-                                _ => Exit::Code(0),
-                            }
-                        }
-                        #[cfg(windows)]
-                        Ok(status) => match pid.and_then(|pid| SIGNALLED.lock().remove(&pid)) {
-                            Some(signal) => Exit::Signal(signal),
-                            None => Exit::Code(status.code().unwrap_or(0)),
-                        },
-                        #[cfg(not(any(unix, windows)))]
-                        Ok(status) => Exit::Code(status.code().unwrap_or(0)),
-                        Err(_) => Exit::Code(-1),
-                    };
-                    let _ = exit_tx.send(Some(exit));
-                    let _ = exited_tx.send(true);
-                });
+                spawn_stdin_writer(stdin, writes);
+                spawn_exit_watcher(child, pid, exit_tx, exited_tx);
                 (
                     ProcessIo {
                         stdout,

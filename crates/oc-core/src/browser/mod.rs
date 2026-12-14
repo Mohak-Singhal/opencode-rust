@@ -466,96 +466,13 @@ impl Browsers {
         match method {
             "attach" => self.attach(instance, &session, &connection).await,
             "tunnel.ticket" => {
-                if !tunnel_enabled {
-                    return Err(RpcFailure::unavailable(
-                        "Browser stream tunnel is disabled.",
-                    ));
-                }
-                let attempt =
-                    machine::select_attachment(&instance.machine.lock(), &session, &connection)
-                        .ok_or_else(|| {
-                            RpcFailure::unavailable("Browser attachment is unavailable.")
-                        })?;
-                let protocol = input["protocol"].as_u64().unwrap_or_default() as u16;
-                let binding = gateway::Binding {
-                    location: instance.location.clone(),
-                    session_id: session,
-                    connection_id: connection,
-                    generation: attempt,
-                    protocol,
-                };
-                let issued = self
-                    .tunnel_gateway
-                    .issue_if_enabled(tunnel_enabled, binding, gateway::Gateway::now_ms())
-                    .map_err(|error| {
-                        RpcFailure::unavailable(match error {
-                            gateway::IssueError::Capacity => {
-                                String::from("Too many pending browser tunnel upgrade tickets.")
-                            }
-                            gateway::IssueError::Disabled => {
-                                String::from("Browser stream tunnel is disabled.")
-                            }
-                            gateway::IssueError::Random => {
-                                String::from("Could not create browser tunnel ticket.")
-                            }
-                        })
-                    })?;
-                Ok(serde_json::to_value(issued).unwrap_or(Value::Null))
+                self.tunnel_ticket(instance, input, tunnel_enabled, session, connection)
             }
             "tunnel.grant" => {
-                if !tunnel_enabled {
-                    return Err(RpcFailure::unavailable(
-                        "Browser stream tunnel is disabled.",
-                    ));
-                }
-                let attempt =
-                    machine::select_attachment(&instance.machine.lock(), &session, &connection)
-                        .ok_or_else(|| {
-                            RpcFailure::unavailable("Browser attachment is unavailable.")
-                        })?;
-                let handle = instance
-                    .attachments
-                    .lock()
-                    .get(&attempt)
-                    .cloned()
-                    .ok_or_else(|| RpcFailure::unavailable("Browser attachment is unavailable."))?;
-                let host = input["target"]["host"].as_str().unwrap_or_default();
-                let port = input["target"]["port"].as_u64().unwrap_or_default() as u16;
-                let extra: Vec<u16> = input["ports"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|port| port.as_u64().and_then(|n| u16::try_from(n).ok()))
-                    .collect();
-                handle
-                    .stream_policy
-                    .lock()
+                self.tunnel_grant(instance, input, tunnel_enabled, &session, &connection)
                     .await
-                    .grant(host, port, &extra)
-                    .map_err(|error| RpcFailure::unavailable(error.message))?;
-                Ok(Value::Null)
             }
-            "state" => {
-                let state = schema::decode(
-                    &SCHEMAS["rpc"]["state"]["$defs"]["Browser.State"],
-                    &input["state"],
-                )
-                .unwrap_or(json!({ "tabs": [], "focusedTabID": null }));
-                let mut machine = instance.machine.lock();
-                if !machine::is_attached_connection(&machine, &session, &connection) {
-                    return Err(RpcFailure::unavailable("Browser is unavailable."));
-                }
-                self.step(
-                    instance,
-                    &mut machine,
-                    Event::StateUpdated {
-                        session,
-                        connection,
-                        state,
-                    },
-                );
-                Ok(Value::Null)
-            }
+            "state" => self.state_update(instance, input, session, connection),
             "command" => {
                 let request = input["requestID"].as_str().unwrap_or_default();
                 machine::select_pending_command(
@@ -566,78 +483,204 @@ impl Browsers {
                 )
                 .ok_or_else(|| RpcFailure::unavailable("Browser request is no longer available."))
             }
-            "result" => {
-                let request = input["requestID"].as_str().unwrap_or_default().to_string();
-                let outcome = &input["outcome"];
-                // The outcome decodes with the input, before the handler runs.
-                let outcome = if outcome["type"] == "failure" {
-                    Err(format!(
-                        "[browser.{}] {}",
-                        outcome["code"].as_str().unwrap_or_default(),
-                        outcome["message"].as_str().unwrap_or_default()
-                    ))
-                } else {
-                    Ok(decode_result(&outcome["result"])
-                        .map_err(|m| RpcFailure::system("rpc.invalid_input", m))?)
-                };
-                let mut machine = instance.machine.lock();
-                if !machine::is_attached_connection(&machine, &session, &connection) {
-                    return Err(RpcFailure::unavailable("Browser is unavailable."));
-                }
-                self.step(
-                    instance,
-                    &mut machine,
-                    Event::RequestSettled {
-                        session,
-                        connection,
-                        request,
-                        outcome,
-                    },
-                );
-                Ok(Value::Null)
-            }
+            "result" => self.request_result(instance, input, session, connection),
             "tunnel.open" | "tunnel.read" | "tunnel.write" | "tunnel.close" => {
-                let handle = machine::select_attachment(
-                    &instance.machine.lock(),
-                    &session,
-                    &connection,
-                )
-                .and_then(|attempt| instance.attachments.lock().get(&attempt).cloned())
-                .ok_or_else(|| {
-                    RpcFailure::unavailable(
-                        "Browser attachment is unavailable; its network connections were closed.",
-                    )
-                })?;
-                let tunnel = input["tunnelID"].as_str().unwrap_or_default();
-                let outcome =
-                    match method {
-                        "tunnel.open" => {
-                            let host = input["target"]["host"].as_str().unwrap_or_default();
-                            let port = input["target"]["port"].as_u64().unwrap_or(0) as u16;
-                            handle.tunnels.open(host, port).await.map(Value::String)
-                        }
-                        "tunnel.read" => handle.tunnels.read(tunnel).await.map(
-                            |chunk| json!({ "data": base64::engine::general_purpose::STANDARD.encode(&chunk.data), "eof": chunk.eof }),
-                        ),
-                        "tunnel.write" => {
-                            let data = base64::engine::general_purpose::STANDARD
-                                .decode(input["data"].as_str().unwrap_or_default())
-                                .unwrap_or_default();
-                            let end = input["end"].as_bool().unwrap_or(false);
-                            handle.tunnels.write(tunnel, &data, end).await.map(|_| Value::Null)
-                        }
-                        _ => {
-                            handle.tunnels.close(tunnel);
-                            Ok(Value::Null)
-                        }
-                    };
-                outcome.map_err(RpcFailure::unavailable)
+                self.tunnel_io(instance, method, input, &session, &connection)
+                    .await
             }
             _ => Err(RpcFailure::system(
                 "rpc.method_not_found",
                 format!("Unknown RPC method: {RPC_ID}.{method}"),
             )),
         }
+    }
+
+    fn tunnel_ticket(
+        self: &Arc<Self>,
+        instance: &Arc<Instance>,
+        input: &Value,
+        tunnel_enabled: bool,
+        session: String,
+        connection: String,
+    ) -> Result<Value, RpcFailure> {
+        if !tunnel_enabled {
+            return Err(RpcFailure::unavailable(
+                "Browser stream tunnel is disabled.",
+            ));
+        }
+        let attempt =
+            machine::select_attachment(&instance.machine.lock(), &session, &connection)
+                .ok_or_else(|| RpcFailure::unavailable("Browser attachment is unavailable."))?;
+        let protocol = input["protocol"].as_u64().unwrap_or_default() as u16;
+        let binding = gateway::Binding {
+            location: instance.location.clone(),
+            session_id: session,
+            connection_id: connection,
+            generation: attempt,
+            protocol,
+        };
+        let issued = self
+            .tunnel_gateway
+            .issue_if_enabled(tunnel_enabled, binding, gateway::Gateway::now_ms())
+            .map_err(|error| {
+                RpcFailure::unavailable(match error {
+                    gateway::IssueError::Capacity => {
+                        String::from("Too many pending browser tunnel upgrade tickets.")
+                    }
+                    gateway::IssueError::Disabled => {
+                        String::from("Browser stream tunnel is disabled.")
+                    }
+                    gateway::IssueError::Random => {
+                        String::from("Could not create browser tunnel ticket.")
+                    }
+                })
+            })?;
+        Ok(serde_json::to_value(issued).unwrap_or(Value::Null))
+    }
+
+    async fn tunnel_grant(
+        self: &Arc<Self>,
+        instance: &Arc<Instance>,
+        input: &Value,
+        tunnel_enabled: bool,
+        session: &str,
+        connection: &str,
+    ) -> Result<Value, RpcFailure> {
+        if !tunnel_enabled {
+            return Err(RpcFailure::unavailable(
+                "Browser stream tunnel is disabled.",
+            ));
+        }
+        let attempt =
+            machine::select_attachment(&instance.machine.lock(), &session, &connection)
+                .ok_or_else(|| RpcFailure::unavailable("Browser attachment is unavailable."))?;
+        let handle = instance
+            .attachments
+            .lock()
+            .get(&attempt)
+            .cloned()
+            .ok_or_else(|| RpcFailure::unavailable("Browser attachment is unavailable."))?;
+        let host = input["target"]["host"].as_str().unwrap_or_default();
+        let port = input["target"]["port"].as_u64().unwrap_or_default() as u16;
+        let extra: Vec<u16> = input["ports"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|port| port.as_u64().and_then(|n| u16::try_from(n).ok()))
+            .collect();
+        handle
+            .stream_policy
+            .lock()
+            .await
+            .grant(host, port, &extra)
+            .map_err(|error| RpcFailure::unavailable(error.message))?;
+        Ok(Value::Null)
+    }
+
+    fn state_update(
+        self: &Arc<Self>,
+        instance: &Arc<Instance>,
+        input: &Value,
+        session: String,
+        connection: String,
+    ) -> Result<Value, RpcFailure> {
+        let state = schema::decode(
+            &SCHEMAS["rpc"]["state"]["$defs"]["Browser.State"],
+            &input["state"],
+        )
+        .unwrap_or(json!({ "tabs": [], "focusedTabID": null }));
+        let mut machine = instance.machine.lock();
+        if !machine::is_attached_connection(&machine, &session, &connection) {
+            return Err(RpcFailure::unavailable("Browser is unavailable."));
+        }
+        self.step(
+            instance,
+            &mut machine,
+            Event::StateUpdated {
+                session,
+                connection,
+                state,
+            },
+        );
+        Ok(Value::Null)
+    }
+
+    fn request_result(
+        self: &Arc<Self>,
+        instance: &Arc<Instance>,
+        input: &Value,
+        session: String,
+        connection: String,
+    ) -> Result<Value, RpcFailure> {
+        let request = input["requestID"].as_str().unwrap_or_default().to_string();
+        let outcome = &input["outcome"];
+        // The outcome decodes with the input, before the handler runs.
+        let outcome = if outcome["type"] == "failure" {
+            Err(format!(
+                "[browser.{}] {}",
+                outcome["code"].as_str().unwrap_or_default(),
+                outcome["message"].as_str().unwrap_or_default()
+            ))
+        } else {
+            Ok(decode_result(&outcome["result"])
+                .map_err(|m| RpcFailure::system("rpc.invalid_input", m))?)
+        };
+        let mut machine = instance.machine.lock();
+        if !machine::is_attached_connection(&machine, &session, &connection) {
+            return Err(RpcFailure::unavailable("Browser is unavailable."));
+        }
+        self.step(
+            instance,
+            &mut machine,
+            Event::RequestSettled {
+                session,
+                connection,
+                request,
+                outcome,
+            },
+        );
+        Ok(Value::Null)
+    }
+
+    async fn tunnel_io(
+        self: &Arc<Self>,
+        instance: &Arc<Instance>,
+        method: &str,
+        input: &Value,
+        session: &str,
+        connection: &str,
+    ) -> Result<Value, RpcFailure> {
+        let handle = machine::select_attachment(&instance.machine.lock(), &session, &connection)
+            .and_then(|attempt| instance.attachments.lock().get(&attempt).cloned())
+            .ok_or_else(|| {
+                RpcFailure::unavailable(
+                    "Browser attachment is unavailable; its network connections were closed.",
+                )
+            })?;
+        let tunnel = input["tunnelID"].as_str().unwrap_or_default();
+        let outcome =
+            match method {
+                "tunnel.open" => {
+                    let host = input["target"]["host"].as_str().unwrap_or_default();
+                    let port = input["target"]["port"].as_u64().unwrap_or(0) as u16;
+                    handle.tunnels.open(host, port).await.map(Value::String)
+                }
+                "tunnel.read" => handle.tunnels.read(tunnel).await.map(
+                    |chunk| json!({ "data": base64::engine::general_purpose::STANDARD.encode(&chunk.data), "eof": chunk.eof }),
+                ),
+                "tunnel.write" => {
+                    let data = base64::engine::general_purpose::STANDARD
+                        .decode(input["data"].as_str().unwrap_or_default())
+                        .unwrap_or_default();
+                    let end = input["end"].as_bool().unwrap_or(false);
+                    handle.tunnels.write(tunnel, &data, end).await.map(|_| Value::Null)
+                }
+                _ => {
+                    handle.tunnels.close(tunnel);
+                    Ok(Value::Null)
+                }
+            };
+        outcome.map_err(RpcFailure::unavailable)
     }
 
     /// `attach`: registers the desktop's attempt and waits for its end. The machine grants the browser to the

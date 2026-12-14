@@ -146,39 +146,9 @@ pub(super) fn file_value(
     range: Option<(usize, usize)>,
 ) -> HostValue {
     let content_type = mime(&name, requested_type);
-    let read_target = target.clone();
-    let read_name = name.clone();
-    let bytes = async_function("BunFile.bytes", 0, move |_| {
-        let target = read_target.clone();
-        let name = read_name.clone();
-        Box::pin(async move { file_bytes(&target, &name, range).map(HostValue::Bytes) })
-    });
-    let bytes_for_text = bytes.clone();
-    let text = async_function("BunFile.text", 0, move |_| {
-        let bytes = bytes_for_text.clone();
-        Box::pin(async move {
-            call_value(bytes, vec![]).await.map(|v| match v {
-                HostValue::Bytes(b) => HostValue::String(decode_text(&b)),
-                _ => HostValue::String(String::new()),
-            })
-        })
-    });
-    let bytes_for_json = bytes.clone();
-    let json = async_function("BunFile.json", 0, move |_| {
-        let bytes = bytes_for_json.clone();
-        Box::pin(async move {
-            let bytes = call_value(bytes, vec![]).await?;
-            let HostValue::Bytes(bytes) = bytes else {
-                return Err(HostValue::error(
-                    "SyntaxError",
-                    "Unexpected end of JSON input",
-                ));
-            };
-            serde_json::from_str(&decode_text(&bytes))
-                .map(host_json)
-                .map_err(|e| HostValue::error("SyntaxError", e.to_string()))
-        })
-    });
+    let bytes = bytes_fn(target.clone(), name.clone(), range);
+    let text = text_fn(bytes.clone());
+    let json = json_fn(bytes.clone());
     let read_target = target.clone();
     let exists = async_function("BunFile.exists", 0, move |_| {
         let path = read_target.absolute.clone();
@@ -195,11 +165,99 @@ pub(super) fn file_value(
         let name = stat_name.clone();
         Box::pin(async move { stat_object(target, &name) })
     });
-    let write_ctx = ctx.clone();
-    let write_record = record.clone();
-    let write_name = name.clone();
-    let destination_target = target.clone();
-    let write = async_function("BunFile.write", 1, move |args| {
+    let write = write_fn(&ctx, &record, &name, &target);
+    let unlink = unlink_fn(&ctx, &record, &name, &target);
+    let slice = slice_fn(
+        &ctx,
+        &record,
+        &name,
+        &target,
+        content_type.clone(),
+        size,
+        last_modified,
+    );
+    let writer_ctx = ctx;
+    let writer_record = record;
+    let writer_name = name.clone();
+    let writer_target = target;
+    let writer = function("BunFile.writer", 1, move |args| {
+        HostCall::Ready(writer_value(
+            writer_ctx.clone(),
+            writer_record.clone(),
+            writer_name.clone(),
+            writer_target.clone(),
+            args.first(),
+        ))
+    });
+    HostValue::Object(vec![
+        ("name".into(), HostValue::String(name)),
+        ("type".into(), HostValue::String(content_type)),
+        ("size".into(), HostValue::Number(size as f64)),
+        ("lastModified".into(), HostValue::Number(last_modified)),
+        ("text".into(), text),
+        ("json".into(), json),
+        ("bytes".into(), bytes.clone()),
+        ("arrayBuffer".into(), bytes),
+        ("exists".into(), exists),
+        ("stat".into(), stat),
+        ("slice".into(), slice),
+        ("write".into(), write),
+        ("delete".into(), unlink.clone()),
+        ("unlink".into(), unlink),
+        ("writer".into(), writer),
+    ])
+}
+
+/// `BunFile.bytes` (also `arrayBuffer`).
+fn bytes_fn(target: Target, name: String, range: Option<(usize, usize)>) -> HostValue {
+    async_function("BunFile.bytes", 0, move |_| {
+        let target = target.clone();
+        let name = name.clone();
+        Box::pin(async move { file_bytes(&target, &name, range).map(HostValue::Bytes) })
+    })
+}
+
+/// `BunFile.text`, decoded from `bytes`.
+fn text_fn(bytes: HostValue) -> HostValue {
+    async_function("BunFile.text", 0, move |_| {
+        let bytes = bytes.clone();
+        Box::pin(async move {
+            call_value(bytes, vec![]).await.map(|v| match v {
+                HostValue::Bytes(b) => HostValue::String(decode_text(&b)),
+                _ => HostValue::String(String::new()),
+            })
+        })
+    })
+}
+
+/// `BunFile.json`, parsed from `bytes`.
+fn json_fn(bytes: HostValue) -> HostValue {
+    async_function("BunFile.json", 0, move |_| {
+        let bytes = bytes.clone();
+        Box::pin(async move {
+            let bytes = call_value(bytes, vec![]).await?;
+            let HostValue::Bytes(bytes) = bytes else {
+                return Err(HostValue::error(
+                    "SyntaxError",
+                    "Unexpected end of JSON input",
+                ));
+            };
+            serde_json::from_str(&decode_text(&bytes))
+                .map(host_json)
+                .map_err(|e| HostValue::error("SyntaxError", e.to_string()))
+        })
+    })
+}
+
+/// `BunFile.write`.
+fn write_fn(ctx: &ToolContext, record: &RecordChange, name: &str, target: &Target) -> HostValue {
+    let (write_ctx, write_record, write_name, destination_target) = (
+        ctx.clone(),
+        record.clone(),
+        name.to_string(),
+        target.clone(),
+    );
+    async_function("BunFile.write", 1, move |args| {
         let ctx = write_ctx.clone();
         let target = destination_target.clone();
         let name = write_name.clone();
@@ -223,12 +281,18 @@ pub(super) fn file_value(
             .await
             .map(|n| HostValue::Number(n as f64))
         })
-    });
-    let remove_ctx = ctx.clone();
-    let remove_target = target.clone();
-    let remove_name = name.clone();
-    let remove_record = record.clone();
-    let unlink = async_function("BunFile.unlink", 0, move |_| {
+    })
+}
+
+/// `BunFile.unlink` (also `delete`).
+fn unlink_fn(ctx: &ToolContext, record: &RecordChange, name: &str, target: &Target) -> HostValue {
+    let (remove_ctx, remove_target, remove_name, remove_record) = (
+        ctx.clone(),
+        target.clone(),
+        name.to_string(),
+        record.clone(),
+    );
+    async_function("BunFile.unlink", 0, move |_| {
         let ctx = remove_ctx.clone();
         let target = remove_target.clone();
         let name = remove_name.clone();
@@ -238,14 +302,26 @@ pub(super) fn file_value(
                 .await
                 .map(|_| HostValue::Undefined)
         })
-    });
-    let slice_ctx = ctx.clone();
-    let slice_record = record.clone();
-    let slice_name = name.clone();
-    let slice_target = target.clone();
-    let slice_type = content_type.clone();
-    let original_size = size;
-    let slice = function("BunFile.slice", 2, move |args| {
+    })
+}
+
+/// `BunFile.slice`: a new file value over a byte range of the same file.
+fn slice_fn(
+    ctx: &ToolContext,
+    record: &RecordChange,
+    name: &str,
+    target: &Target,
+    slice_type: String,
+    original_size: u64,
+    last_modified: f64,
+) -> HostValue {
+    let (slice_ctx, slice_record, slice_name, slice_target) = (
+        ctx.clone(),
+        record.clone(),
+        name.to_string(),
+        target.clone(),
+    );
+    function("BunFile.slice", 2, move |args| {
         let at = |i: usize| match args.get(i) {
             Some(HostValue::Number(n)) if n.is_finite() => *n as i64,
             _ => {
@@ -289,37 +365,7 @@ pub(super) fn file_value(
             last_modified,
             Some((start, length)),
         )))
-    });
-    let writer_ctx = ctx;
-    let writer_record = record;
-    let writer_name = name.clone();
-    let writer_target = target;
-    let writer = function("BunFile.writer", 1, move |args| {
-        HostCall::Ready(writer_value(
-            writer_ctx.clone(),
-            writer_record.clone(),
-            writer_name.clone(),
-            writer_target.clone(),
-            args.first(),
-        ))
-    });
-    HostValue::Object(vec![
-        ("name".into(), HostValue::String(name)),
-        ("type".into(), HostValue::String(content_type)),
-        ("size".into(), HostValue::Number(size as f64)),
-        ("lastModified".into(), HostValue::Number(last_modified)),
-        ("text".into(), text),
-        ("json".into(), json),
-        ("bytes".into(), bytes.clone()),
-        ("arrayBuffer".into(), bytes),
-        ("exists".into(), exists),
-        ("stat".into(), stat),
-        ("slice".into(), slice),
-        ("write".into(), write),
-        ("delete".into(), unlink.clone()),
-        ("unlink".into(), unlink),
-        ("writer".into(), writer),
-    ])
+    })
 }
 
 pub(super) fn decode_text(bytes: &[u8]) -> String {

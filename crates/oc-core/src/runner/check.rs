@@ -247,46 +247,9 @@ impl ToolRunner for LocalTools {
         // A tool call can arrive during a reload; its permission check reads the session's agent.
         self.engine.app.plugins.await_activation(&self.key).await;
         let host = self.host(None);
-        let ctx = ToolContext {
-            codemode: false,
-            automation_id: None,
-            session_id: self.session.id.clone(),
-            message_id: self.message_id.clone(),
-            call_id: call.id.clone(),
-            agent: self.agent.clone(),
-            directory: PathBuf::from(&self.session.location.directory),
-            worktree: self.project.canonical.clone(),
-            project_id: self.session.project_id.clone(),
-            workspace_id: self.session.location.workspace_id.clone(),
-            global: self.engine.app.global.clone(),
-            cancel,
-            stop,
-            progress: Arc::new(move |m: Metadata| progress(m)),
-            config: self.config.clone(),
-            host,
-        };
-        let data = self.engine.app.global.data.clone();
-        let (max_lines, max_bytes) = (
-            self.config.tool_output_max_lines.unwrap_or(2000),
-            self.config.tool_output_max_bytes.unwrap_or(51200),
-        );
-        let core_hooks = Arc::new(CoreHooks {
-            snapshot: self.snapshot.clone(),
-            repair: self
-                .engine
-                .app
-                .plugins
-                .builtin_enabled(&self.key, oc_tools::repair::PLUGIN_ID),
-            plan: (self.agent == "plan").then(|| PlanHooks {
-                dir: crate::agent::plan_dir(&self.engine.app.global.home)
-                    .display()
-                    .to_string(),
-            }),
-            plugins: self.engine.app.plugins.clone(),
-            key: self.key.clone(),
-            notes: Default::default(),
-            in_program: Default::default(),
-        });
+        let ctx = self.tool_context(&call.id, progress, cancel, stop, host);
+        let output = self.job_output();
+        let core_hooks = self.core_hooks();
         let hooks: Arc<dyn oc_tools::registry::ExecuteHooks> = core_hooks.clone();
         // `Snapshot.execute` (core/src/tool.ts): before hook, availability for this request, then the tool.
         let (mut name, mut input) = (call.name.clone(), call.input);
@@ -306,180 +269,258 @@ impl ToolRunner for LocalTools {
                 {
                     core_hooks.notes.lock().insert(ctx.call_id.clone(), note);
                 }
-                let requested = self.advertised.get(&name).cloned();
-                let known = self.snapshot.direct_tool(&name).is_some()
-                    || (execute_enabled && name == oc_codemode::execute_tool::NAME);
-                if requested.is_none() && known {
-                    Err(oc_tools::ToolError::new(format!(
-                        "Tool is not available for this request: {name}"
-                    )))
-                } else {
-                    let real = requested.unwrap_or(name);
-                    terminal_candidate = real == crate::codemode_agents::OUTPUT_TOOL;
-                    // A tool this request only offers inside Code Mode, called by the model at the top level or renamed
-                    // there by a plugin, runs as a Code Mode call when the request offered execute (2.4.1, #65494).
-                    let found = (execute_enabled
-                        && real != oc_codemode::execute_tool::NAME
-                        && self.snapshot.direct_tool(&real).is_none()
-                        && self
-                            .advertised
-                            .values()
-                            .any(|n| n == oc_codemode::execute_tool::NAME))
-                    .then(|| crate::codemode::find(&self.snapshot, &real))
-                    .flatten();
-                    if let Some((id, tool)) = found {
-                        core_hooks.in_program.lock().insert(ctx.call_id.clone());
-                        let mut ctx = ctx;
-                        ctx.codemode = true;
-                        if self.full_codemode {
-                            // Like an execute program, it moves to the background when it runs long.
-                            let job = crate::codemode_job::id();
-                            let mut ctx = ctx;
-                            ctx.host = self.host(Some(job.clone()));
-                            let output = crate::codemode_job::Output {
-                                max_lines,
-                                max_bytes,
-                                data: data.clone(),
-                            };
-                            let hooks = hooks.clone();
-                            let execute: crate::codemode_job::Execute = Box::new(move |ctx| {
-                                Box::pin(async move {
-                                    oc_tools::registry::execute_tool(
-                                        tool.as_ref(),
-                                        &id,
-                                        input,
-                                        ctx,
-                                        hooks.as_ref(),
-                                    )
-                                    .await
-                                })
-                            });
-                            crate::codemode_job::run(
-                                self.engine.app.clone(),
-                                job,
-                                ctx,
-                                output,
-                                execute,
-                                Default::default(),
-                            )
-                            .await
-                        } else {
-                            oc_tools::registry::execute_tool(
-                                tool.as_ref(),
-                                &id,
-                                input,
-                                ctx,
-                                hooks.as_ref(),
-                            )
-                            .await
-                        }
-                    } else if real == oc_codemode::execute_tool::NAME && execute_enabled {
-                        let tool = crate::codemode::ExecuteTool {
-                            snapshot: self.snapshot.clone(),
-                            hooks: hooks.clone(),
-                            full: self.full_codemode,
-                            repl: self.full_codemode && self.config.codemode_repl,
-                            env: Some(crate::codemode::ExecuteEnv {
-                                repl: self.engine.repl.clone(),
-                                subagent: self.session.parent_id.is_some(),
-                            }),
-                        };
-                        if self.full_codemode {
-                            // `CodeModeJob.Current`: only a session drain hands a slow script to the background.
-                            let options = crate::codemode_job::Options {
-                                timeout_ms: input
-                                    .get("timeout")
-                                    .and_then(serde_json::Value::as_u64)
-                                    .filter(|ms| *ms > 0),
-                                background: input
-                                    .get("background")
-                                    .and_then(serde_json::Value::as_bool)
-                                    .unwrap_or(false),
-                                repl: Some(self.engine.repl.clone()),
-                            };
-                            let id = crate::codemode_job::id();
-                            let mut ctx = ctx;
-                            ctx.host = self.host(Some(id.clone()));
-                            let output = crate::codemode_job::Output {
-                                max_lines,
-                                max_bytes,
-                                data: data.clone(),
-                            };
-                            let hooks = hooks.clone();
-                            let execute: crate::codemode_job::Execute = Box::new(move |ctx| {
-                                Box::pin(async move {
-                                    oc_tools::registry::execute_tool(
-                                        &tool,
-                                        &real,
-                                        input,
-                                        ctx,
-                                        hooks.as_ref(),
-                                    )
-                                    .await
-                                })
-                            });
-                            crate::codemode_job::run(
-                                self.engine.app.clone(),
-                                id,
-                                ctx,
-                                output,
-                                execute,
-                                options,
-                            )
-                            .await
-                        } else {
-                            oc_tools::registry::execute_tool(
-                                &tool,
-                                &real,
-                                input,
-                                ctx,
-                                hooks.as_ref(),
-                            )
-                            .await
-                        }
-                    } else if let Some(tool) = self.snapshot.direct_tool(&real) {
-                        oc_tools::registry::execute_tool(
-                            tool.as_ref(),
-                            &real,
-                            input,
-                            ctx,
-                            hooks.as_ref(),
-                        )
-                        .await
-                    } else {
-                        Err(oc_tools::ToolError::new(format!(
-                            "No tool named \"{real}\" is currently available. Please use a tool from the available tool list."
-                        )))
-                    }
-                }
+                let (result, terminal) = self
+                    .execute_available(name, input, ctx, &hooks, &core_hooks, output.clone())
+                    .await;
+                terminal_candidate = terminal;
+                result
             }
         };
-        match result {
-            Ok(result) => {
-                let result = oc_tools::tool_output::truncate(result, max_lines, max_bytes, &data);
-                ToolRun::Ok {
-                    content: result.content,
-                    metadata: result.metadata,
-                    terminal: terminal_candidate,
+        tool_run_of(result, terminal_candidate, &output)
+    }
+}
+
+impl LocalTools {
+    /// The context a call runs with.
+    fn tool_context(
+        &self,
+        call_id: &str,
+        progress: step::Progress,
+        cancel: CancellationToken,
+        stop: oc_tools::Stop,
+        host: Arc<dyn oc_tools::ToolHost>,
+    ) -> ToolContext {
+        ToolContext {
+            codemode: false,
+            automation_id: None,
+            session_id: self.session.id.clone(),
+            message_id: self.message_id.clone(),
+            call_id: call_id.to_string(),
+            agent: self.agent.clone(),
+            directory: PathBuf::from(&self.session.location.directory),
+            worktree: self.project.canonical.clone(),
+            project_id: self.session.project_id.clone(),
+            workspace_id: self.session.location.workspace_id.clone(),
+            global: self.engine.app.global.clone(),
+            cancel,
+            stop,
+            progress: Arc::new(move |m: Metadata| progress(m)),
+            config: self.config.clone(),
+            host,
+        }
+    }
+
+    /// The output truncation limits and the directory that keeps the full output.
+    fn job_output(&self) -> crate::codemode_job::Output {
+        let (max_lines, max_bytes) = (
+            self.config.tool_output_max_lines.unwrap_or(2000),
+            self.config.tool_output_max_bytes.unwrap_or(51200),
+        );
+        crate::codemode_job::Output {
+            max_lines,
+            max_bytes,
+            data: self.engine.app.global.data.clone(),
+        }
+    }
+
+    fn core_hooks(&self) -> Arc<CoreHooks> {
+        Arc::new(CoreHooks {
+            snapshot: self.snapshot.clone(),
+            repair: self
+                .engine
+                .app
+                .plugins
+                .builtin_enabled(&self.key, oc_tools::repair::PLUGIN_ID),
+            plan: (self.agent == "plan").then(|| PlanHooks {
+                dir: crate::agent::plan_dir(&self.engine.app.global.home)
+                    .display()
+                    .to_string(),
+            }),
+            plugins: self.engine.app.plugins.clone(),
+            key: self.key.clone(),
+            notes: Default::default(),
+            in_program: Default::default(),
+        })
+    }
+
+    /// Runs the call if the request advertised it (or it is a Code Mode tool). Returns the result and whether the
+    /// call was the terminal output tool.
+    async fn execute_available(
+        &self,
+        name: String,
+        input: serde_json::Value,
+        ctx: ToolContext,
+        hooks: &Arc<dyn oc_tools::registry::ExecuteHooks>,
+        core_hooks: &CoreHooks,
+        output: crate::codemode_job::Output,
+    ) -> (Result<oc_tools::ToolResult, oc_tools::ToolError>, bool) {
+        let execute_enabled = self.snapshot.execute_enabled;
+        let requested = self.advertised.get(&name).cloned();
+        let known = self.snapshot.direct_tool(&name).is_some()
+            || (execute_enabled && name == oc_codemode::execute_tool::NAME);
+        if requested.is_none() && known {
+            return (
+                Err(oc_tools::ToolError::new(format!(
+                    "Tool is not available for this request: {name}"
+                ))),
+                false,
+            );
+        }
+        let real = requested.unwrap_or(name);
+        let terminal_candidate = real == crate::codemode_agents::OUTPUT_TOOL;
+        // A tool this request only offers inside Code Mode, called by the model at the top level or renamed
+        // there by a plugin, runs as a Code Mode call when the request offered execute (2.4.1, #65494).
+        let found = (execute_enabled
+            && real != oc_codemode::execute_tool::NAME
+            && self.snapshot.direct_tool(&real).is_none()
+            && self
+                .advertised
+                .values()
+                .any(|n| n == oc_codemode::execute_tool::NAME))
+        .then(|| crate::codemode::find(&self.snapshot, &real))
+        .flatten();
+        let result = if let Some((id, tool)) = found {
+            core_hooks.in_program.lock().insert(ctx.call_id.clone());
+            self.run_as_code_mode_call(id, tool, input, ctx, hooks, output)
+                .await
+        } else if real == oc_codemode::execute_tool::NAME && execute_enabled {
+            self.run_execute_program(real, input, ctx, hooks, output)
+                .await
+        } else if let Some(tool) = self.snapshot.direct_tool(&real) {
+            oc_tools::registry::execute_tool(tool.as_ref(), &real, input, ctx, hooks.as_ref()).await
+        } else {
+            Err(oc_tools::ToolError::new(format!(
+                "No tool named \"{real}\" is currently available. Please use a tool from the available tool list."
+            )))
+        };
+        (result, terminal_candidate)
+    }
+
+    /// A tool this request only offers inside Code Mode, run at the top level as a Code Mode call.
+    async fn run_as_code_mode_call(
+        &self,
+        id: String,
+        tool: Arc<dyn oc_tools::Tool>,
+        input: serde_json::Value,
+        mut ctx: ToolContext,
+        hooks: &Arc<dyn oc_tools::registry::ExecuteHooks>,
+        output: crate::codemode_job::Output,
+    ) -> Result<oc_tools::ToolResult, oc_tools::ToolError> {
+        ctx.codemode = true;
+        if !self.full_codemode {
+            return oc_tools::registry::execute_tool(
+                tool.as_ref(),
+                &id,
+                input,
+                ctx,
+                hooks.as_ref(),
+            )
+            .await;
+        }
+        // Like an execute program, it moves to the background when it runs long.
+        let job = crate::codemode_job::id();
+        ctx.host = self.host(Some(job.clone()));
+        let hooks = hooks.clone();
+        let execute: crate::codemode_job::Execute = Box::new(move |ctx| {
+            Box::pin(async move {
+                oc_tools::registry::execute_tool(tool.as_ref(), &id, input, ctx, hooks.as_ref())
+                    .await
+            })
+        });
+        crate::codemode_job::run(
+            self.engine.app.clone(),
+            job,
+            ctx,
+            output,
+            execute,
+            Default::default(),
+        )
+        .await
+    }
+
+    /// The `execute` tool: a Code Mode program, moved to the background when it runs long (full Code Mode).
+    async fn run_execute_program(
+        &self,
+        real: String,
+        input: serde_json::Value,
+        mut ctx: ToolContext,
+        hooks: &Arc<dyn oc_tools::registry::ExecuteHooks>,
+        output: crate::codemode_job::Output,
+    ) -> Result<oc_tools::ToolResult, oc_tools::ToolError> {
+        let tool = crate::codemode::ExecuteTool {
+            snapshot: self.snapshot.clone(),
+            hooks: hooks.clone(),
+            full: self.full_codemode,
+            repl: self.full_codemode && self.config.codemode_repl,
+            env: Some(crate::codemode::ExecuteEnv {
+                repl: self.engine.repl.clone(),
+                subagent: self.session.parent_id.is_some(),
+            }),
+        };
+        if !self.full_codemode {
+            return oc_tools::registry::execute_tool(&tool, &real, input, ctx, hooks.as_ref())
+                .await;
+        }
+        // `CodeModeJob.Current`: only a session drain hands a slow script to the background.
+        let options = crate::codemode_job::Options {
+            timeout_ms: input
+                .get("timeout")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|ms| *ms > 0),
+            background: input
+                .get("background")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            repl: Some(self.engine.repl.clone()),
+        };
+        let id = crate::codemode_job::id();
+        ctx.host = self.host(Some(id.clone()));
+        let hooks = hooks.clone();
+        let execute: crate::codemode_job::Execute = Box::new(move |ctx| {
+            Box::pin(async move {
+                oc_tools::registry::execute_tool(&tool, &real, input, ctx, hooks.as_ref()).await
+            })
+        });
+        crate::codemode_job::run(self.engine.app.clone(), id, ctx, output, execute, options).await
+    }
+}
+
+/// Truncates a call's output and maps its error kind to the step's `ToolRun`.
+fn tool_run_of(
+    result: Result<oc_tools::ToolResult, oc_tools::ToolError>,
+    terminal_candidate: bool,
+    output: &crate::codemode_job::Output,
+) -> ToolRun {
+    match result {
+        Ok(result) => {
+            let result = oc_tools::tool_output::truncate(
+                result,
+                output.max_lines,
+                output.max_bytes,
+                &output.data,
+            );
+            ToolRun::Ok {
+                content: result.content,
+                metadata: result.metadata,
+                terminal: terminal_candidate,
+            }
+        }
+        Err(e) => match e.kind {
+            ToolErrorKind::Failure => {
+                let s = e.to_session_error();
+                ToolRun::Failed {
+                    error: SessionError::new(s.kind, s.message),
+                    metadata: e.metadata.clone().map(|m| *m),
                 }
             }
-            Err(e) => match e.kind {
-                ToolErrorKind::Failure => {
-                    let s = e.to_session_error();
-                    ToolRun::Failed {
-                        error: SessionError::new(s.kind, s.message),
-                        metadata: e.metadata.clone().map(|m| *m),
-                    }
-                }
-                ToolErrorKind::Declined | ToolErrorKind::LocationClosed => {
-                    ToolRun::Declined { question: None }
-                }
-                ToolErrorKind::QuestionDismissed => ToolRun::Declined {
-                    question: Some(e.message.clone()),
-                },
-                ToolErrorKind::Interrupted => ToolRun::Interrupted,
+            ToolErrorKind::Declined | ToolErrorKind::LocationClosed => {
+                ToolRun::Declined { question: None }
+            }
+            ToolErrorKind::QuestionDismissed => ToolRun::Declined {
+                question: Some(e.message.clone()),
             },
-        }
+            ToolErrorKind::Interrupted => ToolRun::Interrupted,
+        },
     }
 }
 

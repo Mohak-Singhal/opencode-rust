@@ -206,34 +206,7 @@ impl Importer {
         if !db.with(has_legacy_sessions)? {
             return Ok(());
         }
-        let now = oc_storage::db::now_ms();
-        let root = path_root(data_dir);
-        db.with(|c| {
-            c.execute(
-                "INSERT OR IGNORE INTO project (id, worktree, time_created, time_updated, time_active, sandboxes)
-                 VALUES (?, ?, ?, ?, ?, '[]')",
-                params![GLOBAL_PROJECT, root, now, now, now],
-            )
-        })?;
-        if state.is_none() {
-            db.transaction(|tx| {
-                loop {
-                    let deleted = tx.execute(
-                        "DELETE FROM event WHERE rowid IN (SELECT rowid FROM event LIMIT ?)",
-                        [EVENT_DELETE_BATCH_SIZE],
-                    )? as i64;
-                    if deleted < EVENT_DELETE_BATCH_SIZE {
-                        break;
-                    }
-                }
-                let now = oc_storage::db::now_ms();
-                tx.execute(
-                    "INSERT INTO kv (key, value, time_created, time_updated) VALUES (?, ?, ?, ?)",
-                    params![MIGRATION_STATE_KEY, r#"{"phase":"sessions"}"#, now, now],
-                )?;
-                Ok(())
-            })?;
-        }
+        begin_migration(db, data_dir, state.is_none())?;
         let next_path = options.next_database_path.as_deref();
         let source_total = count_next_sessions(next_path)?;
         let legacy_total: u64 = db
@@ -268,35 +241,7 @@ impl Importer {
         let mut directories: HashMap<String, Option<Owner>> = HashMap::new();
         let mut lookup_timed_out = false;
         loop {
-            let state = db.with(|c| Ok(read_state(c)))??;
-            let cursor = match state {
-                Some(MigrationState::Sessions { cursor }) => cursor,
-                _ => None,
-            };
-            let next: Option<NextSession> = db.with(|c| {
-                let sql = format!(
-                    "SELECT id, project_id, workspace_id, directory, path, time_updated,
-                       EXISTS (SELECT 1 FROM session_v2 WHERE session_v2.id = session.id) AS imported
-                     FROM session {} ORDER BY id DESC LIMIT 1",
-                    if cursor.is_some() { "WHERE id < ?1" } else { "" }
-                );
-                let read = |r: &rusqlite::Row| {
-                    Ok(NextSession {
-                        id: r.get(0)?,
-                        project_id: r.get(1)?,
-                        workspace_id: r.get(2)?,
-                        directory: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                        path: r.get(4)?,
-                        time_updated: r.get(5)?,
-                        imported: r.get::<_, i64>(6)? != 0,
-                    })
-                };
-                match &cursor {
-                    None => c.query_row(&sql, [], read),
-                    Some(cursor) => c.query_row(&sql, [cursor], read),
-                }
-                .optional()
-            })?;
+            let next = next_legacy_session(db)?;
             let Some(next) = next else { break };
             let project_id = if projects.contains_key(&next.project_id) {
                 next.project_id.clone()
@@ -347,17 +292,92 @@ impl Importer {
             self.increment_progress(denominator);
             std::thread::yield_now();
         }
+        complete_migration(db)?;
+        Ok(())
+    }
+}
+
+/// Records the legacy project row and, on a fresh start, clears the event table and marks the `sessions` phase.
+fn begin_migration(db: &Database, data_dir: &Path, fresh: bool) -> anyhow::Result<()> {
+    let now = oc_storage::db::now_ms();
+    let root = path_root(data_dir);
+    db.with(|c| {
+        c.execute(
+            "INSERT OR IGNORE INTO project (id, worktree, time_created, time_updated, time_active, sandboxes)
+             VALUES (?, ?, ?, ?, ?, '[]')",
+            params![GLOBAL_PROJECT, root, now, now, now],
+        )
+    })?;
+    if fresh {
         db.transaction(|tx| {
+            loop {
+                let deleted = tx.execute(
+                    "DELETE FROM event WHERE rowid IN (SELECT rowid FROM event LIMIT ?)",
+                    [EVENT_DELETE_BATCH_SIZE],
+                )? as i64;
+                if deleted < EVENT_DELETE_BATCH_SIZE {
+                    break;
+                }
+            }
             let now = oc_storage::db::now_ms();
             tx.execute(
-                "INSERT INTO kv (key, value, time_created, time_updated) VALUES (?1, ?2, ?3, ?3)
-                 ON CONFLICT (key) DO UPDATE SET value = ?2, time_updated = ?3",
-                params![MIGRATION_STATE_KEY, r#"{"phase":"completed"}"#, now],
+                "INSERT INTO kv (key, value, time_created, time_updated) VALUES (?, ?, ?, ?)",
+                params![MIGRATION_STATE_KEY, r#"{"phase":"sessions"}"#, now, now],
             )?;
             Ok(())
         })?;
-        Ok(())
     }
+    Ok(())
+}
+
+/// The next legacy session to import (newest first, after the saved cursor), if any.
+fn next_legacy_session(db: &Database) -> anyhow::Result<Option<NextSession>> {
+    let state = db.with(|c| Ok(read_state(c)))??;
+    let cursor = match state {
+        Some(MigrationState::Sessions { cursor }) => cursor,
+        _ => None,
+    };
+    Ok(db.with(|c| {
+        let sql = format!(
+            "SELECT id, project_id, workspace_id, directory, path, time_updated,
+               EXISTS (SELECT 1 FROM session_v2 WHERE session_v2.id = session.id) AS imported
+             FROM session {} ORDER BY id DESC LIMIT 1",
+            if cursor.is_some() {
+                "WHERE id < ?1"
+            } else {
+                ""
+            }
+        );
+        let read = |r: &rusqlite::Row| {
+            Ok(NextSession {
+                id: r.get(0)?,
+                project_id: r.get(1)?,
+                workspace_id: r.get(2)?,
+                directory: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                path: r.get(4)?,
+                time_updated: r.get(5)?,
+                imported: r.get::<_, i64>(6)? != 0,
+            })
+        };
+        match &cursor {
+            None => c.query_row(&sql, [], read),
+            Some(cursor) => c.query_row(&sql, [cursor], read),
+        }
+        .optional()
+    })?)
+}
+
+fn complete_migration(db: &Database) -> anyhow::Result<()> {
+    db.transaction(|tx| {
+        let now = oc_storage::db::now_ms();
+        tx.execute(
+            "INSERT INTO kv (key, value, time_created, time_updated) VALUES (?1, ?2, ?3, ?3)
+             ON CONFLICT (key) DO UPDATE SET value = ?2, time_updated = ?3",
+            params![MIGRATION_STATE_KEY, r#"{"phase":"completed"}"#, now],
+        )?;
+        Ok(())
+    })?;
+    Ok(())
 }
 
 /// `errorText`: the message followed by `Caused by:` lines.

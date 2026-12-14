@@ -116,72 +116,21 @@ impl Plugins {
     /// configuration.
     pub(super) async fn activate(
         &self,
-        mut location: Arc<Location>,
+        location: Arc<Location>,
         force: bool,
         mut pending: PendingActivation,
     ) {
         let _turn = pending.gate.clone().lock_owned().await;
-        let mut ops = operations(&location);
-        let mut fingerprint = serde_json::to_string(&ops).unwrap_or_default();
         let key = location.key.clone();
-        {
-            let mut locations = self.locations.lock();
-            // A location closed since the request has nothing to activate.
-            let Some(state) = locations.get_mut(&key).filter(|s| {
-                s.progress
-                    .as_ref()
-                    .is_some_and(|p| p.same_channel(&pending.progress))
-            }) else {
-                return;
-            };
-            let superseded = state.fingerprint.as_deref() != Some(fingerprint.as_str());
-            let active =
-                state.loaded.as_deref() == Some(fingerprint.as_str()) && state.result.is_some();
-            if !force && (superseded || active) {
-                return;
-            }
-            if superseded && let Some(latest) = state.location.clone() {
-                location = latest;
-                ops = operations(&location);
-                fingerprint = serde_json::to_string(&ops).unwrap_or_default();
-            }
-            state.fingerprint = Some(fingerprint.clone());
-            state.loaded = Some(fingerprint);
-            state.location = Some(location.clone());
-            state.locals = ops
-                .iter()
-                .filter_map(|op| match op {
-                    Operation::Add { target, .. } if Path::new(target).has_root() => {
-                        Some(PathBuf::from(target))
-                    }
-                    _ => None,
-                })
-                .collect();
-        }
+        let Some((location, ops)) = self.claim_activation(location, force, &pending) else {
+            return;
+        };
         let browser = self.browser_generation(&key);
         let warming = self.generation_through(&key, crate::warming::PLUGIN_ID);
         let before = self.generation(&key);
         let host = self.host_or_create();
-        let info = json!({
-            "directory": key,
-            "project": {
-                "id": location.project.id,
-                "directory": location.project.directory.display().to_string(),
-                "canonical": location.project.canonical.display().to_string(),
-            },
-        });
-        // `PluginModule.load`: managed policy (`plugin.use` on the target without its version) blocks a plugin
-        // before it loads. Every config statement counts, even with `opencode.config.policy` disabled.
-        let statements = crate::policy::statements(&location.entries);
-        let blocked: Option<oc_plugin::host::BlockedFn> = (!statements.is_empty()).then(|| {
-            Arc::new(move |target: &str| {
-                oc_config::policy::decision(
-                    &statements,
-                    oc_config::schema::PolicyAction::PluginUse,
-                    target,
-                ) == oc_config::schema::PolicyEffect::Deny
-            }) as oc_plugin::host::BlockedFn
-        });
+        let info = plugin_info(&location, &key);
+        let blocked = managed_policy_block(&location);
         let result = host
             .load(LoadRequest {
                 location: LocationRef::new(key.clone()),
@@ -267,6 +216,55 @@ impl Plugins {
             self.announce(&key);
             self.rebuild(&location).await;
         }
+    }
+
+    /// Takes the location's activation slot: `None` when the location closed, the activation was superseded or its
+    /// configuration is already active. Otherwise records the configuration being loaded and returns the location
+    /// (the latest one when superseded) with its plugin operations.
+    fn claim_activation(
+        &self,
+        mut location: Arc<Location>,
+        force: bool,
+        pending: &PendingActivation,
+    ) -> Option<(Arc<Location>, Vec<Operation>)> {
+        let mut ops = operations(&location);
+        let mut fingerprint = serde_json::to_string(&ops).unwrap_or_default();
+        let key = location.key.clone();
+        {
+            let mut locations = self.locations.lock();
+            // A location closed since the request has nothing to activate.
+            let Some(state) = locations.get_mut(&key).filter(|s| {
+                s.progress
+                    .as_ref()
+                    .is_some_and(|p| p.same_channel(&pending.progress))
+            }) else {
+                return None;
+            };
+            let superseded = state.fingerprint.as_deref() != Some(fingerprint.as_str());
+            let active =
+                state.loaded.as_deref() == Some(fingerprint.as_str()) && state.result.is_some();
+            if !force && (superseded || active) {
+                return None;
+            }
+            if superseded && let Some(latest) = state.location.clone() {
+                location = latest;
+                ops = operations(&location);
+                fingerprint = serde_json::to_string(&ops).unwrap_or_default();
+            }
+            state.fingerprint = Some(fingerprint.clone());
+            state.loaded = Some(fingerprint);
+            state.location = Some(location.clone());
+            state.locals = ops
+                .iter()
+                .filter_map(|op| match op {
+                    Operation::Add { target, .. } if Path::new(target).has_root() => {
+                        Some(PathBuf::from(target))
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
+        Some((location, ops))
     }
 
     /// `Plugin.awaitActivation`: waits until every requested activation of the location settled.
@@ -407,4 +405,31 @@ impl Plugins {
     pub fn version(&self) -> &str {
         self.app_info["version"].as_str().unwrap_or_default()
     }
+}
+
+/// The `info` a plugin load request carries: the location's directory and project.
+fn plugin_info(location: &Location, key: &str) -> serde_json::Value {
+    json!({
+        "directory": key,
+        "project": {
+            "id": location.project.id,
+            "directory": location.project.directory.display().to_string(),
+            "canonical": location.project.canonical.display().to_string(),
+        },
+    })
+}
+
+/// `PluginModule.load`: managed policy (`plugin.use` on the target without its version) blocks a plugin
+/// before it loads. Every config statement counts, even with `opencode.config.policy` disabled.
+fn managed_policy_block(location: &Location) -> Option<oc_plugin::host::BlockedFn> {
+    let statements = crate::policy::statements(&location.entries);
+    (!statements.is_empty()).then(|| {
+        Arc::new(move |target: &str| {
+            oc_config::policy::decision(
+                &statements,
+                oc_config::schema::PolicyAction::PluginUse,
+                target,
+            ) == oc_config::schema::PolicyEffect::Deny
+        }) as oc_plugin::host::BlockedFn
+    })
 }

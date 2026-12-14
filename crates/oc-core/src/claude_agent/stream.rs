@@ -329,181 +329,194 @@ impl Converter {
             self.rate_limit = message.get("rate_limit_info").cloned();
         }
         if kind == "stream_event" && top_level(message) {
-            let event = message.get("event").cloned().unwrap_or(Value::Null);
-            let index = event.get("index").and_then(Value::as_i64).unwrap_or(0);
-            let id = || format!("{}:{}", self.message_id, index);
-            match s(&event, "type").unwrap_or_default() {
-                "message_start" => {
-                    let start = event.get("message").cloned().unwrap_or(Value::Null);
-                    self.message_id = s(&start, "id").unwrap_or_default().to_string();
-                    self.metadata = None;
-                    self.streamed.insert(self.message_id.clone());
-                    self.usage.update(
-                        &self.message_id.clone(),
-                        start.get("usage").unwrap_or(&Value::Null),
-                    );
-                    let mut part = Map::new();
-                    part.insert("type".into(), json!("response-metadata"));
-                    part.insert("id".into(), json!(self.message_id));
-                    if let Some(model) = start.get("model") {
-                        part.insert("modelId".into(), model.clone());
-                    }
-                    parts.push(Value::Object(part));
-                }
-                "content_block_start" => {
-                    let block = event.get("content_block").cloned().unwrap_or(Value::Null);
-                    let id = id();
-                    match s(&block, "type") {
-                        Some("text") => {
-                            self.blocks.insert(index, Block::Text);
-                            parts.push(json!({ "type": "text-start", "id": id }));
-                            if let Some(text) = s(&block, "text").filter(|t| !t.is_empty()) {
-                                parts
-                                    .push(json!({ "type": "text-delta", "id": id, "delta": text }));
-                            }
-                        }
-                        Some("thinking") => {
-                            self.blocks.insert(index, Block::Reasoning);
-                            parts.push(json!({ "type": "reasoning-start", "id": id }));
-                            if let Some(text) = s(&block, "thinking").filter(|t| !t.is_empty()) {
-                                parts.push(
-                                    json!({ "type": "reasoning-delta", "id": id, "delta": text }),
-                                );
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                "content_block_delta" => {
-                    let delta = event.get("delta").cloned().unwrap_or(Value::Null);
-                    match s(&delta, "type") {
-                        Some("text_delta") => {
-                            parts.push(json!({ "type": "text-delta", "id": id(), "delta": delta.get("text").cloned().unwrap_or(Value::Null) }))
-                        }
-                        Some("thinking_delta") => {
-                            if let Some(text) = s(&delta, "thinking").filter(|t| !t.is_empty()) {
-                                parts.push(json!({ "type": "reasoning-delta", "id": id(), "delta": text }));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                "content_block_stop" => {
-                    if let Some(block) = self.blocks.remove(&index) {
-                        let mut part = Map::new();
-                        part.insert(
-                            "type".into(),
-                            json!(if block == Block::Text {
-                                "text-end"
-                            } else {
-                                "reasoning-end"
-                            }),
-                        );
-                        part.insert("id".into(), json!(id()));
-                        parts.push(self.with_metadata(part));
-                    }
-                }
-                "message_delta" => self.usage.update(
-                    &self.message_id.clone(),
-                    event.get("usage").unwrap_or(&Value::Null),
-                ),
-                // Must match the session's tool boundary, or OpenCode's step ends without a finish event.
-                "message_stop" if self.called_tools => {
-                    parts.push(self.finish(json!({ "unified": "tool-calls", "raw": "tool_use" })))
-                }
-                _ => {}
-            }
+            self.convert_stream_event(message, &mut parts);
         }
         if kind == "assistant" && top_level(message) {
-            // Synthetic API errors are diagnostics, not assistant answers.
-            if message.get("error").is_some_and(js_truthy) {
-                return parts;
-            }
-            let body = message.get("message").cloned().unwrap_or(Value::Null);
-            let uuid = s(message, "uuid").unwrap_or_default().to_string();
-            let mut meta = Map::new();
-            meta.insert(
-                "sessionID".into(),
-                message.get("session_id").cloned().unwrap_or(Value::Null),
-            );
-            meta.insert("messageID".into(), json!(uuid));
-            self.metadata = Some(json!({ super::PROVIDER_ID: meta }));
-            let api_id = s(&body, "id").unwrap_or_default().to_string();
-            self.usage
-                .update(&api_id, body.get("usage").unwrap_or(&Value::Null));
-            let content = body
-                .get("content")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            for block in &content {
-                if s(block, "type") != Some("tool_use") {
-                    continue;
-                }
-                let Some(name) =
-                    convert::original(s(block, "name").unwrap_or_default(), &self.tools)
-                else {
-                    continue;
-                };
-                self.called_tools = true;
-                let mut part = Map::new();
-                part.insert("type".into(), json!("tool-call"));
-                part.insert(
-                    "toolCallId".into(),
-                    block.get("id").cloned().unwrap_or(Value::Null),
-                );
-                part.insert("toolName".into(), json!(name));
-                part.insert(
-                    "input".into(),
-                    json!(js::stringify(block.get("input").unwrap_or(&Value::Null))),
-                );
-                parts.push(self.with_metadata(part));
-            }
-            // Complete assistant messages repeat the streamed content. Only use them when nothing was streamed.
-            if !self.streamed.contains(&api_id) {
-                for (i, block) in content.iter().enumerate() {
-                    let id = format!("{uuid}:{i}");
-                    match s(block, "type") {
-                        Some("text") => {
-                            parts.push(json!({ "type": "text-start", "id": id }));
-                            parts.push(json!({ "type": "text-delta", "id": id, "delta": block.get("text").cloned().unwrap_or(Value::Null) }));
-                            let mut end = Map::new();
-                            end.insert("type".into(), json!("text-end"));
-                            end.insert("id".into(), json!(id));
-                            parts.push(self.with_metadata(end));
-                        }
-                        Some("thinking") => {
-                            parts.push(json!({ "type": "reasoning-start", "id": id }));
-                            parts
-                                .push(json!({ "type": "reasoning-delta", "id": id, "delta": block.get("thinking").cloned().unwrap_or(Value::Null) }));
-                            parts.push(json!({ "type": "reasoning-end", "id": id }));
-                        }
-                        _ => {}
-                    }
-                }
-            }
+            self.convert_assistant(message, &mut parts);
         }
         if kind == "result" {
-            if message.get("num_turns").and_then(Value::as_f64) == Some(1.0) {
-                self.usage
-                    .result(message.get("usage").unwrap_or(&Value::Null));
-            }
-            let stop = s(message, "stop_reason");
-            let mut reason = Map::new();
-            reason.insert(
-                "unified".into(),
-                json!(if stop == Some("max_tokens") {
-                    "length"
-                } else {
-                    "stop"
-                }),
-            );
-            if let Some(raw) = message.get("stop_reason").filter(|v| !v.is_null()) {
-                reason.insert("raw".into(), raw.clone());
-            }
-            parts.push(self.finish(Value::Object(reason)));
+            self.convert_result(message, &mut parts);
         }
         parts
+    }
+
+    /// A top-level `stream_event`: block starts, deltas and stops, and the usage and finish bookkeeping.
+    fn convert_stream_event(&mut self, message: &Value, parts: &mut Vec<Value>) {
+        let event = message.get("event").cloned().unwrap_or(Value::Null);
+        let index = event.get("index").and_then(Value::as_i64).unwrap_or(0);
+        let id = || format!("{}:{}", self.message_id, index);
+        match s(&event, "type").unwrap_or_default() {
+            "message_start" => {
+                let start = event.get("message").cloned().unwrap_or(Value::Null);
+                self.message_id = s(&start, "id").unwrap_or_default().to_string();
+                self.metadata = None;
+                self.streamed.insert(self.message_id.clone());
+                self.usage.update(
+                    &self.message_id.clone(),
+                    start.get("usage").unwrap_or(&Value::Null),
+                );
+                let mut part = Map::new();
+                part.insert("type".into(), json!("response-metadata"));
+                part.insert("id".into(), json!(self.message_id));
+                if let Some(model) = start.get("model") {
+                    part.insert("modelId".into(), model.clone());
+                }
+                parts.push(Value::Object(part));
+            }
+            "content_block_start" => {
+                let block = event.get("content_block").cloned().unwrap_or(Value::Null);
+                let id = id();
+                match s(&block, "type") {
+                    Some("text") => {
+                        self.blocks.insert(index, Block::Text);
+                        parts.push(json!({ "type": "text-start", "id": id }));
+                        if let Some(text) = s(&block, "text").filter(|t| !t.is_empty()) {
+                            parts.push(json!({ "type": "text-delta", "id": id, "delta": text }));
+                        }
+                    }
+                    Some("thinking") => {
+                        self.blocks.insert(index, Block::Reasoning);
+                        parts.push(json!({ "type": "reasoning-start", "id": id }));
+                        if let Some(text) = s(&block, "thinking").filter(|t| !t.is_empty()) {
+                            parts.push(
+                                json!({ "type": "reasoning-delta", "id": id, "delta": text }),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "content_block_delta" => {
+                let delta = event.get("delta").cloned().unwrap_or(Value::Null);
+                match s(&delta, "type") {
+                    Some("text_delta") => {
+                        parts.push(json!({ "type": "text-delta", "id": id(), "delta": delta.get("text").cloned().unwrap_or(Value::Null) }))
+                    }
+                    Some("thinking_delta") => {
+                        if let Some(text) = s(&delta, "thinking").filter(|t| !t.is_empty()) {
+                            parts.push(json!({ "type": "reasoning-delta", "id": id(), "delta": text }));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "content_block_stop" => {
+                if let Some(block) = self.blocks.remove(&index) {
+                    let mut part = Map::new();
+                    part.insert(
+                        "type".into(),
+                        json!(if block == Block::Text {
+                            "text-end"
+                        } else {
+                            "reasoning-end"
+                        }),
+                    );
+                    part.insert("id".into(), json!(id()));
+                    parts.push(self.with_metadata(part));
+                }
+            }
+            "message_delta" => self.usage.update(
+                &self.message_id.clone(),
+                event.get("usage").unwrap_or(&Value::Null),
+            ),
+            // Must match the session's tool boundary, or OpenCode's step ends without a finish event.
+            "message_stop" if self.called_tools => {
+                parts.push(self.finish(json!({ "unified": "tool-calls", "raw": "tool_use" })))
+            }
+            _ => {}
+        }
+    }
+
+    /// A top-level complete `assistant` message: its tool calls, and its text when nothing was streamed.
+    fn convert_assistant(&mut self, message: &Value, parts: &mut Vec<Value>) {
+        // Synthetic API errors are diagnostics, not assistant answers.
+        if message.get("error").is_some_and(js_truthy) {
+            return;
+        }
+        let body = message.get("message").cloned().unwrap_or(Value::Null);
+        let uuid = s(message, "uuid").unwrap_or_default().to_string();
+        let mut meta = Map::new();
+        meta.insert(
+            "sessionID".into(),
+            message.get("session_id").cloned().unwrap_or(Value::Null),
+        );
+        meta.insert("messageID".into(), json!(uuid));
+        self.metadata = Some(json!({ super::PROVIDER_ID: meta }));
+        let api_id = s(&body, "id").unwrap_or_default().to_string();
+        self.usage
+            .update(&api_id, body.get("usage").unwrap_or(&Value::Null));
+        let content = body
+            .get("content")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for block in &content {
+            if s(block, "type") != Some("tool_use") {
+                continue;
+            }
+            let Some(name) = convert::original(s(block, "name").unwrap_or_default(), &self.tools)
+            else {
+                continue;
+            };
+            self.called_tools = true;
+            let mut part = Map::new();
+            part.insert("type".into(), json!("tool-call"));
+            part.insert(
+                "toolCallId".into(),
+                block.get("id").cloned().unwrap_or(Value::Null),
+            );
+            part.insert("toolName".into(), json!(name));
+            part.insert(
+                "input".into(),
+                json!(js::stringify(block.get("input").unwrap_or(&Value::Null))),
+            );
+            parts.push(self.with_metadata(part));
+        }
+        // Complete assistant messages repeat the streamed content. Only use them when nothing was streamed.
+        if !self.streamed.contains(&api_id) {
+            for (i, block) in content.iter().enumerate() {
+                let id = format!("{uuid}:{i}");
+                match s(block, "type") {
+                    Some("text") => {
+                        parts.push(json!({ "type": "text-start", "id": id }));
+                        parts.push(json!({ "type": "text-delta", "id": id, "delta": block.get("text").cloned().unwrap_or(Value::Null) }));
+                        let mut end = Map::new();
+                        end.insert("type".into(), json!("text-end"));
+                        end.insert("id".into(), json!(id));
+                        parts.push(self.with_metadata(end));
+                    }
+                    Some("thinking") => {
+                        parts.push(json!({ "type": "reasoning-start", "id": id }));
+                        parts
+                            .push(json!({ "type": "reasoning-delta", "id": id, "delta": block.get("thinking").cloned().unwrap_or(Value::Null) }));
+                        parts.push(json!({ "type": "reasoning-end", "id": id }));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// The `result` message: the step's finish part.
+    fn convert_result(&mut self, message: &Value, parts: &mut Vec<Value>) {
+        if message.get("num_turns").and_then(Value::as_f64) == Some(1.0) {
+            self.usage
+                .result(message.get("usage").unwrap_or(&Value::Null));
+        }
+        let stop = s(message, "stop_reason");
+        let mut reason = Map::new();
+        reason.insert(
+            "unified".into(),
+            json!(if stop == Some("max_tokens") {
+                "length"
+            } else {
+                "stop"
+            }),
+        );
+        if let Some(raw) = message.get("stop_reason").filter(|v| !v.is_null()) {
+            reason.insert("raw".into(), raw.clone());
+        }
+        parts.push(self.finish(Value::Object(reason)));
     }
 }
 

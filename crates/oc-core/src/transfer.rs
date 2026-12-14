@@ -257,6 +257,58 @@ pub enum ImportError {
     Other(#[from] anyhow::Error),
 }
 
+/// A message ID may appear once in the import and in no session of the destination.
+fn check_message_ownership(
+    bus: &Bus,
+    session_id: &str,
+    messages: &[Message],
+) -> Result<(), ImportError> {
+    // Upstream checks message-ID ownership before resolving or persisting the destination project, so a
+    // conflicting import creates neither a session row nor a project side effect.
+    let mut seen = HashSet::new();
+    for message in messages {
+        if !seen.insert(message.id()) {
+            return Err(ImportError::MessageConflict(session_id.to_string()));
+        }
+    }
+    for message in messages {
+        let taken = bus.db().with(|c| {
+            use rusqlite::OptionalExtension;
+            c.query_row(
+                "SELECT 1 FROM session_message WHERE id = ?1",
+                [message.id()],
+                |_| Ok::<(), rusqlite::Error>(()),
+            )
+            .optional()
+        })?;
+        if taken.is_some() {
+            return Err(ImportError::MessageConflict(session_id.to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// Only inline media the import carries becomes blobs, and only its blobs get refs: refs it carried in could
+/// otherwise keep or expose blobs it never held.
+fn split_inline_media(messages: &[Message]) -> Vec<(String, oc_storage::stored::Taken)> {
+    messages
+        .iter()
+        .map(|m| {
+            let data = m.to_row_data();
+            if !data.contains("\"data") {
+                return (data, oc_storage::stored::Taken::default());
+            }
+            let mut value: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+            let taken = oc_storage::stored::split(&mut value);
+            if taken.is_empty() {
+                (data, taken)
+            } else {
+                (value.to_string(), taken)
+            }
+        })
+        .collect()
+}
+
 /// `SessionTransfer.import`
 /// `media_for` answers whether the destination location stores media as blobs (`SessionBlob.enabledFor`); it is
 /// asked only when the import carries inline media.
@@ -283,28 +335,7 @@ where
             .filter_map(|m| serde_json::from_value::<Message>(m).ok())
             .filter(is_settled)
             .collect();
-    // Upstream checks message-ID ownership before resolving or persisting the destination project, so a
-    // conflicting import creates neither a session row nor a project side effect.
-    let mut seen = HashSet::new();
-    for message in &messages {
-        if !seen.insert(message.id()) {
-            return Err(ImportError::MessageConflict(info.id.clone()));
-        }
-    }
-    for message in &messages {
-        let taken = bus.db().with(|c| {
-            use rusqlite::OptionalExtension;
-            c.query_row(
-                "SELECT 1 FROM session_message WHERE id = ?1",
-                [message.id()],
-                |_| Ok::<(), rusqlite::Error>(()),
-            )
-            .optional()
-        })?;
-        if taken.is_some() {
-            return Err(ImportError::MessageConflict(info.id.clone()));
-        }
-    }
+    check_message_ownership(bus, &info.id, &messages)?;
     if let Some(p) = &info.parent_id {
         sessions.get(p)?;
     }
@@ -319,24 +350,7 @@ where
         &project.directory,
         std::path::Path::new(&location.directory),
     );
-    // Only inline media the import carries becomes blobs, and only its blobs get refs: refs it carried in could
-    // otherwise keep or expose blobs it never held.
-    let split: Vec<(String, oc_storage::stored::Taken)> = messages
-        .iter()
-        .map(|m| {
-            let data = m.to_row_data();
-            if !data.contains("\"data") {
-                return (data, oc_storage::stored::Taken::default());
-            }
-            let mut value: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
-            let taken = oc_storage::stored::split(&mut value);
-            if taken.is_empty() {
-                (data, taken)
-            } else {
-                (value.to_string(), taken)
-            }
-        })
-        .collect();
+    let split = split_inline_media(&messages);
     let media = split.iter().any(|(_, t)| !t.is_empty()) && media_for().await;
     let event = SessionEvent::Created {
         session_id: info.id.clone(),

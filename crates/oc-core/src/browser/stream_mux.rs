@@ -59,197 +59,340 @@ struct Stream {
     read_ended: bool,
 }
 
+/// How the serve loop proceeds after handling one input.
+enum Flow {
+    Next,
+    /// Leave the loop and close as "peer closed".
+    End,
+    /// The socket is already closed; return this.
+    Close(CloseInfo),
+}
+
+/// One attachment's wire state.
+struct Mux {
+    socket: Box<dyn BinarySocket>,
+    policy: Arc<Mutex<Policy>>,
+    tx: mpsc::Sender<Event>,
+    streams: HashMap<u32, Stream>,
+    opening_windows: HashMap<u32, u32>,
+    pending_connects: usize,
+    buffered_bytes: usize,
+}
+
 /// Runs one attachment's stream session until either WebSocket endpoint closes.
 pub async fn serve(
-    mut socket: Box<dyn BinarySocket>,
+    socket: Box<dyn BinarySocket>,
     policy: Arc<Mutex<Policy>>,
     cancel: CancellationToken,
 ) -> CloseInfo {
     let (tx, mut events) = mpsc::channel::<Event>(EVENT_QUEUE);
-    let mut streams: HashMap<u32, Stream> = HashMap::new();
-    let mut opening_windows: HashMap<u32, u32> = HashMap::new();
-    let mut pending_connects = 0usize;
-    let mut buffered_bytes = 0usize;
+    let mut mux = Mux {
+        socket,
+        policy,
+        tx,
+        streams: HashMap::new(),
+        opening_windows: HashMap::new(),
+        pending_connects: 0,
+        buffered_bytes: 0,
+    };
     loop {
         tokio::select! {
             biased;
             _ = cancel.cancelled() => {
-                for (_, stream) in streams.drain() { stream.read_task.abort(); }
-                socket.close(4001, "attachment closed").await;
+                mux.abort_streams();
+                mux.socket.close(4001, "attachment closed").await;
                 return CloseInfo { code: 4001, reason: "attachment closed".into() };
             }
-            incoming = socket.recv() => {
+            incoming = mux.socket.recv() => {
                 let Some(incoming) = incoming else { break };
-                let raw = match incoming {
-                    Ok(raw) => raw,
-                    Err(_) => {
-                        let _ = send(&mut *socket, Frame::GoAway { code: ResetCode::ProtocolError, reason: "binary frames required".into() }).await;
-                        socket.close(1003, "binary frames required").await;
-                        return CloseInfo { code: 1003, reason: "binary frames required".into() };
-                    }
-                };
-                let frame = match stream_wire::decode(&raw) {
-                    Ok(frame) => frame,
-                    Err(_) => {
-                        let _ = send(&mut *socket, Frame::GoAway { code: ResetCode::ProtocolError, reason: "invalid frame".into() }).await;
-                        socket.close(1002, "invalid frame").await;
-                        return CloseInfo { code: 1002, reason: "invalid frame".into() };
-                    }
-                };
-                match frame {
-                    Frame::Open { stream_id, host, port, initial_window } => {
-                        if streams.contains_key(&stream_id) {
-                            let _ = send(&mut *socket, reset(stream_id, ResetCode::ProtocolError, "duplicate stream ID")).await;
-                            continue;
-                        }
-                        if streams.len() + pending_connects >= MAX_STREAMS || pending_connects >= MAX_PENDING_CONNECTS {
-                            let _ = send(&mut *socket, reset(stream_id, ResetCode::LimitExceeded, "stream limit reached")).await;
-                            continue;
-                        }
-                        pending_connects += 1;
-                        opening_windows.insert(stream_id, initial_window);
-                        let tx = tx.clone();
-                        let policy = policy.clone();
-                        tokio::spawn(async move {
-                            let policy = policy.lock().await.clone();
-                            let result = policy.connect(&Target { host, port }).await;
-                            let _ = tx.send(Event::Connected(stream_id, result)).await;
-                        });
-                    }
-                    Frame::Data { stream_id, data } => {
-                        let Some(stream) = streams.get_mut(&stream_id) else {
-                            let _ = send(&mut *socket, reset(stream_id, ResetCode::ProtocolError, "unknown stream")).await;
-                            continue;
-                        };
-                        if data.len() as u32 > stream.recv_window || stream.write_ended {
-                            remove_stream(&mut streams, stream_id, &mut buffered_bytes);
-                            let _ = send(&mut *socket, reset(stream_id, ResetCode::ProtocolError, "receive window exceeded")).await;
-                            continue;
-                        }
-                        stream.recv_window -= data.len() as u32;
-                        if stream.writer.write_all(&data).await.is_err() {
-                            remove_stream(&mut streams, stream_id, &mut buffered_bytes);
-                            let _ = send(&mut *socket, reset(stream_id, ResetCode::InternalError, "TCP write failed")).await;
-                            continue;
-                        }
-                        stream.consumed = stream.consumed.saturating_add(data.len() as u32);
-                        if stream.consumed >= CREDIT_BATCH || stream.recv_window == 0 {
-                            let delta = stream.consumed;
-                            stream.consumed = 0;
-                            stream.recv_window = stream.recv_window.saturating_add(delta).min(stream_wire::MAX_STREAM_WINDOW_BYTES);
-                            let _ = send(&mut *socket, Frame::WindowUpdate { stream_id, delta }).await;
-                        }
-                    }
-                    Frame::WindowUpdate { stream_id, delta } => {
-                        let Some(stream) = streams.get_mut(&stream_id) else {
-                            let _ = send(&mut *socket, reset(stream_id, ResetCode::ProtocolError, "unknown stream")).await;
-                            continue;
-                        };
-                        if stream.send_window.saturating_add(delta) > stream_wire::MAX_STREAM_WINDOW_BYTES {
-                            remove_stream(&mut streams, stream_id, &mut buffered_bytes);
-                            let _ = send(&mut *socket, reset(stream_id, ResetCode::ProtocolError, "send window overflow")).await;
-                            continue;
-                        }
-                        stream.send_window += delta;
-                        flush_pending(&mut *socket, stream_id, stream, &mut buffered_bytes).await;
-                    }
-                    Frame::Fin { stream_id } => {
-                        if let Some(stream) = streams.get_mut(&stream_id) {
-                            if !stream.write_ended {
-                                stream.write_ended = true;
-                                let _ = stream.writer.shutdown().await;
-                            }
-                            if stream.read_ended { remove_stream(&mut streams, stream_id, &mut buffered_bytes); }
-                        } else {
-                            let _ = send(&mut *socket, reset(stream_id, ResetCode::ProtocolError, "unknown stream")).await;
-                        }
-                    }
-                    Frame::Reset { stream_id, .. } => {
-                        opening_windows.remove(&stream_id);
-                        remove_stream(&mut streams, stream_id, &mut buffered_bytes);
-                    }
-                    Frame::Ping { token } => { let _ = send(&mut *socket, Frame::Pong { token }).await; }
-                    Frame::Pong { .. } => {}
-                    Frame::GoAway { code, reason } => {
-                        for (_, stream) in streams.drain() { stream.read_task.abort(); }
-                        socket.close(1000, "peer sent GOAWAY").await;
-                        let _ = reason;
-                        return CloseInfo { code: code as u16, reason: "peer sent GOAWAY".into() };
-                    }
-                    Frame::Opened { .. } => {
-                        let _ = send(&mut *socket, Frame::GoAway { code: ResetCode::ProtocolError, reason: "client sent OPENED".into() }).await;
-                        socket.close(1002, "client sent OPENED").await;
-                        return CloseInfo { code: 1002, reason: "client sent OPENED".into() };
-                    }
+                match mux.on_incoming(incoming).await {
+                    Flow::Next => {}
+                    Flow::End => break,
+                    Flow::Close(info) => return info,
                 }
             }
             event = events.recv() => {
                 let Some(event) = event else { continue };
-                match event {
-                    Event::Connected(id, result) => {
-                        pending_connects = pending_connects.saturating_sub(1);
-                        let Some(initial_window) = opening_windows.remove(&id) else { continue };
-                        match result {
-                            Ok(stream) => {
-                                let (reader, writer) = stream.into_split();
-                                let read_tx = tx.clone();
-                                let task = tokio::spawn(read_tcp(id, reader, read_tx));
-                                streams.insert(id, Stream {
-                                    writer,
-                                    send_window: initial_window,
-                                    recv_window: WINDOW,
-                                    consumed: 0,
-                                    pending: VecDeque::new(),
-                                    pending_bytes: 0,
-                                    read_task: task,
-                                    write_ended: false,
-                                    read_ended: false,
-                                });
-                                if send(&mut *socket, Frame::Opened { stream_id: id, initial_window: WINDOW }).await.is_err() { break; }
-                            }
-                            Err(error) => {
-                                let code = if error.code == "POLICY_DENIED" { ResetCode::PolicyDenied } else { ResetCode::ConnectFailed };
-                                let _ = send(&mut *socket, reset(id, code, &error.message)).await;
-                            }
-                        }
-                    }
-                    Event::Data(id, data) => {
-                        let Some(stream) = streams.get_mut(&id) else { continue };
-                        if data.len() as u32 <= stream.send_window && stream.pending.is_empty() {
-                            stream.send_window -= data.len() as u32;
-                            if send(&mut *socket, Frame::Data { stream_id: id, data }).await.is_err() { break; }
-                        } else {
-                            if buffered_bytes + data.len() > MAX_BUFFERED_BYTES || stream.pending_bytes + data.len() > MAX_BUFFERED_PER_STREAM {
-                                remove_stream(&mut streams, id, &mut buffered_bytes);
-                                let _ = send(&mut *socket, reset(id, ResetCode::LimitExceeded, "buffer limit reached")).await;
-                                continue;
-                            }
-                            buffered_bytes += data.len();
-                            stream.pending_bytes += data.len();
-                            stream.pending.push_back(data);
-                        }
-                    }
-                    Event::Eof(id) => {
-                        if let Some(stream) = streams.get_mut(&id) {
-                            stream.read_ended = true;
-                            let _ = send(&mut *socket, Frame::Fin { stream_id: id }).await;
-                            if stream.write_ended { remove_stream(&mut streams, id, &mut buffered_bytes); }
-                        }
-                    }
-                    Event::ReadError(id) => {
-                        remove_stream(&mut streams, id, &mut buffered_bytes);
-                        let _ = send(&mut *socket, reset(id, ResetCode::InternalError, "TCP read failed")).await;
-                    }
-                }
+                if let Flow::End = mux.on_event(event).await { break }
             }
         }
     }
-    for (_, stream) in streams.drain() {
-        stream.read_task.abort();
-    }
+    mux.abort_streams();
     CloseInfo {
         code: 1000,
         reason: "peer closed".into(),
+    }
+}
+
+impl Mux {
+    fn abort_streams(&mut self) {
+        for (_, stream) in self.streams.drain() {
+            stream.read_task.abort();
+        }
+    }
+
+    /// Sends GOAWAY(protocol error) and closes the socket with `code`.
+    async fn protocol_close(&mut self, code: u16, reason: &str) -> Flow {
+        let _ = send(
+            &mut *self.socket,
+            Frame::GoAway {
+                code: ResetCode::ProtocolError,
+                reason: reason.into(),
+            },
+        )
+        .await;
+        self.socket.close(code, reason).await;
+        Flow::Close(CloseInfo {
+            code,
+            reason: reason.into(),
+        })
+    }
+
+    async fn reset(&mut self, stream_id: u32, code: ResetCode, reason: &str) {
+        let _ = send(&mut *self.socket, reset(stream_id, code, reason)).await;
+    }
+
+    /// Resets the stream and forgets its state.
+    async fn drop_stream(&mut self, stream_id: u32, code: ResetCode, reason: &str) {
+        remove_stream(&mut self.streams, stream_id, &mut self.buffered_bytes);
+        self.reset(stream_id, code, reason).await;
+    }
+
+    async fn on_incoming(&mut self, incoming: Result<Vec<u8>, String>) -> Flow {
+        let raw = match incoming {
+            Ok(raw) => raw,
+            Err(_) => return self.protocol_close(1003, "binary frames required").await,
+        };
+        let frame = match stream_wire::decode(&raw) {
+            Ok(frame) => frame,
+            Err(_) => return self.protocol_close(1002, "invalid frame").await,
+        };
+        match frame {
+            Frame::Open {
+                stream_id,
+                host,
+                port,
+                initial_window,
+            } => {
+                self.on_open(stream_id, host, port, initial_window).await;
+            }
+            Frame::Data { stream_id, data } => self.on_data(stream_id, data).await,
+            Frame::WindowUpdate { stream_id, delta } => {
+                self.on_window_update(stream_id, delta).await
+            }
+            Frame::Fin { stream_id } => self.on_fin(stream_id).await,
+            Frame::Reset { stream_id, .. } => {
+                self.opening_windows.remove(&stream_id);
+                remove_stream(&mut self.streams, stream_id, &mut self.buffered_bytes);
+            }
+            Frame::Ping { token } => {
+                let _ = send(&mut *self.socket, Frame::Pong { token }).await;
+            }
+            Frame::Pong { .. } => {}
+            Frame::GoAway { code, reason } => {
+                self.abort_streams();
+                self.socket.close(1000, "peer sent GOAWAY").await;
+                let _ = reason;
+                return Flow::Close(CloseInfo {
+                    code: code as u16,
+                    reason: "peer sent GOAWAY".into(),
+                });
+            }
+            Frame::Opened { .. } => return self.protocol_close(1002, "client sent OPENED").await,
+        }
+        Flow::Next
+    }
+
+    async fn on_open(&mut self, stream_id: u32, host: String, port: u16, initial_window: u32) {
+        if self.streams.contains_key(&stream_id) {
+            self.reset(stream_id, ResetCode::ProtocolError, "duplicate stream ID")
+                .await;
+            return;
+        }
+        if self.streams.len() + self.pending_connects >= MAX_STREAMS
+            || self.pending_connects >= MAX_PENDING_CONNECTS
+        {
+            self.reset(stream_id, ResetCode::LimitExceeded, "stream limit reached")
+                .await;
+            return;
+        }
+        self.pending_connects += 1;
+        self.opening_windows.insert(stream_id, initial_window);
+        let tx = self.tx.clone();
+        let policy = self.policy.clone();
+        tokio::spawn(async move {
+            let policy = policy.lock().await.clone();
+            let result = policy.connect(&Target { host, port }).await;
+            let _ = tx.send(Event::Connected(stream_id, result)).await;
+        });
+    }
+
+    async fn on_data(&mut self, stream_id: u32, data: Vec<u8>) {
+        let Some(stream) = self.streams.get_mut(&stream_id) else {
+            self.reset(stream_id, ResetCode::ProtocolError, "unknown stream")
+                .await;
+            return;
+        };
+        if data.len() as u32 > stream.recv_window || stream.write_ended {
+            self.drop_stream(
+                stream_id,
+                ResetCode::ProtocolError,
+                "receive window exceeded",
+            )
+            .await;
+            return;
+        }
+        stream.recv_window -= data.len() as u32;
+        if stream.writer.write_all(&data).await.is_err() {
+            self.drop_stream(stream_id, ResetCode::InternalError, "TCP write failed")
+                .await;
+            return;
+        }
+        stream.consumed = stream.consumed.saturating_add(data.len() as u32);
+        if stream.consumed >= CREDIT_BATCH || stream.recv_window == 0 {
+            let delta = stream.consumed;
+            stream.consumed = 0;
+            stream.recv_window = stream
+                .recv_window
+                .saturating_add(delta)
+                .min(stream_wire::MAX_STREAM_WINDOW_BYTES);
+            let _ = send(&mut *self.socket, Frame::WindowUpdate { stream_id, delta }).await;
+        }
+    }
+
+    async fn on_window_update(&mut self, stream_id: u32, delta: u32) {
+        let Some(stream) = self.streams.get_mut(&stream_id) else {
+            self.reset(stream_id, ResetCode::ProtocolError, "unknown stream")
+                .await;
+            return;
+        };
+        if stream.send_window.saturating_add(delta) > stream_wire::MAX_STREAM_WINDOW_BYTES {
+            self.drop_stream(stream_id, ResetCode::ProtocolError, "send window overflow")
+                .await;
+            return;
+        }
+        stream.send_window += delta;
+        flush_pending(
+            &mut *self.socket,
+            stream_id,
+            stream,
+            &mut self.buffered_bytes,
+        )
+        .await;
+    }
+
+    async fn on_fin(&mut self, stream_id: u32) {
+        if let Some(stream) = self.streams.get_mut(&stream_id) {
+            if !stream.write_ended {
+                stream.write_ended = true;
+                let _ = stream.writer.shutdown().await;
+            }
+            if stream.read_ended {
+                remove_stream(&mut self.streams, stream_id, &mut self.buffered_bytes);
+            }
+        } else {
+            self.reset(stream_id, ResetCode::ProtocolError, "unknown stream")
+                .await;
+        }
+    }
+
+    async fn on_event(&mut self, event: Event) -> Flow {
+        match event {
+            Event::Connected(id, result) => return self.on_connected(id, result).await,
+            Event::Data(id, data) => return self.on_tcp_data(id, data).await,
+            Event::Eof(id) => {
+                if let Some(stream) = self.streams.get_mut(&id) {
+                    stream.read_ended = true;
+                    let _ = send(&mut *self.socket, Frame::Fin { stream_id: id }).await;
+                    if stream.write_ended {
+                        remove_stream(&mut self.streams, id, &mut self.buffered_bytes);
+                    }
+                }
+            }
+            Event::ReadError(id) => {
+                self.drop_stream(id, ResetCode::InternalError, "TCP read failed")
+                    .await;
+            }
+        }
+        Flow::Next
+    }
+
+    async fn on_connected(&mut self, id: u32, result: Result<TcpStream, EgressError>) -> Flow {
+        self.pending_connects = self.pending_connects.saturating_sub(1);
+        let Some(initial_window) = self.opening_windows.remove(&id) else {
+            return Flow::Next;
+        };
+        match result {
+            Ok(stream) => {
+                let (reader, writer) = stream.into_split();
+                let read_tx = self.tx.clone();
+                let task = tokio::spawn(read_tcp(id, reader, read_tx));
+                self.streams.insert(
+                    id,
+                    Stream {
+                        writer,
+                        send_window: initial_window,
+                        recv_window: WINDOW,
+                        consumed: 0,
+                        pending: VecDeque::new(),
+                        pending_bytes: 0,
+                        read_task: task,
+                        write_ended: false,
+                        read_ended: false,
+                    },
+                );
+                let opened = Frame::Opened {
+                    stream_id: id,
+                    initial_window: WINDOW,
+                };
+                if send(&mut *self.socket, opened).await.is_err() {
+                    return Flow::End;
+                }
+            }
+            Err(error) => {
+                let code = if error.code == "POLICY_DENIED" {
+                    ResetCode::PolicyDenied
+                } else {
+                    ResetCode::ConnectFailed
+                };
+                self.reset(id, code, &error.message).await;
+            }
+        }
+        Flow::Next
+    }
+
+    /// Bytes read from a stream's TCP socket: relayed now if the window allows, else buffered.
+    async fn on_tcp_data(&mut self, id: u32, data: Vec<u8>) -> Flow {
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return Flow::Next;
+        };
+        if data.len() as u32 <= stream.send_window && stream.pending.is_empty() {
+            stream.send_window -= data.len() as u32;
+            if send(
+                &mut *self.socket,
+                Frame::Data {
+                    stream_id: id,
+                    data,
+                },
+            )
+            .await
+            .is_err()
+            {
+                return Flow::End;
+            }
+        } else {
+            if self.buffered_bytes + data.len() > MAX_BUFFERED_BYTES
+                || stream.pending_bytes + data.len() > MAX_BUFFERED_PER_STREAM
+            {
+                self.drop_stream(id, ResetCode::LimitExceeded, "buffer limit reached")
+                    .await;
+                return Flow::Next;
+            }
+            self.buffered_bytes += data.len();
+            stream.pending_bytes += data.len();
+            stream.pending.push_back(data);
+        }
+        Flow::Next
     }
 }
 
