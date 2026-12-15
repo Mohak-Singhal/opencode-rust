@@ -347,8 +347,24 @@ impl ReplService {
                         .to_string(),
                 );
             }
-            let result = handle.resume(run_id, &saved.snapshot, cancelled.clone())?;
-            let bindings = handle.bindings(cancelled)?;
+            // Bun resumes the psychoscript continuation in place. The Rust
+            // backend replays: this handle was spawned from the last committed
+            // snapshot (pre-cell state), so re-running the cell source
+            // re-declares its top-level names (the actor's redeclaration
+            // pre-pass clears them) and re-crosses the host call that was in
+            // flight at suspend. Pre-await mutations by the suspended cell are
+            // not preserved (documented narrowing vs Bun continuations).
+            let (result, bindings) = match handle {
+                #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+                WarmHandle::Bun(_) => (
+                    handle.resume(run_id, &saved.snapshot, cancelled.clone())?,
+                    handle.bindings(cancelled.clone())?,
+                ),
+                _ => {
+                    let outcome = handle.eval_cell(run_id, code, bindings, cancelled.clone())?;
+                    (outcome.result, outcome.bindings)
+                }
+            };
             self.db
                 .immediate(|conn| {
                     crate::codemode::repl::store::delete_suspended_run_in_tx(

@@ -80,12 +80,10 @@ impl ReplService {
             .clone()
     }
 
-    /// Suspends every in-flight Bun-backed REPL run and persists the resulting shared snapshot per run ID. Returns
-    /// the number of durable run continuations written. The Rust interpreter deliberately reports no resumable runs.
-    #[cfg(all(
-        feature = "bun-prototype",
-        any(target_os = "macos", target_os = "linux")
-    ))]
+    /// Suspends every in-flight REPL run and persists a resumable continuation per run ID. Returns
+    /// the number of durable run continuations written. Bun-backed runs persist a psychoscript
+    /// continuation snapshot; Rust-backend runs persist the last committed snapshot and resume by
+    /// replaying the cell source on it (see `suspend_run_blocking`).
     pub async fn suspend_all(self: &Arc<Self>, budget: std::time::Duration) -> usize {
         let deadline = tokio::time::Instant::now() + budget;
         let entries: Vec<(String, Arc<Entry>)> = self
@@ -125,19 +123,6 @@ impl ReplService {
         }
     }
 
-    /// Non-Bun builds cannot resume a suspended interpreter stack; they keep the default unsupported behavior.
-    #[cfg(not(all(
-        feature = "bun-prototype",
-        any(target_os = "macos", target_os = "linux")
-    )))]
-    pub async fn suspend_all(self: &Arc<Self>, _budget: std::time::Duration) -> usize {
-        0
-    }
-
-    #[cfg(all(
-        feature = "bun-prototype",
-        any(target_os = "macos", target_os = "linux")
-    ))]
     fn suspend_run_blocking(
         &self,
         entry: &Entry,
@@ -154,9 +139,22 @@ impl ReplService {
             .lock()
             .clone()
             .ok_or_else(|| "REPL has no live handle to suspend".to_string())?;
-        if !matches!(handle.as_ref(), WarmHandle::Bun(_)) {
-            return Err("mid-cell Code Mode suspension requires the Bun backend".into());
+        #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+        if matches!(handle.as_ref(), WarmHandle::Bun(_)) {
+            return self.suspend_bun_run_blocking(entry, session_id, run_id, deadline, &handle);
         }
+        self.suspend_rust_run_blocking(entry, session_id, run_id, deadline, &handle)
+    }
+
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    fn suspend_bun_run_blocking(
+        &self,
+        entry: &Entry,
+        session_id: &str,
+        run_id: &str,
+        deadline: tokio::time::Instant,
+        handle: &Arc<WarmHandle>,
+    ) -> Result<usize, String> {
         let store = entry.live_store.lock().clone();
         let outcome = handle.suspend(run_id, entry.cancel.clone())?;
         if tokio::time::Instant::now() >= deadline {
@@ -212,6 +210,68 @@ impl ReplService {
             })
             .map_err(|e| e.to_string())?;
         Ok(runs.len())
+    }
+
+    /// Rust-backend replay suspension: cancel the in-flight cell (the runner
+    /// aborts via `stop_requested` checks and host-wait wakeups), drain the
+    /// actor with a snapshot round-trip, then persist the last committed
+    /// snapshot as the continuation. Resume replays the cell source on a
+    /// handle restored from that committed snapshot (see `eval_run`), so
+    /// pre-await mutations by the suspended cell are not preserved — the
+    /// documented narrowing vs Bun continuations. Only attempted when the
+    /// entry has exactly one active run (the actor serializes cells; with
+    /// queued runs the snapshot would not identify the running cell).
+    fn suspend_rust_run_blocking(
+        &self,
+        entry: &Entry,
+        session_id: &str,
+        run_id: &str,
+        deadline: tokio::time::Instant,
+        handle: &Arc<WarmHandle>,
+    ) -> Result<usize, String> {
+        if entry.active_runs.lock().len() != 1 {
+            return Ok(0);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(0);
+        }
+        entry
+            .cancel
+            .store(true, std::sync::atomic::Ordering::Release);
+        // Queued behind the cancelled eval on the actor: returns once the
+        // eval has aborted and the actor is idle again (mid-cell state is
+        // drained but discarded; resume replays from committed state).
+        let _drained = handle.snapshot(entry.cancel.clone())?;
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(0);
+        }
+        let state = entry.state.lock();
+        let mode_key = state.mode_key.clone();
+        let build = build_id_for(state.backend);
+        drop(state);
+        let snapshot = match load_row_db(&self.db, session_id) {
+            Some(row) => decompress(&row.root_blob).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        self.db
+            .immediate(|conn| {
+                if tokio::time::Instant::now() >= deadline {
+                    anyhow::bail!("Code Mode handoff snapshot budget elapsed");
+                }
+                store::save_suspended_runs_in_tx(
+                    conn,
+                    session_id,
+                    &[run_id.to_string()],
+                    &snapshot,
+                    &mode_key,
+                    &build,
+                    now_ms(),
+                )
+                .map_err(|e| anyhow::anyhow!(e))?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(1)
     }
 
     /// Whether this session has a durable Code Mode continuation for restart recovery.

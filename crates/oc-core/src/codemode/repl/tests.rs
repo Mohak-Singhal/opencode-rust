@@ -258,6 +258,122 @@ async fn codemode_repl_bun_handoff_snapshot_resumes_on_fresh_service() {
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
+/// Rust-backend mirror of the Bun handoff test: a planned handoff cancels the
+/// in-flight cell, persists a resumable snapshot (replay semantics: the host
+/// call is made again on resume), and a fresh service resumes the same run ID
+/// by restoring the snapshot and replaying the cell source (redeclaration of
+/// the cell's own top-level names is cleared by the actor's REPL pre-pass).
+#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn codemode_repl_rust_handoff_snapshot_resumes_on_fresh_service() {
+    use tokio::sync::Notify;
+
+    struct HandoffHost {
+        entered: Arc<Notify>,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl Host for HandoffHost {
+        fn call(
+            &self,
+            path: &str,
+            input: Option<Json>,
+        ) -> BoxFuture<'static, Result<Option<Json>, ToolCallError>> {
+            let entered = self.entered.clone();
+            let calls = self.calls.clone();
+            let add = input
+                .as_ref()
+                .and_then(|value| value.get("add"))
+                .and_then(Json::as_u64)
+                .unwrap_or(0);
+            let path = path.to_string();
+            Box::pin(async move {
+                if path != "waitNum" {
+                    return Err(ToolCallError::failure("unknown tool"));
+                }
+                if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    entered.notify_one();
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                }
+                Ok(Some(json!({"value": add + 40})))
+            })
+        }
+    }
+
+    let t = test_db();
+    seed_project_session(&t.db, "ses_repl_handoff_rust");
+    let entered = Arc::new(Notify::new());
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let entered_for_runtime = entered.clone();
+    let calls_for_runtime = calls.clone();
+    let runtime = Arc::new(move || {
+        Arc::new(
+            CodeMode::new(
+                vec![ToolEntry::Tool(Box::new(
+                    ToolDef::new(
+                        "waitNum",
+                        "wait for a number",
+                        json!({"type": "object", "properties": {"add": {"type": "integer"}}, "required": ["add"]}),
+                    )
+                    .with_output(json!({"type": "object", "properties": {"value": {"type": "integer"}}}))
+                    .with_idempotent(true),
+                ))],
+                Arc::new(HandoffHost {
+                    entered: entered_for_runtime.clone(),
+                    calls: calls_for_runtime.clone(),
+                }),
+                vec![],
+                oc_codemode::codemode::ExecutionLimits::default(),
+            )
+            .unwrap(),
+        )
+    });
+    let service = ReplService::new(t.db.clone());
+    let service_for_run = service.clone();
+    let runtime_for_run = runtime.clone();
+    let run = tokio::spawn(async move {
+        service_for_run.run_cell(
+            "ses_repl_handoff_rust",
+            Some("msg_handoff"),
+            "call_handoff",
+            "full:plain",
+            false,
+            Some("/project\0".into()),
+            runtime_for_run(),
+            "const before = 40; const result = await tools.waitNum({add: 2}); [before, result.value]",
+            &[],
+            None,
+        )
+        .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), entered.notified())
+        .await
+        .expect("cell reaches its host wait");
+    let saved = service.suspend_all(std::time::Duration::from_secs(5)).await;
+    assert_eq!(saved, 1, "handoff should persist one run continuation");
+    assert!(service.has_suspended_run("ses_repl_handoff_rust", "call_handoff"));
+    let first_exit = tokio::time::timeout(std::time::Duration::from_secs(5), run)
+        .await
+        .expect("suspended cell returns to its caller")
+        .expect("cell task joins");
+    assert!(
+        !first_exit.ok(),
+        "the handoff detaches the original in-process cell"
+    );
+    drop(service);
+
+    let resumed_service = ReplService::new(t.db.clone());
+    let resumed = cell(
+        &resumed_service,
+        "ses_repl_handoff_rust",
+        "call_handoff",
+        &runtime(),
+        "const before = 40; const result = await tools.waitNum({add: 2}); [before, result.value]",
+    );
+    assert_eq!(value(&resumed), json!([40, 42]));
+    assert!(!resumed_service.has_suspended_run("ses_repl_handoff_rust", "call_handoff"));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
 /// Upstream 5ddb4ca83c test 8: two co-active cells suspend into one shared snapshot;
 /// pre-discarding one sibling before resume drops only that sibling, and the resumed
 /// commit does not rewind `visible_seq` to the low message it resumed under.

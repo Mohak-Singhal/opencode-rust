@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde_json::Value as Json;
 
+#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
 use oc_codemode::codemode::ExecResult;
 #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
 use oc_codemode::repl::BunReplSession;
@@ -93,6 +94,9 @@ impl WarmHandle {
         }
     }
 
+    /// Bun continuation resume. The Rust backend replays instead (see
+    /// `eval_run`), so this exists only where the Bun variant does.
+    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
     pub(super) fn resume(
         &self,
         _run_id: &str,
@@ -101,7 +105,6 @@ impl WarmHandle {
     ) -> Result<ExecResult, String> {
         match self {
             WarmHandle::Rust(_) => Err("mid-cell Code Mode resume requires the Bun backend".into()),
-            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
             WarmHandle::Bun(session) => session.resume(_run_id, _snapshot, _cancelled),
         }
     }
