@@ -186,13 +186,13 @@ impl IdentityService {
             client_id,
             client_secret,
             scope,
-            token: _,
             ..
         } = identity
         else {
             unreachable!()
         };
-        if !owns(identity, &to_credential_value(&current)) {
+        let current_value = to_credential_value(current);
+        if !owns(identity, &current_value) {
             return Err(RefreshFailure::Failed(format!(
                 "The credential wasn't issued by {issuer} for this client"
             )));

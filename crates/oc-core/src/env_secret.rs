@@ -279,19 +279,10 @@ const MIN_SECRET_LENGTH: usize = 6;
 
 /// Scrubber for secret values and their encoded variants in tool output
 /// (`EnvSecretRedact.create`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Redactor {
     needles: Vec<(String, String)>,
     max_needle_length: usize,
-}
-
-impl Default for Redactor {
-    fn default() -> Self {
-        Self {
-            needles: Vec::new(),
-            max_needle_length: 0,
-        }
-    }
 }
 
 fn variants(raw: &str) -> Vec<String> {
@@ -410,7 +401,7 @@ impl Redactor {
         for (name, raw) in retired {
             register(name, raw);
         }
-        needles.sort_by(|a, b| b.0.chars().count().cmp(&a.0.chars().count()));
+        needles.sort_by_key(|n| std::cmp::Reverse(n.0.chars().count()));
         let max_needle_length = needles.first().map(|(n, _)| n.chars().count()).unwrap_or(0);
         Redactor {
             needles,
@@ -522,6 +513,61 @@ impl Redactor {
     }
 }
 
+impl crate::app::App {
+    /// Retains a rotated/removed secret value for scrubbing older output and
+    /// invalidates the affected redactor caches (upstream `rememberRetired` +
+    /// `invalidate`): a global change clears every project's cache.
+    pub fn record_env_secret_retired(
+        &self,
+        scope: &str,
+        project_id: Option<&str>,
+        name: &str,
+        value: &str,
+    ) {
+        let key = scope_key(scope, project_id);
+        {
+            let mut retired = self.env_secret_retired.lock();
+            let entries = retired.entry(key.clone()).or_default();
+            if !entries.iter().any(|(n, v)| n == name && v == value) {
+                entries.push((name.to_string(), value.to_string()));
+            }
+        }
+        let mut cache = self.env_secret_redactors.lock();
+        if scope == "global" {
+            cache.clear();
+        } else if let Some(pid) = project_id {
+            cache.remove(pid);
+        }
+    }
+
+    /// The cached redactor for a project: active secrets plus everything
+    /// retired during this process's lifetime (upstream `EnvSecret.redactor`).
+    pub fn env_secret_redactor(
+        &self,
+        project_id: &str,
+    ) -> Result<std::sync::Arc<Redactor>, String> {
+        if let Some(cached) = self.env_secret_redactors.lock().get(project_id) {
+            return Ok(cached.clone());
+        }
+        let active = resolve(&self.db, project_id).map_err(|e| e.to_string())?;
+        let project_key = scope_key("project", Some(project_id));
+        let retired = self.env_secret_retired.lock();
+        let mut previous: Vec<(String, String)> = Vec::new();
+        if let Some(global) = retired.get("global") {
+            previous.extend(global.iter().cloned());
+        }
+        if let Some(project) = retired.get(&project_key) {
+            previous.extend(project.iter().cloned());
+        }
+        drop(retired);
+        let built = std::sync::Arc::new(Redactor::create(&active, &previous));
+        self.env_secret_redactors
+            .lock()
+            .insert(project_id.to_string(), built.clone());
+        Ok(built)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -581,60 +627,5 @@ mod tests {
         // Window redaction across a chunk boundary.
         let scrubbed = redactor.window("prefix s3cr3t-", "value suffix", "", true);
         assert_eq!(scrubbed, "[REDACTED:MY_KEY] suffix");
-    }
-}
-
-impl crate::app::App {
-    /// Retains a rotated/removed secret value for scrubbing older output and
-    /// invalidates the affected redactor caches (upstream `rememberRetired` +
-    /// `invalidate`): a global change clears every project's cache.
-    pub fn record_env_secret_retired(
-        &self,
-        scope: &str,
-        project_id: Option<&str>,
-        name: &str,
-        value: &str,
-    ) {
-        let key = scope_key(scope, project_id);
-        {
-            let mut retired = self.env_secret_retired.lock();
-            let entries = retired.entry(key.clone()).or_default();
-            if !entries.iter().any(|(n, v)| n == name && v == value) {
-                entries.push((name.to_string(), value.to_string()));
-            }
-        }
-        let mut cache = self.env_secret_redactors.lock();
-        if scope == "global" {
-            cache.clear();
-        } else if let Some(pid) = project_id {
-            cache.remove(pid);
-        }
-    }
-
-    /// The cached redactor for a project: active secrets plus everything
-    /// retired during this process's lifetime (upstream `EnvSecret.redactor`).
-    pub fn env_secret_redactor(
-        &self,
-        project_id: &str,
-    ) -> Result<std::sync::Arc<Redactor>, String> {
-        if let Some(cached) = self.env_secret_redactors.lock().get(project_id) {
-            return Ok(cached.clone());
-        }
-        let active = resolve(&self.db, project_id).map_err(|e| e.to_string())?;
-        let project_key = scope_key("project", Some(project_id));
-        let retired = self.env_secret_retired.lock();
-        let mut previous: Vec<(String, String)> = Vec::new();
-        if let Some(global) = retired.get("global") {
-            previous.extend(global.iter().cloned());
-        }
-        if let Some(project) = retired.get(&project_key) {
-            previous.extend(project.iter().cloned());
-        }
-        drop(retired);
-        let built = std::sync::Arc::new(Redactor::create(&active, &previous));
-        self.env_secret_redactors
-            .lock()
-            .insert(project_id.to_string(), built.clone());
-        Ok(built)
     }
 }

@@ -331,7 +331,9 @@ impl LiteLLMBrowser {
             .json()
             .await
             .map_err(|_| PostError::Flow(FlowError::new("Invalid LiteLLM token response")))?;
-        if !(tokens.expires_in > 0.0) || tokens.access_token.is_empty() {
+        if tokens.expires_in.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
+            || tokens.access_token.is_empty()
+        {
             return Err(PostError::Flow(FlowError::new(
                 "Invalid LiteLLM token response",
             )));

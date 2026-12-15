@@ -217,13 +217,15 @@ mod tests {
         let mut provider = ProviderInfo::empty("acme-gateway");
         provider.package = "@opencode/ai/providers/openai-compatible".into();
         provider.settings = Some(settings);
-        let mut options = ResolveOptions::default();
-        options.identity = Some(IdentityAuth {
-            named: "acme".into(),
-            token: "tok-123".into(),
-            headers: None,
-            carries_named: false,
-        });
+        let options = ResolveOptions {
+            identity: Some(IdentityAuth {
+                named: "acme".into(),
+                token: "tok-123".into(),
+                headers: None,
+                carries_named: false,
+            }),
+            ..ResolveOptions::default()
+        };
         let resolved = resolve_model(Some(&provider), &model(), None, None, &options)
             .expect("resolves with identity");
         let headers = resolved
