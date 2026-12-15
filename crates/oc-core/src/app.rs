@@ -59,6 +59,14 @@ pub struct App {
     pub project_activity: crate::project::Activity,
     /// MCP connections shared across this process's Locations (`McpPool`, servers with `pool: true`).
     pub mcp_pool: oc_mcp::McpPool,
+    /// Values rotated or removed during this process's lifetime, retained so
+    /// older output stays scrubbed (`EnvSecret` retired redactor entries).
+    pub env_secret_retired:
+        parking_lot::Mutex<std::collections::HashMap<String, Vec<(String, String)>>>,
+    /// Per-project env-secret redactor cache, invalidated on set/remove.
+    pub env_secret_redactors: parking_lot::Mutex<
+        std::collections::HashMap<String, std::sync::Arc<crate::env_secret::Redactor>>,
+    >,
 }
 
 impl App {
@@ -274,6 +282,8 @@ impl App {
             code_mode_api: Default::default(),
             project_activity: Default::default(),
             mcp_pool: oc_mcp::McpPool::new(),
+            env_secret_retired: Default::default(),
+            env_secret_redactors: Default::default(),
         })
     }
 

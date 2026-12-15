@@ -4,6 +4,7 @@ pub mod cd;
 pub mod classify;
 pub mod code_mode;
 pub mod edit;
+pub mod env_secret;
 pub mod glob;
 pub mod grep;
 pub mod image_generate;
@@ -122,6 +123,7 @@ pub fn builtin(
     tools.push(Arc::new(skill::SkillTool));
     tools.push(Arc::new(subagent::SubagentTool));
     tools.push(Arc::new(todo::TodoTool));
+    tools.push(Arc::new(env_secret::EnvSecretTool));
     tools.push(Arc::new(webfetch::WebFetchTool::new()));
     tools.push(Arc::new(websearch::WebSearchTool::new(
         services.websearch.clone(),

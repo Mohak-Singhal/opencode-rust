@@ -207,6 +207,10 @@ impl oc_tools::registry::ExecuteHooks for CoreHooks {
                 Err(_) => {}
             }
         }
+        // Env-secret scrubbing (`tool.execute.after` env-secret plugin):
+        // values in the result or a failure message never reach the model,
+        // the plan agent, or plugin hooks.
+        let _ = ctx.host.scrub_env_secrets(&ctx.project_id, result).await;
         if let Some(plan) = &self.plan {
             plan.after(tool, input, result, ctx).await;
         }

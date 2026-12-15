@@ -35,6 +35,9 @@ pub struct CoreHost {
     pub blocking_parent: Option<String>,
     /// Location-level opt-in for `fetch("opencode:///api/...")`.
     pub opencode_api_enabled: bool,
+    /// Project whose `env_secrets` are injected into shell tool environments,
+    /// when the location enables the `env_secrets` flag.
+    pub env_secret_project: Option<String>,
 }
 
 #[async_trait]
@@ -381,6 +384,21 @@ impl ToolHost for CoreHost {
 
     async fn shell_create_before(&self, invocation: &mut ShellInvocation) -> Result<(), String> {
         self.shell_create_before(invocation).await
+    }
+
+    async fn env_secret_summaries(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<(String, String)>, String> {
+        self.env_secret_summaries_impl(project_id).await
+    }
+
+    async fn scrub_env_secrets(
+        &self,
+        project_id: &str,
+        result: &mut Result<oc_tools::tool::ToolResult, oc_tools::tool::ToolError>,
+    ) -> Result<(), String> {
+        self.scrub_env_secrets_impl(project_id, result).await
     }
 
     async fn worktree_create(&self, project_id: &str, name: &str) -> Result<Value, String> {

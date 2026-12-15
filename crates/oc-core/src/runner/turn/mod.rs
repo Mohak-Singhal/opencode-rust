@@ -121,6 +121,11 @@ impl Engine {
                 &loaded.sel.location.entries,
                 "opencode_api",
             ),
+            env_secret_project: oc_config::flag::enabled(
+                &loaded.sel.location.entries,
+                "env_secrets",
+            )
+            .then(|| loaded.sel.location.project.id.clone()),
             skills: Arc::new(
                 loaded
                     .sel

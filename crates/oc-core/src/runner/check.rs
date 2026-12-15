@@ -161,6 +161,8 @@ impl Engine {
             engine: Some(self.me.clone()),
             blocking_parent: None,
             opencode_api_enabled: oc_config::flag::enabled(&env.location.entries, "opencode_api"),
+            env_secret_project: oc_config::flag::enabled(&env.location.entries, "env_secrets")
+                .then(|| env.location.project.id.clone()),
         });
         let ctx = ToolContext {
             codemode: false,

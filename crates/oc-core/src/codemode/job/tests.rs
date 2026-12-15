@@ -79,6 +79,7 @@ async fn recovered_job_keeps_its_job_and_notification_ids_in_background() {
         engine: None,
         blocking_parent: None,
         opencode_api_enabled: false,
+        env_secret_project: None,
     });
     let ctx = ToolContext {
         automation_id: None,
@@ -158,6 +159,7 @@ async fn cancelled_foreground_job_settles_the_call_without_waiting_for_its_resul
         engine: None,
         blocking_parent: None,
         opencode_api_enabled: false,
+        env_secret_project: None,
     });
     let ctx = ToolContext {
         automation_id: None,
@@ -262,6 +264,7 @@ fn bg_ctx(app: &Arc<App>, session_id: &str) -> ToolContext {
             engine: None,
             blocking_parent: None,
             opencode_api_enabled: false,
+            env_secret_project: None,
         }),
         codemode: false,
     }

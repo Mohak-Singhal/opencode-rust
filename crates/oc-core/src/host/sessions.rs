@@ -280,8 +280,72 @@ impl CoreHost {
         invocation: &mut ShellInvocation,
     ) -> Result<(), String> {
         match &self.location {
-            Some(key) => self.app.plugins.shell_before(key, invocation).await,
+            Some(key) => {
+                self.app.plugins.shell_before(key, invocation).await?;
+                // `env_secrets` (2.5.1): inject the location's stored secrets
+                // into the shell environment, after plugin hooks have run.
+                if let Some(project_id) = &self.env_secret_project
+                    && let Ok(resolved) = crate::env_secret::resolve(&self.app.db, project_id)
+                {
+                    invocation.env.extend(resolved);
+                }
+                Ok(())
+            }
             None => Ok(()),
         }
+    }
+
+    pub(super) async fn env_secret_summaries_impl(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<(String, String)>, String> {
+        crate::env_secret::list(&self.app.db, None, Some(project_id))
+            .map(|rows| rows.into_iter().map(|s| (s.name, s.scope)).collect())
+            .map_err(|e| e.to_string())
+    }
+
+    pub(super) async fn scrub_env_secrets_impl(
+        &self,
+        project_id: &str,
+        result: &mut Result<oc_tools::tool::ToolResult, oc_tools::tool::ToolError>,
+    ) -> Result<(), String> {
+        if self.env_secret_project.is_none() {
+            return Ok(());
+        }
+        let redactor = self.app.env_secret_redactor(project_id)?;
+        if !redactor.active() {
+            return Ok(());
+        }
+        match result {
+            Ok(r) => {
+                for content in &mut r.content {
+                    if let oc_schema::types::ToolContent::Text { text } = content {
+                        *text = redactor.text(text);
+                    }
+                }
+                if let Some(output) = &r.output {
+                    r.output = Some(redactor.value(output));
+                }
+                if let Some(metadata) = &r.metadata {
+                    let scrubbed = redactor.value(&serde_json::Value::Object(metadata.clone()));
+                    if let serde_json::Value::Object(map) = scrubbed {
+                        r.metadata = Some(map);
+                    }
+                }
+            }
+            Err(e) if e.kind == oc_tools::tool::ToolErrorKind::Failure => {
+                e.message = redactor.text(&e.message);
+                if let Some(metadata) = &e.metadata {
+                    let scrubbed = redactor.value(&serde_json::Value::Object((**metadata).clone()));
+                    if let serde_json::Value::Object(map) = scrubbed {
+                        e.metadata = Some(Box::new(map));
+                    }
+                }
+                // The cause is dropped on purpose: a defect's message can hold the raw value.
+                e.cause = None;
+            }
+            Err(_) => {}
+        }
+        Ok(())
     }
 }

@@ -65,6 +65,64 @@ pub fn locale_compare(a: &str, b: &str) -> Ordering {
     oc_schema::collate::locale_compare(a, b)
 }
 
+/// `core/secrets` (`core/src/env-secret/instructions.ts`, 2.5.1): the
+/// write-only secret names injected into shell process env, project scope
+/// winning over global. `entries` are effective `(name, scope)` pairs.
+pub fn env_secrets_source(mut entries: Vec<(String, String)>) -> Source {
+    entries.sort_by(|a, b| locale_compare(&a.0, &b.0));
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct S {
+        name: String,
+        scope: String,
+    }
+    let format = |items: &[(String, String)]| {
+        let mut lines = vec![
+            "<env-secrets>".to_string(),
+            "The following environment secrets are configured and injected automatically into shell command process.env (values are hidden and best-effort scrubbed from tool output):"
+                .to_string(),
+        ];
+        for (name, scope) in items {
+            lines.push(format!("  - {name} ({scope})"));
+        }
+        lines.push("</env-secrets>".to_string());
+        lines.join("\n")
+    };
+    let read = if entries.is_empty() {
+        Read::Removed
+    } else {
+        Read::Value(
+            serde_json::to_value(
+                entries
+                    .iter()
+                    .map(|(name, scope)| S {
+                        name: name.clone(),
+                        scope: scope.clone(),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .expect("serializing a plain derived type to JSON cannot fail"),
+        )
+    };
+    let decode = |v: &Value| -> Option<Vec<(String, String)>> {
+        let items: Vec<S> = serde_json::from_value(v.clone()).ok()?;
+        Some(items.into_iter().map(|s| (s.name, s.scope)).collect())
+    };
+    Source {
+        key: "core/secrets".into(),
+        read,
+        initial: Box::new(move |v| decode(v).map(|items| format(&items))),
+        changed: Box::new(move |_, c| {
+            decode(c).map(|items| {
+                format!(
+                    "The available environment secrets have been updated:\n{}",
+                    format(&items)
+                )
+            })
+        }),
+        removed: Box::new(|_| Some("No environment secrets are currently configured.".into())),
+    }
+}
+
 fn utf16_cmp(a: &str, b: &str) -> Ordering {
     a.encode_utf16().cmp(b.encode_utf16())
 }

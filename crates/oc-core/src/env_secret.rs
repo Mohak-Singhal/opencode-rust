@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 
-use base64::Engine as _;
 use oc_storage::Database;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -296,7 +295,6 @@ impl Default for Redactor {
 }
 
 fn variants(raw: &str) -> Vec<String> {
-    use base64::Engine as _;
     let mut out: Vec<String> = Vec::new();
     let mut add = |candidate: String| {
         if candidate.chars().count() >= MIN_SECRET_LENGTH && !out.contains(&candidate) {
@@ -308,10 +306,14 @@ fn variants(raw: &str) -> Vec<String> {
     if trimmed != raw {
         add(trimmed.to_string());
     }
-    let std_b64 = base64::engine::general_purpose::STANDARD.encode(raw.as_bytes());
+    let std_b64 =
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, raw.as_bytes());
     add(std_b64.clone());
     add(to_base64url(raw.as_bytes()));
-    add(base64::engine::general_purpose::STANDARD.encode(format!("{raw}\n").as_bytes()));
+    add(base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        format!("{raw}\n").as_bytes(),
+    ));
     let json_escaped = serde_json::to_string(raw)
         .unwrap_or_default()
         .trim_matches('"')
@@ -331,8 +333,7 @@ fn variants(raw: &str) -> Vec<String> {
 }
 
 fn to_base64url(bytes: &[u8]) -> String {
-    use base64::Engine as _;
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes)
 }
 
 /// JS `encodeURIComponent`: percent-encode all but `A-Za-z0-9-_.!~*'()`.
@@ -580,5 +581,60 @@ mod tests {
         // Window redaction across a chunk boundary.
         let scrubbed = redactor.window("prefix s3cr3t-", "value suffix", "", true);
         assert_eq!(scrubbed, "[REDACTED:MY_KEY] suffix");
+    }
+}
+
+impl crate::app::App {
+    /// Retains a rotated/removed secret value for scrubbing older output and
+    /// invalidates the affected redactor caches (upstream `rememberRetired` +
+    /// `invalidate`): a global change clears every project's cache.
+    pub fn record_env_secret_retired(
+        &self,
+        scope: &str,
+        project_id: Option<&str>,
+        name: &str,
+        value: &str,
+    ) {
+        let key = scope_key(scope, project_id);
+        {
+            let mut retired = self.env_secret_retired.lock();
+            let entries = retired.entry(key.clone()).or_default();
+            if !entries.iter().any(|(n, v)| n == name && v == value) {
+                entries.push((name.to_string(), value.to_string()));
+            }
+        }
+        let mut cache = self.env_secret_redactors.lock();
+        if scope == "global" {
+            cache.clear();
+        } else if let Some(pid) = project_id {
+            cache.remove(pid);
+        }
+    }
+
+    /// The cached redactor for a project: active secrets plus everything
+    /// retired during this process's lifetime (upstream `EnvSecret.redactor`).
+    pub fn env_secret_redactor(
+        &self,
+        project_id: &str,
+    ) -> Result<std::sync::Arc<Redactor>, String> {
+        if let Some(cached) = self.env_secret_redactors.lock().get(project_id) {
+            return Ok(cached.clone());
+        }
+        let active = resolve(&self.db, project_id).map_err(|e| e.to_string())?;
+        let project_key = scope_key("project", Some(project_id));
+        let retired = self.env_secret_retired.lock();
+        let mut previous: Vec<(String, String)> = Vec::new();
+        if let Some(global) = retired.get("global") {
+            previous.extend(global.iter().cloned());
+        }
+        if let Some(project) = retired.get(&project_key) {
+            previous.extend(project.iter().cloned());
+        }
+        drop(retired);
+        let built = std::sync::Arc::new(Redactor::create(&active, &previous));
+        self.env_secret_redactors
+            .lock()
+            .insert(project_id.to_string(), built.clone());
+        Ok(built)
     }
 }

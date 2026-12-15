@@ -54,7 +54,7 @@ impl Engine {
     ) -> Result<EnvSecretSummary, ApiError> {
         self.require_env_secrets(ctx).await?;
         let body = &req.body;
-        let (summary, _) = oc_core::env_secret::set(
+        let (summary, previous) = oc_core::env_secret::set(
             &self.app.db,
             &body.name,
             &body.value,
@@ -62,6 +62,14 @@ impl Engine {
             body.project_id.as_deref(),
         )
         .map_err(|e| invalid(&e))?;
+        if let Some(previous) = &previous {
+            self.app.record_env_secret_retired(
+                &summary.scope,
+                summary.project_id.as_deref(),
+                &summary.name,
+                previous,
+            );
+        }
         let mut data = json!({ "name": summary.name, "scope": summary.scope });
         if let Some(project_id) = &summary.project_id {
             data["projectID"] = json!(project_id);
@@ -83,7 +91,9 @@ impl Engine {
             req.project_id.as_deref(),
         )
         .map_err(|e| invalid(&e))?;
-        if let Some((scope, project_id, _value)) = removed {
+        if let Some((scope, project_id, value)) = removed {
+            self.app
+                .record_env_secret_retired(&scope, project_id.as_deref(), &req.name, &value);
             let mut data = json!({ "name": req.name, "scope": scope });
             if let Some(project_id) = &project_id {
                 data["projectID"] = json!(project_id);

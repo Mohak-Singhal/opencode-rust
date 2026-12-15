@@ -18,6 +18,7 @@ fn child_codemode_scripts_filters_by_kind_and_owner_session() {
         engine: None,
         blocking_parent: None,
         opencode_api_enabled: false,
+        env_secret_project: None,
     };
     // Persisted background rows: the child's running + settled scripts, another
     // session's script, and the child's shell job (deliberately outliving its turn).
@@ -139,6 +140,7 @@ async fn await_child_scripts_resumes_child_on_script_notice() {
         engine: None,
         blocking_parent: None,
         opencode_api_enabled: false,
+        env_secret_project: None,
     });
     let drained = Arc::new(parking_lot::Mutex::new(Vec::new()));
     let coordinator = crate::coordinator::Coordinator::new(Arc::new(StubDriver {
