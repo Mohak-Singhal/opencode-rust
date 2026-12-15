@@ -9,7 +9,7 @@ use super::{
 /// The skill domain's files cross the sidecar as `[[id, [[path, text]]]]`; skills without files are left out.
 #[test]
 fn builtin_registry_matches_v246_order_and_excludes_removed_kimi_plugin() {
-    assert_eq!(BUILTIN_PLUGINS.len(), 105);
+    assert_eq!(BUILTIN_PLUGINS.len(), 106);
     assert_eq!(BUILTIN_PLUGINS[POST_START], "opencode.config.instruction");
     assert!(!BUILTIN_PLUGINS.contains(&"opencode.prompt.kimi"));
     for id in [

@@ -30,7 +30,7 @@ use crate::bus::Bus;
 use crate::location::Location;
 
 /// Index of the first `post` internal plugin in [`BUILTIN_PLUGINS`].
-const POST_START: usize = 85;
+const POST_START: usize = 86;
 
 mod builtins;
 
@@ -378,6 +378,8 @@ pub struct Plugins {
     app_info: Value,
     /// The built-in GitHub Copilot plugin's runtime state and hooks.
     pub copilot: Arc<crate::provider_plugins::copilot::Copilot>,
+    /// The built-in LiteLLM provider plugin's runtime state and hooks.
+    pub litellm: Arc<crate::provider_plugins::litellm::LiteLLM>,
     /// The built-in OpenAI provider plugins' loaded sign-in state.
     pub openai: Arc<crate::provider_plugins::openai::OpenAi>,
     /// The built-in Azure provider plugin's Entra ID token hooks.
@@ -459,6 +461,7 @@ impl Plugins {
             local: crate::provider_plugins::local::LocalProviders::new(bus.clone(), me.clone()),
             db,
             copilot: crate::provider_plugins::copilot::Copilot::new(bus.clone(), version),
+            litellm: crate::provider_plugins::litellm::LiteLLM::new(bus.clone(), version),
             openai: Arc::new(crate::provider_plugins::openai::OpenAi::new()),
             azure: Arc::default(),
             browsers: crate::browser::Browsers::new(bus.clone(), version),

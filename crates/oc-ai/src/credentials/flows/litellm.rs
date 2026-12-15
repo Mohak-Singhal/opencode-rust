@@ -336,7 +336,7 @@ impl LiteLLMBrowser {
                 "Invalid LiteLLM token response",
             )));
         }
-        let mut metadata = SignIn {
+        let metadata = SignIn {
             base_url: sign.base_url.clone(),
             client_id: sign.client_id.clone(),
             token_endpoint: sign.token_endpoint.clone(),

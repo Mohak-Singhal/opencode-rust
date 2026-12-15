@@ -138,6 +138,8 @@ impl Models {
             chatgpt_on,
             openai_on,
             caps_on,
+            litellm_on: builtin(crate::provider_plugins::litellm::PLUGIN_ID)
+                && oc_config::flag::enabled(entries, "litellm"),
         };
         inputs.hash_into(&mut fingerprint, plugin_state);
         // The Copilot plugin's loaded state is an input too: its revision when the cached catalog
@@ -150,20 +152,26 @@ impl Models {
             .as_ref()
             .map(|host| copilot_revision(copilot, host))
             .unwrap_or(0);
+        let litellm_on = inputs.litellm_on;
         let slot = CatalogSlot {
             state: state.as_ref(),
             fingerprint,
             copilot,
+            litellm: litellm_on,
             generation: self.models_dev.generation(),
         };
-        if let Some(catalog) = slot.cached(slot.key(current_revision)) {
+        let current_litellm_revision = host
+            .as_ref()
+            .map(|host| litellm_revision(litellm_on, host))
+            .unwrap_or(0);
+        if let Some(catalog) = slot.cached(slot.key(current_revision, current_litellm_revision)) {
             return Ok(catalog);
         }
         let (Some(plugins_host), Some(key)) = (host, key) else {
-            let mut plugins = inputs.plugins(Some(catalog::copilot::State::default()));
+            let mut plugins = inputs.plugins(Some(catalog::copilot::State::default()), None);
             let post = plugins.len() - 2;
             return slot.store(
-                0,
+                (0, 0),
                 Catalog::build_staged(
                     &mut plugins,
                     post,
@@ -346,6 +354,10 @@ fn copilot_revision(copilot: bool, host: &Arc<crate::plugins::Plugins>) -> u64 {
     if copilot { host.copilot.revision() } else { 0 }
 }
 
+fn litellm_revision(litellm: bool, host: &Arc<crate::plugins::Plugins>) -> u64 {
+    if litellm { host.litellm.revision() } else { 0 }
+}
+
 /// Everything the catalog plugins of one build are made from.
 struct PluginInputs {
     snapshots: Arc<Vec<catalog::models_dev::Snapshot>>,
@@ -365,6 +377,7 @@ struct PluginInputs {
     chatgpt_on: bool,
     openai_on: bool,
     caps_on: bool,
+    litellm_on: bool,
 }
 
 impl PluginInputs {
@@ -381,7 +394,14 @@ impl PluginInputs {
         serde_json::to_string(&self.claude.as_ref().map(|c| &c.catalog))
             .unwrap_or_default()
             .hash(fingerprint);
-        (&self.sign_in, self.chatgpt_on, self.openai_on, self.caps_on).hash(fingerprint);
+        (
+            &self.sign_in,
+            self.chatgpt_on,
+            self.openai_on,
+            self.caps_on,
+            self.litellm_on,
+        )
+            .hash(fingerprint);
         serde_json::to_string(&self.policies)
             .unwrap_or_default()
             .hash(fingerprint);
@@ -396,6 +416,7 @@ impl PluginInputs {
     fn plugins(
         &self,
         copilot: Option<catalog::copilot::State>,
+        litellm: Option<catalog::litellm::State>,
     ) -> Vec<Box<dyn catalog::CatalogPlugin + Send>> {
         // Upstream registers the OpenCode Zen provider plugin among the provider plugins, before the
         // configured-provider plugin (core/src/plugin/internal.ts `pre`/`post`).
@@ -424,6 +445,10 @@ impl PluginInputs {
                 state,
                 login: self.copilot_login.clone(),
             }));
+        }
+        // opencode.provider.litellm (litellm.ts transform), after Copilot.
+        if let Some(state) = litellm {
+            plugins.push(Box::new(catalog::litellm::LiteLLM { state }));
         }
         // opencode.provider.lmstudio and opencode.provider.ollama (before the OpenCode plugin).
         let (early, late): (Vec<_>, Vec<_>) = self
@@ -482,16 +507,19 @@ struct CatalogSlot<'s> {
     state: &'s LocationIntegrations,
     fingerprint: DefaultHasher,
     copilot: bool,
+    litellm: bool,
     generation: u64,
 }
 
 impl CatalogSlot<'_> {
     /// The fingerprint finished with the Copilot plugin's state and revision.
-    fn key(&self, copilot_revision: u64) -> u64 {
+    fn key(&self, copilot_revision: u64, litellm_revision: u64) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut fingerprint = self.fingerprint.clone();
         self.copilot.hash(&mut fingerprint);
         copilot_revision.hash(&mut fingerprint);
+        self.litellm.hash(&mut fingerprint);
+        litellm_revision.hash(&mut fingerprint);
         fingerprint.finish()
     }
 
@@ -506,8 +534,12 @@ impl CatalogSlot<'_> {
         None
     }
 
-    fn store(&self, revision: u64, catalog: Catalog) -> anyhow::Result<Catalog> {
-        *self.state.catalog.lock() = Some((self.key(revision), self.generation, catalog.clone()));
+    fn store(&self, revision: (u64, u64), catalog: Catalog) -> anyhow::Result<Catalog> {
+        *self.state.catalog.lock() = Some((
+            self.key(revision.0, revision.1),
+            self.generation,
+            catalog.clone(),
+        ));
         self.state
             .builds
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -527,11 +559,18 @@ async fn build_location_catalog(
     integrations: &Arc<Integrations>,
 ) -> anyhow::Result<Catalog> {
     let copilot = slot.copilot;
+    let litellm = slot.litellm;
     let key = key.to_string();
     let mut first = true;
     loop {
-        let revision = copilot_revision(copilot, &plugins_host);
-        let mut plugins = inputs.plugins(copilot.then(|| plugins_host.copilot.state(&key)));
+        let revision = (
+            copilot_revision(copilot, &plugins_host),
+            litellm_revision(litellm, &plugins_host),
+        );
+        let mut plugins = inputs.plugins(
+            copilot.then(|| plugins_host.copilot.state(&key)),
+            litellm.then(|| plugins_host.litellm.state(&key)),
+        );
         let post = plugins.len() - 2;
         let (p1, k1, p2, k2) = (
             plugins_host.clone(),
@@ -549,20 +588,27 @@ async fn build_location_catalog(
             },
         )
         .await;
-        if !copilot || !first {
+        if !(copilot || litellm) || !first {
             return slot.store(revision, catalog);
         }
         first = false;
-        // The plugin loads when the location first needs it (upstream: on activation); the first
-        // build waits for that load and is redone when it changed the state.
-        let headers = catalog
-            .provider(catalog::copilot::PROVIDER_ID)
-            .and_then(|p| p.headers.clone());
-        if !plugins_host
-            .copilot
-            .register(&key, integrations, headers)
-            .await
-        {
+        // The plugins load when the location first needs them (upstream: on
+        // activation); the first build waits for those loads and is redone
+        // when either changed the state.
+        let mut changed = false;
+        if copilot {
+            let headers = catalog
+                .provider(catalog::copilot::PROVIDER_ID)
+                .and_then(|p| p.headers.clone());
+            changed |= plugins_host
+                .copilot
+                .register(&key, integrations, headers)
+                .await;
+        }
+        if litellm {
+            changed |= plugins_host.litellm.register(&key, integrations).await;
+        }
+        if !changed {
             return slot.store(revision, catalog);
         }
     }

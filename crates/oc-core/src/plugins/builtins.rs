@@ -3,7 +3,7 @@
 
 /// Built-in (internal) plugin ids in activation order (`core/src/plugin/internal.ts` `pre`, the
 /// provider and web-search plugins, `post`), as `plugin.list` reports them.
-pub const BUILTIN_PLUGINS: [&str; 105] = [
+pub const BUILTIN_PLUGINS: [&str; 106] = [
     "opencode.tool.input.repair",
     "opencode.config.worktree",
     "opencode.config.mcp",
@@ -32,6 +32,7 @@ pub const BUILTIN_PLUGINS: [&str; 105] = [
     "opencode.provider.google-ai-plan",
     "opencode.provider.google.vertex",
     "opencode.provider.kilo",
+    "opencode.provider.litellm",
     "opencode.provider.llmgateway",
     "opencode.provider.lmstudio",
     "opencode.provider.modal",

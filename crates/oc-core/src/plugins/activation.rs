@@ -51,6 +51,7 @@ impl Plugins {
 
     pub(super) fn ensure_with(&self, location: &Arc<Location>, defer: bool) {
         self.local.observe(&location.key, &location.entries);
+        self.litellm.observe(&location.key, &location.entries);
         let ops = operations(location);
         let fingerprint = serde_json::to_string(&ops).unwrap_or_default();
         let pending = {
@@ -334,6 +335,7 @@ impl Plugins {
     pub async fn close(&self, key: &str) {
         self.browsers.close_location(key);
         self.copilot.close(key);
+        self.litellm.close(key);
         // The Claude Agent plugin's scope ends; live `claude` processes are handed over to the next owner.
         self.claude.close(key);
         self.local.close(key);

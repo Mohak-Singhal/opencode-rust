@@ -3,6 +3,7 @@
 
 pub mod azure;
 pub mod copilot;
+pub mod litellm;
 pub mod local;
 pub mod openai;
 pub mod reload;

@@ -22,6 +22,7 @@
 
 pub mod config;
 pub mod copilot;
+pub mod litellm;
 pub mod local;
 pub mod models_dev;
 pub mod models_dev_v1;

@@ -96,6 +96,7 @@ pub use mcp::events as mcp_events;
 pub use mcp::skills as mcp_skills;
 pub use provider_plugins::azure;
 pub use provider_plugins::copilot;
+pub use provider_plugins::litellm;
 pub use provider_plugins::local as local_providers;
 pub use provider_plugins::openai;
 pub use provider_plugins::reload as provider_reload;
