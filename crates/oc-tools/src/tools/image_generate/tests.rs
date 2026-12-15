@@ -2,6 +2,13 @@
 
 use super::*;
 
+use async_trait::async_trait;
+
+use std::sync::Arc;
+
+use crate::host::{JobStart, JobStatus, PermissionError, SyntheticMessage, ToolHost};
+use crate::tool::ToolResult;
+
 fn model(provider: &str, id: &str, input: &[&str]) -> ModelSummary {
     ModelSummary {
         provider_id: provider.into(),
