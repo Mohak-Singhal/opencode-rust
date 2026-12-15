@@ -3,15 +3,17 @@
 
 use std::sync::Arc;
 
-use base64::Engine;
 use serde_json::{Map, Value as Json};
 
-use super::types::{
-    ApiKeyLocation, BodyMode, Credential, InputField, InputLocation, ParameterStyle, Plan,
-    SecurityScheme,
-};
+use super::types::{BodyMode, InputField, InputLocation, ParameterStyle, Plan};
 use crate::data::{js_ordered, stringify};
-use crate::host::{HttpClient, HttpRequest, HttpResponse, ToolCallError};
+use crate::host::{HttpClient, HttpRequest, ToolCallError};
+
+mod credentials;
+mod response;
+
+use credentials::resolve_auth;
+use response::{header, js_ordered_json, parse_json, read_response_body, truncate_units};
 
 const MAX_ERROR_BODY_CHARS: usize = 1_024;
 const MAX_RESPONSE_BODY_BYTES: usize = 50 * 1024 * 1024;
@@ -393,222 +395,6 @@ fn build_request(plan: &Plan, input: &Map<String, Json>) -> Result<Request, Tool
         }
     }
     Ok(request)
-}
-
-#[derive(Default)]
-struct AppliedAuth {
-    headers: Vec<(String, String)>,
-    query: Vec<(String, String)>,
-}
-
-async fn resolve_auth(plan: &Plan) -> Result<AppliedAuth, ToolCallError> {
-    if plan.security.is_empty() {
-        return Ok(AppliedAuth::default());
-    }
-    let mut unavailable: Vec<String> = Vec::new();
-    'alternatives: for requirement in &plan.security {
-        if requirement.is_empty() {
-            return Ok(AppliedAuth::default());
-        }
-        let mut credentials: Vec<(String, SecurityScheme, Credential)> = Vec::new();
-        for (name, scopes) in requirement {
-            let scheme = plan
-                .schemes
-                .iter()
-                .find(|(n, _)| n == name)
-                .map(|(_, s)| s.clone());
-            let (Some(scheme), Some(auth)) = (scheme, plan.auth.as_ref()) else {
-                unavailable.push(name.clone());
-                continue 'alternatives;
-            };
-            let context = super::types::AuthContext {
-                name: name.clone(),
-                definition: scheme.clone(),
-                scopes: scopes.clone(),
-                operation: plan.operation.clone(),
-            };
-            match auth
-                .resolve(context)
-                .await
-                .map_err(ToolCallError::Failure)?
-            {
-                None => {
-                    unavailable.push(name.clone());
-                    continue 'alternatives;
-                }
-                Some(credential) => credentials.push((name.clone(), scheme, credential)),
-            }
-        }
-        return apply_credentials(credentials);
-    }
-    let mut unique: Vec<String> = Vec::new();
-    for name in unavailable {
-        if !unique.contains(&name) {
-            unique.push(name);
-        }
-    }
-    Err(tool_error(format!(
-        "{} {} requires authentication; no credential available for: {}.",
-        plan.operation.method,
-        plan.operation.path,
-        unique.join(", ")
-    )))
-}
-
-fn apply_credentials(
-    credentials: Vec<(String, SecurityScheme, Credential)>,
-) -> Result<AppliedAuth, ToolCallError> {
-    let mut headers: Vec<(String, String)> = Vec::new();
-    let mut query: Vec<(String, String)> = Vec::new();
-    fn add(
-        target: &mut Vec<(String, String)>,
-        carrier: &str,
-        name: String,
-        value: String,
-    ) -> Result<(), ToolCallError> {
-        if target.iter().any(|(k, _)| *k == name) {
-            return Err(tool_error(format!(
-                "Authentication resolves multiple credentials for {carrier} '{name}'."
-            )));
-        }
-        target.push((name, value));
-        Ok(())
-    }
-    for (name, definition, credential) in credentials {
-        match credential {
-            Credential::Bearer { token } => add(
-                &mut headers,
-                "header",
-                "authorization".into(),
-                format!("Bearer {token}"),
-            )?,
-            Credential::Basic { username, password } => {
-                let encoded = base64::engine::general_purpose::STANDARD
-                    .encode(format!("{username}:{password}"));
-                add(
-                    &mut headers,
-                    "header",
-                    "authorization".into(),
-                    format!("Basic {encoded}"),
-                )?
-            }
-            Credential::Header { name, value } => {
-                add(&mut headers, "header", name.to_lowercase(), value)?
-            }
-            Credential::ApiKey { value } => {
-                let SecurityScheme::ApiKey {
-                    name: parameter,
-                    location,
-                } = definition
-                else {
-                    return Err(tool_error(format!(
-                        "Security scheme '{name}' is not an apiKey scheme; resolve a bearer, basic, or header credential for it."
-                    )));
-                };
-                match location {
-                    ApiKeyLocation::Cookie => {
-                        return Err(tool_error(format!(
-                            "Cookie authentication '{name}' is not supported."
-                        )));
-                    }
-                    ApiKeyLocation::Header => {
-                        add(&mut headers, "header", parameter.to_lowercase(), value)?
-                    }
-                    ApiKeyLocation::Query => add(&mut query, "query", parameter, value)?,
-                }
-            }
-        }
-    }
-    Ok(AppliedAuth {
-        headers: js_record(&headers),
-        query: js_record(&query),
-    })
-}
-
-fn header<'r>(response: &'r HttpResponse, name: &str) -> Option<String> {
-    let values: Vec<&'r str> = response
-        .headers
-        .iter()
-        .filter(|(k, _)| k.eq_ignore_ascii_case(name))
-        .map(|(_, v)| v.as_str())
-        .collect();
-    if values.is_empty() {
-        None
-    } else {
-        Some(values.join(", "))
-    }
-}
-
-/// `Number.parseInt(value, 10)` restricted to what the size check needs.
-fn parse_int(value: &str) -> f64 {
-    let units: Vec<u16> = value.encode_utf16().collect();
-    crate::number::parse_int(&units, 10.0)
-}
-
-fn read_response_body(response: &HttpResponse, plan: &Plan) -> Result<String, ToolCallError> {
-    let exceeds = || {
-        tool_error(format!(
-            "{} {} response exceeds 50 MiB.",
-            plan.operation.method, plan.operation.path
-        ))
-    };
-    if let Some(length) = header(response, "content-length") {
-        let parsed = parse_int(&length);
-        let safe =
-            parsed.is_finite() && parsed.fract() == 0.0 && parsed.abs() <= 9_007_199_254_740_991.0;
-        if safe && parsed >= 0.0 && parsed > MAX_RESPONSE_BODY_BYTES as f64 {
-            return Err(exceeds());
-        }
-    }
-    if response.body.len() > MAX_RESPONSE_BODY_BYTES {
-        return Err(exceeds());
-    }
-    let text = String::from_utf8_lossy(&response.body);
-    Ok(text.strip_prefix('\u{FEFF}').unwrap_or(&text).to_string())
-}
-
-/// `JSON.parse` (JavaScriptCore semantics: correctly rounded numbers, last duplicate key wins, JS key order).
-fn parse_json(text: &str) -> Option<Json> {
-    use crate::stdlib::json::Parsed;
-    fn convert(value: Parsed) -> Json {
-        match value {
-            Parsed::Null => Json::Null,
-            Parsed::Bool(b) => Json::Bool(b),
-            Parsed::Number(n) => crate::data::json_number(n),
-            Parsed::String(s) => Json::String(s.to_rust()),
-            Parsed::Array(items) => Json::Array(items.into_iter().map(convert).collect()),
-            Parsed::Object(entries) => Json::Object(js_ordered(
-                entries
-                    .into_iter()
-                    .map(|(k, v)| (k.to_rust(), convert(v)))
-                    .collect(),
-            )),
-        }
-    }
-    crate::stdlib::json::parse_json(&crate::value::JsStr::from(text))
-        .ok()
-        .map(convert)
-}
-
-/// JSON objects in JS property order.
-fn js_ordered_json(value: Json) -> Json {
-    match value {
-        Json::Object(map) => Json::Object(js_ordered(
-            map.into_iter()
-                .map(|(k, v)| (k, js_ordered_json(v)))
-                .collect(),
-        )),
-        Json::Array(items) => Json::Array(items.into_iter().map(js_ordered_json).collect()),
-        other => other,
-    }
-}
-
-fn truncate_units(text: &str, max: usize) -> Option<String> {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    if units.len() <= max {
-        return None;
-    }
-    Some(String::from_utf16_lossy(&units[..max]))
 }
 
 pub(crate) async fn invoke(
