@@ -21,6 +21,8 @@ struct Definition {
 pub struct ConfigProviders {
     entries: Vec<(String, ConfigProvider)>,
     default_model: Option<ModelSelection>,
+    /// The `identities` flag: only then does a provider's `identity` take effect (2.5.1).
+    identities_enabled: bool,
     sources: Vec<(usize, IndexMap<String, Definition>)>,
 }
 
@@ -263,6 +265,11 @@ impl ConfigProviders {
     }
 
     /// The latest configured top-level `model`.
+    pub fn with_identities_enabled(mut self, enabled: bool) -> Self {
+        self.identities_enabled = enabled;
+        self
+    }
+
     pub fn with_default_model(mut self, selection: Option<ModelSelection>) -> Self {
         self.default_model = selection;
         self
@@ -278,6 +285,15 @@ impl ConfigProviders {
         let mut known: Vec<String> = vec![];
         let mut out: Vec<IntegrationSpec> = vec![];
         for (id, provider) in &self.entries {
+            // A provider that names an identity gets no key method of its own, and no entry
+            // when it has no integration of its own (2.5.1).
+            if self.identities_enabled
+                && provider.identity.is_some()
+                && !exists(id)
+                && !known.contains(id)
+            {
+                continue;
+            }
             let mut methods = vec![];
             if !exists(id) && !known.contains(id) {
                 methods.push(IntegrationMethod::Key {
@@ -309,6 +325,16 @@ impl CatalogPlugin for ConfigProviders {
                 source_exists,
                 changed,
             } = overlay_provider(editor, id, item, None);
+            if self.identities_enabled
+                && let Some(named) = &item.identity
+            {
+                let named = named.clone();
+                editor.update(id, |provider| {
+                    provider.experimental = Some(crate::catalog::types::ProviderExperimental {
+                        identity: Some(named),
+                    });
+                });
+            }
             let mut definitions: IndexMap<String, Definition> = IndexMap::new();
             for (mid, config) in item.models.iter().flatten() {
                 let base = if source_exists {
@@ -461,5 +487,42 @@ impl CatalogPlugin for ConfigProviders {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::registry::ProviderEditor;
+    use serde_json::json;
+
+    fn build(enabled: bool) -> ProviderEditor {
+        let mut plugin = ConfigProviders::from_value(&json!({
+            "acme-gateway": {
+                "identity": "acme",
+                "settings": {"baseURL": "https://gw.example.com/v1"}
+            }
+        }))
+        .with_identities_enabled(enabled);
+        let mut editor = ProviderEditor::new();
+        plugin.providers(&mut editor);
+        editor
+    }
+
+    #[test]
+    fn identity_sets_experimental_only_when_enabled() {
+        let on = build(true);
+        let provider = on.get("acme-gateway").expect("provider created");
+        assert_eq!(
+            provider
+                .provider
+                .experimental
+                .as_ref()
+                .and_then(|e| e.identity.as_deref()),
+            Some("acme")
+        );
+        let off = build(false);
+        let provider = off.get("acme-gateway").expect("provider created");
+        assert!(provider.provider.experimental.is_none());
     }
 }

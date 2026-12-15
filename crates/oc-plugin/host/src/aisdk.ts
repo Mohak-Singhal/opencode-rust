@@ -244,6 +244,44 @@ function mapBodyToProviderOptions(model: any, pkg: string) {
   }
 }
 
+
+// `opencode-identity-bearer` is the placeholder key identity providers give AI
+// SDK packages (`AISDK.IDENTITY_KEY` upstream); replaced above by the bearer header.
+const IDENTITY_KEY = "opencode-identity-bearer"
+
+function stripIdentityKey(opts: Record<string, any>, modelHeaders: Record<string, string> | undefined) {
+  const bearer = modelHeaders
+    ? Object.entries(modelHeaders).find(([k]) => k.toLowerCase() === "authorization")?.[1]
+    : undefined
+  const headers: any = opts.headers
+  if (!headers) return
+  if (typeof headers.get === "function" && typeof headers.set === "function") {
+    const current = headers.get("authorization")
+    if (typeof current === "string" && current.includes(IDENTITY_KEY)) {
+      if (bearer) headers.set("authorization", bearer)
+      else headers.delete("authorization")
+    }
+    return
+  }
+  if (Array.isArray(headers)) {
+    for (const pair of headers) {
+      if (Array.isArray(pair) && String(pair[0]).toLowerCase() === "authorization" && String(pair[1]).includes(IDENTITY_KEY)) {
+        if (bearer) pair[1] = bearer
+        else pair.splice(0, pair.length)
+      }
+    }
+    return
+  }
+  if (typeof headers === "object") {
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === "authorization" && String(headers[key]).includes(IDENTITY_KEY)) {
+        if (bearer) headers[key] = bearer
+        else delete headers[key]
+      }
+    }
+  }
+}
+
 function prepareOptions(model: any, pkg: string) {
   const projected = mapBodyToProviderOptions(model, pkg)
   const settings = model.settings ?? {}
@@ -277,6 +315,10 @@ function prepareOptions(model: any, pkg: string) {
       } catch {}
       if (isRecord(decoded)) opts.body = JSON.stringify(mergeOverlay(decoded, model.body))
     }
+    // Identity placeholder (2.5.1 AISDK.IDENTITY_KEY): an SDK that adds its own
+    // Authorization from the placeholder key must not send it; the identity's
+    // bearer header from model.headers carries the auth instead.
+    stripIdentityKey(opts, model.headers)
     const https = String(input instanceof Request ? input.url : input).startsWith("https:")
     // Bun's fetch takes the client certificate per request. A followed redirect keeps the TLS options, so it would
     // present the client certificate to another host.

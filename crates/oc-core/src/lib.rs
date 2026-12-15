@@ -26,6 +26,7 @@ pub mod generate;
 pub mod goal;
 pub mod home_memory;
 pub mod host;
+pub mod identity;
 pub mod inbox;
 pub mod instructions;
 pub mod integrations;

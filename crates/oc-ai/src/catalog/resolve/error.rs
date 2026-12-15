@@ -30,6 +30,10 @@ fn variables_message(variables: &[String]) -> String {
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ResolveError {
     /// The selected model is not in the catalog (upstream returns `undefined`).
+    /// An identity token could not be obtained for the provider (upstream wraps it as
+    /// `Integration.AuthorizationError`).
+    #[error("{detail}")]
+    Identity { detail: String },
     #[error("Model not found: {provider_id}/{model_id}")]
     ModelNotFound {
         provider_id: String,
@@ -98,6 +102,7 @@ impl ResolveError {
                 "SessionRunnerModel.UnresolvedProviderVariablesError"
             }
             Self::UnsupportedCompaction { .. } => "SessionRunnerModel.UnsupportedCompactionError",
+            Self::Identity { .. } => "Integration.AuthorizationError",
         }
     }
 }

@@ -393,6 +393,7 @@ fn process_provider(
         }),
         headers: None,
         body: None,
+        experimental: None,
     };
     let defaults = ProviderDefaults {
         package: &package,

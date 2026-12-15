@@ -54,7 +54,9 @@ impl Models {
             &integration_documents,
             &default_model,
         );
-        let config = ConfigProviders::from_documents(&sections).with_default_model(default_model);
+        let config = ConfigProviders::from_documents(&sections)
+            .with_default_model(default_model)
+            .with_identities_enabled(oc_config::flag::enabled(entries, "identities"));
         // Plugin order (core/src/plugin/internal.ts): models.dev, then the provider and web-search plugins, then
         // the configured-provider plugin.
         let dev_specs = catalog::models_dev::integrations(&snapshots);
@@ -62,6 +64,7 @@ impl Models {
             Some(k) => self.location_integrations(k),
             None => self.default_location.clone(),
         };
+        *state.entries.write() = entries.to_vec();
         // One build at a time per location; requests that waited find the result below.
         let _building = state.building.lock().await;
         // Taken before any plugin transform runs: a change during the build makes the next request

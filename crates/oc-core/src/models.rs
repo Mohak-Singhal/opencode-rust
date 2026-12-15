@@ -72,6 +72,9 @@ struct LocationIntegrations {
     /// Serializes catalog builds of the location: concurrent requests wait for the build in flight
     /// and reuse its result instead of building their own copy.
     building: tokio::sync::Mutex<()>,
+    /// The config entries of the last catalog build, for per-request identity
+    /// resolution (`ModelResolver.prepare` reads config on every resolve).
+    entries: parking_lot::RwLock<Vec<oc_config::schema::Entry>>,
     /// Catalog builds of the location (for tests: a cached catalog is not rebuilt).
     builds: std::sync::atomic::AtomicU64,
     /// The OpenAI provider plugins' loaded state: the `openai` active connection's key and how it
@@ -89,6 +92,7 @@ impl LocationIntegrations {
             oauth: std::sync::Once::new(),
             catalog: parking_lot::Mutex::new(None),
             building: tokio::sync::Mutex::new(()),
+            entries: parking_lot::RwLock::new(Vec::new()),
             builds: std::sync::atomic::AtomicU64::new(0),
             openai: parking_lot::Mutex::new(None),
             announced: parking_lot::Mutex::new(None),
@@ -145,6 +149,8 @@ pub struct Models {
     chatgpt_migrated: tokio::sync::OnceCell<()>,
     /// Root of the cross-process OAuth refresh locks (`<state>/locks`), given to every integration registry.
     lock_root: parking_lot::Mutex<Option<std::path::PathBuf>>,
+    /// Company identity token resolution (2.5.1), over the same credential store.
+    identities: Arc<crate::identity::IdentityService>,
 }
 
 /// Plugin storage of `opencode.provider.chatgpt` (`PluginHost.storage`: `plugin:<utf-16 hex id>:<key>` in kv).
@@ -194,6 +200,7 @@ impl Models {
         let store: Arc<dyn CredentialStore> = credentials.clone();
         let ua = oc_ai::credentials::user_agent(channel, version, "opencode");
         let integrations = Integrations::new(store.clone());
+        let identities = crate::identity::IdentityService::new(store.clone());
         Models {
             integrations: integrations.clone(),
             default_location: LocationIntegrations::new(integrations),
@@ -209,6 +216,7 @@ impl Models {
             plugins: parking_lot::RwLock::new(None),
             chatgpt_migrated: tokio::sync::OnceCell::new(),
             lock_root: parking_lot::Mutex::new(None),
+            identities,
         }
     }
 
@@ -341,13 +349,55 @@ impl Models {
         variant: Option<&str>,
         credential: Option<&CredentialValue>,
     ) -> Result<ResolvedModel, catalog::resolve::ResolveError> {
-        let resolved = catalog.resolve_with(
-            provider_id,
-            model_id,
-            variant,
-            credential,
-            &self.resolve_options(key),
-        )?;
+        let mut options = self.resolve_options(key);
+        // A provider that names an identity sends its current token on every
+        // resolve (2.5.1 `ModelResolver.prepare`); no fallback to its own key.
+        if let Some(named) = catalog
+            .provider(provider_id)
+            .and_then(|p| p.experimental.as_ref())
+            .and_then(|e| e.identity.clone())
+        {
+            let state = match key {
+                Some(k) => self.location_integrations(k),
+                None => self.default_location.clone(),
+            };
+            let entries = state.entries.read().clone();
+            let flag_on = oc_config::flag::enabled(&entries, "identities");
+            let token = self
+                .identities
+                .token(&entries, flag_on, &named)
+                .await
+                .map_err(|e| catalog::resolve::ResolveError::Identity {
+                    detail: e.to_string(),
+                })?;
+            let selected_headers = catalog
+                .model(provider_id, model_id)
+                .and_then(|model| catalog::resolve::with_variant(model, variant).ok())
+                .and_then(|m| m.headers);
+            let carries_named = selected_headers
+                .as_ref()
+                .is_some_and(|h| crate::identity::referenced(Some(h)).contains(&named));
+            let headers = match &selected_headers {
+                Some(headers) => Some(
+                    self.identities
+                        .headers(&entries, flag_on, Some(headers))
+                        .await
+                        .map_err(|e| catalog::resolve::ResolveError::Identity {
+                            detail: e.to_string(),
+                        })?
+                        .unwrap_or_default(),
+                ),
+                None => None,
+            };
+            options.identity = Some(catalog::resolve::IdentityAuth {
+                named,
+                token,
+                headers,
+                carries_named,
+            });
+        }
+        let resolved =
+            catalog.resolve_with(provider_id, model_id, variant, credential, &options)?;
         resolved.initialize().await?;
         Ok(resolved)
     }

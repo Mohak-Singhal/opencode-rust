@@ -41,6 +41,27 @@ impl PackageLoader for NativePackages {
 pub type EnvFn = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 pub type CompactionSupportFn = Arc<dyn Fn(&Route) -> bool + Send + Sync>;
 
+/// The identity token a provider named in config sends (2.5.1): resolved by
+/// the caller per request, because renewal needs the credential store.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IdentityAuth {
+    /// The identity ID the provider names (`experimental.identity`).
+    pub named: String,
+    /// Its current token.
+    pub token: String,
+    /// The selected variant's headers with every `{identity:<id>}` already
+    /// replaced; `None` keeps the model's own headers.
+    pub headers: Option<crate::catalog::types::HeaderMap>,
+    /// Whether those headers already carry this identity's token (a
+    /// `{identity:<named>}` reference), so no bearer header is added.
+    pub carries_named: bool,
+}
+
+/// Placeholder key AI SDK packages receive instead of the identity token
+/// (`AISDK.IDENTITY_KEY`); the port's bridge replaces it with the bearer
+/// header before the request leaves.
+pub const IDENTITY_KEY: &str = "opencode-identity-bearer";
+
 /// Resolution dependencies (`ModelResolver.Dependencies`).
 #[derive(Clone, Default)]
 pub struct ResolveOptions {
@@ -52,6 +73,9 @@ pub struct ResolveOptions {
     pub native_compaction: Option<CompactionSupportFn>,
     /// AI SDK bridge for `aisdk:` packages (upstream `loadAISDK`); without it they are unsupported.
     pub aisdk: Option<Arc<dyn crate::aisdk::AiSdkBridge>>,
+    /// Identity authentication prepared for this resolve (2.5.1); when set,
+    /// the provider's own credential is not used.
+    pub identity: Option<IdentityAuth>,
 }
 
 impl ResolveOptions {

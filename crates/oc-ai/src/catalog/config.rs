@@ -137,6 +137,9 @@ pub struct ConfigProvider {
     /// overrides individual fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compatibility: Option<Compatibility>,
+    /// Config `identity` (2.5.1): entry in `identities` whose token authenticates this provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<Object>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
