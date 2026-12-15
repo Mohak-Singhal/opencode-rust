@@ -12,6 +12,12 @@
 #                then waits on "Starting background server...")
 set -u
 LABEL=$1; BIN=$2; OUT=$3; shift 3
+# The tmux session runs in the temp worktree, so a relative binary path would not resolve.
+case "$BIN" in
+  /*) ;;
+  */*) BIN="$PWD/${BIN#./}" ;;
+  *) BIN="$(command -v "$BIN")" ;;
+esac
 ROOT=/tmp/tui-cmp-$LABEL
 rm -rf "$ROOT"; mkdir -p "$ROOT/home" "$ROOT/work"
 (cd "$ROOT/work" && git init -q .)
