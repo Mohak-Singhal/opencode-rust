@@ -14,18 +14,20 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use futures::StreamExt;
 use oc_ai::AIError;
 use oc_ai::error::TransportOperation;
 use oc_ai::route::Headers;
 use oc_ai::route::websocket::{
-    ChannelExchange, ChannelExecution, ChannelExecutor, ChannelMode, WebSocketConnector, WsError,
-    WsMessage, annotate, transport_error,
+    ChannelExchange, ChannelExecutor, ChannelMode, WebSocketConnector, WsError, WsMessage,
+    annotate, transport_error,
 };
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
+mod bound;
 mod channel;
+
+use bound::Bound;
 mod frames;
 
 pub use channel::SessionModelTransport;
@@ -552,48 +554,6 @@ fn rotate_stale_channel(owner: &Arc<Owner>, key: &str, rotate_after: Duration) {
                 "session websocket rotating"
             );
             close_channel(owner, current);
-        }
-    }
-}
-
-struct Bound {
-    transport: Arc<SessionModelTransport>,
-    session_id: String,
-    interceptor: Option<Arc<dyn Interceptor>>,
-    idle: IdleTimeout,
-}
-
-/// Completion callback slot shared with the frame stream.
-type CompletionSlot = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
-
-impl ChannelExecutor for Bound {
-    fn execute(&self, exchange: ChannelExchange) -> ChannelExecution {
-        let owner = self.transport.state(&self.session_id);
-        let transport = self.transport.clone();
-        let (interceptor, idle) = (self.interceptor.clone(), self.idle);
-        let completion: CompletionSlot = Arc::default();
-        let slot = completion.clone();
-        let frames = async_stream::stream! {
-            // Exchanges of one session run one at a time; the lock is held until the frames end.
-            let _lock = owner.lock.clone().lock_owned().await;
-            match transport.start(&owner, exchange, interceptor, idle).await {
-                Ok(started) => {
-                    *slot.lock() = Some(started.complete);
-                    let mut frames = started.frames;
-                    while let Some(item) = frames.next().await {
-                        yield item;
-                    }
-                }
-                Err(error) => yield Err(error),
-            }
-        };
-        ChannelExecution {
-            frames: Box::pin(frames),
-            complete: Box::new(move || {
-                if let Some(complete) = completion.lock().take() {
-                    complete();
-                }
-            }),
         }
     }
 }
