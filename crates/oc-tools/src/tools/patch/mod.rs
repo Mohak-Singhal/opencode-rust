@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::file_access::{self, Kind, Target};
 use crate::file_diff::{FileDiff, file_diff};
-use crate::file_mutation::{self, FileError};
+use crate::file_mutation;
 use crate::formatter::Formatter;
 use crate::patch::{self as grammar, Hunk};
 use crate::tool::{
@@ -21,9 +21,19 @@ use crate::tool::{
 };
 use crate::util::{bom, js};
 
-pub const DESCRIPTION: &str = include_str!("../../../../assets/tool/patch.txt");
+mod prepare;
+
+#[cfg(test)]
+mod tests;
+
+use prepare::{
+    PatchUpdates, authorize_patch, fail, finish_update, prepare_add, prepare_delete,
+    read_update_source,
+};
+
+pub const DESCRIPTION: &str = include_str!("../../../../../assets/tool/patch.txt");
 /// The Lark grammar of a patch (`tool/patch-grammar.txt`), sent to models that take `patch` as a freeform tool.
-pub const GRAMMAR: &str = include_str!("../../../../assets/tool/patch-grammar.txt");
+pub const GRAMMAR: &str = include_str!("../../../../../assets/tool/patch-grammar.txt");
 
 /// `usesPatch(model)` (`tool/model-policy.ts`, 2.4.1 #64515): GPT-5+ edits with `patch`, every other model with `edit`
 /// and `write`. Both the model's ID and its API model ID count, lowercased: `gpt-` in either, and `oss` or `gpt-4` in
@@ -266,175 +276,6 @@ impl PatchTool {
 }
 
 /// Each path's content after the hunks so far (`None`: deleted).
-type PatchUpdates = IndexMap<PathBuf, Option<String>>;
-
-fn prepare_add(contents: &str, target: Target, updates: &mut PatchUpdates) -> Prepared {
-    let content = if contents.ends_with('\n') || contents.is_empty() {
-        contents.to_string()
-    } else {
-        format!("{contents}\n")
-    };
-    let after = bom::split(&content).text;
-    updates.insert(target.absolute.clone(), Some(content.clone()));
-    Prepared {
-        op: Op::Add,
-        target,
-        content,
-        before: String::new(),
-        after,
-        move_target: None,
-    }
-}
-
-fn prepare_delete(target: Target, updates: &mut PatchUpdates) -> Result<Prepared, ToolError> {
-    let before = match updates.get(&target.absolute) {
-        Some(None) => {
-            return Err(verification(format!(
-                "Failed to delete {}: file does not exist",
-                target.resource
-            )));
-        }
-        Some(Some(previous)) => bom::split(previous).text,
-        None => {
-            file_mutation::read_text(&target.absolute)
-                .map_err(|e| {
-                    verification(format!(
-                        "Failed to delete {}: {}",
-                        target.resource,
-                        e.patch_message()
-                    ))
-                })?
-                .text
-        }
-    };
-    updates.insert(target.absolute.clone(), None);
-    Ok(Prepared {
-        op: Op::Delete,
-        target,
-        content: String::new(),
-        before,
-        after: String::new(),
-        move_target: None,
-    })
-}
-
-/// The file's current content for an update hunk: an earlier hunk's result, or the file on disk.
-fn read_update_source(target: &Target, updates: &PatchUpdates) -> Result<String, ToolError> {
-    match updates.get(&target.absolute) {
-        Some(None) => Err(verification(format!(
-            "Failed to read file to update {}: file does not exist",
-            target.absolute.to_string_lossy()
-        ))),
-        Some(Some(previous)) => Ok(previous.clone()),
-        None => {
-            let text = file_mutation::read_editable_text(&target.absolute).map_err(|e| {
-                verification(format!(
-                    "Failed to read file to update {}: {}",
-                    target.absolute.to_string_lossy(),
-                    e.patch_message()
-                ))
-            })?;
-            Ok(bom::join(&text.text, text.bom))
-        }
-    }
-}
-
-fn finish_update(
-    target: Target,
-    moved: Option<Target>,
-    before: String,
-    update: grammar::FileUpdate,
-    updates: &mut PatchUpdates,
-) -> Prepared {
-    // A move onto the file itself is a plain update.
-    let move_target = moved.filter(|dest| dest.absolute != target.absolute);
-    let content = grammar::join_bom(&update.content, update.bom);
-    match &move_target {
-        Some(dest) => {
-            updates.insert(target.absolute.clone(), None);
-            updates.insert(dest.absolute.clone(), Some(content.clone()));
-        }
-        None => {
-            updates.insert(target.absolute.clone(), Some(content.clone()));
-        }
-    }
-    Prepared {
-        op: Op::Update,
-        target,
-        content,
-        before,
-        after: update.content,
-        move_target,
-    }
-}
-
-/// Asks for `edit` permission over every touched resource, showing the combined diff.
-async fn authorize_patch(ctx: &ToolContext, prepared: &[Prepared]) -> Result<(), ToolError> {
-    let patch_files: Vec<FileDiff> = prepared.iter().map(|c| patch_file(c, None)).collect();
-    let targets: Vec<&Target> = prepared
-        .iter()
-        .flat_map(|c| std::iter::once(&c.target).chain(c.move_target.iter()))
-        .collect();
-    let mut resources: Vec<String> = Vec::new();
-    for t in &targets {
-        if !resources.contains(&t.resource) {
-            resources.push(t.resource.clone());
-        }
-    }
-    let metadata = meta(vec![
-        (
-            "filepath",
-            json!(
-                targets
-                    .iter()
-                    .map(|t| t.resource.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        ),
-        (
-            "diff",
-            json!(
-                patch_files
-                    .iter()
-                    .map(|f| format!("{}\n", f.patch))
-                    .collect::<String>()
-            ),
-        ),
-        (
-            "files",
-            Value::Array(patch_files.iter().map(FileDiff::to_json).collect()),
-        ),
-    ]);
-    super::assert(
-        ctx,
-        "edit",
-        resources,
-        Some(vec!["*".into()]),
-        Some(metadata),
-    )
-    .await
-    .map_err(super::perm("Unable to apply patch"))
-}
-
-/// A failed file operation, naming what was already applied.
-fn fail(operation: String, error: FileError, applied: &[Applied]) -> ToolError {
-    let completed = applied
-        .iter()
-        .map(|a| a.resource.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    ToolError::new(format!(
-        "{operation}: {}{}",
-        error.patch_message(),
-        if completed.is_empty() {
-            String::new()
-        } else {
-            format!(". Completed before failure: {completed}")
-        }
-    ))
-}
-
 fn apply_changes(prepared: &[Prepared], applied: &mut Vec<Applied>) -> Result<(), ToolError> {
     for change in prepared {
         match (change.op, &change.move_target) {
@@ -535,7 +376,7 @@ impl Tool for PatchTool {
         super::definition(
             "patch",
             DESCRIPTION,
-            include_str!("../../schemas/patch.json"),
+            include_str!("../../../schemas/patch.json"),
         )
         .with_freeform(Some(oc_schema::Freeform::Lark {
             grammar: GRAMMAR.into(),
@@ -600,68 +441,5 @@ impl Tool for PatchTool {
             }],
             metadata: Some(meta(vec![("files", Value::Array(files_json))])),
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// tool-patch.test.ts (2.3.0): `patch` declares its Lark grammar, sent to models that take it freeform.
-    #[test]
-    fn declares_the_patch_grammar_as_freeform_input() {
-        let definition =
-            PatchTool::new(Arc::new(Formatter::new())).definition(&DefinitionContext::default());
-        match &definition.freeform {
-            Some(oc_schema::Freeform::Lark { grammar, .. }) => {
-                assert!(grammar.contains("\"*** Begin Patch\""));
-                assert_eq!(grammar, GRAMMAR);
-                assert!(
-                    grammar.starts_with("start: begin_patch hunk+ end_patch\n")
-                        && grammar.ends_with("%import common.LF\n")
-                );
-            }
-            other => panic!("expected a lark grammar, got {other:?}"),
-        }
-        let encoded = serde_json::to_value(&definition).unwrap();
-        let keys: Vec<&String> = encoded.as_object().unwrap().keys().collect();
-        assert_eq!(
-            keys,
-            [
-                "type",
-                "name",
-                "description",
-                "inputSchema",
-                "freeform",
-                "outputSchema"
-            ]
-        );
-        assert_eq!(encoded["freeform"]["type"], "lark");
-    }
-
-    #[test]
-    fn trims_common_indent() {
-        let diff = "Index: a\n===\n--- a\n+++ a\n@@ -1,2 +1,2 @@\n     x\n-    y\n+    z\n";
-        assert_eq!(
-            trim_diff(diff),
-            "Index: a\n===\n--- a\n+++ a\n@@ -1,2 +1,2 @@\n x\n-y\n+z\n"
-        );
-        assert_eq!(trim_diff("@@\n x\n"), "@@\n x\n");
-    }
-
-    #[test]
-    fn model_selection_hook() {
-        let ctx = |m: &str| DefinitionContext {
-            model_id: Some(m.into()),
-            ..Default::default()
-        };
-        assert!(use_patch(&ctx("gpt-5")));
-        assert!(!use_patch(&ctx("gpt-4o")));
-        assert!(!use_patch(&ctx("gpt-oss-120b")));
-        assert!(!use_patch(&ctx("claude-sonnet")));
-        let tool = PatchTool::new(Arc::new(Formatter::new()));
-        assert!(tool.advertised(&DefinitionContext::default()));
-        assert!(!tool.advertised(&ctx("claude")));
-        assert!(tool.advertised(&ctx("gpt-5-codex")));
     }
 }
