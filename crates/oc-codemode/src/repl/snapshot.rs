@@ -141,14 +141,16 @@ pub fn is_suspended_session(bytes: &[u8]) -> bool {
 }
 
 /// True if snapshot bytes are a psychoscript snapshot document (the JSON
-/// `{format: 4, header, roots, records}` shape `CodeMode.toBytes` emits;
-/// the Rust port's own serializer writes format 1): used to prove
-/// Bun-backed REPL persistence stores upstream bytes.
+/// `{format: 5, header, roots, records}` shape `CodeMode.toBytes` emits
+/// since psychoscript 0.16; format 4 is the pre-0.16 shape, still routed
+/// here so restore can mismatch-reset; the Rust port's own serializer
+/// writes format 1): used to prove Bun-backed REPL persistence stores
+/// upstream bytes.
 pub fn is_psychoscript_snapshot(bytes: &[u8]) -> bool {
     let Ok(doc) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return false;
     };
-    doc.get("format").and_then(|v| v.as_u64()) == Some(4)
+    matches!(doc.get("format").and_then(|v| v.as_u64()), Some(4) | Some(5))
         && doc.get("header").is_some()
         && doc.get("records").is_some()
         && doc.get("roots").is_some()
@@ -160,6 +162,15 @@ pub fn snapshot_contains_run(bytes: &[u8], run_id: &str) -> bool {
     let Ok(doc) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return false;
     };
+    // Format 5 carries the suspended cells' run ids in the header.
+    if let Some(run_ids) = doc
+        .get("header")
+        .and_then(|h| h.get("session"))
+        .and_then(|s| s.get("runIds"))
+        .and_then(|v| v.as_array())
+    {
+        return run_ids.iter().any(|v| v.as_str() == Some(run_id));
+    }
     let Some(records) = doc.get("records").and_then(|v| v.as_array()) else {
         return false;
     };

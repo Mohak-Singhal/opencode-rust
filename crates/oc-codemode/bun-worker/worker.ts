@@ -132,6 +132,9 @@ const suspendedSnapshot = (state: any): boolean => {
 
 const snapshotContainsRun = (snapshot: any, runID: string): boolean => {
   try {
+    // Format 5 (psychoscript 0.16+) carries suspended run ids in the header.
+    const runIds = snapshot.header?.session?.runIds
+    if (Array.isArray(runIds)) return runIds.includes(runID)
     const records = snapshot.records as any[]
     if (!Array.isArray(records)) return false
     // Upstream dig: root 5 is session.pending, its `cells` array holds one Object per live cell.

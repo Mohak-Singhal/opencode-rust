@@ -69,10 +69,15 @@ struct Interaction {
 }
 
 fn map_status(raw: &str) -> VideoStatus {
-    // `incomplete` is terminal; result decoding checks whether a video came back.
-    // `requires_action`, `requires_continuation`, and unknown statuses stay running.
+    // `incomplete` is terminal ("completed, but contains incomplete results"), as are `idle` (all
+    // processing done), the deprecated `requires_action` it replaces, and the deprecated
+    // `budget_exceeded` (now sent as `incomplete`); the result read decides whether a video came
+    // back. `queued` waits for off-peak capacity (the flex tier). `requires_continuation` is not
+    // documented for video and stays running.
     let (state, reason) = match raw {
-        "completed" | "incomplete" => (VideoState::Completed, None),
+        "completed" | "incomplete" | "idle" | "requires_action" | "budget_exceeded" => {
+            (VideoState::Completed, None)
+        }
         "failed" => (VideoState::Failed, Some(VideoFailureReason::Failed)),
         "cancelled" => (VideoState::Cancelled, Some(VideoFailureReason::Cancelled)),
         _ => (VideoState::Running, None),

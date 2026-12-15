@@ -102,7 +102,11 @@ fn status_and_result_decoding_match_upstream_cases() {
         ("incomplete", VideoState::Completed),
         ("failed", VideoState::Failed),
         ("cancelled", VideoState::Cancelled),
-        ("requires_action", VideoState::Running),
+        ("requires_action", VideoState::Completed),
+        ("idle", VideoState::Completed),
+        ("budget_exceeded", VideoState::Completed),
+        ("queued", VideoState::Running),
+        ("requires_continuation", VideoState::Running),
         ("constructor", VideoState::Running),
     ] {
         let resp = MediaResponse {
