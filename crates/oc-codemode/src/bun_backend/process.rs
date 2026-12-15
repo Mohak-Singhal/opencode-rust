@@ -1,4 +1,5 @@
-//! Worker processes: spawning under the Seatbelt sandbox, reusing pooled workers within their CPU and memory budget,
+//! Worker processes: spawning under the platform sandbox (Seatbelt on macOS, bubblewrap-or-direct
+//! on Linux — see `worker_command`), reusing pooled workers within their CPU and memory budget,
 //! and per-run CPU limits.
 
 use std::ffi::OsString;
@@ -21,22 +22,13 @@ pub(super) fn spawn_worker(
     lifetime_cpu_limit_seconds: u64,
 ) -> Result<PooledWorker, String> {
     let worker_dir = worker.parent().unwrap_or_else(|| Path::new("."));
-    let sandbox = "/usr/bin/sandbox-exec";
-    if !Path::new(sandbox).is_file() {
-        return Err("macOS sandbox-exec is required for the Bun Code Mode worker.".into());
-    }
     let compiled_worker = worker.extension().is_none();
     let executable = if compiled_worker {
         worker.as_os_str()
     } else {
         bun.as_os_str()
     };
-    let policy = sandbox_policy(Path::new(executable));
-    let mut command = Command::new(sandbox);
-    command.args(["-p", &policy]).arg("--").arg(executable);
-    if !compiled_worker {
-        command.arg(worker);
-    }
+    let mut command = worker_command(worker, executable, compiled_worker)?;
     command
         .current_dir(worker_dir)
         .env_clear()
@@ -128,9 +120,78 @@ pub(super) fn can_keep_worker(worker: &mut PooledWorker, needed_cpu_seconds: u64
     lifetime_ns.saturating_sub(cpu_ns) > needed_ns
 }
 
+/// Builds the platform command that runs the worker binary/script under its OS sandbox.
+///
+/// macOS: Seatbelt denies writes, network, forks, and execve outside the canonical worker
+/// binary; reads remain allowed so dyld and Bun can load.
+///
+/// Linux: bubblewrap when present (read-only root bind, private network, die-with-parent);
+/// otherwise a direct spawn. The direct fallback relies on PsychoScript's API confinement
+/// (no Node fs/process/net globals for user code) — the same isolation upstream's in-process
+/// Bun worker uses — without the OS-level deny-write/network policy.
+#[cfg(target_os = "macos")]
+fn worker_command(
+    worker: &Path,
+    executable: &std::ffi::OsStr,
+    compiled_worker: bool,
+) -> Result<Command, String> {
+    let sandbox = "/usr/bin/sandbox-exec";
+    if !Path::new(sandbox).is_file() {
+        return Err("macOS sandbox-exec is required for the Bun Code Mode worker.".into());
+    }
+    let policy = sandbox_policy(Path::new(executable));
+    let mut command = Command::new(sandbox);
+    command.args(["-p", &policy]).arg("--").arg(executable);
+    if !compiled_worker {
+        command.arg(worker);
+    }
+    Ok(command)
+}
+
+#[cfg(target_os = "linux")]
+fn worker_command(
+    worker: &Path,
+    executable: &std::ffi::OsStr,
+    compiled_worker: bool,
+) -> Result<Command, String> {
+    let bwrap = "/usr/bin/bwrap";
+    let mut command = if Path::new(bwrap).is_file() {
+        let mut command = Command::new(bwrap);
+        command.args([
+            "--ro-bind",
+            "/",
+            "/",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--unshare-net",
+            "--die-with-parent",
+        ]);
+        command.arg(executable);
+        command
+    } else {
+        Command::new(executable)
+    };
+    if !compiled_worker {
+        command.arg(worker);
+    }
+    Ok(command)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn worker_command(
+    _worker: &Path,
+    _executable: &std::ffi::OsStr,
+    _compiled_worker: bool,
+) -> Result<Command, String> {
+    Err("The Bun Code Mode worker is unsupported on this platform.".into())
+}
+
 /// Builds the macOS Seatbelt profile for the worker. PsychoScript confines user code to the
 /// interpreter API (no Node fs/process/net globals); OS policy denies writes, network, forks,
 /// and execve outside the canonical worker binary. Reads remain allowed so dyld and Bun can load.
+#[cfg(target_os = "macos")]
 fn sandbox_policy(executable: &Path) -> String {
     let resolved = std::fs::canonicalize(executable).ok();
     if let Some(path) = resolved
@@ -147,6 +208,7 @@ fn sandbox_policy(executable: &Path) -> String {
 }
 
 // reason: calls an API that its binding crate marks deprecated.
+#[cfg(target_os = "macos")]
 #[allow(deprecated)]
 fn mach_ticks_to_ns(ticks: u64) -> u64 {
     static TIMEBASE: OnceLock<(u64, u64)> = OnceLock::new();
@@ -161,6 +223,7 @@ fn mach_ticks_to_ns(ticks: u64) -> u64 {
     ((u128::from(ticks) * u128::from(numer)) / u128::from(denom)) as u64
 }
 
+#[cfg(target_os = "macos")]
 pub(super) fn worker_rusage(pid: u32) -> Option<(u64, u64)> {
     let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
     // SAFETY: `info` is zeroed storage of the struct `proc_pid_rusage` fills for `RUSAGE_INFO_V2`, and the pointer is valid for the whole call.
@@ -178,6 +241,30 @@ pub(super) fn worker_rusage(pid: u32) -> Option<(u64, u64)> {
     let info = unsafe { info.assume_init() };
     let cpu_ticks = info.ri_user_time.saturating_add(info.ri_system_time);
     Some((info.ri_phys_footprint, mach_ticks_to_ns(cpu_ticks)))
+}
+
+/// Linux rusage from `/proc/<pid>`: `(VmRSS bytes, CPU nanoseconds)`.
+#[cfg(target_os = "linux")]
+pub(super) fn worker_rusage(pid: u32) -> Option<(u64, u64)> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let rss_kib: u64 = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))
+        .and_then(|value| value.split_whitespace().next())
+        .and_then(|value| value.parse().ok())?;
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // Fields after the parenthesized comm: state is index 0, utime index 11, stime index 12.
+    let after_comm = stat.rsplit(')').next()?;
+    let fields: Vec<&str> = after_comm.split_whitespace().collect();
+    let ticks: u64 = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
+    // USER_HZ is invariantly 100 on Linux (the /proc/stat tick unit), independent of CONFIG_HZ.
+    let cpu_ns = ticks.saturating_mul(1_000_000_000) / 100;
+    Some((rss_kib.saturating_mul(1024), cpu_ns))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(super) fn worker_rusage(_pid: u32) -> Option<(u64, u64)> {
+    None
 }
 
 pub(super) fn worker_cpu_limit_seconds(limits: ResolvedLimits) -> u64 {

@@ -364,7 +364,10 @@ impl Drop for ReplSessionHandle {
 // mirrors (consumed hashes, pre-dropped runs) exactly like upstream repl.ts.
 // ---------------------------------------------------------------------------
 
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 use crate::bun_backend::SessionOp;
 
 mod actor;
@@ -372,7 +375,10 @@ mod printer;
 mod snapshot;
 
 use actor::actor_main;
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 use actor::bun_bindings;
 pub use printer::print_function;
 pub use snapshot::{is_psychoscript_snapshot, is_suspended_session, snapshot_contains_run};
@@ -395,7 +401,10 @@ pub struct SuspendOutcome {
 /// Handle to a Bun-worker REPL session (leaf-1.2.3). The worker process holds
 /// the psychoscript session keyed by `session_id` in this handle; the handle
 /// mirrors upstream's consumed-hash set and pre-dropped-run registry.
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 pub struct BunReplSession {
     runtime: CodeMode,
     session_id: String,
@@ -403,7 +412,10 @@ pub struct BunReplSession {
     dropped: Mutex<HashMap<String, HashSet<String>>>,
 }
 
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 impl BunReplSession {
     pub fn new(runtime: CodeMode, session_id: &str) -> BunReplSession {
         BunReplSession {

@@ -82,7 +82,10 @@ impl ReplService {
 
     /// Suspends every in-flight Bun-backed REPL run and persists the resulting shared snapshot per run ID. Returns
     /// the number of durable run continuations written. The Rust interpreter deliberately reports no resumable runs.
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     pub async fn suspend_all(self: &Arc<Self>, budget: std::time::Duration) -> usize {
         let deadline = tokio::time::Instant::now() + budget;
         let entries: Vec<(String, Arc<Entry>)> = self
@@ -123,12 +126,18 @@ impl ReplService {
     }
 
     /// Non-Bun builds cannot resume a suspended interpreter stack; they keep the default unsupported behavior.
-    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+    #[cfg(not(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    )))]
     pub async fn suspend_all(self: &Arc<Self>, _budget: std::time::Duration) -> usize {
         0
     }
 
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     fn suspend_run_blocking(
         &self,
         entry: &Entry,

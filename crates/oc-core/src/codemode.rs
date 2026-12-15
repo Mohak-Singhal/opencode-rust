@@ -239,7 +239,10 @@ fn runtime(
     )
     .expect("CodeMode tool names are validated at registration")
     .with_compatibility_profile(CompatibilityProfile::OpenCodeV242);
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     let runtime = if std::env::var_os("OPENCODE_RS_CODEMODE_BACKEND").is_some_and(|value| value == "bun") {
         runtime.with_execution_backend(oc_codemode::codemode::ExecutionBackend::BunCodeMode)
     } else {

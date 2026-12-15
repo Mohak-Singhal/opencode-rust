@@ -44,7 +44,10 @@ pub enum ExecutionBackend {
     Rust,
     #[cfg(all(feature = "jsc-prototype", target_os = "macos"))]
     JavaScriptCore,
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     BunCodeMode,
 }
 
@@ -213,13 +216,19 @@ pub struct CodeMode {
     /// Blob store for Bun-session binding spill (leaf-1.2.3); memory-backed
     /// unless [`CodeMode::with_session_store`] installs a tracked/SQLite one.
     session_store: Arc<dyn crate::repl::SessionStore>,
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     bun_worker_pool: Arc<std::sync::Mutex<Option<crate::bun_backend::PooledWorker>>>,
 }
 
 #[cfg(any(
     all(feature = "jsc-prototype", target_os = "macos"),
-    all(feature = "bun-prototype", target_os = "macos")
+    all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    )
 ))]
 fn validate_jsc_global_data(
     value: &crate::value::Value,
@@ -313,45 +322,69 @@ impl CodeMode {
             compatibility: CompatibilityProfile::default(),
             backend: ExecutionBackend::Rust,
             session_store: Arc::new(crate::repl::MemorySessionStore::new()),
-            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+            #[cfg(all(
+                feature = "bun-prototype",
+                any(target_os = "macos", target_os = "linux")
+            ))]
             bun_worker_pool: Arc::new(std::sync::Mutex::new(None)),
         })
     }
 
     /// The execution backend this runtime runs on (REPL persistence is Rust-only).
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     pub(crate) fn prepared_clone(&self) -> Arc<Prepared> {
         self.prepared.clone()
     }
 
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     pub(crate) fn host_clone(&self) -> Arc<dyn Host> {
         self.host.clone()
     }
 
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     pub(crate) fn extensions_clone(&self) -> Arc<Vec<Arc<dyn Extension>>> {
         self.run_extensions.clone()
     }
 
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     pub(crate) fn bindings_clone(&self) -> Arc<Vec<(String, Json)>> {
         self.bindings.clone()
     }
 
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     pub(crate) fn limits_clone(&self) -> ResolvedLimits {
         self.limits
     }
 
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     pub(crate) fn bun_pool_clone(
         &self,
     ) -> Arc<std::sync::Mutex<Option<crate::bun_backend::PooledWorker>>> {
         self.bun_worker_pool.clone()
     }
 
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     pub(crate) fn session_store_clone(&self) -> Arc<dyn crate::repl::SessionStore> {
         self.session_store.clone()
     }

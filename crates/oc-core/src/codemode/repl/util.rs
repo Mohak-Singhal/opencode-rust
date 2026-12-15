@@ -12,7 +12,10 @@ pub fn build_id() -> String {
 /// Build identity for Bun/psychoscript snapshots (leaf-1.2.5): distinct from
 /// the Rust graph format so the two never cross-restore.
 pub fn build_id_for(backend: ExecutionBackend) -> String {
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     if matches!(backend, ExecutionBackend::BunCodeMode) {
         return format!("{}+bun1", env!("CARGO_PKG_VERSION"));
     }

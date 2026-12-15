@@ -79,13 +79,19 @@ fn exec_value(result: &ExecResult) -> Json {
 // Multi-thread runtime: the Bun backend spawns tool-RPC tasks on the
 // current handle; a current-thread runtime entered-but-not-driven would
 // never poll them (the 1.2.3 teardown hang's actual cause).
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn repl_bun_session_sequential_ops() {
     repl_bun_sequential_inner();
 }
 
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 fn repl_bun_sequential_inner() {
     use crate::codemode::ExecutionBackend;
     if !std::path::Path::new("/opt/homebrew/bin/bun").exists() {
@@ -167,13 +173,19 @@ fn repl_bun_sequential_inner() {
 /// per-op pool is single-flight, so a suspend issued while a cell runs in
 /// another worker process cannot see that worker's session. Tracked here
 /// as #[ignore] rather than faked; sequential ops above are live-proven.
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn repl_bun_suspend_resume_midcell() {
     repl_bun_suspend_resume_inner();
 }
 
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 fn repl_bun_suspend_resume_inner() {
     use crate::codemode::ExecutionBackend;
     if std::env::var_os("OPENCODE_RS_CODEMODE_BUN").is_none()

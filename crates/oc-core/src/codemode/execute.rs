@@ -328,7 +328,10 @@ pub(super) async fn execute_dispatch(
     stop: Stopper,
     host: &Arc<ExecuteHost>,
 ) -> Result<ExecResult, ToolError> {
-    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+    #[cfg(not(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    )))]
     if env
         .as_ref()
         .is_some_and(|env| env.full && ctx.config.codemode_repl)
@@ -350,7 +353,10 @@ pub(super) async fn execute_dispatch(
         env.full
             && ctx.config.codemode_repl
             && (matches!(runtime.backend(), ExecutionBackend::Rust)
-                || cfg!(all(feature = "bun-prototype", target_os = "macos")))
+                || cfg!(all(
+                    feature = "bun-prototype",
+                    any(target_os = "macos", target_os = "linux")
+                )))
     });
     if let Some(env) = repl_env {
         let run_id = env.job_id.as_deref().unwrap_or(&ctx.call_id);
@@ -509,7 +515,10 @@ pub async fn execute_env(
     // Bun is mandatory in supported builds: there is no operator override
     // back to the Rust serializer (spawn_warm_handle refuses non-Bun
     // backends under the same cfg).
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     let runtime = if env.as_ref().is_some_and(|env| env.full) && ctx.config.codemode_repl {
         runtime.with_execution_backend(oc_codemode::codemode::ExecutionBackend::BunCodeMode)
     } else {

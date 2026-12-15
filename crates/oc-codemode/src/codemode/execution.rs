@@ -5,7 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(any(
     all(feature = "jsc-prototype", target_os = "macos"),
-    all(feature = "bun-prototype", target_os = "macos")
+    all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    )
 ))]
 use std::{
     cell::{Cell, RefCell},
@@ -15,14 +18,20 @@ use std::{
 
 #[cfg(any(
     all(feature = "jsc-prototype", target_os = "macos"),
-    all(feature = "bun-prototype", target_os = "macos")
+    all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    )
 ))]
 use serde_json::Value as Json;
 
 use super::output::bound_output;
 #[cfg(any(
     all(feature = "jsc-prototype", target_os = "macos"),
-    all(feature = "bun-prototype", target_os = "macos")
+    all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    )
 ))]
 use super::validate_jsc_global_data;
 use super::{CodeMode, ExecResult, ExecutionBackend, STACK_SIZE};
@@ -30,7 +39,10 @@ use crate::interp::errors::{Diagnostic, DiagnosticKind};
 use crate::interp::set_rt;
 #[cfg(any(
     all(feature = "jsc-prototype", target_os = "macos"),
-    all(feature = "bun-prototype", target_os = "macos")
+    all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    )
 ))]
 use crate::{
     data::to_boundary,
@@ -127,7 +139,10 @@ impl CodeMode {
                     },
                     cancelled,
                 ),
-                #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+                #[cfg(all(
+                    feature = "bun-prototype",
+                    any(target_os = "macos", target_os = "linux")
+                ))]
                 ExecutionBackend::BunCodeMode => crate::bun_backend::execute(
                     code,
                     self.prepared.clone(),
@@ -176,7 +191,10 @@ impl CodeMode {
 
     #[cfg(any(
         all(feature = "jsc-prototype", target_os = "macos"),
-        all(feature = "bun-prototype", target_os = "macos")
+        all(
+            feature = "bun-prototype",
+            any(target_os = "macos", target_os = "linux")
+        )
     ))]
     fn jsc_custom_globals(&self) -> Result<Vec<(String, Json)>, String> {
         let Some(factory) = &self.globals else {

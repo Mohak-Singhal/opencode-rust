@@ -13,7 +13,10 @@ use serde_json::{Value as Json, json};
 
 use super::entry::Entry;
 use super::{WarmHandle, compress, decompress};
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 use oc_codemode::repl::BunReplSession;
 
 // ---------------------------------------------------------------------------
@@ -276,7 +279,10 @@ pub(super) fn suspended_runs_for_session_db(db: &Database, session_id: &str) -> 
 
 // Only the Bun-backend suspend path writes suspended runs; kept in other builds for symmetry.
 #[cfg_attr(
-    not(all(feature = "bun-prototype", target_os = "macos")),
+    not(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    )),
     allow(dead_code)
 )]
 pub(super) fn save_suspended_runs_in_tx(
@@ -483,7 +489,10 @@ pub(super) fn forget_handle(
     match handle.as_ref() {
         // Dropping the final Arc disconnects and joins the actor off-thread.
         WarmHandle::Rust(_) => {}
-        #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+        #[cfg(all(
+            feature = "bun-prototype",
+            any(target_os = "macos", target_os = "linux")
+        ))]
         WarmHandle::Bun(session) => {
             let _ = session.forget(_cancelled);
         }
@@ -495,9 +504,15 @@ pub(super) fn forget_handle(
 /// cross-format restores on runtime transfer instead of failing in-worker.
 pub(super) fn format_matches_backend(bytes: &[u8], _backend: ExecutionBackend) -> bool {
     let psychoscript = oc_codemode::repl::is_psychoscript_snapshot(bytes);
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     let expected = matches!(_backend, ExecutionBackend::BunCodeMode);
-    #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+    #[cfg(not(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    )))]
     let expected = false;
     psychoscript == expected
 }
@@ -513,14 +528,20 @@ pub(super) fn spawn_warm_handle(
     restore: Option<(Vec<u8>, Arc<dyn SessionStore>)>,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<WarmHandle, String> {
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     if !matches!(runtime.backend(), ExecutionBackend::BunCodeMode) {
         return Err(
             "Code Mode REPL requires the Bun backend in this build; the Rust snapshot serializer is not supported here"
                 .to_string(),
         );
     }
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     if matches!(runtime.backend(), ExecutionBackend::BunCodeMode) {
         let store = restore
             .as_ref()

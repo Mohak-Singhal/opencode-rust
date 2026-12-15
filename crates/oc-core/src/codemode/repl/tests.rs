@@ -10,7 +10,10 @@ use oc_schema::message::{AssistantContent, Message, ToolState};
 use rusqlite::OptionalExtension;
 use rusqlite::params;
 use serde_json::{Value as Json, json};
-#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+)))]
 use std::sync::atomic::AtomicBool;
 
 struct PingHost;
@@ -67,7 +70,10 @@ fn runtime(with_pong: bool) -> Arc<CodeMode> {
 /// Leaf-1.2.5 (G8): an armed cell on the Bun backend must persist a
 /// psychoscript snapshot through the core ReplService and restore it in a
 /// fresh service on the same DB (cross-restart byte compatibility).
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_bun_psychoscript_snapshot_survives_restart() {
     use oc_codemode::codemode::ExecutionBackend;
@@ -132,7 +138,10 @@ async fn codemode_repl_bun_psychoscript_snapshot_survives_restart() {
 }
 
 /// A planned handoff must store the in-flight Bun program, and a fresh ReplService must resume that same run ID.
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_bun_handoff_snapshot_resumes_on_fresh_service() {
     use oc_codemode::codemode::ExecutionBackend;
@@ -252,7 +261,10 @@ async fn codemode_repl_bun_handoff_snapshot_resumes_on_fresh_service() {
 /// Upstream 5ddb4ca83c test 8: two co-active cells suspend into one shared snapshot;
 /// pre-discarding one sibling before resume drops only that sibling, and the resumed
 /// commit does not rewind `visible_seq` to the low message it resumed under.
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_bun_predropped_sibling_resumes_without_rewinding() {
     use oc_codemode::codemode::ExecutionBackend;
@@ -468,7 +480,10 @@ fn seed_project_session(db: &Database, session: &str) {
     .expect("seed session");
 }
 
-#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+)))]
 fn seed_session(db: &Database, session: &str) {
     seed_project_session(db, session);
 }
@@ -525,7 +540,10 @@ fn value(result: &ExecResult) -> Json {
     }
 }
 
-#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+)))]
 fn blob_count(db: &Database) -> i64 {
     db.with(|c| {
         c.query_row("SELECT COUNT(*) FROM codemode_repl_blob", [], |r| {
@@ -590,7 +608,10 @@ fn codemode_repl_flush_suspended_blobs_without_root_row() {
 // builds spawn_warm_handle refuses the Rust backend (Phase 9), so these
 // run only where Rust is the REPL backend; Bun coverage is the
 // codemode_repl_bun_psychoscript_snapshot_survives_restart test.
-#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+)))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_persists_across_forget_and_spills() {
     let t = test_db();
@@ -625,7 +646,10 @@ async fn codemode_repl_persists_across_forget_and_spills() {
     assert!(!svc.is_empty("ses_repl_1", "full:plain"));
 }
 
-#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+)))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_restart_survival_tempfile_kill_and_inventory_change() {
     // Kill simulation: service A (and every warm actor thread) is dropped
@@ -687,7 +711,10 @@ async fn codemode_repl_restart_survival_tempfile_kill_and_inventory_change() {
     );
 }
 
-#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+)))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_fork_release_revert_and_orphan_gc() {
     let t = test_db();
@@ -740,7 +767,10 @@ async fn codemode_repl_fork_release_revert_and_orphan_gc() {
     assert_eq!(value(&r), json!("undefined"));
 }
 
-#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+)))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_mode_mismatch_and_is_empty_readonly() {
     let t = test_db();
@@ -792,7 +822,10 @@ async fn codemode_repl_mode_mismatch_and_is_empty_readonly() {
     );
 }
 
-#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+)))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_empty_first_cell_writes_no_row_and_inputs_scoping() {
     let t = test_db();
@@ -908,7 +941,10 @@ fn codemode_repl_final_schema_has_no_mode_key_or_binding_names() {
     }
 }
 
-#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+)))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_idle_eviction_and_background_markers() {
     let t = test_db();
@@ -951,7 +987,10 @@ async fn codemode_repl_idle_eviction_and_background_markers() {
 /// Upstream eviction test (5ddb4ca83c), ported pieces: primary sessions keep the 30m TTL,
 /// busy entries are skipped by both sweep and location teardown, and a cell at a new
 /// location re-tags the entry so tearing down the old location leaves it warm.
-#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+)))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_eviction_primary_busy_and_location_retag() {
     let t = test_db();
@@ -1031,7 +1070,10 @@ async fn codemode_repl_eviction_primary_busy_and_location_retag() {
 
 /// Upstream epoch guard (5ddb4ca83c): `forget` bumps the lock epoch, so a cell that was
 /// in flight across the forget must not persist its commit over the forgotten state.
-#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+)))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_forget_mid_cell_blocks_commit() {
     use tokio::sync::Notify;
@@ -1152,7 +1194,10 @@ async fn codemode_repl_forget_mid_cell_blocks_commit() {
 /// spills its cold binding, the flush inside the save transaction fails, the epoch
 /// bumps and nothing persists. After the table is restored the next cell commits
 /// normally and every persisted blob ref resolves (live keys recomputed per commit).
-#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+)))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_blob_failure_bumps_epoch_and_blocks_sibling_commit() {
     use tokio::sync::Notify;
@@ -1338,7 +1383,10 @@ async fn codemode_repl_blob_failure_bumps_epoch_and_blocks_sibling_commit() {
 /// state while a sibling cell is live on the entry must not delete the
 /// exclusively-owned blobs out from under the sibling; deletion flushes when
 /// the last run settles.
-#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+)))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_release_defers_blob_deletion_while_sibling_live() {
     let t = test_db();

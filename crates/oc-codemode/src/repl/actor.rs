@@ -322,7 +322,10 @@ fn actor_unload_inner(
     Ok(out)
 }
 
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 pub(super) fn bun_bindings(value: &serde_json::Value) -> Vec<BindingInfo> {
     // Ops return the outcome in `value`; binding lists ride either directly or
     // under `bindings` depending on the op (worker.ts writes both shapes).

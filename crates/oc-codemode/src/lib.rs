@@ -1,14 +1,20 @@
 //! Rust port of `@opencode/codemode`: a confined interpreter for a JavaScript subset that scripts host tools.
 
 pub mod ast;
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 mod bun_backend;
 // Shared by bun_backend and by worker_rpc under jsc-prototype (jsc_backend
 // uses worker_rpc::execute_tool_rpc); gating it bun-only left the
 // jsc-prototype-only build with unresolved crate::bun_host_values paths.
-#[cfg(all(
-    any(feature = "bun-prototype", feature = "jsc-prototype"),
-    target_os = "macos"
+#[cfg(any(
+    all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ),
+    all(feature = "jsc-prototype", target_os = "macos")
 ))]
 mod bun_host_values;
 pub mod catalog;
@@ -20,9 +26,12 @@ pub mod host;
 pub mod interp;
 #[cfg(all(feature = "jsc-prototype", target_os = "macos"))]
 mod jsc_backend;
-#[cfg(all(
-    any(feature = "bun-prototype", feature = "jsc-prototype"),
-    target_os = "macos"
+#[cfg(any(
+    all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ),
+    all(feature = "jsc-prototype", target_os = "macos")
 ))]
 mod worker_rpc;
 #[cfg(all(feature = "jsc-prototype", target_os = "macos"))]
