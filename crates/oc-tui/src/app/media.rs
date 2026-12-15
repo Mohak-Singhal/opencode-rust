@@ -39,7 +39,32 @@ pub struct MediaItem {
     pub directory: Option<String>,
 }
 
-/// Media classification follows the v2.4.6 viewer's supported image and video extensions.
+/// `mediaMime`: the type of a name's extension (upstream `MEDIA_EXTENSIONS`).
+pub fn media_mime_of(name: &str) -> Option<&'static str> {
+    let base = native_basename(name);
+    let dot = base.rfind('.').filter(|d| *d > 0)?;
+    match base[dot..].to_ascii_lowercase().as_str() {
+        ".gif" => Some("image/gif"),
+        ".jpeg" | ".jpg" => Some("image/jpeg"),
+        ".png" => Some("image/png"),
+        ".webp" => Some("image/webp"),
+        ".mp4" => Some("video/mp4"),
+        ".mov" => Some("video/quicktime"),
+        ".m4v" => Some("video/x-m4v"),
+        _ => None,
+    }
+}
+
+fn native_basename(name: &str) -> &str {
+    if cfg!(windows) {
+        name.rsplit(['/', '\\']).next().unwrap_or(name)
+    } else {
+        name.rsplit('/').next().unwrap_or(name)
+    }
+}
+
+/// Media classification (upstream `mediaKind`): a non-generic MIME type decides alone;
+/// the name's extension is consulted only for a missing or generic (`application/octet-stream`) one.
 pub fn media_kind(mime: Option<&str>, name: Option<&str>) -> Option<MediaKind> {
     let mime = mime.unwrap_or_default().to_ascii_lowercase();
     if mime.starts_with("image/") {
@@ -48,22 +73,91 @@ pub fn media_kind(mime: Option<&str>, name: Option<&str>) -> Option<MediaKind> {
     if mime.starts_with("video/") {
         return Some(MediaKind::Video);
     }
-    let ext = name?.rsplit_once('.')?.1.to_ascii_lowercase();
-    match ext.as_str() {
-        "gif" | "jpeg" | "jpg" | "png" | "webp" => Some(MediaKind::Image),
-        "mp4" | "mov" | "m4v" => Some(MediaKind::Video),
+    if !mime.is_empty() && mime != "application/octet-stream" {
+        return None;
+    }
+    match name.and_then(media_mime_of) {
+        Some(m) if m.starts_with("image/") => Some(MediaKind::Image),
+        Some(m) if m.starts_with("video/") => Some(MediaKind::Video),
         _ => None,
     }
+}
+
+/// `isPlayableVideo`: a video whose MIME or extension is MP4/MOV/M4V.
+pub fn is_playable_video(item: &MediaItem) -> bool {
+    item.kind == MediaKind::Video
+        && (PLAYABLE_MIMES.contains(&item.mime.to_ascii_lowercase().as_str())
+            || item
+                .name
+                .as_deref()
+                .and_then(media_mime_of)
+                .is_some_and(|mime| PLAYABLE_MIMES.contains(&mime)))
+}
+
+/// `mediaName`: the file name without the path a pasted file carries as its name, or the kind label.
+pub fn media_name(item: &MediaItem) -> String {
+    if let Some(name) = item.name.as_deref() {
+        let base = Flavor::of(name).basename(name);
+        if !base.is_empty() {
+            return base.to_owned();
+        }
+    }
+    match item.kind {
+        MediaKind::Image => "Image".to_owned(),
+        MediaKind::Video => "Video".to_owned(),
+    }
+}
+
+/// The dedupe key of `mediaPath`/`mediaFileKey` for a port item: the decoded file path
+/// (Windows drive letter uppercased) when the URI is a `file:` URL, else the URI itself.
+fn media_source_key(item: &MediaItem) -> String {
+    if has_file_scheme(&item.uri)
+        && let Some(path) = reply_file_url_path(&item.uri)
+    {
+        let bytes = path.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_lowercase() && bytes[1] == b':' {
+            return format!("{}{}", path[..1].to_ascii_uppercase(), &path[1..]);
+        }
+        return path;
+    }
+    item.uri.clone()
+}
+
+/// `viewerMedia`: each file once, at its first appearance, and where `item`'s file sits,
+/// or the last item when there is no item.
+pub fn viewer_media(items: &[MediaItem], item: Option<&MediaItem>) -> (Vec<MediaItem>, usize) {
+    let mut seen: Vec<String> = Vec::new();
+    let mut unique: Vec<MediaItem> = Vec::new();
+    for entry in items {
+        let key = media_source_key(entry);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        unique.push(entry.clone());
+    }
+    let index = match item {
+        Some(item) => seen
+            .iter()
+            .position(|key| *key == media_source_key(item))
+            .unwrap_or(0),
+        None => unique.len().saturating_sub(1),
+    };
+    (unique, index)
 }
 
 /// Collect playable media from the current prompt and the session's messages.
 /// Tool outputs are included alongside user attachments, matching the upstream gallery model.
 pub fn collect_media(messages: &[Message]) -> Vec<MediaItem> {
-    collect_media_at(messages, None)
+    collect_media_at(messages, None, false)
 }
 
-pub fn collect_media_at(messages: &[Message], directory: Option<&str>) -> Vec<MediaItem> {
-    collect_media_inner(messages, directory, None, None)
+pub fn collect_media_at(
+    messages: &[Message],
+    directory: Option<&str>,
+    local: bool,
+) -> Vec<MediaItem> {
+    collect_media_inner(messages, directory, None, local, None)
 }
 
 /// Like [`collect_media_at`], plus reply-mentioned videos when a directory and an
@@ -73,14 +167,16 @@ pub fn collect_media_with_reply(
     directory: Option<&str>,
     home: Option<&str>,
     exists: &dyn Fn(&str) -> bool,
+    local: bool,
 ) -> Vec<MediaItem> {
-    collect_media_inner(messages, directory, home, Some(exists))
+    collect_media_inner(messages, directory, home, local, Some(exists))
 }
 
 fn collect_media_inner(
     messages: &[Message],
     directory: Option<&str>,
     home: Option<&str>,
+    local: bool,
     exists: Option<&dyn Fn(&str) -> bool>,
 ) -> Vec<MediaItem> {
     let mut items = Vec::new();
@@ -121,11 +217,10 @@ fn collect_media_inner(
                 .iter()
                 .enumerate()
             {
-                let Some(uri) = output
-                    .uri
-                    .as_ref()
-                    .filter(|u| u.starts_with("data:") || u.starts_with("media:"))
-                else {
+                let Some(uri) = output.uri.as_ref().filter(|u| {
+                    // An emptied `data:` URI is a payload the store dropped (upstream tool_media).
+                    (u.starts_with("data:") && !u.ends_with(',')) || media_hash(u).is_some()
+                }) else {
                     continue;
                 };
                 let Some(kind) = media_kind(output.mime.as_deref(), output.name.as_deref()) else {
@@ -144,8 +239,79 @@ fn collect_media_inner(
         if let (Some(dir), Some(exists)) = (directory, exists) {
             items.extend(reply_media(message, dir, home, exists));
         }
+        if let Some(item) = generated_item(message, directory, local) {
+            items.push(item);
+        }
     }
     items
+}
+
+/// The image of a finished image-generation notice (upstream `generated`): the saved file
+/// named in the synthetic text, reachable when local or inside the session location.
+fn generated_item(message: &Message, directory: Option<&str>, local: bool) -> Option<MediaItem> {
+    let metadata = message.metadata.as_ref()?;
+    if metadata.get("source")?.as_str()? != "experimental_image_generate"
+        || metadata.get("state")?.as_str()? != "completed"
+    {
+        return None;
+    }
+    let file = saved_image(message.text_str())?;
+    let flavor = Flavor::of(file);
+    if !(file.starts_with('/') || (flavor == Flavor::Windows && !file.starts_with("\\\\"))) {
+        return None;
+    }
+    if !local && directory.is_none_or(|dir| location_path(file, dir).is_none()) {
+        return None;
+    }
+    Some(MediaItem {
+        id: format!("{}:generated", message.id),
+        kind: MediaKind::Image,
+        mime: media_mime_of(file).unwrap_or("image/png").to_owned(),
+        uri: if flavor == Flavor::Windows {
+            // Upstream `file_url`: a Windows server path keeps its drive as `file:///C:/...`.
+            let path = file.replace('\\', "/");
+            let path = if path.starts_with('/') {
+                path
+            } else {
+                format!("/{path}")
+            };
+            format!("file://{path}")
+        } else {
+            crate::util::paths::path_to_file_url(file)
+        },
+        name: Some(flavor.basename(file).to_owned()),
+        directory: directory.map(str::to_string),
+    })
+}
+
+/// `savedImage`: the file a generation notice names, before its trailing ` (size)` detail.
+fn saved_image(text: &str) -> Option<&str> {
+    let start = text.find("Saved image: ")? + "Saved image: ".len();
+    let line = text[start..].split(['\r', '\n']).next()?;
+    line.rmatch_indices(" (").find_map(|(open, _)| {
+        let rest = &line[open + 2..];
+        let close = rest.find(['(', ')'])?;
+        (open > 0 && close > 0 && rest[close..].starts_with(").")).then_some(&line[..open])
+    })
+}
+
+/// `locationPath`: a server file's path relative to `directory`, or `None` outside it.
+fn location_path(file: &str, directory: &str) -> Option<String> {
+    let flavor = Flavor::of(directory);
+    if !flavor.is_absolute(file) {
+        return None;
+    }
+    let dir = flavor.normalize(directory);
+    let normalized = flavor.normalize(file);
+    let rel = normalized.strip_prefix(&format!(
+        "{}{}",
+        dir.trim_end_matches(flavor.sep()),
+        flavor.sep()
+    ))?;
+    if rel.is_empty() {
+        return None;
+    }
+    Some(rel.replace(flavor.sep(), "/"))
 }
 
 // ---------------------------------------------------------------------------
@@ -225,20 +391,31 @@ impl Flavor {
     /// `path.normalize` for absolute results: `.`/`..` fold, `..` above a root drops.
     fn normalize(self, path: &str) -> String {
         let absolute = self.is_absolute(path);
-        let root = if self == Self::Windows && path.len() >= 2 && path.as_bytes()[1] == b':' {
-            if path.starts_with("\\\\") {
-                // UNC: keep the leading double separator collapsed to one root marker.
-                "\\\\".to_string()
-            } else {
-                path[..2].to_string()
-            }
+        let bytes = path.as_bytes();
+        let unc = self == Self::Windows
+            && bytes.len() >= 2
+            && self.is_sep(bytes[0] as char)
+            && self.is_sep(bytes[1] as char);
+        let drive = self == Self::Windows
+            && bytes.len() >= 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':';
+        let root = if unc {
+            // UNC root (`\\server\share\`): the leading double separator stays.
+            "\\\\".to_string()
+        } else if drive {
+            path[..2].to_string()
         } else if absolute {
             self.sep().to_string()
         } else {
             String::new()
         };
         let mut out: Vec<&str> = Vec::new();
-        for seg in self.segments(path) {
+        for (index, seg) in self.segments(path).into_iter().enumerate() {
+            // The drive letter is carried by the root, not repeated as a segment.
+            if drive && index == 0 && seg.eq_ignore_ascii_case(&root) {
+                continue;
+            }
             match seg {
                 "." => {}
                 ".." => {
@@ -274,6 +451,14 @@ impl Flavor {
     /// `path.resolve` over an absolute base (the session directory): a rooted path wins.
     fn resolve_from(self, base: &str, file: &str) -> String {
         if self.is_absolute(file) {
+            // win32: a rooted path without a drive (`\tmp\x.mp4`) resolves onto
+            // the base's drive (or UNC root); a drive/UNC path stands alone.
+            if self == Self::Windows && !self.has_own_root(file) {
+                let root = self.base_root(base);
+                if !root.is_empty() {
+                    return self.normalize(&format!("{root}{file}"));
+                }
+            }
             self.normalize(file)
         } else {
             self.normalize(&format!(
@@ -283,6 +468,40 @@ impl Flavor {
                 file
             ))
         }
+    }
+
+    /// Whether `path` carries its own root: a drive (`C:`) or a UNC prefix.
+    fn has_own_root(self, path: &str) -> bool {
+        let bytes = path.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return true;
+        }
+        self == Self::Windows
+            && bytes.len() >= 2
+            && self.is_sep(bytes[0] as char)
+            && self.is_sep(bytes[1] as char)
+    }
+
+    /// The root of an absolute base: its drive (`C:`) or UNC `\\server\share`.
+    fn base_root(self, base: &str) -> String {
+        let bytes = base.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return base[..2].to_string();
+        }
+        if self == Self::Windows
+            && bytes.len() >= 2
+            && self.is_sep(bytes[0] as char)
+            && self.is_sep(bytes[1] as char)
+        {
+            let segs = self.segments(base);
+            if segs.len() >= 2 {
+                return format!("\\\\{}{}{}", segs[0], self.sep(), segs[1]);
+            }
+            if let Some(server) = segs.first() {
+                return format!("\\\\{server}");
+            }
+        }
+        String::new()
     }
 }
 
@@ -568,7 +787,9 @@ fn reply_file_url_path(mention: &str) -> Option<String> {
     } else {
         rest
     };
-    let path = percent_decode(path)?;
+    // WHATWG URL parsing treats backslash as a path separator for special
+    // schemes (`file:` included) before the pathname is percent-decoded.
+    let path = percent_decode(&path.replace('\\', "/"))?;
     let bytes = path.as_bytes();
     let drive = bytes.len() >= 4
         && bytes[0] == b'/'
@@ -1162,6 +1383,15 @@ pub fn seek_head(time: f64, width: u16, duration: f64) -> u16 {
         ((time.clamp(0.0, duration) / duration) * f64::from(width - 1)).round() as u16
     } else {
         0
+    }
+}
+
+/// `posterTime` (upstream cli-rs `media::tile`): where a video's poster frame is taken.
+pub fn poster_time(duration: f64) -> f64 {
+    if duration < 3.0 {
+        0.0
+    } else {
+        (duration * 0.1).min(30.0)
     }
 }
 

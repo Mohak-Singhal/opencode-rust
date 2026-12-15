@@ -770,6 +770,7 @@ async fn reply_named_video_resolves_to_gallery() {
         Some(work.to_str().unwrap()),
         home.as_deref(),
         &|file| a.reply_found(file),
+        true,
     );
     assert_eq!(items.len(), 1, "{items:?}");
     assert_eq!(items[0].id, "msg_reply:text:0:0");

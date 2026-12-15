@@ -401,14 +401,17 @@ impl App {
                 directory.as_deref(),
                 home.as_deref(),
                 &|file| self.reply_found(file),
+                self.opts.local_server,
             );
-            if let Some(position) = items
+            if let Some(clicked) = items
                 .iter()
                 .position(|item| item.uri == *uri && item.kind == super::media::MediaKind::Video)
+                .map(|position| items[position].clone())
             {
+                let (unique, position) = super::media::viewer_media(&items, Some(&clicked));
                 let mut dialog = Dialog::new(
                     "session-media",
-                    Body::Media(Box::new(super::media::MediaViewer::new(items, position))),
+                    Body::Media(Box::new(super::media::MediaViewer::new(unique, position))),
                 );
                 dialog.size = Size::Large;
                 self.open_dialog(dialog);
@@ -786,11 +789,14 @@ impl App {
             directory.as_deref(),
             home.as_deref(),
             &|file| self.reply_found(file),
+            self.opts.local_server,
         );
         if items.is_empty() {
             self.toast(super::Toast::new("info", "No session media to view"));
             return true;
         }
+        let first = items.first().cloned();
+        let (items, _) = super::media::viewer_media(&items, first.as_ref());
         let mut dialog = Dialog::new(
             "session-media",
             Body::Media(Box::new(super::media::MediaViewer::new(items, 0))),
