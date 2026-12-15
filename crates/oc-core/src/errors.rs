@@ -83,6 +83,10 @@ pub fn from_ai(e: &AIError) -> SessionError {
         ErrorKind::InvalidRequest { .. } => "provider.invalid-request",
         ErrorKind::UnsupportedOperation { .. } => "provider.unsupported-operation",
         ErrorKind::NoRoute { .. } => "provider.no-route",
+        ErrorKind::AnswerCutOff { stop, .. } => match stop {
+            oc_ai::error::CutOffStop::ContentFilter => "provider.content-filter",
+            oc_ai::error::CutOffStop::OutputLimit => "output-limit",
+        },
         ErrorKind::UnknownProvider => "provider.unknown",
         ErrorKind::Timeout { .. } => "provider.timeout",
     };
@@ -233,6 +237,29 @@ mod tests {
 
     fn ai(kind: ErrorKind, message: &str) -> AIError {
         AIError::new(kind, message)
+    }
+
+    #[test]
+    fn answer_cut_off_session_types() {
+        use oc_ai::error::CutOffStop;
+        let limited = from_ai(&AIError::answer_cut_off(
+            "cut",
+            CutOffStop::OutputLimit,
+            "part".into(),
+            None,
+            None,
+            Some(10.0),
+        ));
+        assert_eq!(limited.kind, "output-limit");
+        let filtered = from_ai(&AIError::answer_cut_off(
+            "filtered",
+            CutOffStop::ContentFilter,
+            "part".into(),
+            None,
+            None,
+            None,
+        ));
+        assert_eq!(filtered.kind, "provider.content-filter");
     }
 
     // session-error.test.ts: provider session errors carry `retryAfterMs` when the AI error has it.

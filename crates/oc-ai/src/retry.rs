@@ -199,6 +199,10 @@ pub fn session_error_type(error: &AIError) -> &'static str {
         ErrorKind::InvalidRequest { .. } => "provider.invalid-request",
         ErrorKind::UnsupportedOperation { .. } => "provider.unsupported-operation",
         ErrorKind::NoRoute { .. } => "provider.no-route",
+        ErrorKind::AnswerCutOff { stop, .. } => match stop {
+            crate::error::CutOffStop::ContentFilter => "provider.content-filter",
+            crate::error::CutOffStop::OutputLimit => "output-limit",
+        },
         ErrorKind::UnknownProvider => "provider.unknown",
         ErrorKind::Timeout { .. } => "provider.timeout",
     }

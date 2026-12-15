@@ -66,6 +66,26 @@ pub enum TransportType {
     Websocket,
 }
 
+/// Which timeout budget fired (2.5.1 `TimeoutScope`): absent at the
+/// transport layer when the underlying transport timed out on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TimeoutScope {
+    Headers,
+    Chunk,
+    Total,
+    Poll,
+}
+
+/// Why a text answer was cut off (2.5.1 `AnswerCutOff.stop`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum CutOffStop {
+    #[serde(rename = "output-limit")]
+    OutputLimit,
+    #[serde(rename = "content-filter")]
+    ContentFilter,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TransportOperation {
@@ -125,6 +145,10 @@ pub enum ErrorKind {
         delivery: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         recovery: Option<String>,
+        /// Which timeout budget fired, when the timeout came from our own
+        /// scoped executor (2.5.1); absent for transport-native timeouts.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timeout: Option<TimeoutScope>,
     },
     InvalidProviderOutput {
         /// Only `"incomplete-stream"`.
@@ -134,6 +158,18 @@ pub enum ErrorKind {
         route: Option<String>,
     },
     UnknownProvider,
+    /// The model stopped before finishing at its output limit or a content
+    /// filter (2.5.1 `AnswerCutOff`); `ai.text` fails with this.
+    AnswerCutOff {
+        stop: CutOffStop,
+        partial: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        raw: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        #[serde(rename = "maxTokens", skip_serializing_if = "Option::is_none")]
+        max_tokens: Option<f64>,
+    },
     Timeout {
         #[serde(rename = "timeoutMs", skip_serializing_if = "Option::is_none")]
         timeout_ms: Option<f64>,
@@ -154,6 +190,7 @@ impl ErrorKind {
             Self::Transport { .. } => "Transport",
             Self::InvalidProviderOutput { .. } => "InvalidProviderOutput",
             Self::UnknownProvider => "UnknownProvider",
+            Self::AnswerCutOff { .. } => "AnswerCutOff",
             Self::Timeout { .. } => "Timeout",
         }
     }
@@ -210,6 +247,14 @@ impl AIError {
         self.cause = Some(cause.to_string());
         self
     }
+    /// Tags a transport error with the timeout budget that fired (2.5.1
+    /// `TransportError.timeout`); a no-op for other kinds.
+    pub fn with_timeout_scope(mut self, scope: TimeoutScope) -> Self {
+        if let ErrorKind::Transport { timeout, .. } = &mut *self.kind {
+            *timeout = Some(scope);
+        }
+        self
+    }
     pub fn tag(&self) -> &'static str {
         self.kind.tag()
     }
@@ -260,6 +305,27 @@ impl AIError {
     pub fn authentication(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::Authentication, message)
     }
+    /// `AnswerCutOff` for a text answer cut off by the output limit or a
+    /// content filter (2.5.1 `ai.text`).
+    pub fn answer_cut_off(
+        message: impl Into<String>,
+        stop: CutOffStop,
+        partial: String,
+        raw: Option<String>,
+        detail: Option<String>,
+        max_tokens: Option<f64>,
+    ) -> Self {
+        Self::new(
+            ErrorKind::AnswerCutOff {
+                stop,
+                partial,
+                raw,
+                detail,
+                max_tokens,
+            },
+            message,
+        )
+    }
     pub fn unknown_provider(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::UnknownProvider, message)
     }
@@ -286,6 +352,7 @@ impl AIError {
                 phase: None,
                 delivery: None,
                 recovery: None,
+                timeout: None,
             },
             message,
         )
@@ -336,6 +403,8 @@ impl AIError {
                 classification.as_deref() == Some("incomplete-stream")
             }
             ErrorKind::UnknownProvider => true,
+            // Explicit per upstream: a cut-off answer is never retryable.
+            ErrorKind::AnswerCutOff { .. } => false,
             _ => false,
         }
     }

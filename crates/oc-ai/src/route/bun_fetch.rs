@@ -363,12 +363,15 @@ pub async fn execute(
             Ok(result) => result?,
             Err(_) => {
                 worker.abort(id);
-                return Err(BunError::Failed(AIError::transport(
-                    TransportOperation::Request,
-                    "Timed out waiting for response headers",
-                    Some("Timeout"),
-                    Some(url),
-                )));
+                return Err(BunError::Failed(
+                    AIError::transport(
+                        TransportOperation::Request,
+                        "Timed out waiting for response headers",
+                        Some("Timeout"),
+                        Some(url),
+                    )
+                    .with_timeout_scope(timeouts.headers_scope),
+                ));
             }
         },
         None => head.await?,
@@ -533,6 +536,7 @@ mod tests {
             header: Some(Duration::from_secs(15)),
             chunk: None,
             total: None,
+            headers_scope: crate::error::TimeoutScope::Headers,
         };
         let response = match execute(
             "POST",

@@ -97,6 +97,36 @@ fn retryable() {
 }
 
 #[test]
+fn answer_cut_off_is_not_retryable_and_tags() {
+    let limited = AIError::answer_cut_off(
+        "cut",
+        CutOffStop::OutputLimit,
+        "partial text".into(),
+        None,
+        None,
+        Some(100.0),
+    );
+    assert_eq!(limited.tag(), "AnswerCutOff");
+    assert!(!limited.is_retryable());
+    let filtered = AIError::answer_cut_off(
+        "filtered",
+        CutOffStop::ContentFilter,
+        "partial".into(),
+        None,
+        Some("blocked".into()),
+        None,
+    );
+    assert!(!filtered.is_retryable());
+    let json = serde_json::to_value(&limited).unwrap();
+    assert_eq!(json["_tag"], "AnswerCutOff");
+    assert_eq!(json["stop"], "output-limit");
+    assert_eq!(json["maxTokens"], 100.0);
+    let scoped = limited.clone().with_timeout_scope(TimeoutScope::Chunk);
+    // Not a transport error: the scope builder is a no-op.
+    assert_eq!(scoped.tag(), "AnswerCutOff");
+}
+
+#[test]
 fn error_messages() {
     assert_eq!(
         provider_error_message(r#"{"error":{"message":"boom"}}"#).as_deref(),

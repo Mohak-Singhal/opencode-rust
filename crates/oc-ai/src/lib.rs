@@ -22,7 +22,10 @@ pub mod types;
 pub mod video;
 
 pub use client::{Client, Compiled, LLMStream, StreamDriver, StreamOptions};
-pub use error::{AIError, ErrorKind, HttpContext, ProviderConfigurationError, ProviderError};
+pub use error::{
+    AIError, CutOffStop, ErrorKind, HttpContext, ProviderConfigurationError, ProviderError,
+    TimeoutScope,
+};
 pub use media::{MediaAsset, MediaSource};
 pub use response::{LLMResponse, ResponseState};
 pub use route::{Endpoint, LanguageModel, Route};

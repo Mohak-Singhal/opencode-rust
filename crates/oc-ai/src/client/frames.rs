@@ -84,7 +84,7 @@ pub(super) fn body_stream(
                 match chunk_timeout {
                     Some(limit) => match tokio::time::timeout(limit, body.next()).await {
                         Ok(v) => Ok(v),
-                        Err(_) => Err(AIError::transport(TransportOperation::Read, "Timed out waiting for response data", Some("Timeout"), Some(&http.url)).with_http(Some(http.clone()))),
+                        Err(_) => Err(AIError::transport(TransportOperation::Read, "Timed out waiting for response data", Some("Timeout"), Some(&http.url)).with_http(Some(http.clone())).with_timeout_scope(crate::error::TimeoutScope::Chunk)),
                     },
                     None => Ok(body.next().await),
                 }
@@ -101,7 +101,7 @@ pub(super) fn body_stream(
                     return;
                 }
                 _ = total => {
-                    yield Err(AIError::transport(TransportOperation::Read, "Timed out waiting for the response to complete", Some("Timeout"), Some(&http.url)).with_http(Some(http.clone())));
+                    yield Err(AIError::transport(TransportOperation::Read, "Timed out waiting for the response to complete", Some("Timeout"), Some(&http.url)).with_http(Some(http.clone())).with_timeout_scope(crate::error::TimeoutScope::Total));
                     return;
                 }
                 item = next => item,

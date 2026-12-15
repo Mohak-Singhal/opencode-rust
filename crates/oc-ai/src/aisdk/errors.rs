@@ -112,6 +112,7 @@ pub fn error_from_shape(shape: &Value, operation: TransportOperation) -> AIError
                     phase: None,
                     delivery: None,
                     recovery: None,
+                    timeout: None,
                 },
                 failure.message.clone(),
             );

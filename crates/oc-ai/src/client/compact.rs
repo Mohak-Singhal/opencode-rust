@@ -164,7 +164,7 @@ impl Client {
                     _ = cancel.cancelled() => return Err(AIError::transport(
                         TransportOperation::Read, "Compaction request aborted", Some("Aborted"), Some(&url))),
                     result = tokio::time::timeout(limit, body.next()) => result.map_err(|_| AIError::transport(
-                        TransportOperation::Read,"Timed out reading compaction response",Some("Timeout"),Some(&url)))?,
+                        TransportOperation::Read,"Timed out reading compaction response",Some("Timeout"),Some(&url)).with_timeout_scope(crate::error::TimeoutScope::Chunk))?,
                 },
                 None => tokio::select! {
                     _ = cancel.cancelled() => return Err(AIError::transport(

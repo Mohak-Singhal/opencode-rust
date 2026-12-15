@@ -219,6 +219,9 @@ pub struct Timeouts {
     pub header: Option<Duration>,
     pub chunk: Option<Duration>,
     pub total: Option<Duration>,
+    /// Which budget the headers phase answers to (2.5.1): the total
+    /// deadline when it is stricter than the configured header timeout.
+    pub headers_scope: crate::error::TimeoutScope,
 }
 
 impl Timeouts {
@@ -233,8 +236,13 @@ impl Timeouts {
             .and_then(|h| h.timeout)
             .and_then(|t| t.millis())
             .map(|ms| Duration::from_millis(ms as u64));
-        let header = duration(http.and_then(|h| h.header_timeout), DEFAULT_HTTP_TIMEOUT_MS);
-        let header = match (header, total) {
+        let header_cfg = duration(http.and_then(|h| h.header_timeout), DEFAULT_HTTP_TIMEOUT_MS);
+        let headers_scope = match (total, header_cfg) {
+            (Some(t), Some(h)) if t < h => crate::error::TimeoutScope::Total,
+            (Some(_), None) => crate::error::TimeoutScope::Total,
+            _ => crate::error::TimeoutScope::Headers,
+        };
+        let header = match (header_cfg, total) {
             (Some(h), Some(t)) => Some(h.min(t)),
             (h, t) => h.or(t),
         };
@@ -242,6 +250,7 @@ impl Timeouts {
             header,
             chunk: duration(http.and_then(|h| h.chunk_timeout), DEFAULT_CHUNK_TIMEOUT_MS),
             total,
+            headers_scope,
         }
     }
 }
@@ -336,7 +345,8 @@ pub async fn execute_with(
                     "Timed out waiting for response headers",
                     Some("Timeout"),
                     Some(&prepared.url),
-                ));
+                )
+                .with_timeout_scope(timeouts.headers_scope));
             }
         },
         None => send.await,

@@ -176,6 +176,61 @@ impl Client {
             AIError::incomplete_stream(&label, "The provider response ended unexpectedly.")
         })
     }
+
+    /// `Text.text` (2.5.1): run one call and return the answer text. An
+    /// answer cut off by the output limit or a content filter fails with
+    /// [`AIError::answer_cut_off`] carrying the partial text.
+    pub async fn text(
+        &self,
+        request: LLMRequest,
+        cancel: CancellationToken,
+    ) -> Result<String, AIError> {
+        self.text_opts(request, cancel, StreamOptions::default())
+            .await
+    }
+
+    /// [`Client::text`] with per-call [`StreamOptions`].
+    pub async fn text_opts(
+        &self,
+        request: LLMRequest,
+        cancel: CancellationToken,
+        options: StreamOptions,
+    ) -> Result<String, AIError> {
+        let max_tokens = request.generation.as_ref().and_then(|g| g.max_tokens);
+        let response = self.generate_opts(request, cancel, options).await?;
+        let answer = response.text();
+        let finish = &response.finish_reason;
+        let limit = match max_tokens {
+            Some(n) => format!(" (maxTokens {n})"),
+            None => String::new(),
+        };
+        match finish.normalized {
+            oc_schema::types::FinishReason::Length => Err(AIError::answer_cut_off(
+                format!("The model stopped at its output limit before finishing{limit}"),
+                crate::error::CutOffStop::OutputLimit,
+                answer,
+                finish.raw.clone(),
+                finish.explanation.clone(),
+                max_tokens,
+            )),
+            oc_schema::types::FinishReason::ContentFilter => Err(AIError::answer_cut_off(
+                format!(
+                    "A content filter stopped the model before it finished{}",
+                    finish
+                        .explanation
+                        .as_ref()
+                        .map(|detail| format!(": {detail}"))
+                        .unwrap_or_default()
+                ),
+                crate::error::CutOffStop::ContentFilter,
+                answer,
+                finish.raw.clone(),
+                finish.explanation.clone(),
+                None,
+            )),
+            _ => Ok(answer),
+        }
+    }
 }
 
 /// Per-call options (`StreamOptions`).

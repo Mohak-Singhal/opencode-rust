@@ -2,6 +2,7 @@
 
 use super::protocol::{MediaResponse, MediaStreamResponse};
 use super::request::MediaCall;
+use crate::error::TimeoutScope;
 use crate::error::{AIError, HttpContext, TransportOperation, http_failure, http_status_message};
 use futures::StreamExt;
 use indexmap::IndexMap;
@@ -51,7 +52,8 @@ pub async fn execute(client: &reqwest::Client, call: &MediaCall) -> Result<Media
                     "Timed out waiting for response headers",
                     Some("Timeout"),
                     Some(&call.url),
-                ));
+                )
+                .with_timeout_scope(call.timeouts.headers_scope));
             }
         },
         None => send.await,
@@ -130,6 +132,7 @@ pub async fn execute_stream(
                 Some("Timeout"),
                 Some(&call.url),
             )
+            .with_timeout_scope(call.timeouts.headers_scope)
         })?,
         None => send.await,
     }
@@ -213,7 +216,7 @@ async fn read_body(
     started: tokio::time::Instant,
     http: &HttpContext,
 ) -> Result<bytes::Bytes, AIError> {
-    let timeout = |message: &str| {
+    let timeout = |message: &str, scope: TimeoutScope| {
         AIError::transport(
             TransportOperation::Read,
             message,
@@ -221,6 +224,7 @@ async fn read_body(
             Some(&http.url),
         )
         .with_http(Some(http.clone()))
+        .with_timeout_scope(scope)
     };
     let deadline = timeouts.total.map(|t| started + t);
     let mut body = bytes::BytesMut::new();
@@ -229,13 +233,20 @@ async fn read_body(
             match timeouts.chunk {
                 Some(limit) => tokio::time::timeout(limit, response.chunk())
                     .await
-                    .map_err(|_| timeout("Timed out waiting for response data")),
+                    .map_err(|_| {
+                        timeout("Timed out waiting for response data", TimeoutScope::Chunk)
+                    }),
                 None => Ok(response.chunk().await),
             }
         };
         let item = match deadline {
             Some(deadline) => tokio::select! {
-                _ = tokio::time::sleep_until(deadline) => return Err(timeout("Timed out waiting for the response to complete")),
+                _ = tokio::time::sleep_until(deadline) => {
+                    return Err(timeout(
+                        "Timed out waiting for the response to complete",
+                        TimeoutScope::Total,
+                    ));
+                }
                 item = next => item?,
             },
             None => next.await?,
