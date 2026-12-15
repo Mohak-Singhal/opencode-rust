@@ -210,6 +210,9 @@ pub struct RemoteConfig {
     pub headers: Option<IndexMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth: Option<OAuthSetting>,
+    /// Company identity whose token authenticates this server instead of its own OAuth (2.5.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled: Option<bool>,
     /// Expose this server's tools through Code Mode. Defaults to true.
@@ -221,7 +224,7 @@ pub struct RemoteConfig {
     pub protocol: Option<Protocol>,
     /// Share one connection to this server across every directory that configures it identically, instead of one
     /// per directory. Only connections that negotiate the 2026-07-28 revision are shared; an unset "protocol"
-    /// becomes "auto", and "legacy" never shares. Defaults to false.
+    /// becomes "auto", and "legacy" never shares. Defaults to true for remote servers (2.5.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pool: Option<bool>,
 }
@@ -478,6 +481,7 @@ pub fn migrate_v1_server(value: &Value) -> Option<ServerConfig> {
                 url,
                 headers: string_map("headers"),
                 oauth,
+                identity: None,
                 disabled,
                 codemode: None,
                 timeout,

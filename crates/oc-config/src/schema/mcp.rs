@@ -134,6 +134,9 @@ pub struct McpRemote {
     pub headers: Option<StringRecord>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oauth: Option<McpOAuthSetting>,
+    /// Company identity whose token authenticates this server instead of its own OAuth (2.5.1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -195,6 +198,7 @@ impl Decode for McpServer {
                 url: req(o, "url")?,
                 headers: opt(o, "headers")?,
                 oauth: opt(o, "oauth")?,
+                identity: opt(o, "identity")?,
                 disabled: opt(o, "disabled")?,
                 codemode: opt(o, "codemode")?,
                 timeout: opt(o, "timeout")?,

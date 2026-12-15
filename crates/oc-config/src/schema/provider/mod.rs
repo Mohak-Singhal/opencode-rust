@@ -320,6 +320,9 @@ pub struct Provider {
     /// Defaults for every model of this provider; model compatibility overrides individual fields.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compatibility: Option<ProviderCompatibility>,
+    /// Company identity whose token authenticates this provider instead of its own key (2.5.1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<Settings>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -339,6 +342,7 @@ impl Decode for Provider {
             env: opt(o, "env")?,
             package: opt(o, "package")?,
             compatibility: opt(o, "compatibility")?,
+            identity: opt(o, "identity")?,
             settings: opt(o, "settings")?,
             headers: opt(o, "headers")?,
             body: opt(o, "body")?,

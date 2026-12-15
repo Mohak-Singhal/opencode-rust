@@ -111,6 +111,7 @@ literal_enum!(PolicyEffect { Allow = "allow", Deny = "deny" });
 mod agent;
 mod experimental;
 mod extensions;
+mod identity;
 mod lsp;
 mod mcp;
 mod options;
@@ -125,6 +126,7 @@ pub use extensions::{
     Command, Compaction, CompactionBuffer, CompactionKeep, Plugin, PluginEntry, Reference,
     ReferenceGit, ReferenceLocal,
 };
+pub use identity::{IdentityInfo, IdentityToken};
 pub use lsp::{Formatter, FormatterEntry, Lsp, LspEntry, LspServer};
 pub use mcp::{
     MCP_TIMEOUT_FIELDS, Mcp, McpLocal, McpOAuth, McpOAuthSetting, McpRemote, McpServer, McpTimeout,
@@ -240,6 +242,9 @@ pub struct Info {
     pub warming: Option<Warming>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub providers: Option<IndexMap<String, Provider>>,
+    /// Named company sign-ins providers and remote MCP servers reference by `identity` (2.5.1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identities: Option<IndexMap<String, IdentityInfo>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub experimental: Option<Experimental>,
 }
@@ -278,6 +283,7 @@ impl Decode for Info {
             worktree: opt(o, "worktree")?,
             warming: opt(o, "warming")?,
             providers: opt(o, "providers")?,
+            identities: opt(o, "identities")?,
             experimental: opt(o, "experimental")?,
         })
     }

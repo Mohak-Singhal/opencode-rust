@@ -156,6 +156,7 @@ pub fn normalize(input: &Value) -> NormalizeResult {
     normalize_commands(input, &mut encoded, &mut d);
     normalize_agents(input, &mut encoded, &mut d);
     normalize_providers(input, &mut encoded, &mut d);
+    normalize_identities(input, &mut encoded, &mut d);
     normalize_permissions(input, &mut encoded, &mut d);
     normalize_plugins(input, &mut encoded, &mut d);
     normalize_skills(input, &mut encoded, &mut d);
@@ -359,6 +360,24 @@ fn normalize_providers(input: &Obj, encoded: &mut Obj, d: &mut Diags) {
         "providers",
         legacy_providers,
         to_obj(native_providers),
+        present,
+        d,
+    );
+}
+
+fn normalize_identities(input: &Obj, encoded: &mut Obj, d: &mut Diags) {
+    let identities = decode_map(
+        input.get("identities"),
+        &p(&["identities"]),
+        d,
+        decode_encoded::<crate::schema::IdentityInfo>,
+    );
+    let present = is_record(input.get("identities"));
+    merge_map(
+        encoded,
+        "identities",
+        serde_json::Map::new(),
+        to_obj(identities),
         present,
         d,
     );
