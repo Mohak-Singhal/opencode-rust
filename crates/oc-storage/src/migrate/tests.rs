@@ -83,8 +83,8 @@ fn migration_fresh_database_has_artifact_and_codemode_repl_schema() {
     let db = Database::memory().unwrap();
     assert_eq!(
         ids().len(),
-        75,
-        "fresh schema covers all 74 upstream migrations plus the local suspended-run migration"
+        76,
+        "fresh schema covers all 75 upstream (v2.5.1) migrations plus the local suspended-run migration"
     );
     let pos = |id: &str| ids().iter().position(|x| *x == id).unwrap();
     assert!(pos("20261123115523_space") < pos("20261125001949_artifact"));
@@ -150,7 +150,7 @@ fn migration_fresh_database_has_artifact_and_codemode_repl_schema() {
     let applied: i64 = db
         .with(|c| c.query_row("SELECT COUNT(*) FROM migration", [], |r| r.get(0)))
         .unwrap();
-    assert_eq!(applied, 75);
+    assert_eq!(applied, 76);
 }
 
 #[test]
@@ -406,7 +406,7 @@ fn migration_upgrade_from_70_state_backfills_artifacts_and_applies_codemode_repl
     let applied: i64 = db
         .with(|c| c.query_row("SELECT COUNT(*) FROM migration", [], |r| r.get(0)))
         .unwrap();
-    assert_eq!(applied, 75);
+    assert_eq!(applied, 76);
     for id in NEW_IDS {
         let present: i64 = db
             .with(|c| {

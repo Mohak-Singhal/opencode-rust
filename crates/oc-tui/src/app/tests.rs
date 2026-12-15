@@ -284,7 +284,7 @@ fn session_transcript_narrow() {
         "{joined}"
     );
     // Session prompt shows no placeholder and the usage in the footer.
-    assert!(contains(&lines, "12.3K (6%) · $0.12"), "{joined}");
+    assert!(contains(&lines, "○ 12k"), "{joined}");
     // No sidebar at 80 columns.
     assert!(!contains(&lines, "Fix parser bug"));
 }

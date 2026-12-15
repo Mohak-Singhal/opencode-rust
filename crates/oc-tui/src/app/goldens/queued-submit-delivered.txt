@@ -14,5 +14,5 @@
   ┃
   ┃  Build · Claude Sonnet 4.5 Anthropic
   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-   [⋯] esc interrupt                                    $0.12  ctrl+p commands
+   [⋯] esc interrupt                         shift+tab agents  ctrl+p commands
 

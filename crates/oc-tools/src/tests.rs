@@ -1866,6 +1866,7 @@ async fn registry_snapshot_and_execute() {
             "patch",
             "question",
             "read",
+            "request_secret",
             "shell",
             "skill",
             "subagent",
