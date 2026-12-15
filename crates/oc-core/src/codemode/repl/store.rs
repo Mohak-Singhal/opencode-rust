@@ -503,3 +503,42 @@ pub(super) fn spawn_warm_handle(
         runtime, restore, cancelled,
     )?))
 }
+
+pub(super) fn fork_in_tx(
+    conn: &Connection,
+    source_id: &str,
+    target_id: &str,
+    through_seq: i64,
+) -> Result<(), String> {
+    let Some(row) = load_row(conn, source_id)? else {
+        return Ok(());
+    };
+    if row.visible_seq > through_seq {
+        return Ok(());
+    }
+    let metadata = json!({"mode": row.mode, "build": row.build}).to_string();
+    conn.execute(
+        "INSERT INTO codemode_repl_session (session_id, visible_seq, root_blob, bytes, metadata, time_updated) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+         ON CONFLICT(session_id) DO UPDATE SET visible_seq = excluded.visible_seq, \
+           root_blob = excluded.root_blob, bytes = excluded.bytes, \
+           metadata = excluded.metadata, time_updated = excluded.time_updated",
+        params![
+            target_id,
+            row.visible_seq,
+            row.root_blob,
+            row.bytes,
+            metadata,
+            row.time_updated
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO codemode_repl_blob_ref (session_id, hash) \
+         SELECT ?1, hash FROM codemode_repl_blob_ref WHERE session_id = ?2 \
+         ON CONFLICT DO NOTHING",
+        params![target_id, source_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}

@@ -1,0 +1,208 @@
+use tokio_util::sync::CancellationToken;
+
+use super::*;
+
+#[test]
+fn media_refs() {
+    let hash = "e".repeat(64);
+    assert_eq!(media_hash(&format!("media:{hash}")), Some(hash.as_str()));
+    assert_eq!(media_hash(&format!("media:{}", "E".repeat(64))), None);
+    assert_eq!(media_hash("media:abc"), None);
+    assert_eq!(media_hash("data:image/png;base64,AA"), None);
+}
+
+#[test]
+fn media_model_classifies_collects_and_navigates() {
+    assert_eq!(media_kind(None, Some("clip.MP4")), Some(MediaKind::Video));
+    assert_eq!(
+        media_kind(Some("image/png"), Some("anything")),
+        Some(MediaKind::Image)
+    );
+    assert_eq!(media_kind(None, Some("notes.txt")), None);
+    let mut viewer = MediaViewer::new(
+        vec![
+            MediaItem {
+                id: "a".into(),
+                kind: MediaKind::Image,
+                mime: "image/png".into(),
+                uri: "data:image/png;base64,AA==".into(),
+                name: Some("a.png".into()),
+                directory: None,
+            },
+            MediaItem {
+                id: "b".into(),
+                kind: MediaKind::Video,
+                mime: "video/mp4".into(),
+                uri: "file:///b.mp4".into(),
+                name: Some("b.mp4".into()),
+                directory: None,
+            },
+        ],
+        0,
+    );
+    viewer.step(-1);
+    assert_eq!(viewer.index, 1);
+    viewer.seek(-4000);
+    assert_eq!(viewer.position_ms, 0);
+    viewer.seek(5000);
+    viewer.duration_ms = Some(10_000);
+    viewer.jump_percent(70);
+    assert_eq!(viewer.position_ms, 7_000);
+    viewer.step_frame(1);
+    assert_eq!(viewer.position_ms, 7_033);
+    viewer.change_volume(-4);
+    assert_eq!(viewer.volume, 60);
+    viewer.cycle_view();
+    assert_eq!(viewer.view_mode, MediaViewMode::Fill);
+    viewer.pan(10, -10);
+    assert_eq!((viewer.pan_x, viewer.pan_y), (10, -10));
+    viewer.toggle_play();
+    viewer.toggle_pip();
+    viewer.zoom(2);
+    assert_eq!(
+        (viewer.position_ms, viewer.playing, viewer.pip, viewer.zoom),
+        (7033, true, true, 3)
+    );
+    viewer.stop();
+    assert_eq!((viewer.position_ms, viewer.playing), (0, false));
+}
+
+#[test]
+fn collection_includes_user_attachments_and_tool_media() {
+    let user: Message = serde_json::from_value(serde_json::json!({
+        "id":"m1", "type":"user", "files":[
+            {"name":"clip.mp4","mime":"video/mp4","uri":"data:video/mp4;base64,AA=="},
+            {"name":"notes.txt","mime":"text/plain","uri":"data:text/plain;base64,AA=="}
+        ]
+    }))
+    .unwrap();
+    let tool: Message = serde_json::from_value(serde_json::json!({
+        "id":"m2", "type":"assistant", "content":[{"type":"tool","id":"t1","name":"read","state":{"status":"completed","content":[{"type":"file","name":"result.png","mime":"image/png","uri":"media:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}]}}]
+    })).unwrap();
+    let items = collect_media(&[user, tool]);
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].kind, MediaKind::Video);
+    assert_eq!(items[1].kind, MediaKind::Image);
+    assert!(items[1].id.contains(":tool:t1:"));
+}
+
+#[test]
+fn video_fps_cap_is_bounded_and_time_based() {
+    assert_eq!(frame_interval_at(0), std::time::Duration::from_millis(1000));
+    assert_eq!(frame_interval_at(12), std::time::Duration::from_millis(83));
+    assert_eq!(frame_interval_at(120), std::time::Duration::from_millis(66));
+}
+
+#[tokio::test]
+async fn ffmpeg_frame_enters_the_terminal_graphics_store() {
+    use std::process::Stdio;
+    let root = std::env::temp_dir().join(format!("oc-tui-video-{}.mp4", std::process::id()));
+    let generated = tokio::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=16x16:d=1",
+            "-frames:v",
+            "1",
+            "-c:v",
+            "mpeg4",
+            "-y",
+        ])
+        .arg(&root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+    if generated.is_err() || !generated.as_ref().is_ok_and(|status| status.success()) {
+        return; // ffmpeg is an optional runtime dependency.
+    }
+    let client = Client::new("http://127.0.0.1:1", None, "/tmp");
+    let decoded = decode_video_frame(
+        root.to_string_lossy().to_string(),
+        0,
+        None,
+        false,
+        client,
+        Arc::new(MediaCache::default()),
+        true,
+    )
+    .await
+    .unwrap();
+    assert!(decoded.png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let mut graphics = crate::graphics::store::Store::default();
+    graphics.resolve("video-frame:test", Some(&decoded.png));
+    let frame = graphics
+        .ready("video-frame:test")
+        .expect("frame should be renderable by the terminal graphics path");
+    assert_eq!((frame.width, frame.height), (16, 16));
+    let _ = std::fs::remove_file(root);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn audio_player_uses_playback_state_and_cleans_up_on_cancel() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("oc-tui-audio-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let binary = root.join("ffplay");
+    let args = root.join("args");
+    std::fs::write(
+        &binary,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexec /bin/sleep 30\n",
+            args.display()
+        ),
+    )
+    .unwrap();
+    let mut permissions = std::fs::metadata(&binary).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&binary, permissions).unwrap();
+
+    let desired = AudioDesired {
+        uri: "data:video/mp4;base64,AA==".into(),
+        directory: None,
+        prefer_server: false,
+        position_ms: 1_250,
+        volume: 60,
+        muted: false,
+        looping: true,
+    };
+    let cancel = CancellationToken::new();
+    let task = tokio::spawn(play_audio(
+        binary.into_os_string(),
+        desired,
+        Client::new("http://127.0.0.1:1", None, "/tmp"),
+        Arc::new(MediaCache::default()),
+        cancel.clone(),
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !args.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let parameters = std::fs::read_to_string(&args).unwrap();
+    assert!(parameters.lines().any(|line| line == "-loop"));
+    assert!(parameters.lines().any(|line| line == "0"));
+    assert!(parameters.lines().any(|line| line == "-volume"));
+    assert!(parameters.lines().any(|line| line == "60"));
+    assert!(parameters.lines().any(|line| line == "1.250"));
+    let input = parameters.lines().collect::<Vec<_>>();
+    let input_path =
+        std::path::Path::new(input[input.iter().position(|arg| *arg == "-i").unwrap() + 1]);
+    assert!(input_path.exists());
+    cancel.cancel();
+    task.await.unwrap().unwrap();
+    assert!(
+        !input_path.exists(),
+        "temporary media input is removed after child exit"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}

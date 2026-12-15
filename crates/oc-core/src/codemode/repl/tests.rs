@@ -8,6 +8,8 @@ use oc_codemode::host::{Host, ToolCallError};
 use oc_codemode::tool_runtime::{ToolDef, ToolEntry};
 #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
 use rusqlite::OptionalExtension;
+use rusqlite::params;
+use serde_json::{Value as Json, json};
 #[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
 use std::sync::atomic::AtomicBool;
 

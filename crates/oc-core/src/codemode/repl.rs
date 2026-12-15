@@ -18,15 +18,9 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, params};
-use serde_json::{Value as Json, json};
+use rusqlite::Connection;
 
-use oc_codemode::codemode::{CodeMode, ExecResult, ExecutionBackend};
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-use oc_codemode::repl::BunReplSession;
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-use oc_codemode::repl::SuspendOutcome;
-use oc_codemode::repl::{BindingInfo, CellOutcome, ReplSessionHandle, SessionStore};
+use oc_codemode::codemode::{CodeMode, ExecutionBackend};
 use oc_schema::message::{AssistantContent, CompactionStatus, Message, ToolState};
 use oc_storage::Database;
 
@@ -76,113 +70,9 @@ fn bun_build_id() -> String {
 /// Warm handle over either backend session (leaf-1.2.5): the Rust actor
 /// thread or the Bun pinned-worker psychoscript session. Both expose the
 /// same cell/commit surface the service drives.
-enum WarmHandle {
-    Rust(ReplSessionHandle),
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-    Bun(Box<BunReplSession>),
-}
+mod warm;
 
-impl WarmHandle {
-    fn eval_cell(
-        &self,
-        _run_id: &str,
-        code: &str,
-        bindings: &[(String, Json)],
-        _cancelled: Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<CellOutcome, String> {
-        match self {
-            WarmHandle::Rust(handle) => handle.eval_cell(code, bindings),
-            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-            WarmHandle::Bun(session) => {
-                let result =
-                    session.eval_cell_with_bindings(_run_id, code, _cancelled.clone(), bindings)?;
-                let bindings_now = session.bindings(_cancelled)?;
-                let cell_counter = bindings_now.iter().map(|b| b.last_cell).max().unwrap_or(0);
-                Ok(CellOutcome {
-                    result,
-                    bindings: bindings_now,
-                    cell_counter,
-                })
-            }
-        }
-    }
-
-    fn unload(
-        &self,
-        names: &[String],
-        _store: Arc<dyn SessionStore>,
-        _cancelled: Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<Vec<(String, String)>, String> {
-        match self {
-            WarmHandle::Rust(handle) => handle.unload(names, _store),
-            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-            WarmHandle::Bun(session) => session.unload(names, _cancelled),
-        }
-    }
-
-    fn bindings(
-        &self,
-        _cancelled: Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<Vec<BindingInfo>, String> {
-        match self {
-            WarmHandle::Rust(handle) => handle.bindings(),
-            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-            WarmHandle::Bun(session) => session.bindings(_cancelled),
-        }
-    }
-
-    fn snapshot(&self, _cancelled: Arc<std::sync::atomic::AtomicBool>) -> Result<Vec<u8>, String> {
-        match self {
-            WarmHandle::Rust(handle) => handle.snapshot(),
-            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-            WarmHandle::Bun(session) => session.save(_cancelled),
-        }
-    }
-
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-    fn suspend(
-        &self,
-        run_id: &str,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<SuspendOutcome, String> {
-        match self {
-            WarmHandle::Bun(session) => session.suspend(run_id, cancelled),
-            WarmHandle::Rust(_) => {
-                Err("mid-cell Code Mode suspension requires the Bun backend".into())
-            }
-        }
-    }
-
-    fn resume(
-        &self,
-        _run_id: &str,
-        _snapshot: &[u8],
-        _cancelled: Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<ExecResult, String> {
-        match self {
-            WarmHandle::Rust(_) => Err("mid-cell Code Mode resume requires the Bun backend".into()),
-            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-            WarmHandle::Bun(session) => session.resume(_run_id, _snapshot, _cancelled),
-        }
-    }
-
-    /// Pre-discards one run of a suspended snapshot (upstream `dropResumed`): the worker records
-    /// the run as dropped for that snapshot hash so a later sibling resume skips it. The Rust
-    /// backend holds no suspended programs, so this is a no-op there.
-    fn drop_resumed(
-        &self,
-        _run_id: &str,
-        _snapshot: Option<&[u8]>,
-        _cancelled: Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<(), String> {
-        match self {
-            WarmHandle::Rust(_) => Ok(()),
-            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-            WarmHandle::Bun(session) => session.drop_resumed(_run_id, _snapshot, _cancelled),
-        }
-    }
-}
-
+use warm::WarmHandle;
 /// Stable identifier for the Code Mode REPL extension profile (upstream `modeKey`).
 pub fn mode_key(agents: bool) -> String {
     if agents {
@@ -750,7 +640,7 @@ impl ReplService {
         self.forget(target_id);
         let (source_id, target_id) = (source_id.to_string(), target_id.to_string());
         let _ = self.db.immediate(|c| {
-            fork_in_tx(c, &source_id, &target_id, through).map_err(|e| anyhow::anyhow!(e))
+            store::fork_in_tx(c, &source_id, &target_id, through).map_err(|e| anyhow::anyhow!(e))
         });
     }
 
@@ -761,47 +651,8 @@ impl ReplService {
         target_id: &str,
         through_seq: i64,
     ) -> Result<(), String> {
-        fork_in_tx(conn, source_id, target_id, through_seq)
+        store::fork_in_tx(conn, source_id, target_id, through_seq)
     }
-}
-
-fn fork_in_tx(
-    conn: &Connection,
-    source_id: &str,
-    target_id: &str,
-    through_seq: i64,
-) -> Result<(), String> {
-    let Some(row) = load_row(conn, source_id)? else {
-        return Ok(());
-    };
-    if row.visible_seq > through_seq {
-        return Ok(());
-    }
-    let metadata = json!({"mode": row.mode, "build": row.build}).to_string();
-    conn.execute(
-        "INSERT INTO codemode_repl_session (session_id, visible_seq, root_blob, bytes, metadata, time_updated) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
-         ON CONFLICT(session_id) DO UPDATE SET visible_seq = excluded.visible_seq, \
-           root_blob = excluded.root_blob, bytes = excluded.bytes, \
-           metadata = excluded.metadata, time_updated = excluded.time_updated",
-        params![
-            target_id,
-            row.visible_seq,
-            row.root_blob,
-            row.bytes,
-            metadata,
-            row.time_updated
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-    conn.execute(
-        "INSERT INTO codemode_repl_blob_ref (session_id, hash) \
-         SELECT ?1, hash FROM codemode_repl_blob_ref WHERE session_id = ?2 \
-         ON CONFLICT DO NOTHING",
-        params![target_id, source_id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
