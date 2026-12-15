@@ -12,10 +12,12 @@ impl App {
             match m.kind {
                 MouseEventKind::Down(MouseButton::Left)
                     if self.pip_rect.is_some_and(|rect| {
+                        // The bottom chrome rows carry the PiP controls: a press there is a
+                        // control press, not a drag (upstream: press on a control drags nothing).
                         m.column >= rect.x
                             && m.column < rect.right()
                             && m.row >= rect.y
-                            && m.row < rect.bottom()
+                            && m.row < rect.bottom().saturating_sub(2)
                     }) =>
                 {
                     if let Some(viewer) = self.pip_media.as_ref() {

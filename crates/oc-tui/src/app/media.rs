@@ -264,19 +264,37 @@ impl App {
         };
         let Some(viewer) = viewer else { return };
         let rect = if pip {
-            let w = (area.width / 3).max(18).min(area.width);
-            let h = (area.height / 3).max(8).min(area.height);
-            let left = area
-                .right()
-                .saturating_sub(w + 2)
-                .saturating_add_signed(viewer.pip_x)
-                .clamp(area.x, area.right().saturating_sub(w));
-            let top = area
-                .bottom()
-                .saturating_sub(h + 2)
-                .saturating_add_signed(viewer.pip_y)
-                .clamp(area.y, area.bottom().saturating_sub(h));
-            ratatui::layout::Rect::new(left, top, w, h)
+            // Upstream PiP geometry (cli-rs media/pip.rs `size`/`place`): a third of the
+            // width within 24..48 cells, video rows from the aspect, +2 chrome rows.
+            let aspect = viewer
+                .items
+                .get(viewer.index)
+                .and_then(|item| match item.kind {
+                    MediaKind::Video => self.images.ready(&item.uri).or_else(|| {
+                        viewer
+                            .frame_uri
+                            .as_deref()
+                            .and_then(|k| self.images.ready(k))
+                    }),
+                    MediaKind::Image => None,
+                })
+                .filter(|frame| frame.height > 0)
+                .map_or(16.0 / 9.0, |frame| frame.width as f64 / frame.height as f64);
+            let (px, py) = self.gfx.cell_pixels();
+            let cell_aspect = if px > 0 { py as f64 / px as f64 } else { 2.0 };
+            let (w, rows) = pip_size((area.width, area.height), aspect, cell_aspect);
+            let default = pip_place((area.width, area.height), (w, rows), None);
+            let moved = (viewer.pip_x != 0 || viewer.pip_y != 0).then_some((
+                default.0 as i32 + i32::from(viewer.pip_x),
+                default.1 as i32 + i32::from(viewer.pip_y),
+            ));
+            let (left, top) = pip_place((area.width, area.height), (w, rows), moved);
+            ratatui::layout::Rect::new(
+                area.x + left,
+                area.y + top,
+                w,
+                rows.saturating_add(2).min(area.height),
+            )
         } else {
             ratatui::layout::Rect::new(
                 area.x + 4,
@@ -329,29 +347,46 @@ impl App {
                 MediaViewMode::Fill => crate::graphics::Fit::Cover,
                 MediaViewMode::Actual => crate::graphics::Fit::Fit,
             };
+            // PiP: the video stage is the rect minus its two chrome rows.
+            let stage_rect = if pip {
+                ratatui::layout::Rect::new(
+                    rect.x,
+                    rect.y,
+                    rect.width,
+                    rect.height.saturating_sub(2),
+                )
+            } else {
+                rect
+            };
             if viewer.view_mode == MediaViewMode::Actual {
                 let (px, py) = self.gfx.cell_pixels();
-                let natural_w = (crop.width.div_ceil(px)).min(rect.width as u32).max(1) as u16;
-                let natural_h = (crop.height.div_ceil(py)).min(rect.height as u32).max(1) as u16;
+                let natural_w = (crop.width.div_ceil(px))
+                    .min(stage_rect.width as u32)
+                    .max(1) as u16;
+                let natural_h = (crop.height.div_ceil(py))
+                    .min(stage_rect.height as u32)
+                    .max(1) as u16;
                 let stage = ratatui::layout::Rect::new(
-                    rect.x + rect.width.saturating_sub(natural_w) / 2,
-                    rect.y + rect.height.saturating_sub(natural_h) / 2,
+                    stage_rect.x + stage_rect.width.saturating_sub(natural_w) / 2,
+                    stage_rect.y + stage_rect.height.saturating_sub(natural_h) / 2,
                     natural_w,
                     natural_h,
                 );
                 self.gfx.draw(buf, &Arc::new(crop), stage, fit, rect);
             } else {
-                self.gfx.draw(buf, &Arc::new(crop), rect, fit, rect);
+                self.gfx.draw(buf, &Arc::new(crop), stage_rect, fit, rect);
             }
         }
-        if pip && !area.is_empty() {
+        if pip && !rect.is_empty() {
             let label = if viewer.playing { "▶" } else { "Ⅱ" };
-            let x = area.right().saturating_sub(10);
-            let y = area.bottom().saturating_sub(2);
+            let text =
+                format!("{label} · /media.pip.toggle · /media.pip.expand · /media.pip.close");
+            let x = rect.right().saturating_sub(text.chars().count() as u16);
+            let y = rect.bottom().saturating_sub(1);
             buf.set_string(
                 x,
                 y,
-                format!("{label} · /media.pip.toggle · /media.pip.expand · /media.pip.close"),
+                text,
                 ratatui::style::Style::default().fg(ratatui::style::Color::White),
             );
         }
@@ -488,6 +523,36 @@ async fn probe_video_duration(input: &str, bytes: Option<&[u8]>) -> Option<u64> 
         .parse::<f64>()
         .ok()?;
     (seconds.is_finite() && seconds >= 0.0).then_some((seconds * 1000.0).round() as u64)
+}
+
+/// The PiP's width and video rows for a screen and a video's aspect: a third of the width
+/// within 24 to 48 cells (upstream cli-rs `media::pip::size`, mirrored verbatim).
+pub(super) fn pip_size(screen: (u16, u16), aspect: f64, cell_aspect: f64) -> (u16, u16) {
+    let width = screen
+        .0
+        .min(24)
+        .max(((f64::from(screen.0) / 3.0).round() as u16).min(48));
+    let rows = (f64::from(width) / (aspect * cell_aspect))
+        .round()
+        .min(f64::from(screen.1 / 2))
+        .max(2.0);
+    (width, rows as u16)
+}
+
+/// The PiP's place: until dragged, at the right above the prompt; always inside the screen
+/// (upstream cli-rs `media::pip::place`, mirrored verbatim; `size` is the video rows only,
+/// and the bottom clamp reserves the 2 chrome rows below the stage).
+pub(super) fn pip_place(
+    screen: (u16, u16),
+    size: (u16, u16),
+    moved: Option<(i32, i32)>,
+) -> (u16, u16) {
+    let (width, height) = (i32::from(screen.0), i32::from(screen.1));
+    let (pip, video) = (i32::from(size.0), i32::from(size.1));
+    let (left, top) = moved.unwrap_or((width - pip - 2, height - video - 10));
+    let left = left.min(width - pip).max(0);
+    let top = top.min(height - video - 2).max(0);
+    (left as u16, top as u16)
 }
 
 pub(super) fn inline_frame_uri(uri: &str, frame: u64) -> String {

@@ -613,3 +613,90 @@ async fn a_fork_opens_with_the_prompt_read_back() {
         [png_uri()]
     );
 }
+
+/// Upstream cli-rs `the_pip_stays_on_screen_wherever_it_is_dragged`, ported: same invariants
+/// over randomized screens/aspects/drags (deterministic LCG in place of their seeded Rng).
+#[test]
+fn pip_size_and_place_stay_on_screen() {
+    let mut state: u64 = 19;
+    let mut below = |n: u64| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) % n.max(1)
+    };
+    let aspects = [16.0 / 9.0, 4.0 / 3.0, 1.0, 9.0 / 16.0, 21.0 / 9.0];
+    for _ in 0..20_000 {
+        let screen = (1 + below(240) as u16, 1 + below(90) as u16);
+        let aspect = aspects[below(aspects.len() as u64) as usize];
+        let cell_aspect = [2.0, 2.2, 1.8][below(3) as usize];
+        let (width, rows) = crate::app::media::pip_size(screen, aspect, cell_aspect);
+        assert!(
+            width <= screen.0.max(1) && width >= screen.0.min(24) && width <= 48,
+            "{width} in {screen:?}"
+        );
+        assert!(
+            rows >= 2 && rows <= (screen.1 / 2).max(2),
+            "{rows} in {screen:?}"
+        );
+        let moved = (below(3) > 0).then(|| (below(600) as i32 - 300, below(200) as i32 - 100));
+        let (left, top) = crate::app::media::pip_place(screen, (width, rows), moved);
+        if width <= screen.0 {
+            assert!(left + width <= screen.0, "{left}+{width} past {screen:?}");
+        }
+        if rows + 2 <= screen.1 {
+            assert!(top + rows + 2 <= screen.1, "{top}+{rows} past {screen:?}");
+        }
+        if let Some((x, y)) = moved {
+            let inside = |value: i32, low: i32, high: i32| low <= value && value <= high;
+            if inside(x, 0, i32::from(screen.0) - i32::from(width)) {
+                assert_eq!(
+                    i32::from(left),
+                    x,
+                    "a drag inside the screen moves it there"
+                );
+            }
+            if inside(y, 0, i32::from(screen.1) - i32::from(rows) - 2) {
+                assert_eq!(i32::from(top), y, "a drag inside the screen moves it there");
+            }
+        }
+    }
+}
+
+/// Upstream `a_press_on_a_pip_control_drags_nothing` (port form): the bottom chrome rows
+/// carrying the PiP controls do not start a drag.
+#[test]
+fn pip_control_row_press_does_not_drag() {
+    let mut a = app();
+    a.pip_media = Some(crate::app::media::MediaViewer::new(
+        vec![crate::app::media::MediaItem {
+            id: "drag-video".into(),
+            kind: crate::app::media::MediaKind::Video,
+            mime: "video/mp4".into(),
+            uri: "data:video/mp4;base64,AA==".into(),
+            name: Some("clip.mp4".into()),
+            directory: None,
+        }],
+        0,
+    ));
+    a.pip_rect = Some(ratatui::layout::Rect::new(10, 10, 20, 8));
+    let event = |kind, column, row| MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    // Bottom chrome row (row 17 of rect 10..18): press starts no drag.
+    a.on_mouse(event(MouseEventKind::Down(MouseButton::Left), 14, 17));
+    assert!(
+        a.pip_drag_origin.is_none(),
+        "control-row press must not drag"
+    );
+    a.on_mouse(event(MouseEventKind::Drag(MouseButton::Left), 20, 20));
+    assert_eq!(a.pip_media.as_ref().unwrap().pip_x, 0);
+    // Body press still drags.
+    a.on_mouse(event(MouseEventKind::Down(MouseButton::Left), 14, 12));
+    assert!(a.pip_drag_origin.is_some());
+    a.on_mouse(event(MouseEventKind::Up(MouseButton::Left), 14, 12));
+    assert!(a.pip_drag_origin.is_none());
+}
