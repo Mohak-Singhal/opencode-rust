@@ -1,0 +1,30 @@
+
+
+
+
+
+             ┃ /help         Help                                                      ┃
+             ┃ /themes       Switch theme                                              ┃
+             ┃ /exit         Exit the app                                              ┃
+             ┃ /btw          One-shot answer from the session's context without adding ┃
+             ┃ /sessions     Switch session                                            ┃
+             ┃ /agents       Switch agent                                              ┃
+             ┃ /cd           Change working directory                                  ┃
+             ┃ /review       review changes [commit|branch|pr], defaults to uncommitte ┃
+             ┃ /models       Switch model                                              ┃
+             ┃ /variants     Switch model variant                                      ┃
+             ┃
+             ┃  /he
+             ┃
+             ┃  Build · Big Pickle OpenCode
+             ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+             /private/tmp/tui-cmp-port/work:master     shift+tab agents  ctrl+p commands
+
+
+
+
+
+
+
+                                                                                             2.4.6
+

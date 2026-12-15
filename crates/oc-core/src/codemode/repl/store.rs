@@ -58,10 +58,6 @@ impl TrackedStore {
         inner.pending.clear();
         inner.committed = Some(keys);
     }
-
-    pub(super) fn discard_pending(&self) {
-        self.inner.lock().pending.clear();
-    }
 }
 
 impl SessionStore for TrackedStore {

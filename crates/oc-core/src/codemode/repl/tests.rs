@@ -6,7 +6,7 @@ use oc_codemode::codemode::ExecutionLimits;
 use oc_codemode::codemode::{CodeMode, ExecResult};
 use oc_codemode::host::{Host, ToolCallError};
 use oc_codemode::tool_runtime::{ToolDef, ToolEntry};
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+use oc_schema::message::{AssistantContent, Message, ToolState};
 use rusqlite::OptionalExtension;
 use rusqlite::params;
 use serde_json::{Value as Json, json};
@@ -1144,4 +1144,192 @@ async fn codemode_repl_forget_mid_cell_blocks_commit() {
         })
         .unwrap();
     assert_eq!(rows, 1, "post-forget cell persists under the fresh epoch");
+}
+
+/// Upstream epoch guard (5ddb4ca83c): a blob write failure during commit bumps the
+/// entry epoch, invalidating sibling commits captured under the older epoch. The
+/// failure is injected by dropping `codemode_repl_blob`: the sibling's commit
+/// spills its cold binding, the flush inside the save transaction fails, the epoch
+/// bumps and nothing persists. After the table is restored the next cell commits
+/// normally and every persisted blob ref resolves (live keys recomputed per commit).
+#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn codemode_repl_blob_failure_bumps_epoch_and_blocks_sibling_commit() {
+    use tokio::sync::Notify;
+
+    struct WaitHost {
+        entered: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+    impl Host for WaitHost {
+        fn call(
+            &self,
+            path: &str,
+            _input: Option<Json>,
+        ) -> BoxFuture<'static, Result<Option<Json>, ToolCallError>> {
+            let entered = self.entered.clone();
+            let release = self.release.clone();
+            let path = path.to_string();
+            Box::pin(async move {
+                if path != "wait" {
+                    return Err(ToolCallError::failure("unknown tool"));
+                }
+                entered.notify_one();
+                release.notified().await;
+                Ok(Some(json!({"value": 42})))
+            })
+        }
+    }
+
+    let t = test_db();
+    let svc = ReplService::new(t.db.clone());
+    seed_session(&t.db, "ses_blobfail");
+    for i in 1..=7 {
+        insert_message(&t.db, "ses_blobfail", &format!("msg_bf{i}"), i);
+    }
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let rt = Arc::new(
+        CodeMode::new(
+            vec![ToolEntry::Tool(Box::new(
+                ToolDef::new("wait", "block", json!({"type": "object", "properties": {}}))
+                    .with_output(
+                        json!({"type": "object", "properties": {"value": {"type": "number"}}}),
+                    )
+                    .with_idempotent(true),
+            ))],
+            Arc::new(WaitHost {
+                entered: entered.clone(),
+                release: release.clone(),
+            }),
+            vec![],
+            ExecutionLimits::default(),
+        )
+        .unwrap(),
+    );
+    let visible_seq = |db: &Database| {
+        db.with(|c| {
+            c.query_row(
+                "SELECT visible_seq FROM codemode_repl_session WHERE session_id = 'ses_blobfail'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+        })
+        .unwrap()
+        .unwrap_or(-1)
+    };
+    let epoch = |svc: &ReplService| {
+        svc.entries
+            .lock()
+            .get("ses_blobfail")
+            .map(|entry| entry.state.lock().epoch)
+            .unwrap_or(0)
+    };
+
+    // Cell 1 creates the large binding; cells 2..=5 age it toward the cold set
+    // (last_cell 1 + UNLOAD_AFTER_CELLS), so the sibling's commit (cell 6) spills it.
+    let r = cell_msg(
+        &svc,
+        "ses_blobfail",
+        Some("msg_bf1"),
+        "bf1",
+        &rt,
+        "const old = 'x'.repeat(20000); old.length",
+        &[],
+    );
+    assert_eq!(value(&r), json!(20000));
+    for i in 2..=5 {
+        let r = cell_msg(
+            &svc,
+            "ses_blobfail",
+            Some(&format!("msg_bf{i}")),
+            &format!("bf{i}"),
+            &rt,
+            "1",
+            &[],
+        );
+        assert_eq!(value(&r), json!(1));
+    }
+    assert_eq!(visible_seq(&t.db), 5);
+    let epoch_before = epoch(&svc);
+
+    // Sibling cell in flight across the failure (captures the pre-bump epoch).
+    let cell_svc = svc.clone();
+    let cell_rt = rt.clone();
+    let sibling = tokio::spawn(async move {
+        cell_svc
+            .run_cell(
+                "ses_blobfail",
+                Some("msg_bf6"),
+                "bf_sibling",
+                "full:plain",
+                false,
+                None,
+                cell_rt,
+                "const w = await tools.wait(); w.value",
+                &[],
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), entered.notified())
+        .await
+        .expect("sibling reaches its wait");
+
+    // Inject the blob failure, then let the sibling commit.
+    t.db.with(|c| c.execute_batch("DROP TABLE codemode_repl_blob;"))
+        .unwrap();
+    release.notify_one();
+    let sibling_outcome = tokio::time::timeout(std::time::Duration::from_secs(5), sibling)
+        .await
+        .expect("sibling settles")
+        .unwrap();
+    assert_eq!(
+        value(&sibling_outcome),
+        json!(42),
+        "sibling result delivered"
+    );
+    assert_eq!(
+        visible_seq(&t.db),
+        5,
+        "blob-failure commit must not persist over the last good row"
+    );
+    assert_eq!(
+        epoch(&svc),
+        epoch_before + 1,
+        "blob failure bumps the entry epoch exactly once"
+    );
+
+    // Restore the table; the next cell commits normally (fresh epoch captured,
+    // live keys recomputed) and every persisted ref resolves to a stored blob.
+    t.db.with(|c| {
+        c.execute_batch(
+            "CREATE TABLE codemode_repl_blob (hash text PRIMARY KEY, bytes integer NOT NULL, data blob NOT NULL);",
+        )
+    })
+    .unwrap();
+    let r = cell_msg(
+        &svc,
+        "ses_blobfail",
+        Some("msg_bf7"),
+        "bf7",
+        &rt,
+        "const z = 3; z",
+        &[],
+    );
+    assert_eq!(value(&r), json!(3));
+    assert_eq!(visible_seq(&t.db), 7, "post-failure cell persists");
+    let dangling: i64 =
+        t.db.with(|c| {
+            c.query_row(
+                "SELECT COUNT(*) FROM codemode_repl_blob_ref r \
+                 LEFT JOIN codemode_repl_blob b ON b.hash = r.hash \
+                 WHERE r.session_id = 'ses_blobfail' AND b.hash IS NULL",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(dangling, 0, "every persisted blob ref resolves to a blob");
 }

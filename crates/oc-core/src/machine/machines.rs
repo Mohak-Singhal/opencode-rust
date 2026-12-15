@@ -3,24 +3,24 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use oc_storage::Database;
 use parking_lot::Mutex;
 use rand::RngCore;
-use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 
 use super::driver::{ConnectionInput, MachineDriver, MachineError, PeerCommand};
 use super::frames::ConnectionInfo;
-use super::identity::{self, IdentityKey, InvalidKey, KEY_BYTES, SEED_BYTES};
+use super::identity::{IdentityKey, InvalidKey, KEY_BYTES, SEED_BYTES};
 use super::join::{self, JoinValue, Reach};
 
 mod carrier;
+mod lifecycle;
 
 #[cfg(test)]
 mod relay_policy_tests;
@@ -193,132 +193,6 @@ pub struct Machines {
 }
 
 impl Machines {
-    pub fn new(db: Database, data_dir: impl Into<PathBuf>) -> Arc<Self> {
-        let mut instances = HashMap::new();
-        let mut keys = HashMap::new();
-        if let Ok((entries, _)) = db.kv_scan(KV_PREFIX, None, Some(1000)) {
-            for (_, val) in entries {
-                if let Ok(rec) = serde_json::from_value::<StoredMachine>(val) {
-                    instances.insert(rec.id.clone(), MachineDriver::new(rec.id.clone()));
-                    if let Some(key) = rec.key {
-                        keys.insert(rec.id, key);
-                    }
-                }
-            }
-        }
-        Arc::new(Self {
-            db,
-            data_dir: data_dir.into(),
-            instances: Mutex::new(instances),
-            keys: Mutex::new(keys),
-            invitations: Mutex::new(HashMap::new()),
-            links: Mutex::new(HashMap::new()),
-            forwards: Mutex::new(HashMap::new()),
-            linking: AsyncMutex::new(()),
-            identity_cache: Mutex::new(None),
-            custom_relays: Mutex::new(false),
-            bulk_slots: Arc::new(Semaphore::new(4)),
-            iroh_endpoint: AsyncMutex::new(None),
-            ended_links: Mutex::new(HashMap::new()),
-            enabled: AtomicBool::new(false),
-        })
-    }
-
-    pub fn home_identity(&self) -> Result<IdentityKey, InvalidKey> {
-        if let Some(cached) = self.identity_cache.lock().clone() {
-            return Ok(cached);
-        }
-        let loaded = identity::load_or_create_home_key(&self.data_dir, &self.db)?;
-        *self.identity_cache.lock() = Some(loaded.clone());
-        Ok(loaded)
-    }
-
-    /// Configure the home-wide bulk transfer governor for the active Iroh endpoint.
-    pub fn configure_relays(&self, custom: bool) {
-        *self.custom_relays.lock() = custom;
-    }
-
-    pub fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled, Ordering::Release);
-    }
-
-    pub fn is_enabled(&self) -> bool {
-        self.enabled.load(Ordering::Acquire)
-    }
-
-    /// Lazily bind the home endpoint, retaining the home identity across server restarts.
-    pub async fn start_iroh(
-        self: &Arc<Self>,
-        relays: Option<Vec<String>>,
-    ) -> anyhow::Result<iroh::EndpointId> {
-        let mut endpoint = self.iroh_endpoint.lock().await;
-        if let Some(endpoint) = endpoint.as_ref() {
-            return Ok(endpoint.id());
-        }
-        let identity = self.home_identity()?;
-        let bound = super::iroh::listen(self, &identity, relays).await?;
-        let id = bound.id();
-        *endpoint = Some(bound);
-        Ok(id)
-    }
-
-    /// Chunk size for a transfer whose endpoint paths are evaluated at call time.
-    pub fn transfer_chunk_bytes(&self, source: Option<&str>, target: Option<&str>) -> usize {
-        let relayed = [source, target].into_iter().flatten().any(|id| {
-            self.get(id)
-                .ok()
-                .and_then(|machine| machine.describe())
-                .is_some_and(|info| {
-                    info.kind == super::frames::ConnectionKind::Iroh
-                        && info.path == Some(super::frames::ConnectionPath::Relayed)
-                })
-        });
-        relay_policy(relayed, *self.custom_relays.lock()).chunk_bytes
-    }
-
-    /// Acquire the home-wide relay bulk-write slots, or return immediately on direct paths.
-    pub async fn bulk_write_permit(
-        &self,
-        source: Option<&str>,
-        target: Option<&str>,
-    ) -> Result<Option<OwnedSemaphorePermit>, tokio::sync::AcquireError> {
-        let relayed = [source, target].into_iter().flatten().any(|id| {
-            self.get(id)
-                .ok()
-                .and_then(|machine| machine.describe())
-                .is_some_and(|info| {
-                    info.kind == super::frames::ConnectionKind::Iroh
-                        && info.path == Some(super::frames::ConnectionPath::Relayed)
-                })
-        });
-        if !relayed {
-            return Ok(None);
-        }
-        let permits = 4 / relay_policy(relayed, *self.custom_relays.lock())
-            .permits
-            .expect("relayed paths use relay permits");
-        self.bulk_slots
-            .clone()
-            .acquire_many_owned(permits)
-            .await
-            .map(Some)
-    }
-
-    fn kv_key(id: &str) -> String {
-        format!("{KV_PREFIX}{id}")
-    }
-
-    fn secret_digest(secret: &[u8]) -> String {
-        let d = digest(&SHA256, secret);
-        URL_SAFE_NO_PAD.encode(d.as_ref())
-    }
-
-    fn random_token() -> String {
-        let mut buf = [0u8; SEED_BYTES];
-        rand::rng().fill_bytes(&mut buf);
-        URL_SAFE_NO_PAD.encode(buf)
-    }
-
     pub fn add(&self, name: &str) -> Result<String, MachinesError> {
         if !is_valid_machine_name(name) {
             return Err(MachinesError::InvalidName {

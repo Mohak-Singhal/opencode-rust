@@ -489,11 +489,18 @@ impl ReplService {
                 st.max_visible_seq = visible_seq;
             }
             Err(e) => {
+                // Blob-failure invalidation (upstream `lock.epoch` bump on blob
+                // write failure): a failed flush inside the save transaction must
+                // invalidate sibling commits captured under the older epoch, the
+                // same as the unload-failure path above. Staged blobs stay pending
+                // so the next commit retries the flush (upstream cache-unknown
+                // invalidation re-queries/re-spills rather than dropping bytes,
+                // which would leave dangling blob refs).
+                st.epoch += 1;
                 tracing::warn!(
                     sessionID = session_id,
                     "failed to persist Code Mode REPL snapshot: {e}"
                 );
-                store.discard_pending();
             }
         }
         result

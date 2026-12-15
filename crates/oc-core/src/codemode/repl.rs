@@ -16,15 +16,23 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 
-use oc_codemode::codemode::{CodeMode, ExecutionBackend};
-use oc_schema::message::{AssistantContent, CompactionStatus, Message, ToolState};
+use oc_codemode::codemode::CodeMode;
 use oc_storage::Database;
 
 mod cells;
+mod entry;
+mod suspend;
+mod util;
+mod warm;
+
+use entry::{Entry, EntryState};
+pub use suspend::{SuspendGate, flush_suspended_blobs_in_tx, needs_empty_notice};
+pub use util::{build_id, build_id_for, mode_key};
+use util::{bun_build_id, compress, decompress, now_ms};
+use warm::WarmHandle;
 mod store;
 
 pub use store::{RunContext, SuspendedRun};
@@ -45,131 +53,6 @@ pub const EMPTY_NOTICE: &str = "The Code Mode REPL is empty: variables, function
 /// Snapshot build identity stored in `metadata.build`: app version plus the
 /// serializer format version, so a format bump invalidates old rows exactly
 /// like an upstream build bump.
-pub fn build_id() -> String {
-    format!("{}+repl1", env!("CARGO_PKG_VERSION"))
-}
-
-/// Build identity for Bun/psychoscript snapshots (leaf-1.2.5): distinct from
-/// the Rust graph format so the two never cross-restore.
-pub fn build_id_for(backend: ExecutionBackend) -> String {
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
-    if matches!(backend, ExecutionBackend::BunCodeMode) {
-        return format!("{}+bun1", env!("CARGO_PKG_VERSION"));
-    }
-    let _ = backend;
-    build_id()
-}
-
-/// The Bun build id regardless of whether the variant is compiled in this
-/// configuration (used by the emptiness check, which must recognize Bun
-/// rows even in default-feature builds).
-fn bun_build_id() -> String {
-    format!("{}+bun1", env!("CARGO_PKG_VERSION"))
-}
-
-/// Warm handle over either backend session (leaf-1.2.5): the Rust actor
-/// thread or the Bun pinned-worker psychoscript session. Both expose the
-/// same cell/commit surface the service drives.
-mod warm;
-
-use warm::WarmHandle;
-/// Stable identifier for the Code Mode REPL extension profile (upstream `modeKey`).
-pub fn mode_key(agents: bool) -> String {
-    if agents {
-        "full:agents".into()
-    } else {
-        "full:plain".into()
-    }
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-fn compress(bytes: &[u8]) -> Vec<u8> {
-    zstd::bulk::compress(bytes, 1).unwrap_or_else(|_| bytes.to_vec())
-}
-
-fn decompress(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    zstd::bulk::decompress(bytes, 1 << 26).map_err(|e| format!("unreadable REPL blob: {e}"))
-}
-
-// ---------------------------------------------------------------------------
-// Service
-// ---------------------------------------------------------------------------
-
-struct EntryState {
-    handle: Option<Arc<WarmHandle>>,
-    backend: ExecutionBackend,
-    store: Option<Arc<TrackedStore>>,
-    runtime_id: usize,
-    mode_key: String,
-    persisted: bool,
-    max_visible_seq: i64,
-    last_used_ms: i64,
-    location: Option<String>,
-    subagent: bool,
-    active_runs: HashSet<String>,
-    busy: bool,
-    /// Invalidated by `forget` and blob failures (upstream entry epoch): a cell that
-    /// captured an older epoch must not persist its commit.
-    epoch: u64,
-}
-
-struct Entry {
-    state: Mutex<EntryState>,
-    /// Separate from `state`: evaluation holds that mutex while the Bun worker is running, but a handoff must be
-    /// able to address the same pinned worker concurrently with the in-flight cell.
-    live_handle: Mutex<Option<Arc<WarmHandle>>>,
-    live_store: Mutex<Option<Arc<TrackedStore>>>,
-    active_runs: Mutex<HashSet<String>>,
-    // Read only by the Bun-backend suspend path; kept (unused) in other builds so the entry layout is uniform.
-    #[cfg_attr(
-        not(all(feature = "bun-prototype", target_os = "macos")),
-        allow(dead_code)
-    )]
-    suspend_lock: Mutex<()>,
-    /// Caller-owned cancellation flag for the warm actor (execute_in sets it).
-    cancel: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl Entry {
-    fn new() -> Entry {
-        Entry {
-            live_handle: Mutex::new(None),
-            live_store: Mutex::new(None),
-            active_runs: Mutex::new(HashSet::new()),
-            suspend_lock: Mutex::new(()),
-            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            state: Mutex::new(EntryState {
-                handle: None,
-                backend: ExecutionBackend::Rust,
-                store: None,
-                runtime_id: 0,
-                mode_key: String::new(),
-                persisted: false,
-                max_visible_seq: 0,
-                last_used_ms: 0,
-                location: None,
-                subagent: false,
-                active_runs: HashSet::new(),
-                busy: false,
-                epoch: 0,
-            }),
-        }
-    }
-}
-
-impl Entry {
-    fn publish_handle(&self, handle: Option<Arc<WarmHandle>>, store: Option<Arc<TrackedStore>>) {
-        *self.live_handle.lock() = handle;
-        *self.live_store.lock() = store;
-    }
-}
-
 /// Warm REPL session service (upstream `CodeModeRepl.Interface` minus the
 /// deferred suspend/resume surface of leaf-1.2.3).
 pub struct ReplService {
@@ -662,97 +545,6 @@ impl ReplService {
 // (see oc-codemode::repl::BunReplSession); this layer owns dedupe hashes,
 // pre-discarded runs, and the staged-blob flush transaction shape.
 // ---------------------------------------------------------------------------
-
-#[derive(Default)]
-pub struct SuspendGate {
-    consumed_hashes: std::collections::HashSet<String>,
-    pending_dropped: HashMap<String, std::collections::HashSet<String>>,
-}
-
-impl SuspendGate {
-    /// Records a snapshot hash as consumed; returns false if it already was
-    /// (upstream `consumedHashes` dedupe: a second resume must fail).
-    pub fn consume(&mut self, hash: &str) -> bool {
-        self.consumed_hashes.insert(hash.to_string())
-    }
-
-    pub fn is_consumed(&self, hash: &str) -> bool {
-        self.consumed_hashes.contains(hash)
-    }
-
-    /// Pre-discards a run from a not-yet-consumed suspended snapshot
-    /// (upstream `pendingDroppedRuns`, e.g. drop before resume after restart).
-    pub fn pre_drop(&mut self, hash: &str, run_id: &str) {
-        if self.consumed_hashes.contains(hash) {
-            return;
-        }
-        self.pending_dropped
-            .entry(hash.to_string())
-            .or_default()
-            .insert(run_id.to_string());
-    }
-
-    /// Drains pre-dropped runs for a hash being resumed now.
-    pub fn take_dropped(&mut self, hash: &str) -> std::collections::HashSet<String> {
-        self.pending_dropped.remove(hash).unwrap_or_default()
-    }
-}
-
-/// SQL for the suspend-time staged-blob flush (upstream `flushPendingBlobs`):
-/// inserts live staged blobs + refs in one transaction WITHOUT touching the
-/// root snapshot row. Returns the hashes flushed.
-pub fn flush_suspended_blobs_in_tx(
-    conn: &rusqlite::Connection,
-    session_id: &str,
-    staged: &[(String, usize, Vec<u8>)],
-) -> Result<Vec<String>, String> {
-    let mut flushed = Vec::new();
-    for (hash, bytes, data) in staged {
-        conn.execute(
-            "INSERT INTO codemode_repl_blob (hash, bytes, data) VALUES (?1, ?2, ?3) ON CONFLICT(hash) DO NOTHING",
-            rusqlite::params![hash, *bytes as i64, data],
-        )
-        .map_err(|e| e.to_string())?;
-        conn.execute(
-            "INSERT INTO codemode_repl_blob_ref (session_id, hash) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
-            rusqlite::params![session_id, hash],
-        )
-        .map_err(|e| e.to_string())?;
-        flushed.push(hash.clone());
-    }
-    Ok(flushed)
-}
-
-/// True if history has a completed `execute` call or compaction since the last
-/// empty-REPL notice (upstream `needsEmptyNotice`).
-pub fn needs_empty_notice(messages: &[Message]) -> bool {
-    for message in messages.iter().rev() {
-        match message {
-            Message::Synthetic { metadata, .. } => {
-                if let Some(meta) = metadata
-                    && meta.get("notice").and_then(|v| v.as_str()) == Some(NOTICE_KIND)
-                {
-                    return false;
-                }
-            }
-            Message::Compaction(c) => {
-                if matches!(c.status, CompactionStatus::Completed { .. }) {
-                    return true;
-                }
-            }
-            Message::Assistant(a)
-                if a.content.iter().any(|part| {
-                    matches!(part, AssistantContent::Tool { name, state, .. }
-                        if name == "execute" && matches!(&**state, ToolState::Completed { .. }))
-                }) =>
-            {
-                return true;
-            }
-            _ => {}
-        }
-    }
-    false
-}
 
 #[cfg(test)]
 mod tests;
