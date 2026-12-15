@@ -776,3 +776,60 @@ async fn reply_named_video_resolves_to_gallery() {
     assert_eq!(env.reply_media.len(), 1);
     assert_eq!(env.reply_media[0].uri, items[0].uri);
 }
+
+/// Seek-bar scrub (upstream `SeekBar::mouse`): press pauses and seeks throttled, drag
+/// scrubs, release lands the seek and resumes playback.
+#[test]
+fn seek_bar_scrub_lands_and_resumes() {
+    let mut a = app();
+    let sid = session(&mut a);
+    let media: crate::api::types::Message = serde_json::from_value(json!({
+        "id":"video-message", "type":"user", "files":[
+            {"name":"clip.mp4","mime":"video/mp4","uri":"data:video/mp4;base64,AA=="}
+        ]
+    }))
+    .unwrap();
+    a.store.messages.get_mut(&sid).unwrap().push(media);
+    assert!(a.run_command("session.media.view", None));
+    {
+        let Some(crate::ui::dialog::Body::Media(viewer)) =
+            a.dialogs.last_mut().map(|d| &mut d.body)
+        else {
+            panic!("media viewer should be open");
+        };
+        viewer.duration_ms = Some(60_000);
+        viewer.position_ms = 30_000;
+        viewer.playing = true;
+    }
+    // The seek row renders with filled/head/track runs.
+    let frame = super::tests::render(&mut a, 100, 30);
+    assert!(
+        frame
+            .iter()
+            .any(|l| l.contains('━') && l.contains('●') && l.contains('─')),
+        "seek bar row renders: {frame:?}"
+    );
+    a.seek_bar_rect = Some(ratatui::layout::Rect::new(20, 15, 40, 1));
+    let event = |kind, column, row| MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    let position = |a: &App| match a.dialogs.last().map(|d| &d.body) {
+        Some(crate::ui::dialog::Body::Media(v)) => (v.position_ms, v.playing, v.seek_scrubbing),
+        _ => panic!("viewer closed"),
+    };
+    // Press at column 20 (bar start): pauses and seeks to 0.
+    a.on_mouse(event(MouseEventKind::Down(MouseButton::Left), 20, 15));
+    assert_eq!(position(&a), (0, false, true));
+    // Drag to column 40 (middle): throttled pending seek (45000 would exceed spacing
+    // only if applied sooner than 120 ms; position stays until land on release).
+    a.on_mouse(event(MouseEventKind::Drag(MouseButton::Left), 40, 15));
+    // Release at column 50: lands at 30/39 of 60s and resumes playback.
+    a.on_mouse(event(MouseEventKind::Up(MouseButton::Left), 50, 15));
+    let (pos, playing, scrubbing) = position(&a);
+    assert_eq!(pos, 46_154, "release lands at the pointer column");
+    assert!(playing, "playback resumes after scrub");
+    assert!(!scrubbing);
+}

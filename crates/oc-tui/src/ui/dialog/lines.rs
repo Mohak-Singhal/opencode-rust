@@ -99,6 +99,73 @@ pub(super) fn media_lines(
         .duration_ms
         .map(|ms| format!("{:02}:{:02}", ms / 60000, ms / 1000 % 60))
         .unwrap_or_else(|| "--:--".into());
+    // Seek bar row (upstream `SeekBar` paint): elapsed, bar, total. Computed before the
+    // status line consumes `position`/`duration`.
+    let seek_line = (current.is_some_and(|i| i.kind == crate::app::media::MediaKind::Video)
+        && v.duration_ms.is_some_and(|d| d > 0))
+    .then(|| {
+        let dur_s = v.duration_ms.unwrap() as f64 / 1000.0;
+        let elapsed = crate::app::media::format_duration(v.position_ms as f64 / 1000.0);
+        let total = crate::app::media::format_duration(dur_s);
+        crate::app::media::seek_bar_layout(w, &elapsed, &total).map(|(_, bar_w)| {
+            let head = crate::app::media::seek_head(v.position_ms as f64 / 1000.0, bar_w, dur_s);
+            let ff = t.text.formfield;
+            let marker = if v.seek_scrubbing { None } else { v.seek_hover };
+            let mut bar_segs: Vec<Seg> = Vec::new();
+            let segments = [
+                ("━", ff.selected, 0, head),
+                (
+                    "●",
+                    if v.seek_scrubbing {
+                        ff.pressed
+                    } else {
+                        ff.focused
+                    },
+                    head,
+                    head + 1,
+                ),
+                ("─", t.text.muted, head + 1, bar_w),
+            ];
+            for (cell, color, from, to) in segments {
+                let (from, to) = (from.min(bar_w), to.min(bar_w));
+                let run = |from: u16, to: u16| {
+                    Seg::new(
+                        cell.repeat(usize::from(to.saturating_sub(from))),
+                        Style::default().fg(color.tui()),
+                    )
+                };
+                match marker.filter(|m| *m != head && *m >= from && *m < to) {
+                    Some(m) => {
+                        let before = run(from, m);
+                        if !before.text.is_empty() {
+                            bar_segs.push(before);
+                        }
+                        bar_segs.push(Seg::new("│", Style::default().fg(ff.hovered.tui())));
+                        let after = run(m + 1, to);
+                        if !after.text.is_empty() {
+                            bar_segs.push(after);
+                        }
+                    }
+                    None => {
+                        let r = run(from, to);
+                        if !r.text.is_empty() {
+                            bar_segs.push(r);
+                        }
+                    }
+                }
+            }
+            let mut segs = vec![
+                pad(DIALOG_INSET),
+                seg(elapsed, fg(t.text.muted)),
+                seg(" ".to_string(), fg(t.text.muted)),
+            ];
+            segs.extend(bar_segs);
+            segs.push(seg(" ".to_string(), fg(t.text.muted)));
+            segs.push(seg(total, fg(t.text.muted)));
+            SLine::new(segs)
+        })
+    })
+    .flatten();
     lines.push(SLine::new(vec![
         pad(DIALOG_INSET),
         seg(
@@ -121,6 +188,9 @@ pub(super) fn media_lines(
             fg(t.text.muted),
         ),
     ]));
+    if let Some(seek) = seek_line {
+        lines.push(seek);
+    }
     if v.show_info
         && let Some(item) = current
     {

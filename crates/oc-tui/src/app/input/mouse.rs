@@ -8,6 +8,9 @@ use serde_json::json;
 
 impl App {
     pub fn on_mouse(&mut self, m: MouseEvent) {
+        if self.seek_mouse(m) {
+            return;
+        }
         if self.dialogs.is_empty() {
             match m.kind {
                 MouseEventKind::Down(MouseButton::Left)

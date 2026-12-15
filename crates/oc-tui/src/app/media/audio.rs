@@ -35,6 +35,10 @@ pub struct MediaViewer {
     pub show_keys: bool,
     pub pip_x: i16,
     pub pip_y: i16,
+    /// Scrub seek throttle (mouse seek bar) and hover column within the bar.
+    pub seek_throttle: super::SeekThrottle,
+    pub seek_hover: Option<u16>,
+    pub seek_scrubbing: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -291,6 +295,9 @@ impl MediaViewer {
             show_keys: false,
             pip_x: 0,
             pip_y: 0,
+            seek_throttle: super::SeekThrottle::new(std::time::Duration::ZERO),
+            seek_hover: None,
+            seek_scrubbing: false,
         }
     }
     pub fn step(&mut self, delta: isize) {
@@ -317,6 +324,11 @@ impl MediaViewer {
     }
     pub fn seek(&mut self, delta_ms: i64) {
         self.position_ms = (self.position_ms as i64).saturating_add(delta_ms).max(0) as u64;
+        self.frame_uri = None;
+    }
+    /// Seeks to an absolute position (seek-bar scrub applies through the throttle).
+    pub fn seek_to(&mut self, time_ms: u64) {
+        self.position_ms = time_ms;
         self.frame_uri = None;
     }
     pub fn toggle_play(&mut self) {

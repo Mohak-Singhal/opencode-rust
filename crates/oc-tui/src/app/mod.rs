@@ -154,6 +154,12 @@ pub struct App {
     /// Cached reply-mentioned items per session, keyed by content fingerprint — recomputing
     /// the mention parse per render would tax every frame on long transcripts.
     pub reply_cache: HashMap<String, (u64, Vec<media::MediaItem>)>,
+    /// Geometry of the media viewer's seek bar row from the last render, for mouse scrubbing.
+    pub seek_bar_rect: Option<ratatui::layout::Rect>,
+    /// Whether a seek timer spawn is outstanding for the active throttle.
+    pub seek_timer_scheduled: bool,
+    /// Playback state to restore when a seek-bar scrub ends.
+    pub seek_resume_playing: bool,
     /// Terminal images: capabilities, this frame's placements and what the terminal shows.
     pub gfx: crate::graphics::Graphics,
     /// Decoded images by source URI.
@@ -334,6 +340,9 @@ impl App {
             reply_running: HashSet::new(),
             reply_epoch: 0,
             reply_cache: HashMap::new(),
+            seek_bar_rect: None,
+            seek_timer_scheduled: false,
+            seek_resume_playing: false,
             gfx: crate::graphics::Graphics::new(crate::graphics::Caps::from_env(&|k| {
                 std::env::var(k).ok()
             })),

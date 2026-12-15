@@ -2,6 +2,84 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 
+/// Upstream `every_seek_bar_column_lands_under_the_pointer`, ported verbatim.
+#[test]
+fn every_seek_bar_column_lands_under_the_pointer() {
+    for width in 2..=200u16 {
+        for duration in [0.5, 3.0, 61.25, 3600.0] {
+            let times: Vec<f64> = (0..width)
+                .map(|column| seek_time_at(column, width, duration))
+                .collect();
+            assert_eq!(times[0], 0.0);
+            assert_eq!(times[usize::from(width) - 1], duration);
+            assert!(
+                times.windows(2).all(|pair| pair[0] < pair[1]),
+                "{width} {duration}"
+            );
+            for (column, time) in (0..width).zip(&times) {
+                assert_eq!(
+                    seek_head(*time, width, duration),
+                    column,
+                    "{width} {duration}"
+                );
+            }
+        }
+    }
+}
+
+/// Upstream `the_seek_throttle_keeps_its_contract`, ported to the millisecond domain
+/// with an explicit fake clock: never runs the same time twice in a row, and always
+/// lands the last time pushed.
+#[test]
+fn seek_throttle_keeps_its_contract() {
+    let mut state: u64 = 9;
+    let mut below = |n: u64| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) % n.max(1)
+    };
+    for _ in 0..50 {
+        let mut throttle = SeekThrottle::new(std::time::Duration::ZERO);
+        let mut now = std::time::Instant::now();
+        let mut runs: Vec<u64> = Vec::new();
+        let mut last = None;
+        let fire_due =
+            |throttle: &mut SeekThrottle, runs: &mut Vec<u64>, now: std::time::Instant| {
+                while throttle.due().is_some_and(|due| due <= now) {
+                    match throttle.take_due(now) {
+                        Some(time) => runs.push(time),
+                        None => break,
+                    }
+                }
+            };
+        for _ in 0..40 {
+            let time = below(6) * 1000;
+            if below(4) == 0 {
+                if let Some(t) = throttle.flush(time, now) {
+                    runs.push(t);
+                }
+            } else if let Some(t) = throttle.push(time, now) {
+                runs.push(t);
+            }
+            last = Some(time);
+            now += std::time::Duration::from_millis(below(150));
+            fire_due(&mut throttle, &mut runs, now);
+        }
+        now += std::time::Duration::from_secs(1);
+        fire_due(&mut throttle, &mut runs, now);
+        assert!(
+            runs.windows(2).all(|pair| pair[0] != pair[1]),
+            "a repeat: {runs:?}"
+        );
+        assert_eq!(
+            runs.last().copied().or(last),
+            last,
+            "the last push did not land"
+        );
+    }
+}
+
 #[test]
 fn reply_mentions_resolve_like_upstream() {
     // Backticked and plain mentions resolve against the session directory.

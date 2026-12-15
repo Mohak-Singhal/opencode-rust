@@ -95,6 +95,27 @@ impl App {
                 dialog::render(buf, area, &mut d, &t, &kb, self.config.new_designs());
             let image = matches!(d.body, dialog::Body::Image(_));
             let media = matches!(d.body, dialog::Body::Media(_));
+            // Locate the seek bar row (media_lines index 6) for mouse scrubbing.
+            self.seek_bar_rect = match &d.body {
+                dialog::Body::Media(v)
+                    if v.current_is_video() && v.duration_ms.is_some_and(|d| d > 0) =>
+                {
+                    let elapsed = crate::app::media::format_duration(v.position_ms as f64 / 1000.0);
+                    let total =
+                        crate::app::media::format_duration(v.duration_ms.unwrap() as f64 / 1000.0);
+                    crate::app::media::seek_bar_layout(rect.width as usize, &elapsed, &total).map(
+                        |(offset, bar_w)| {
+                            ratatui::layout::Rect::new(
+                                rect.x + offset as u16,
+                                rect.y + 1 + 6,
+                                bar_w,
+                                1,
+                            )
+                        },
+                    )
+                }
+                _ => None,
+            };
             let dt = t.dialog();
             look = c.map(|_| {
                 let color = match &d.body {
