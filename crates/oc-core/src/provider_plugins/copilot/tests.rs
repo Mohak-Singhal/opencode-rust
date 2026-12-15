@@ -3,6 +3,10 @@
 use super::*;
 use oc_ai::route::transport::WireRequest;
 
+use oc_ai::catalog::copilot::API_VERSION;
+
+use crate::plugin_request::Kind;
+
 #[test]
 fn interaction_headers() {
     let mut headers: IndexMap<String, String> =
