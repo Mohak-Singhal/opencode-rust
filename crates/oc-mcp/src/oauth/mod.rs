@@ -14,7 +14,10 @@ use serde_json::{Map, Value};
 
 use crate::error::McpError;
 pub use callback::{AuthorizeHandle, AuthorizeOptions, Submitter, authorize};
-pub use connect::{ConnectAuth, connect_provider};
+pub use connect::{
+    ConnectAuth, IdentityTokenError, IdentityTokenSource, connect_provider,
+    connect_provider_with_identity,
+};
 use discovery::{AuthServerMetadata, DiscoveryState, ResourceMetadata};
 use fetch::{Body, Fetcher, HttpRequest};
 

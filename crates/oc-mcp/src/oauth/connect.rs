@@ -20,9 +20,39 @@ use super::{McpCredentialStore, StoredCredential, discovery_from_credential, now
 use crate::config::RemoteConfig;
 use crate::error::McpError;
 
+/// Where an identity's current token comes from, per request (upstream's
+/// `Identity.Interface`); implemented by the host crate over its credential
+/// store, since token renewal lives outside MCP.
+pub trait IdentityTokenSource: Send + Sync {
+    /// The identity's current token; `sign_in_required` ends the connection in needs_auth.
+    fn token<'a>(
+        &'a self,
+        identity: &'a str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<String, IdentityTokenError>> + Send + 'a>,
+    >;
+    /// The identity's display name for refusal messages.
+    fn display_name(&self, identity: &str) -> Option<String>;
+}
+
+/// An identity token failure (`Identity.Error`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct IdentityTokenError {
+    pub message: String,
+    /// `Identity.SignInRequired`: only a new sign-in helps.
+    pub sign_in_required: bool,
+}
+
 /// A connection's `AuthProvider`.
 pub struct ConnectAuth {
     credential: Option<Credentialed>,
+    identity: Option<IdentityAuth>,
+}
+
+struct IdentityAuth {
+    source: Arc<dyn IdentityTokenSource>,
+    identity: String,
+    server: String,
 }
 
 struct Credentialed {
@@ -51,6 +81,30 @@ pub fn connect_provider(
     credentials: Option<&Arc<dyn McpCredentialStore>>,
     fetch: Fetcher,
 ) -> ConnectAuth {
+    connect_provider_with_identity(config, credential, credentials, fetch, None, String::new())
+}
+
+/// `connect_provider` with an identity token source: a remote server that
+/// names an identity authenticates with its token instead of its own OAuth
+/// (`McpOAuth.identityProvider`), never sharing a pooled connection.
+pub fn connect_provider_with_identity(
+    config: &RemoteConfig,
+    credential: Option<StoredCredential>,
+    credentials: Option<&Arc<dyn McpCredentialStore>>,
+    fetch: Fetcher,
+    source: Option<Arc<dyn IdentityTokenSource>>,
+    server: String,
+) -> ConnectAuth {
+    if let (Some(identity), Some(source)) = (&config.identity, &source) {
+        return ConnectAuth {
+            credential: None,
+            identity: Some(IdentityAuth {
+                source: source.clone(),
+                identity: identity.clone(),
+                server,
+            }),
+        };
+    }
     let selected = credential
         .filter(|c| is_oauth(&c.value))
         .zip(credentials.cloned());
@@ -62,23 +116,34 @@ pub fn connect_provider(
             fetch: fetch.failing_server_errors(),
             presented: Mutex::new(None),
         }),
+        identity: None,
     }
 }
 
 impl ConnectAuth {
     /// A provider without a credential: no token, and a 401 ends in `UnauthorizedError`.
     pub fn anonymous() -> Self {
-        Self { credential: None }
+        Self {
+            credential: None,
+            identity: None,
+        }
     }
 
     /// Whether the provider has `onUnauthorized` (only one made with an OAuth credential does).
     pub fn handles_unauthorized(&self) -> bool {
-        self.credential.is_some()
+        self.credential.is_some() || self.identity.is_some()
     }
 
     /// `token()`: the stored access token. Refreshing ahead needs the discovery the login saved: a token that expires
     /// within 30 seconds is refreshed first, and if that fails the current token goes out and a 401 decides.
     pub async fn token(&self) -> Result<Option<String>, McpError> {
+        if let Some(identity) = &self.identity {
+            return match identity.source.token(&identity.identity).await {
+                Ok(token) => Ok(Some(token)),
+                Err(error) if error.sign_in_required => Err(McpError::Unauthorized(error.message)),
+                Err(error) => Err(McpError::other(error.message)),
+            };
+        }
         let Some(credential) = &self.credential else {
             return Ok(None);
         };
@@ -112,6 +177,16 @@ impl ConnectAuth {
     /// `UnauthorizedError` (needs_auth); anything else fails this attempt with `temporarily_unavailable` and keeps the
     /// credential for the next one.
     pub async fn on_unauthorized(&self, headers: &HeaderMap) -> Result<(), McpError> {
+        if let Some(identity) = &self.identity {
+            let name = identity
+                .source
+                .display_name(&identity.identity)
+                .unwrap_or_else(|| identity.identity.clone());
+            return Err(McpError::Unauthorized(format!(
+                "MCP server \"{}\" refused the {name} token. Sign in to {name} again in /connect.",
+                identity.server
+            )));
+        }
         let Some(credential) = &self.credential else {
             return Err(McpError::Unauthorized("Unauthorized".into()));
         };

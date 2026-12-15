@@ -20,6 +20,7 @@ async fn remote_servers_register_oauth_integrations() {
         pool: None,
         mcp_events: false,
         mcp_skills: false,
+        identity_tokens: None,
     }));
     let servers = |v: serde_json::Value| {
         serde_json::from_value::<indexmap::IndexMap<String, oc_mcp::config::ServerConfig>>(v)

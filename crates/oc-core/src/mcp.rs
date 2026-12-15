@@ -20,6 +20,45 @@ use crate::location::Location;
 pub mod events;
 pub mod skills;
 
+/// Identity tokens for remote MCP servers that name an `identity` (2.5.1):
+/// every request asks the identity service for the current token.
+struct IdentityTokens {
+    service: Arc<crate::identity::IdentityService>,
+    entries: Vec<oc_config::schema::Entry>,
+}
+
+impl oc_mcp::oauth::IdentityTokenSource for IdentityTokens {
+    fn token<'a>(
+        &'a self,
+        identity: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<String, oc_mcp::oauth::IdentityTokenError>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            self.service
+                .token(&self.entries, true, identity)
+                .await
+                .map_err(|error| oc_mcp::oauth::IdentityTokenError {
+                    sign_in_required: matches!(
+                        error,
+                        crate::identity::IdentityError::SignInRequired { .. }
+                    ),
+                    message: error.to_string(),
+                })
+        })
+    }
+
+    fn display_name(&self, identity: &str) -> Option<String> {
+        self.service
+            .get(&self.entries, true, identity)
+            .map(|info| info.name().to_string())
+    }
+}
+
 /// MCP OAuth credentials over core's credential store (`Credential.Service`), so a login an MCP connection drops
 /// publishes `credential.updated`/`credential.switched` like any other removal, plus the `<state>/locks` directory
 /// its `credential-refresh:<id>` locks live in.
@@ -132,7 +171,13 @@ pub async fn manager(
             name: "opencode".into(),
             version: version.into(),
         },
-        credentials: Some(Arc::new(McpCreds(credentials, Some(locks)))),
+        credentials: Some(Arc::new(McpCreds(credentials.clone(), Some(locks)))),
+        identity_tokens: oc_config::flag::enabled(&location.entries, "identities").then(|| {
+            Arc::new(IdentityTokens {
+                service: crate::identity::IdentityService::new(credentials.clone()),
+                entries: location.entries.clone(),
+            }) as Arc<dyn oc_mcp::oauth::IdentityTokenSource>
+        }),
         elicitation: Some(Arc::new(Elicitation::new(
             forms.clone(),
             Some(oc_schema::types::LocationRef {

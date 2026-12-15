@@ -159,3 +159,81 @@ fn authorization_url() {
     ));
     assert!(s.contains("&code_challenge_method=S256&redirect_uri=http%3A%2F%2F127.0.0.1%3A5555%2Fcallback&state=st&scope=a+b&resource=https%3A%2F%2Fx.test%2Fmcp"));
 }
+
+struct FixedIdentity;
+
+impl IdentityTokenSource for FixedIdentity {
+    fn token<'a>(
+        &'a self,
+        identity: &'a str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<String, IdentityTokenError>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            if identity == "acme" {
+                Ok("idp-token".into())
+            } else {
+                Err(IdentityTokenError {
+                    message: "Sign in to Globex in /connect.".into(),
+                    sign_in_required: true,
+                })
+            }
+        })
+    }
+
+    fn display_name(&self, identity: &str) -> Option<String> {
+        Some(match identity {
+            "acme" => "Acme SSO".into(),
+            other => other.into(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn identity_provider_sends_identity_token() {
+    let config: crate::config::RemoteConfig = serde_json::from_value(json!({
+        "url": "https://mcp.example/mcp",
+        "identity": "acme"
+    }))
+    .unwrap();
+    let source: std::sync::Arc<dyn IdentityTokenSource> = std::sync::Arc::new(FixedIdentity);
+    let auth = connect_provider_with_identity(
+        &config,
+        None,
+        None,
+        Fetcher::new("srv"),
+        Some(source),
+        "srv".into(),
+    );
+    assert!(auth.handles_unauthorized());
+    assert_eq!(auth.token().await.unwrap().as_deref(), Some("idp-token"));
+    let headers = reqwest::header::HeaderMap::new();
+    let refused = auth
+        .on_unauthorized(&headers)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        refused,
+        "MCP server \"srv\" refused the Acme SSO token. Sign in to Acme SSO again in /connect."
+    );
+
+    // Without a sign-in the identity token fails as needs-auth (Unauthorized), not a generic error.
+    let config: crate::config::RemoteConfig = serde_json::from_value(json!({
+        "url": "https://mcp.example/mcp",
+        "identity": "globex"
+    }))
+    .unwrap();
+    let source: std::sync::Arc<dyn IdentityTokenSource> = std::sync::Arc::new(FixedIdentity);
+    let auth = connect_provider_with_identity(
+        &config,
+        None,
+        None,
+        Fetcher::new("srv"),
+        Some(source),
+        "srv".into(),
+    );
+    let error = auth.token().await.unwrap_err();
+    assert!(matches!(error, McpError::Unauthorized(_)), "{error:?}");
+    assert_eq!(error.to_string(), "Sign in to Globex in /connect.");
+}

@@ -20,6 +20,7 @@ async fn startup_statuses_are_published_before_set_servers_returns() {
         pool: None,
         mcp_events: false,
         mcp_skills: false,
+        identity_tokens: None,
     });
     let seen: Arc<Mutex<Vec<McpEvent>>> = Arc::default();
     let sink_seen = seen.clone();

@@ -65,6 +65,9 @@ pub struct ManagerOptions {
     /// `{name:"opencode", version: app version}`.
     pub client_info: ClientInfo,
     pub credentials: Option<Arc<dyn McpCredentialStore>>,
+    /// Identity token source for remote servers that name an `identity`
+    /// (2.5.1); only set while the identities flag is on for the Location.
+    pub identity_tokens: Option<Arc<dyn crate::oauth::IdentityTokenSource>>,
     pub elicitation: Option<Arc<dyn ElicitationHandler>>,
     /// The process's connection pool (`McpPool.Service`): servers with `pool: true` share one connection with every
     /// other Location that configures them identically. Without one, every server connects on its own.
@@ -81,6 +84,7 @@ impl Default for ManagerOptions {
             directory: PathBuf::new(),
             client_info: ClientInfo::default(),
             credentials: None,
+            identity_tokens: None,
             elicitation: None,
             pool: None,
             mcp_events: true,

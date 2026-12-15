@@ -171,16 +171,22 @@ impl McpManager {
             }
         };
         let provider = {
-            let (weak, credentials, server) =
-                (weak_entry.clone(), credentials.clone(), name.to_string());
+            let (weak, credentials, server, identity_tokens) = (
+                weak_entry.clone(),
+                credentials.clone(),
+                name.to_string(),
+                options.identity_tokens.clone(),
+            );
             move |credential: Option<crate::oauth::StoredCredential>| -> Option<Arc<crate::oauth::ConnectAuth>> {
                 let entry = weak.upgrade()?;
                 let (ServerConfig::Remote(remote), Some(_)) = (&entry.config, &entry.integration_id) else { return None };
-                Some(Arc::new(oauth::connect_provider(
+                Some(Arc::new(oauth::connect_provider_with_identity(
                     remote,
                     credential,
                     credentials.as_ref(),
                     Fetcher::new(server.clone()).with_base_headers(remote.headers.clone()),
+                    identity_tokens.clone(),
+                    server.clone(),
                 )))
             }
         };
@@ -211,7 +217,15 @@ impl McpManager {
                 entry: weak_entry,
             }),
         };
-        let conn = match options.pool.clone().filter(|_| pool::pooled(&entry.config)) {
+        // A server that uses an identity is never shared: the same identity
+        // name can stand for another account elsewhere (2.5.1).
+        let uses_identity = options.identity_tokens.is_some()
+            && matches!(&entry.config, ServerConfig::Remote(r) if r.identity.is_some());
+        let conn = match options
+            .pool
+            .clone()
+            .filter(|_| pool::pooled(&entry.config) && !uses_identity)
+        {
             None => Conn::Direct(Link::new(link)),
             Some(pool) => {
                 let config = link.config.clone();
