@@ -904,11 +904,11 @@ impl App {
                 MediaViewMode::Fill => crate::graphics::Fit::Cover,
                 MediaViewMode::Actual => crate::graphics::Fit::Fit,
             };
-            // PiP: the video stage is the rect minus its two chrome rows.
+            // PiP: title row on top, video stage below it, transport row at the bottom.
             let stage_rect = if pip {
                 ratatui::layout::Rect::new(
                     rect.x,
-                    rect.y,
+                    rect.y + 1,
                     rect.width,
                     rect.height.saturating_sub(2),
                 )
@@ -935,6 +935,40 @@ impl App {
             }
         }
         if pip && !rect.is_empty() {
+            // Title row (upstream PiP): grip, name, expand ⤢, close ✕ — controls record
+            // their cells for mouse clicks and never start a drag.
+            let (base_fg, muted_fg, name) = {
+                let t = self.theme();
+                (
+                    t.text.base,
+                    t.text.muted,
+                    viewer
+                        .items
+                        .get(viewer.index)
+                        .and_then(|item| item.name.as_deref())
+                        .unwrap_or("Unnamed media")
+                        .to_string(),
+                )
+            };
+            let close_x = rect.right().saturating_sub(2);
+            let expand_x = close_x.saturating_sub(2);
+            self.pip_expand_rect = Some(ratatui::layout::Rect::new(expand_x, rect.y, 1, 1));
+            self.pip_close_rect = Some(ratatui::layout::Rect::new(close_x, rect.y, 1, 1));
+            let title_style = ratatui::style::Style::default().fg(base_fg.tui());
+            buf.set_string(
+                rect.x + 1,
+                rect.y,
+                "⠿",
+                ratatui::style::Style::default().fg(muted_fg.tui()),
+            );
+            let name_avail = expand_x.saturating_sub(rect.x + 3) as usize;
+            if name_avail > 0 {
+                let shown: String = name.chars().take(name_avail).collect();
+                buf.set_string(rect.x + 3, rect.y, shown, title_style);
+            }
+            buf.set_string(expand_x, rect.y, "⤢", title_style);
+            buf.set_string(close_x, rect.y, "✕", title_style);
+
             let label = if viewer.playing { "▶" } else { "Ⅱ" };
             let text =
                 format!("{label} · /media.pip.toggle · /media.pip.expand · /media.pip.close");

@@ -136,6 +136,11 @@ pub struct App {
     pub pip_media: Option<media::MediaViewer>,
     pub pip_rect: Option<Rect>,
     pub pip_drag_origin: Option<(u16, u16, i16, i16)>,
+    /// Expand/close control cells from the last PiP title-row render.
+    pub pip_expand_rect: Option<Rect>,
+    pub pip_close_rect: Option<Rect>,
+    /// PiP control pressed on mouse-down, fired on release over the same control.
+    pub pip_control_press: Option<&'static str>,
     /// Optional ffplay audio process synchronized with the visible video playhead.
     pub media_audio: media::MediaAudio,
     pub video_last_frame: Option<Instant>,
@@ -328,6 +333,9 @@ impl App {
             pip_media: None,
             pip_rect: None,
             pip_drag_origin: None,
+            pip_expand_rect: None,
+            pip_close_rect: None,
+            pip_control_press: None,
             media_audio: Default::default(),
             video_last_frame: None,
             video_requested: HashSet::new(),

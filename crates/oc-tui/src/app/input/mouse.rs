@@ -13,6 +13,46 @@ impl App {
         }
         if self.dialogs.is_empty() {
             match m.kind {
+                // PiP title controls: a press is the click (fired on release over the same
+                // control); dragging from a control moves nothing (upstream `on_control`).
+                MouseEventKind::Down(MouseButton::Left)
+                    if self
+                        .pip_expand_rect
+                        .is_some_and(|r| m.column == r.x && m.row == r.y)
+                        || self
+                            .pip_close_rect
+                            .is_some_and(|r| m.column == r.x && m.row == r.y) =>
+                {
+                    self.pip_control_press = Some(
+                        if self
+                            .pip_expand_rect
+                            .is_some_and(|r| m.column == r.x && m.row == r.y)
+                        {
+                            "media.pip.expand"
+                        } else {
+                            "media.pip.close"
+                        },
+                    );
+                    return;
+                }
+                MouseEventKind::Drag(MouseButton::Left) if self.pip_control_press.is_some() => {
+                    return;
+                }
+                MouseEventKind::Up(MouseButton::Left) if self.pip_control_press.is_some() => {
+                    let command = self.pip_control_press.take().unwrap_or_default();
+                    let over = (command == "media.pip.expand"
+                        && self
+                            .pip_expand_rect
+                            .is_some_and(|r| m.column == r.x && m.row == r.y))
+                        || (command == "media.pip.close"
+                            && self
+                                .pip_close_rect
+                                .is_some_and(|r| m.column == r.x && m.row == r.y));
+                    if over {
+                        self.run_command(command, None);
+                    }
+                    return;
+                }
                 MouseEventKind::Down(MouseButton::Left)
                     if self.pip_rect.is_some_and(|rect| {
                         // The bottom chrome rows carry the PiP controls: a press there is a

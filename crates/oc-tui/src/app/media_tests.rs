@@ -77,6 +77,21 @@ fn pip_commands_preserve_playback_expand_and_bound_placement() {
     assert!(
         matches!(a.dialogs.last().map(|d| &d.body), Some(crate::ui::dialog::Body::Media(viewer)) if viewer.position_ms == 4_250 && viewer.looping && !viewer.playing)
     );
+    // Muted/volume ride along too (upstream settings round-trip).
+    a.close_dialog();
+    assert!(a.run_command("session.media.view", None));
+    if let Some(crate::ui::dialog::Body::Media(viewer)) = a.dialogs.last_mut().map(|d| &mut d.body)
+    {
+        viewer.muted = true;
+        viewer.volume = 40;
+        viewer.toggle_pip();
+    }
+    a.close_dialog();
+    assert!(a.run_command("media.pip.expand", None));
+    assert!(
+        matches!(a.dialogs.last().map(|d| &d.body), Some(crate::ui::dialog::Body::Media(viewer)) if viewer.muted && viewer.volume == 40),
+        "muted/volume preserved through PiP expand"
+    );
 }
 
 #[test]
@@ -832,4 +847,73 @@ fn seek_bar_scrub_lands_and_resumes() {
     assert_eq!(pos, 46_154, "release lands at the pointer column");
     assert!(playing, "playback resumes after scrub");
     assert!(!scrubbing);
+}
+
+/// Upstream `a_press_on_a_pip_control_drags_nothing` + click actions: pressing the
+/// expand/close glyphs never drags; releasing over the same glyph fires it.
+#[test]
+fn pip_control_press_never_drags_and_click_fires() {
+    let viewer = || {
+        crate::app::media::MediaViewer::new(
+            vec![crate::app::media::MediaItem {
+                id: "click-video".into(),
+                kind: crate::app::media::MediaKind::Video,
+                mime: "video/mp4".into(),
+                uri: "data:video/mp4;base64,AA==".into(),
+                name: Some("clip.mp4".into()),
+                directory: None,
+            }],
+            0,
+        )
+    };
+    let event = |kind, column, row| MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    // Expand control at (26,10) within pip rect (10,10,20,8): press + drag moves nothing;
+    // release over it expands into the viewer.
+    let mut a = app();
+    a.pip_media = Some(viewer());
+    a.pip_rect = Some(ratatui::layout::Rect::new(10, 10, 20, 8));
+    a.pip_expand_rect = Some(ratatui::layout::Rect::new(26, 10, 1, 1));
+    a.pip_close_rect = Some(ratatui::layout::Rect::new(28, 10, 1, 1));
+    a.on_mouse(event(MouseEventKind::Down(MouseButton::Left), 26, 10));
+    assert!(a.pip_drag_origin.is_none(), "control press starts no drag");
+    a.on_mouse(event(MouseEventKind::Drag(MouseButton::Left), 10, 4));
+    assert_eq!(
+        (
+            a.pip_media.as_ref().unwrap().pip_x,
+            a.pip_media.as_ref().unwrap().pip_y
+        ),
+        (0, 0),
+        "dragging from a control moves nothing"
+    );
+    a.on_mouse(event(MouseEventKind::Up(MouseButton::Left), 26, 10));
+    assert!(a.pip_media.is_none(), "expand click closes the PiP");
+    assert!(
+        matches!(
+            a.dialogs.last().map(|d| &d.body),
+            Some(crate::ui::dialog::Body::Media(_))
+        ),
+        "expand opens the viewer"
+    );
+
+    // Close control: release over it closes the PiP with no viewer.
+    let mut a = app();
+    a.pip_media = Some(viewer());
+    a.pip_rect = Some(ratatui::layout::Rect::new(10, 10, 20, 8));
+    a.pip_expand_rect = Some(ratatui::layout::Rect::new(26, 10, 1, 1));
+    a.pip_close_rect = Some(ratatui::layout::Rect::new(28, 10, 1, 1));
+    a.on_mouse(event(MouseEventKind::Down(MouseButton::Left), 28, 10));
+    a.on_mouse(event(MouseEventKind::Up(MouseButton::Left), 12, 12));
+    assert!(
+        a.pip_media.is_some(),
+        "release off the control cancels the click"
+    );
+    a.on_mouse(event(MouseEventKind::Down(MouseButton::Left), 28, 10));
+    a.on_mouse(event(MouseEventKind::Up(MouseButton::Left), 28, 10));
+    assert!(a.pip_media.is_none(), "close click closes the PiP");
+    assert!(a.dialogs.is_empty(), "close opens no viewer");
 }
