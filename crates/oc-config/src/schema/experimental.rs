@@ -112,6 +112,12 @@ pub struct Experimental {
     /// Flag: tunnel browser TCP traffic over an authenticated binary WebSocket.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub browser_stream_tunnel: Option<bool>,
+    /// Flag: show MCP Apps (io.modelcontextprotocol/ui) in the desktop app (2.5.1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_apps: Option<bool>,
+    /// Flag: write-only environment secrets (2.5.1; opt-in only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub env_secrets: Option<bool>,
     /// Settings for the generate_video tool: `false` turns the tool off, `{model}` sets its preferred model
     /// (accepted; video generation is not ported yet).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -185,6 +191,8 @@ impl Decode for Experimental {
             compaction_jobs: opt(o, "compaction_jobs")?,
             sqlite_fts: opt(o, "sqlite_fts")?,
             browser_stream_tunnel: opt(o, "browser_stream_tunnel")?,
+            mcp_apps: opt(o, "mcp_apps")?,
+            env_secrets: opt(o, "env_secrets")?,
             video_generate: opt(o, "video_generate")?,
             part_rows: opt(o, "part_rows")?,
             image_generate: opt(o, "image_generate")?,

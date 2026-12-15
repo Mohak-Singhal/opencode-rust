@@ -35,6 +35,8 @@ crate::lit_str!(LitCommandExecutionError, "CommandExecutionError");
 crate::lit_str!(LitCommandNotFoundError, "CommandNotFoundError");
 crate::lit_str!(LitDirectory, "directory");
 crate::lit_str!(LitDocument, "document");
+crate::lit_str!(LitCommand, "command");
+crate::lit_str!(LitOidc, "oidc");
 crate::lit_bool!(LitTrue, true);
 crate::lit_bool!(LitFalse, false);
 crate::lit_str!(LitContext, "context");
@@ -78,7 +80,6 @@ crate::lit_str!(
 crate::lit_str!(LitComplete, "complete");
 crate::lit_str!(LitFailed, "failed");
 crate::lit_str!(LitExpired, "expired");
-crate::lit_str!(LitCommand, "command");
 crate::lit_str!(
     LitIntegrationAttemptNotFoundError,
     "IntegrationAttemptNotFoundError"
@@ -105,6 +106,7 @@ crate::lit_str!(LitWebsocket, "websocket");
 crate::lit_str!(LitMachineNotFoundError, "MachineNotFoundError");
 crate::lit_str!(LitLocal, "local");
 crate::lit_str!(LitRemote, "remote");
+crate::lit_str!(LitBlob, "blob");
 crate::lit_str!(LitConnected, "connected");
 crate::lit_str!(LitDisabled, "disabled");
 crate::lit_str!(LitMcpServerNotFoundError, "McpServerNotFoundError");
@@ -176,6 +178,7 @@ crate::lit_str!(LitCommandUpdated, "command.updated");
 crate::lit_str!(LitConfigUpdated, "config.updated");
 crate::lit_str!(LitCredentialSwitched, "credential.switched");
 crate::lit_str!(LitCredentialUpdated, "credential.updated");
+crate::lit_str!(LitEnvSecretUpdated, "env_secret.updated");
 crate::lit_str!(LitExperimentalJobUpdated, "experimental.job.updated");
 crate::lit_str!(LitExperimentalMcpEvent, "experimental.mcp.event");
 crate::lit_str!(LitExperimentalPushUpdated, "experimental.push.updated");
@@ -1367,6 +1370,57 @@ pub struct ConfigFormatterEntryEncoded {
     pub extensions: Option<Vec<String>>,
 }
 
+/// Component schema `Config.Identity.CommandEncoded`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ConfigIdentityCommandEncoded {
+    pub r#type: LitCommand,
+    /// Name shown in messages, such as Acme SSO.
+    pub name: String,
+    /// Program and arguments that print a token: either the bare token, or JSON with "token" and an optional "expires_at" (ISO 8601 or Unix seconds). Runs on the machine running the opencode server.
+    pub command: Vec<String>,
+}
+
+/// Component schema `Config.Identity.OidcEncoded`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ConfigIdentityOidcEncoded {
+    pub r#type: LitOidc,
+    /// Name of the sign-in, such as Acme SSO. Providers offer it as "Sign in with <name>" in /connect.
+    pub name: String,
+    /// OpenID Connect issuer URL. Its endpoints are discovered from /.well-known/openid-configuration.
+    pub issuer: String,
+    /// Client ID registered with the identity provider.
+    pub client_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<ConfigIdentityToken>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback_port: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_uri: Option<String>,
+}
+
+/// Component schema `Config.Identity.Token`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ConfigIdentityToken {
+    #[serde(rename = "access")]
+    Access,
+    #[serde(rename = "id")]
+    Id,
+}
+
+impl ConfigIdentityToken {
+    /// Wire value of this variant.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Access => "access",
+            Self::Id => "id",
+        }
+    }
+}
+
 /// Component schema `Config.InfoEncoded`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ConfigInfoEncoded {
@@ -1430,6 +1484,8 @@ pub struct ConfigInfoEncoded {
     pub warming: Option<ConfigInfoEncodedWarming>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub providers: Option<indexmap::IndexMap<String, ConfigProviderEncoded>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identities: Option<indexmap::IndexMap<String, ConfigInfoEncodedIdentitiesValue>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub experimental: Option<ConfigInfoEncodedExperimental>,
 }
@@ -1783,6 +1839,25 @@ impl From<ConfigWarmingEncoded> for ConfigInfoEncodedWarming {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ConfigInfoEncodedIdentitiesValue {
+    ConfigIdentityOidcEncoded(ConfigIdentityOidcEncoded),
+    ConfigIdentityCommandEncoded(ConfigIdentityCommandEncoded),
+}
+
+impl From<ConfigIdentityOidcEncoded> for ConfigInfoEncodedIdentitiesValue {
+    fn from(value: ConfigIdentityOidcEncoded) -> Self {
+        Self::ConfigIdentityOidcEncoded(value)
+    }
+}
+
+impl From<ConfigIdentityCommandEncoded> for ConfigInfoEncodedIdentitiesValue {
+    fn from(value: ConfigIdentityCommandEncoded) -> Self {
+        Self::ConfigIdentityCommandEncoded(value)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ConfigInfoEncodedExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1799,6 +1874,10 @@ pub struct ConfigInfoEncodedExperimental {
     pub artifacts: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub console_watches: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_promotions: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_speeds: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_codemode: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1820,11 +1899,17 @@ pub struct ConfigInfoEncodedExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sqlite_fts: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub google_ai_plan: Option<bool>,
+    pub litellm: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_stream_tunnel: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identities: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rich_media: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_apps: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_secrets: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_generate: Option<ConfigInfoEncodedExperimentalVideoGenerate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2258,19 +2343,23 @@ pub struct ConfigPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agents: Option<ConfigPatchAgents>,
-}
-
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct ConfigPatchAgents {
+    pub agents: Option<indexmap::IndexMap<String, ConfigPatchAgentsValue>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<ConfigPatchAgentsTitle>,
+    pub experimental: Option<ConfigPatchExperimental>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct ConfigPatchAgentsTitle {
+pub struct ConfigPatchAgentsValue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ConfigModelShort>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ConfigPatchExperimental {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_apps: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_secrets: Option<bool>,
 }
 
 /// Component schema `Config.Plugin.EntryEncoded`.
@@ -2371,6 +2460,8 @@ pub struct ConfigProviderEncoded {
     pub headers: Option<indexmap::IndexMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<JsonObject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<indexmap::IndexMap<String, ConfigModelEncoded>>,
 }
@@ -2479,6 +2570,8 @@ pub struct ConnectionCredentialInfo {
     pub method: ConnectionCredentialInfoMethod,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<ConnectionStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experimental: Option<ConnectionCredentialInfoExperimental>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2500,6 +2593,12 @@ impl ConnectionCredentialInfoMethod {
             Self::External => "external",
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ConnectionCredentialInfoExperimental {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
 }
 
 /// Component schema `Connection.EnvInfo`.
@@ -2625,6 +2724,57 @@ impl From<CredentialExternal> for CredentialValue {
     fn from(value: CredentialExternal) -> Self {
         Self::External(value)
     }
+}
+
+/// Component schema `EnvSecret.ID`. Pattern: `^sec_`.
+pub type EnvSecretID = String;
+
+/// Component schema `EnvSecret.Name`.
+///
+/// POSIX-style uppercase environment variable name (e.g. ELEVENLABS_API_KEY).
+pub type EnvSecretName = String;
+
+/// Component schema `EnvSecret.Scope`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum EnvSecretScope {
+    #[serde(rename = "global")]
+    Global,
+    #[serde(rename = "project")]
+    Project,
+}
+
+impl EnvSecretScope {
+    /// Wire value of this variant.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Project => "project",
+        }
+    }
+}
+
+/// Component schema `EnvSecret.SetInput`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnvSecretSetInput {
+    pub name: EnvSecretName,
+    pub value: String,
+    pub scope: EnvSecretScope,
+    #[serde(rename = "projectID", default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ProjectID>,
+}
+
+/// Component schema `EnvSecret.Summary`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnvSecretSummary {
+    pub id: EnvSecretID,
+    pub name: EnvSecretName,
+    pub scope: EnvSecretScope,
+    #[serde(rename = "projectID", default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ProjectID>,
+    #[serde(rename = "timeCreated")]
+    pub time_created: i64,
+    #[serde(rename = "timeUpdated")]
+    pub time_updated: i64,
 }
 
 /// Component schema `Event.ID`. Pattern: `^evt_`.
@@ -5189,6 +5339,22 @@ pub struct MachineNotFoundErrorEncoded {
     pub message: String,
 }
 
+/// Component schema `Mcp.AppCallResult`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct McpAppCallResult {
+    #[serde(rename = "isError")]
+    pub is_error: bool,
+    pub content: Vec<JsonObject>,
+    #[serde(
+        rename = "structuredContent",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub structured_content: Option<serde_json::Value>,
+    #[serde(rename = "_meta", default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<JsonObject>,
+}
+
 /// Component schema `Mcp.LocalConfigEncoded`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct McpLocalConfigEncoded {
@@ -5269,6 +5435,8 @@ pub struct McpRemoteConfigEncoded {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth: Option<McpRemoteConfigEncodedOauth>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codemode: Option<bool>,
@@ -5326,6 +5494,56 @@ pub struct McpResource {
 pub struct McpResourceCatalog {
     pub resources: Vec<McpResource>,
     pub templates: Vec<McpResourceTemplate>,
+}
+
+/// Component schema `Mcp.ResourceContent`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct McpResourceContent {
+    pub server: String,
+    pub uri: String,
+    pub contents: Vec<McpResourceContentPart>,
+}
+
+/// Component schema `Mcp.ResourceContentPart`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum McpResourceContentPart {
+    Text(McpResourceContentPartText),
+    Blob(McpResourceContentPartBlob),
+}
+
+impl From<McpResourceContentPartText> for McpResourceContentPart {
+    fn from(value: McpResourceContentPartText) -> Self {
+        Self::Text(value)
+    }
+}
+
+impl From<McpResourceContentPartBlob> for McpResourceContentPart {
+    fn from(value: McpResourceContentPartBlob) -> Self {
+        Self::Blob(value)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct McpResourceContentPartText {
+    pub r#type: LitText,
+    pub uri: String,
+    pub text: String,
+    #[serde(rename = "mimeType", default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    #[serde(rename = "_meta", default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<JsonObject>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct McpResourceContentPartBlob {
+    pub r#type: LitBlob,
+    pub uri: String,
+    pub blob: String,
+    #[serde(rename = "mimeType", default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    #[serde(rename = "_meta", default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<JsonObject>,
 }
 
 /// Component schema `Mcp.ResourceTemplate`.
@@ -5619,11 +5837,21 @@ pub struct ModelInfo {
     pub body: Option<JsonObject>,
     pub capabilities: ModelCapabilities,
     pub variants: Vec<ModelVariant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experimental: Option<ModelInfoExperimental>,
     pub time: ModelInfoTime,
     pub cost: Vec<ModelCost>,
     pub status: ModelInfoStatus,
     pub enabled: bool,
     pub limit: ModelInfoLimit,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ModelInfoExperimental {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<ModelSpeed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promotion: Option<ModelPromotion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -5705,6 +5933,14 @@ impl ModelMediaInput {
     }
 }
 
+/// Component schema `Model.Promotion`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ModelPromotion {
+    #[serde(serialize_with = "crate::support::ser_f64")]
+    pub factor: f64,
+    pub until: String,
+}
+
 /// Component schema `Model.ReasoningField`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -5762,6 +5998,14 @@ pub struct ModelSettings {
     /// Additional properties.
     #[serde(flatten)]
     pub extra: indexmap::IndexMap<String, serde_json::Value>,
+}
+
+/// Component schema `Model.Speed`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ModelSpeed {
+    pub base: String,
+    pub id: String,
+    pub faster: bool,
 }
 
 /// Component schema `Model.Type`.
@@ -6635,6 +6879,8 @@ pub struct ProviderInfo {
     pub headers: Option<indexmap::IndexMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<JsonObject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experimental: Option<ProviderInfoExperimental>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -6656,6 +6902,12 @@ impl ProviderInfoActivation {
             Self::Disabled => "disabled",
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ProviderInfoExperimental {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
 }
 
 /// Component schema `Provider.Request`.
@@ -9923,6 +10175,7 @@ pub enum V2Event {
     WebsearchUpdated(WebsearchUpdated),
     ExperimentalPushUpdated(ExperimentalPushUpdated),
     ArtifactUpdated(ArtifactUpdated),
+    EnvSecretUpdated(EnvSecretUpdated),
     SessionStatusUpdated(SessionStatusUpdated),
     SessionIdle(SessionIdle),
     TuiPromptAppend(TuiPromptAppend),
@@ -10473,6 +10726,12 @@ impl From<ExperimentalPushUpdated> for V2Event {
 impl From<ArtifactUpdated> for V2Event {
     fn from(value: ArtifactUpdated) -> Self {
         Self::ArtifactUpdated(value)
+    }
+}
+
+impl From<EnvSecretUpdated> for V2Event {
+    fn from(value: EnvSecretUpdated) -> Self {
+        Self::EnvSecretUpdated(value)
     }
 }
 
@@ -11077,6 +11336,28 @@ pub struct CredentialUpdatedData {
     pub integration_id: IntegrationID,
     #[serde(rename = "credentialID")]
     pub credential_id: CredentialID,
+}
+
+/// Component schema `env_secret.updated`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnvSecretUpdated {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::support::ser_f64")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<JsonObject>,
+    pub r#type: LitEnvSecretUpdated,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: EnvSecretUpdatedData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnvSecretUpdatedData {
+    pub name: EnvSecretName,
+    pub scope: EnvSecretScope,
+    #[serde(rename = "projectID", default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ProjectID>,
 }
 
 /// Component schema `experimental.job.updated`.
@@ -14439,6 +14720,22 @@ impl From<McpRemoteConfigEncoded> for ExperimentalMcpAddBodyConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ExperimentalMcpAppResourceBody {
+    #[serde(rename = "sessionID")]
+    pub session_id: serde_json::Value,
+    pub uri: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ExperimentalMcpAppCallBody {
+    #[serde(rename = "sessionID")]
+    pub session_id: serde_json::Value,
+    pub name: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<JsonObject>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct CredentialUpdateBody {
     pub label: String,
 }
@@ -14715,6 +15012,8 @@ pub enum EventSubscribeTypesItemEnum {
     ExperimentalPushUpdated,
     #[serde(rename = "artifact.updated")]
     ArtifactUpdated,
+    #[serde(rename = "env_secret.updated")]
+    EnvSecretUpdated,
     #[serde(rename = "session.status")]
     SessionStatus,
     #[serde(rename = "session.idle")]
@@ -14834,6 +15133,7 @@ impl EventSubscribeTypesItemEnum {
             Self::WebsearchUpdated => "websearch.updated",
             Self::ExperimentalPushUpdated => "experimental.push.updated",
             Self::ArtifactUpdated => "artifact.updated",
+            Self::EnvSecretUpdated => "env_secret.updated",
             Self::SessionStatus => "session.status",
             Self::SessionIdle => "session.idle",
             Self::TuiPromptAppend => "tui.prompt.append",
@@ -16008,6 +16308,24 @@ pub struct ExperimentalMcpDisconnectRequest {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct McpResourceCatalogRequest {}
 
+/// Request for `experimental.mcp.app.resource` (`POST /api/experimental/mcp/{server}/app/resource`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalMcpAppResourceRequest {
+    /// path parameter `server`.
+    pub server: String,
+    /// Request body.
+    pub body: ExperimentalMcpAppResourceBody,
+}
+
+/// Request for `experimental.mcp.app.call` (`POST /api/experimental/mcp/{server}/app/call`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalMcpAppCallRequest {
+    /// path parameter `server`.
+    pub server: String,
+    /// Request body.
+    pub body: ExperimentalMcpAppCallBody,
+}
+
 /// Request for `credential.list` (`GET /api/credential`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CredentialListRequest {}
@@ -16446,6 +16764,33 @@ pub struct ExperimentalArtifactsDeleteRequest {
 pub struct ExperimentalArtifactsViewRequest {
     /// path parameter `artifactID`.
     pub artifact_id: ArtifactID,
+}
+
+/// Request for `experimental.secret.list` (`GET /api/experimental/secret`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalSecretListRequest {
+    /// query parameter `projectID`. Optional project ID to include project-scoped secrets alongside global secrets.
+    pub project_id: Option<ProjectID>,
+    /// query parameter `scope`. Optional scope filter: global or project.
+    pub scope: Option<EnvSecretScope>,
+}
+
+/// Request for `experimental.secret.set` (`PUT /api/experimental/secret`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExperimentalSecretSetRequest {
+    /// Request body.
+    pub body: EnvSecretSetInput,
+}
+
+/// Request for `experimental.secret.remove` (`DELETE /api/experimental/secret`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExperimentalSecretRemoveRequest {
+    /// query parameter `name`.
+    pub name: EnvSecretName,
+    /// query parameter `scope`.
+    pub scope: EnvSecretScope,
+    /// query parameter `projectID`.
+    pub project_id: Option<ProjectID>,
 }
 
 /// Request for `experimental.job.list` (`GET /api/experimental/job`).
@@ -16997,6 +17342,10 @@ pub enum Op {
     ExperimentalMcpDisconnect,
     /// `mcp.resource.catalog`
     McpResourceCatalog,
+    /// `experimental.mcp.app.resource`
+    ExperimentalMcpAppResource,
+    /// `experimental.mcp.app.call`
+    ExperimentalMcpAppCall,
     /// `experimental.mcp.client.token`
     ExperimentalMcpClientToken,
     /// `experimental.mcp.client`
@@ -17135,6 +17484,12 @@ pub enum Op {
     ExperimentalArtifactsDelete,
     /// `experimental.artifacts.view`
     ExperimentalArtifactsView,
+    /// `experimental.secret.list`
+    ExperimentalSecretList,
+    /// `experimental.secret.set`
+    ExperimentalSecretSet,
+    /// `experimental.secret.remove`
+    ExperimentalSecretRemove,
     /// `experimental.job.list`
     ExperimentalJobList,
     /// `experimental.job.cancel`
@@ -18130,6 +18485,26 @@ pub const OPS: &[OpMeta] = &[
         special: false,
     },
     OpMeta {
+        op: Op::ExperimentalMcpAppResource,
+        id: "experimental.mcp.app.resource",
+        method: "POST",
+        path: "/api/experimental/mcp/{server}/app/resource",
+        route: "/api/experimental/mcp/{server}/app/resource",
+        scope: Scope::L,
+        envelope: Envelope::Location,
+        special: false,
+    },
+    OpMeta {
+        op: Op::ExperimentalMcpAppCall,
+        id: "experimental.mcp.app.call",
+        method: "POST",
+        path: "/api/experimental/mcp/{server}/app/call",
+        route: "/api/experimental/mcp/{server}/app/call",
+        scope: Scope::L,
+        envelope: Envelope::Location,
+        special: false,
+    },
+    OpMeta {
         op: Op::ExperimentalMcpClientToken,
         id: "experimental.mcp.client.token",
         method: "POST",
@@ -18818,6 +19193,36 @@ pub const OPS: &[OpMeta] = &[
         scope: Scope::H,
         envelope: Envelope::Raw,
         special: true,
+    },
+    OpMeta {
+        op: Op::ExperimentalSecretList,
+        id: "experimental.secret.list",
+        method: "GET",
+        path: "/api/experimental/secret",
+        route: "/api/experimental/secret",
+        scope: Scope::G,
+        envelope: Envelope::Data,
+        special: false,
+    },
+    OpMeta {
+        op: Op::ExperimentalSecretSet,
+        id: "experimental.secret.set",
+        method: "PUT",
+        path: "/api/experimental/secret",
+        route: "/api/experimental/secret",
+        scope: Scope::G,
+        envelope: Envelope::Data,
+        special: false,
+    },
+    OpMeta {
+        op: Op::ExperimentalSecretRemove,
+        id: "experimental.secret.remove",
+        method: "DELETE",
+        path: "/api/experimental/secret",
+        route: "/api/experimental/secret",
+        scope: Scope::G,
+        envelope: Envelope::NoContent,
+        special: false,
     },
     OpMeta {
         op: Op::ExperimentalJobList,
@@ -20309,6 +20714,45 @@ pub trait ExperimentalBackend: Send + Sync + 'static {
         let _ = (ctx, req);
         Err(ApiError::not_implemented("experimental.artifacts.view"))
     }
+    /// `GET /api/experimental/secret` — `experimental.secret.list`: List environment secrets.
+    ///
+    /// List stored environment secret metadata (names, scopes, timestamps). Secret values are never returned. Experimental: may change without compatibility guarantees.
+    ///
+    /// Scope `G`, envelope `Data`.
+    async fn experimental_secret_list(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalSecretListRequest,
+    ) -> Result<Vec<EnvSecretSummary>, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.secret.list"))
+    }
+    /// `PUT /api/experimental/secret` — `experimental.secret.set`: Set environment secret.
+    ///
+    /// Create or rotate a write-only environment secret in global or project scope. Experimental: may change without compatibility guarantees.
+    ///
+    /// Scope `G`, envelope `Data`.
+    async fn experimental_secret_set(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalSecretSetRequest,
+    ) -> Result<EnvSecretSummary, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.secret.set"))
+    }
+    /// `DELETE /api/experimental/secret` — `experimental.secret.remove`: Remove environment secret.
+    ///
+    /// Delete a stored environment secret by name and scope. Experimental: may change without compatibility guarantees.
+    ///
+    /// Scope `G`, envelope `NoContent`.
+    async fn experimental_secret_remove(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalSecretRemoveRequest,
+    ) -> Result<(), ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.secret.remove"))
+    }
     /// `GET /api/experimental/job` — `experimental.job.list`: List background jobs.
     ///
     /// List active and unconsumed background jobs, optionally filtered by owning session, descendants, or kind. Experimental: may change without compatibility guarantees.
@@ -21202,6 +21646,32 @@ pub trait IntegrationBackend: Send + Sync + 'static {
     ) -> Result<McpResourceCatalog, ApiError> {
         let _ = (ctx, req);
         Err(ApiError::not_implemented("mcp.resource.catalog"))
+    }
+    /// `POST /api/experimental/mcp/{server}/app/resource` — `experimental.mcp.app.resource`: Read MCP App resource.
+    ///
+    /// Read a resource of an MCP server for its MCP App's view shown in a Session, such as the view's own ui:// document. Resources other than ui:// ones are asked for as the read_mcp_resource tool asks. Requires the mcp_apps flag. Experimental: may change without compatibility guarantees.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn experimental_mcp_app_resource(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalMcpAppResourceRequest,
+    ) -> Result<McpResourceContent, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.mcp.app.resource"))
+    }
+    /// `POST /api/experimental/mcp/{server}/app/call` — `experimental.mcp.app.call`: Call MCP tool from an MCP App.
+    ///
+    /// Call a tool of an MCP server for its MCP App's view shown in a Session, asking for permission as the model's call of the tool would. Only tools the server lets its app call run; a failed call returns a result with isError. Requires the mcp_apps flag. Experimental: may change without compatibility guarantees.
+    ///
+    /// Scope `L`, envelope `Location`.
+    async fn experimental_mcp_app_call(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalMcpAppCallRequest,
+    ) -> Result<McpAppCallResult, ApiError> {
+        let _ = (ctx, req);
+        Err(ApiError::not_implemented("experimental.mcp.app.call"))
     }
     /// `GET /api/experimental/client-mcp` — `experimental.mcp.client`: Attach client MCP server.
     ///
@@ -22758,6 +23228,24 @@ pub(crate) async fn dispatch(
             let out = backend.mcp_resource_catalog(&call.ctx, req).await?;
             Ok(respond::location(&call.ctx, &out))
         }
+        Op::ExperimentalMcpAppResource => {
+            let req = ExperimentalMcpAppResourceRequest {
+                server: call.path_str("server", None)?,
+                body: call.json_body_for("experimental.mcp.app.resource")?,
+            };
+            let out = backend
+                .experimental_mcp_app_resource(&call.ctx, req)
+                .await?;
+            Ok(respond::location(&call.ctx, &out))
+        }
+        Op::ExperimentalMcpAppCall => {
+            let req = ExperimentalMcpAppCallRequest {
+                server: call.path_str("server", None)?,
+                body: call.json_body_for("experimental.mcp.app.call")?,
+            };
+            let out = backend.experimental_mcp_app_call(&call.ctx, req).await?;
+            Ok(respond::location(&call.ctx, &out))
+        }
         Op::CredentialList => {
             let req = CredentialListRequest {};
             let out = backend.credential_list(&call.ctx, req).await?;
@@ -23204,6 +23692,34 @@ pub(crate) async fn dispatch(
             let out = backend
                 .experimental_artifacts_delete(&call.ctx, req)
                 .await?;
+            let () = out;
+            Ok(respond::no_content())
+        }
+        Op::ExperimentalSecretList => {
+            let req = ExperimentalSecretListRequest {
+                project_id: call.query_str("projectID", None)?,
+                scope: call.query_enum::<EnvSecretScope>("scope", "EnvSecret.Scope")?,
+            };
+            let out = backend.experimental_secret_list(&call.ctx, req).await?;
+            Ok(respond::data(&out))
+        }
+        Op::ExperimentalSecretSet => {
+            let req = ExperimentalSecretSetRequest {
+                body: call.json_body_for("experimental.secret.set")?,
+            };
+            let out = backend.experimental_secret_set(&call.ctx, req).await?;
+            Ok(respond::data(&out))
+        }
+        Op::ExperimentalSecretRemove => {
+            let req = ExperimentalSecretRemoveRequest {
+                name: crate::router::required(call.query_str("name", None)?, "name")?,
+                scope: crate::router::required(
+                    call.query_enum::<EnvSecretScope>("scope", "EnvSecret.Scope")?,
+                    "scope",
+                )?,
+                project_id: call.query_str("projectID", None)?,
+            };
+            let out = backend.experimental_secret_remove(&call.ctx, req).await?;
             let () = out;
             Ok(respond::no_content())
         }

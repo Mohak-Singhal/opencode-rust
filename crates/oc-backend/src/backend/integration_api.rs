@@ -204,6 +204,22 @@ impl IntegrationBackend for Engine {
         self.experimental_mcp_client_inherent(ctx, req).await
     }
 
+    async fn experimental_mcp_app_resource(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalMcpAppResourceRequest,
+    ) -> Result<McpResourceContent, ApiError> {
+        self.experimental_mcp_app_resource_inherent(ctx, req).await
+    }
+
+    async fn experimental_mcp_app_call(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalMcpAppCallRequest,
+    ) -> Result<McpAppCallResult, ApiError> {
+        self.experimental_mcp_app_call_inherent(ctx, req).await
+    }
+
     async fn credential_list(
         &self,
         ctx: &RequestContext,

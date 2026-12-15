@@ -19,8 +19,10 @@ impl Engine {
             std::env::var("OPENCODE_FLAGS").ok().as_deref(),
         );
         let mut result = indexmap::IndexMap::new();
-        if let Some(flag) = flags.get("full_codemode") {
-            result.insert("full_codemode".to_string(), flag.enabled);
+        for key in ["full_codemode", "mcp_apps", "env_secrets"] {
+            if let Some(flag) = flags.get(key) {
+                result.insert(key.to_string(), flag.enabled);
+            }
         }
         Ok(result)
     }

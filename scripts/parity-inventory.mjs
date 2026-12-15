@@ -48,8 +48,8 @@ const unaccounted = missing.filter((method) => !documentedGaps.has(method))
 const closed = [...documentedGaps].filter((method) => overrides.has(method))
 
 const problems = []
-if (operations.length !== 207) problems.push(`expected 207 operations, measured ${operations.length}`)
-if (methods.length !== 206) problems.push(`expected 206 engine methods, measured ${methods.length}`)
+if (operations.length !== 212) problems.push(`expected 212 operations, measured ${operations.length}`)
+if (methods.length !== 211) problems.push(`expected 211 engine methods, measured ${methods.length}`)
 for (const method of unaccounted) problems.push(`${method} has no engine override and is not a documented gap`)
 for (const method of closed) problems.push(`${method} is now implemented; drop it from the documented gaps`)
 

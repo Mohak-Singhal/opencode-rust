@@ -37,6 +37,10 @@ pub const REGISTRY: &[(&str, &str)] = &[
         "Watch Slack threads, GitHub pull requests, issues, commits and Actions runs, and the workspace's MCP servers' events through OpenCode Console, and wake sessions when they change.",
     ),
     (
+        "model_promotions",
+        "Send a model's promotion from models.dev with it (free, or a share off its price until a day), for the model picker to show what's on offer.",
+    ),
+    (
         "recommended_api",
         "Deprecated: OpenCode 2.4.6 removed this flag and always uses each model's recommended API from models.dev. The key is still accepted for configuration compatibility but no longer changes routing.",
     ),
@@ -50,7 +54,7 @@ pub const REGISTRY: &[(&str, &str)] = &[
     ),
     (
         "codemode_repl",
-        "Keep Code Mode top-level declarations alive across execute calls within a session, persisted to SQLite with lazy unloading of cold bindings. Requires full_codemode; opt in explicitly.",
+        "Keep Code Mode top-level declarations alive across execute calls within a session, persisted to SQLite with lazy unloading of cold bindings. Requires full_codemode.",
     ),
     (
         "codemode_agents",
@@ -85,13 +89,33 @@ pub const REGISTRY: &[(&str, &str)] = &[
         "Build an SQLite full-text index of session titles and message text in the background, and enable the opencode.session.search and opencode.session.read tools. The index covers every session in the database and starts while any loaded location enables it; SQLite keeps it current from then on, also after this is turned off.",
     ),
     (
+        "litellm",
+        "Offer LiteLLM in /connect, by signing in through the proxy or with a key, and load the models it allows with their limits, tool and image support.",
+    ),
+    (
         "browser_stream_tunnel",
         "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.",
+    ),
+    (
+        "identities",
+        "Let providers and remote MCP servers name an identity from `identities`, a company sign-in (OpenID Connect) or a token command, and send its token as a bearer token.",
+    ),
+    (
+        "rich_media",
+        "In the TUI, show videos inline, in a fullscreen viewer and in picture-in-picture, and attach videos to prompts.",
+    ),
+    (
+        "mcp_apps",
+        "Show MCP Apps (the io.modelcontextprotocol/ui extension) in the desktop app: the interactive view an MCP server attaches to a tool draws in a sandboxed frame under the call, and can call that server's tools with the session's permissions. Tools the server shows only to its app are hidden from the model.",
+    ),
+    (
+        "env_secrets",
+        "Store write-only environment secrets, inject them into shell commands and scrub them from tool output. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=env_secrets or experimental.env_secrets: true.",
     ),
 ];
 
 /// `ConfigFlag.optInOnly`: flags that `all` and `all_flags` skip, off by default on every channel.
-pub const OPT_IN_ONLY: &[&str] = &["todo", "codemode_repl", "opencode_api"];
+pub const OPT_IN_ONLY: &[&str] = &["todo", "env_secrets", "model_speeds", "opencode_api"];
 
 /// `ConfigFlag.localOnly`: flags that stay off outside local and dev builds, whatever `OPENCODE_FLAGS` or config say.
 pub const LOCAL_ONLY: &[&str] = &["opencode_api"];
@@ -306,6 +330,7 @@ mod tests {
                 "media_blob",
                 "artifacts",
                 "console_watches",
+                "model_promotions",
                 "recommended_api",
                 "model_speeds",
                 "full_codemode",
@@ -318,7 +343,12 @@ mod tests {
                 "mcp_skills",
                 "compaction_jobs",
                 "sqlite_fts",
-                "browser_stream_tunnel"
+                "litellm",
+                "browser_stream_tunnel",
+                "identities",
+                "rich_media",
+                "mcp_apps",
+                "env_secrets"
             ]
         );
         assert_eq!(

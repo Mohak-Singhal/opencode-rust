@@ -53,6 +53,30 @@ impl ExperimentalBackend for Engine {
             .await
     }
 
+    async fn experimental_secret_list(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalSecretListRequest,
+    ) -> Result<Vec<EnvSecretSummary>, ApiError> {
+        self.experimental_secret_list_inherent(ctx, req).await
+    }
+
+    async fn experimental_secret_set(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalSecretSetRequest,
+    ) -> Result<EnvSecretSummary, ApiError> {
+        self.experimental_secret_set_inherent(ctx, req).await
+    }
+
+    async fn experimental_secret_remove(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalSecretRemoveRequest,
+    ) -> Result<(), ApiError> {
+        self.experimental_secret_remove_inherent(ctx, req).await
+    }
+
     async fn experimental_artifacts_list(
         &self,
         ctx: &RequestContext,
