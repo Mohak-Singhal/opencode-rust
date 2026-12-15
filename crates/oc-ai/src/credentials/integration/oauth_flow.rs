@@ -142,13 +142,32 @@ impl Integrations {
         };
         let (integration_id, method_id, label, scope, time) = claimed;
         let value = result.expect("checked above");
-        let label = label.or_else(|| {
-            self.implementation(&integration_id, &method_id)
-                .and_then(|i| i.label(&value))
-        });
-        let mut input = CreateCredential::new(&integration_id, value.into_value());
+        let implementation = self.implementation(&integration_id, &method_id);
+        let label = label.or_else(|| implementation.as_ref().and_then(|i| i.label(&value)));
+        // A shared sign-in has one account: signing in again replaces it, and
+        // its credential is stored under the shared integration.
+        let shared = implementation.as_ref().and_then(|i| i.shared_identity());
+        let previous: Vec<String> = match &shared {
+            Some(shared) => self
+                .store
+                .list(&shared.integration_id)
+                .await
+                .map(|rows| rows.into_iter().map(|r| r.id).collect())
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let storage_id = shared
+            .as_ref()
+            .map(|s| s.integration_id.clone())
+            .unwrap_or_else(|| integration_id.clone());
+        let mut input = CreateCredential::new(&storage_id, value.into_value());
         input.label = label;
         let persistence = self.create_credential(input).await;
+        if let Ok(created) = &persistence {
+            for id in previous.iter().filter(|id| *id != &created.id) {
+                let _ = self.store.remove(id).await;
+            }
+        }
         let settled = self.now();
         let terminal = Terminal {
             status: if persistence.is_ok() {

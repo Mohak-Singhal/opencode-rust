@@ -86,6 +86,16 @@ impl std::fmt::Debug for AuthorizeResult {
     }
 }
 
+/// `OAuthImplementation.identity`: a sign-in shared with other integrations,
+/// stored once under its own integration and listed by each of them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SharedIdentity {
+    /// Integration holding the shared credentials (`identity:<id>`).
+    pub integration_id: String,
+    /// Display name shown on the connection (`experimental.identity`).
+    pub name: String,
+}
+
 /// `OAuthImplementation`: one OAuth method of an integration.
 #[async_trait]
 pub trait OAuthMethod: Send + Sync + 'static {
@@ -114,6 +124,18 @@ pub trait OAuthMethod: Send + Sync + 'static {
     }
     /// Label for a newly connected credential.
     fn label(&self, _value: &OAuthValue) -> Option<String> {
+        None
+    }
+    /// The shared sign-in this method offers, when its credentials live under
+    /// another integration (2.5.1 identities).
+    fn shared_identity(&self) -> Option<SharedIdentity> {
+        None
+    }
+    /// A problem with a shared sign-in's saved credential, shown on its connection.
+    fn shared_status(
+        &self,
+        _value: &crate::credentials::CredentialValue,
+    ) -> Option<super::connections::ConnectionStatus> {
         None
     }
 }

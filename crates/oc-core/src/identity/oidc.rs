@@ -252,6 +252,53 @@ impl IdentityService {
         to_credential(identity, current, &tokens)
     }
 
+    /// The issuer's discovery document, issuer-matched (`discover` in oidc.ts).
+    pub(crate) async fn discover_metadata(&self, identity: &IdentityInfo) -> Result<Value, String> {
+        let IdentityInfo::Oidc { issuer, name, .. } = identity else {
+            unreachable!()
+        };
+        let url = format!(
+            "{}/.well-known/openid-configuration",
+            issuer.trim_end_matches('/')
+        );
+        let fail = || format!("No OpenID configuration found for {name} at {issuer}");
+        let response = self
+            .http
+            .get(&url)
+            .header("Accept", "application/json")
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|_| fail())?;
+        if !response.status().is_success() {
+            return Err(fail());
+        }
+        let body: Value = response.json().await.map_err(|_| fail())?;
+        let found = body
+            .get("issuer")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if found.trim_end_matches('/') != issuer.trim_end_matches('/') {
+            return Err(fail());
+        }
+        Ok(body)
+    }
+
+    /// `IdentityOidc.refresh` for the OAuth method: a rejected refresh fails
+    /// with the IdP's reason; the credential invalidation itself is the
+    /// identity service's, on its token path.
+    pub(crate) async fn refresh_for_method(
+        &self,
+        identity: &IdentityInfo,
+        current: &OAuthValue,
+    ) -> Result<OAuthValue, String> {
+        self.refresh_oidc(identity, current)
+            .await
+            .map_err(|e| match e {
+                RefreshFailure::Rejected(reason) | RefreshFailure::Failed(reason) => reason,
+            })
+    }
+
     async fn discover_token_endpoint(&self, identity: &IdentityInfo) -> Result<String, String> {
         let IdentityInfo::Oidc { issuer, name, .. } = identity else {
             unreachable!()
@@ -293,7 +340,7 @@ impl IdentityService {
     }
 }
 
-fn to_credential(
+pub(super) fn to_credential(
     identity: &IdentityInfo,
     previous: &OAuthValue,
     tokens: &Value,

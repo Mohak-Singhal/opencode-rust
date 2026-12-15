@@ -24,7 +24,9 @@ impl Integrations {
             return Ok(None);
         };
         let saved = self.store.list(id).await.map_err(defect)?;
-        let connections = self.resolve_connections(&methods, &saved);
+        let all = self.store.all().await.map_err(defect)?;
+        let shared = self.shared_groups(id, Some(&all));
+        let connections = self.resolve_connections(&methods, &saved, &shared);
         Ok(Some(self.project(&reference, methods, connections)))
     }
 
@@ -45,7 +47,8 @@ impl Integrations {
                     .filter(|c| c.integration_id == reference.id)
                     .cloned()
                     .collect();
-                let connections = self.resolve_connections(&methods, &saved);
+                let shared = self.shared_groups(&reference.id, Some(&all));
+                let connections = self.resolve_connections(&methods, &saved, &shared);
                 self.project(&reference, methods, connections)
             })
             .collect();
@@ -59,8 +62,10 @@ impl Integrations {
     pub async fn active(&self, id: &str) -> Result<Option<ConnectionInfo>, IntegrationError> {
         let methods = self.methods(id);
         let saved = self.store.list(id).await.map_err(defect)?;
+        let all = self.store.all().await.map_err(defect)?;
+        let shared = self.shared_groups(id, Some(&all));
         Ok(self
-            .resolve_connections(&methods, &saved)
+            .resolve_connections(&methods, &saved, &shared)
             .into_iter()
             .next())
     }

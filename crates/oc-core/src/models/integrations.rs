@@ -115,6 +115,7 @@ impl Models {
             litellm_enabled: oc_config::flag::enabled(entries, "litellm"),
         };
         crate::integrations::register(integrations, &environment);
+        self.register_identity_methods(state, integrations, entries);
         state.oauth.call_once(|| {
             // chatgpt.ts:218-237: the saved client of the `openai` integration's active connection.
             let chatgpt_client_id = oc_ai::credentials::flows::chatgpt::active_connection_client_id(
@@ -133,6 +134,62 @@ impl Models {
                 },
             );
         });
+    }
+
+    /// `opencode.config.identity`: a provider that uses an OIDC identity
+    /// offers "Sign in with <identity>" first among its methods (2.5.1).
+    /// Re-registered on every build; stale registrations are removed.
+    fn register_identity_methods(
+        &self,
+        state: &Arc<LocationIntegrations>,
+        integrations: &Arc<Integrations>,
+        entries: &[oc_config::schema::Entry],
+    ) {
+        let mut current: Vec<(String, String)> = Vec::new();
+        if oc_config::flag::enabled(entries, "identities") {
+            let identities = crate::identity::configured(entries);
+            let mut by_provider: std::collections::HashMap<String, (String, Option<String>)> =
+                std::collections::HashMap::new();
+            for (provider_id, provider) in oc_config::fold::configured_providers(entries) {
+                if let Some(named) = &provider.identity {
+                    by_provider.insert(provider_id.clone(), (named.clone(), provider.name.clone()));
+                }
+            }
+            let mut provider_ids: Vec<String> = by_provider.keys().cloned().collect();
+            provider_ids.sort();
+            for provider_id in provider_ids {
+                let (named, _provider_name) = &by_provider[&provider_id];
+                let Some(info) = identities.get(named) else {
+                    continue;
+                };
+                if !matches!(info, oc_config::schema::IdentityInfo::Oidc { .. }) {
+                    continue;
+                }
+                integrations.register_oauth_first(Arc::new(
+                    crate::identity::IdentityOidcMethod::new(
+                        &provider_id,
+                        named,
+                        info.clone(),
+                        self.identities.clone(),
+                    ),
+                ));
+                current.push((provider_id, format!("identity:{named}")));
+            }
+        }
+        let mut previous = state.identity_methods.lock();
+        for (provider_id, method_id) in previous.iter() {
+            if !current.contains(&(provider_id.clone(), method_id.clone())) {
+                integrations.remove_method(
+                    provider_id,
+                    &oc_ai::credentials::integration::Method::Oauth {
+                        id: method_id.clone(),
+                        label: String::new(),
+                        form: None,
+                    },
+                );
+            }
+        }
+        *previous = current;
     }
 
     /// The ChatGPT plugin's startup migration (chatgpt.ts): token-sharing credentials saved under

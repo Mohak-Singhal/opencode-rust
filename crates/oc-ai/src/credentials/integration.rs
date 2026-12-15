@@ -26,7 +26,9 @@ pub use connections::{
     ConnectionInfo, ConnectionStatus, IntegrationInfo, IntegrationRef, connection_key,
 };
 pub use methods::{Method, OAuthMethodInfo};
-pub use oauth::{AttemptMode, AuthorizeResult, OAuthCallback, OAuthMethod, SubmitFn};
+pub use oauth::{
+    AttemptMode, AuthorizeResult, OAuthCallback, OAuthMethod, SharedIdentity, SubmitFn,
+};
 
 /// Pending attempt lifetime (`attemptLifetime`).
 pub const ATTEMPT_LIFETIME_MS: u64 = 10 * 60_000;
@@ -409,6 +411,26 @@ impl Integrations {
         self.changed();
     }
 
+    /// Like [`Integrations::register_oauth`], but a new method goes first
+    /// (upstream's `method.update(..., { first: true })` for identity sign-ins).
+    pub fn register_oauth_first(&self, implementation: Arc<dyn OAuthMethod>) {
+        let integration_id = implementation.integration_id();
+        let info = implementation.info();
+        let method = info.method();
+        {
+            let mut registry = self.registry.write();
+            let entry = registry
+                .entry(integration_id.clone())
+                .or_insert_with(|| Entry::new(&integration_id));
+            match entry.methods.iter().position(|m| m.same_slot(&method)) {
+                Some(index) => entry.methods[index] = method,
+                None => entry.methods.insert(0, method),
+            }
+            entry.oauth.insert(info.id, implementation);
+        }
+        self.changed();
+    }
+
     pub fn remove_method(&self, integration_id: &str, method: &Method) {
         {
             let mut registry = self.registry.write();
@@ -430,26 +452,97 @@ impl Integrations {
         integration_id: &str,
         method_id: &str,
     ) -> Option<Arc<dyn OAuthMethod>> {
-        self.registry
-            .read()
+        let registry = self.registry.read();
+        if let Some(found) = registry
             .get(integration_id)
             .and_then(|e| e.oauth.get(method_id).cloned())
+        {
+            return Some(found);
+        }
+        // `implementationFor`: the shared sign-in whose credentials live under
+        // `integration_id`, offered by some other integration.
+        registry
+            .values()
+            .find_map(|entry| {
+                entry.oauth.values().find(|implementation| {
+                    implementation
+                        .shared_identity()
+                        .is_some_and(|shared| shared.integration_id == integration_id)
+                })
+            })
+            .cloned()
+    }
+
+    /// The shared sign-ins an integration's methods offer (`sharedSignIns`),
+    /// with their saved credentials from `all` (or a fresh store listing).
+    fn shared_groups(
+        &self,
+        integration_id: &str,
+        saved_all: Option<&[Credential]>,
+    ) -> Vec<super::integration::connections::SharedGroup> {
+        let implementations: Vec<Arc<dyn OAuthMethod>> = self
+            .registry
+            .read()
+            .get(integration_id)
+            .map(|e| e.oauth.values().cloned().collect())
+            .unwrap_or_default();
+        let mut groups = Vec::new();
+        for implementation in implementations {
+            let Some(shared) = implementation.shared_identity() else {
+                continue;
+            };
+            let saved: Vec<Credential> = match saved_all {
+                Some(all) => all
+                    .iter()
+                    .filter(|c| c.integration_id == shared.integration_id)
+                    .cloned()
+                    .collect(),
+                None => Vec::new(),
+            };
+            let statuses = saved
+                .iter()
+                .map(|c| implementation.shared_status(&c.value))
+                .collect();
+            groups.push(super::integration::connections::SharedGroup {
+                name: shared.name,
+                saved,
+                statuses,
+            });
+        }
+        groups
     }
 
     // ---- projection ------------------------------------------------------------------------
 
-    /// Stored credentials (newest selection first) then env connections whose variable is set.
-    fn resolve_connections(&self, methods: &[Method], saved: &[Credential]) -> Vec<ConnectionInfo> {
-        let mut out: Vec<ConnectionInfo> = saved
-            .iter()
-            .rev()
-            .map(|c| ConnectionInfo::Credential {
-                id: c.id.clone(),
-                label: c.label.clone(),
-                method: c.value.kind().into(),
-                status: None,
-            })
-            .collect();
+    /// Shared sign-ins first (newest first within each group), then stored
+    /// credentials, then env connections whose variable is set.
+    fn resolve_connections(
+        &self,
+        methods: &[Method],
+        saved: &[Credential],
+        shared: &[super::integration::connections::SharedGroup],
+    ) -> Vec<ConnectionInfo> {
+        let mut out: Vec<ConnectionInfo> = Vec::new();
+        for group in shared {
+            for (index, credential) in group.saved.iter().enumerate().rev() {
+                out.push(ConnectionInfo::Credential {
+                    id: credential.id.clone(),
+                    label: credential.label.clone(),
+                    method: credential.value.kind().into(),
+                    status: group.statuses.get(index).cloned().flatten(),
+                    experimental: Some(super::integration::connections::ConnectionExperimental {
+                        identity: Some(group.name.clone()),
+                    }),
+                });
+            }
+        }
+        out.extend(saved.iter().rev().map(|c| ConnectionInfo::Credential {
+            id: c.id.clone(),
+            label: c.label.clone(),
+            method: c.value.kind().into(),
+            status: None,
+            experimental: None,
+        }));
         for method in methods {
             if let Method::Env { names } = method {
                 for name in names {
@@ -491,12 +584,17 @@ impl Integrations {
                         None => connection,
                         Some(status) => match connection {
                             ConnectionInfo::Credential {
-                                id, label, method, ..
+                                id,
+                                label,
+                                method,
+                                experimental,
+                                ..
                             } => ConnectionInfo::Credential {
                                 id,
                                 label,
                                 method,
                                 status: Some(status),
+                                experimental,
                             },
                             ConnectionInfo::Env { name, .. } => ConnectionInfo::Env {
                                 name,
@@ -513,4 +611,95 @@ impl Integrations {
 /// `String.prototype.localeCompare` (see [`oc_schema::collate`]).
 pub fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
     oc_schema::collate::locale_compare(a, b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::credentials::store::{CreateCredential, CredentialStore, MemoryCredentialStore};
+    use crate::credentials::{CredentialValue, form::FormAnswer};
+    use async_trait::async_trait;
+    use tokio_util::sync::CancellationToken;
+
+    struct FakeShared;
+
+    #[async_trait]
+    impl OAuthMethod for FakeShared {
+        fn integration_id(&self) -> String {
+            "acme-gateway".into()
+        }
+        fn info(&self) -> OAuthMethodInfo {
+            OAuthMethodInfo::new("identity:acme", "Sign in with Acme SSO")
+        }
+        async fn authorize(
+            &self,
+            _answer: FormAnswer,
+            _scope: CancellationToken,
+        ) -> FlowResult<AuthorizeResult> {
+            unreachable!()
+        }
+        fn shared_identity(&self) -> Option<SharedIdentity> {
+            Some(SharedIdentity {
+                integration_id: "identity:acme".into(),
+                name: "Acme SSO".into(),
+            })
+        }
+        fn shared_status(&self, _value: &CredentialValue) -> Option<ConnectionStatus> {
+            Some(ConnectionStatus::needs_auth("The sign-in expired", None))
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_sign_in_lists_first_with_experimental() {
+        let store = MemoryCredentialStore::shared();
+        let integrations = Integrations::new(store.clone());
+        integrations.register_oauth_first(Arc::new(FakeShared));
+        let shared = store
+            .create(CreateCredential::new(
+                "identity:acme",
+                CredentialValue::Oauth {
+                    method_id: "oidc".into(),
+                    refresh: "r".into(),
+                    access: "a".into(),
+                    expires: 1,
+                    metadata: None,
+                },
+            ))
+            .await
+            .unwrap();
+        store
+            .create(CreateCredential::new(
+                "acme-gateway",
+                CredentialValue::Key {
+                    key: "own-key".into(),
+                    metadata: None,
+                },
+            ))
+            .await
+            .unwrap();
+
+        let info = integrations.get("acme-gateway").await.unwrap().unwrap();
+        assert_eq!(info.connections.len(), 2);
+        let ConnectionInfo::Credential {
+            id,
+            status,
+            experimental,
+            ..
+        } = &info.connections[0]
+        else {
+            panic!("shared connection first");
+        };
+        assert_eq!(id, &shared.id);
+        assert_eq!(
+            experimental.as_ref().and_then(|e| e.identity.as_deref()),
+            Some("Acme SSO")
+        );
+        assert_eq!(status.as_ref().unwrap().message, "The sign-in expired");
+        // The shared sign-in is the active connection.
+        let active = integrations.active("acme-gateway").await.unwrap().unwrap();
+        assert_eq!(active.key(), format!("credential:{}", shared.id));
+        // Serialized shape carries experimental.identity.
+        let json = info.connections[0].to_json();
+        assert_eq!(json["experimental"]["identity"], "Acme SSO");
+    }
 }

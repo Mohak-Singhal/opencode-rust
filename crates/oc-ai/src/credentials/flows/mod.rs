@@ -59,7 +59,7 @@ pub(crate) async fn sleep_ms(ms: u64) {
 
 /// A redirect received by a loopback server whose HTTP response is sent after the token exchange. A pasted redirect
 /// has no pending browser request to answer.
-pub(crate) struct Received<T> {
+pub struct Received<T> {
     pub value: T,
     pub responder: Option<oneshot::Sender<Response>>,
 }
@@ -81,13 +81,13 @@ impl<T> Received<T> {
 }
 
 /// Awaits a deferred loopback result; a closed server (cancelled scope) fails the attempt.
-pub(crate) async fn await_deferred<T>(rx: oneshot::Receiver<FlowResult<T>>) -> FlowResult<T> {
+pub async fn await_deferred<T>(rx: oneshot::Receiver<FlowResult<T>>) -> FlowResult<T> {
     rx.await
         .unwrap_or_else(|_| Err(FlowError::new("OAuth callback server closed")))
 }
 
 /// Binds a loopback listener, mapping `EADDRINUSE` to `in_use` when given.
-pub(crate) async fn bind(
+pub async fn bind(
     host: &str,
     port: u16,
     in_use: Option<String>,

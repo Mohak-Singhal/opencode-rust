@@ -75,6 +75,9 @@ struct LocationIntegrations {
     /// The config entries of the last catalog build, for per-request identity
     /// resolution (`ModelResolver.prepare` reads config on every resolve).
     entries: parking_lot::RwLock<Vec<oc_config::schema::Entry>>,
+    /// Identity sign-in methods registered by the last build
+    /// (`(provider integration, method id)`), for stale cleanup on rebuild.
+    identity_methods: parking_lot::Mutex<Vec<(String, String)>>,
     /// Catalog builds of the location (for tests: a cached catalog is not rebuilt).
     builds: std::sync::atomic::AtomicU64,
     /// The OpenAI provider plugins' loaded state: the `openai` active connection's key and how it
@@ -93,6 +96,7 @@ impl LocationIntegrations {
             catalog: parking_lot::Mutex::new(None),
             building: tokio::sync::Mutex::new(()),
             entries: parking_lot::RwLock::new(Vec::new()),
+            identity_methods: parking_lot::Mutex::new(Vec::new()),
             builds: std::sync::atomic::AtomicU64::new(0),
             openai: parking_lot::Mutex::new(None),
             announced: parking_lot::Mutex::new(None),

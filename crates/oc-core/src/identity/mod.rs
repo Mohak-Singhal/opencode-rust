@@ -3,6 +3,8 @@
 //! MCP servers send as bearer credentials. Resolution is per request and
 //! fail-closed: no fallback to any other credential.
 
+pub use authorize::IdentityOidcMethod;
+mod authorize;
 mod command;
 mod oidc;
 
@@ -186,7 +188,7 @@ fn invalidated(value: &OAuthValue) -> OAuthValue {
     }
 }
 
-fn jwt_claims(jwt: &str) -> Option<Map<String, Value>> {
+pub(crate) fn jwt_claims(jwt: &str) -> Option<Map<String, Value>> {
     let segment = jwt.split('.').nth(1)?;
     let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(segment)
@@ -220,7 +222,7 @@ fn oauth_value(value: &CredentialValue) -> Option<OAuthValue> {
     }
 }
 
-enum RefreshFailure {
+pub(super) enum RefreshFailure {
     Rejected(String),
     Failed(String),
 }

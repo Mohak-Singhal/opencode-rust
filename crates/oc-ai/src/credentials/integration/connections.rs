@@ -25,6 +25,23 @@ impl ConnectionStatus {
     }
 }
 
+/// `Connection.CredentialInfo.experimental` (2.5.1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConnectionExperimental {
+    /// The identity this sign-in belongs to, shared by every provider and MCP
+    /// server that uses it, so removing it signs all of them out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+}
+
+/// One shared sign-in group (`resolveConnections`' `shared` entries).
+pub struct SharedGroup {
+    pub name: String,
+    pub saved: Vec<crate::credentials::Credential>,
+    /// Per-saved-credential status from the offering implementation.
+    pub statuses: Vec<Option<ConnectionStatus>>,
+}
+
 /// `Connection.Info`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -36,6 +53,9 @@ pub enum ConnectionInfo {
         method: String,
         #[serde(default)]
         status: Option<ConnectionStatus>,
+        /// The identity this sign-in belongs to (2.5.1), for shared sign-ins.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        experimental: Option<ConnectionExperimental>,
     },
     Env {
         name: String,
@@ -56,12 +76,17 @@ impl ConnectionInfo {
     pub(super) fn without_status(&self) -> Self {
         match self {
             Self::Credential {
-                id, label, method, ..
+                id,
+                label,
+                method,
+                experimental,
+                ..
             } => Self::Credential {
                 id: id.clone(),
                 label: label.clone(),
                 method: method.clone(),
                 status: None,
+                experimental: experimental.clone(),
             },
             Self::Env { name, .. } => Self::Env {
                 name: name.clone(),
@@ -78,11 +103,18 @@ impl ConnectionInfo {
                 label,
                 method,
                 status,
+                experimental,
             } => {
                 out.insert("type".into(), json!("credential"));
                 out.insert("id".into(), json!(id));
                 out.insert("label".into(), json!(label));
                 out.insert("method".into(), json!(method));
+                if let Some(experimental) = experimental {
+                    out.insert(
+                        "experimental".into(),
+                        serde_json::to_value(experimental).unwrap_or(Value::Null),
+                    );
+                }
                 status
             }
             Self::Env { name, status } => {
