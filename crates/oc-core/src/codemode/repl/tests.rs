@@ -1026,3 +1026,120 @@ async fn codemode_repl_eviction_primary_busy_and_location_retag() {
     assert!(!svc.is_warm("ses_primary"));
     assert!(svc.is_warm("ses_busy"));
 }
+
+/// Upstream epoch guard (5ddb4ca83c): `forget` bumps the lock epoch, so a cell that was
+/// in flight across the forget must not persist its commit over the forgotten state.
+#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn codemode_repl_forget_mid_cell_blocks_commit() {
+    use tokio::sync::Notify;
+
+    struct WaitHost {
+        entered: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+    impl Host for WaitHost {
+        fn call(
+            &self,
+            path: &str,
+            _input: Option<Json>,
+        ) -> BoxFuture<'static, Result<Option<Json>, ToolCallError>> {
+            let entered = self.entered.clone();
+            let release = self.release.clone();
+            let path = path.to_string();
+            Box::pin(async move {
+                if path != "wait" {
+                    return Err(ToolCallError::failure("unknown tool"));
+                }
+                entered.notify_one();
+                release.notified().await;
+                Ok(Some(json!({"value": 42})))
+            })
+        }
+    }
+
+    let t = test_db();
+    let svc = ReplService::new(t.db.clone());
+    seed_session(&t.db, "ses_epoch");
+    insert_message(&t.db, "ses_epoch", "msg_epoch", 1);
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let rt = Arc::new(
+        CodeMode::new(
+            vec![ToolEntry::Tool(Box::new(
+                ToolDef::new("wait", "block", json!({"type": "object", "properties": {}}))
+                    .with_output(
+                        json!({"type": "object", "properties": {"value": {"type": "number"}}}),
+                    )
+                    .with_idempotent(true),
+            ))],
+            Arc::new(WaitHost {
+                entered: entered.clone(),
+                release: release.clone(),
+            }),
+            vec![],
+            ExecutionLimits::default(),
+        )
+        .unwrap(),
+    );
+    let cell_svc = svc.clone();
+    let cell_rt = rt.clone();
+    let cell = tokio::spawn(async move {
+        cell_svc
+            .run_cell(
+                "ses_epoch",
+                Some("msg_epoch"),
+                "epoch_run",
+                "full:plain",
+                false,
+                None,
+                cell_rt,
+                "const x = await tools.wait(); x.value",
+                &[],
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), entered.notified())
+        .await
+        .expect("cell reaches its wait");
+    svc.forget("ses_epoch");
+    release.notify_one();
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), cell)
+        .await
+        .expect("cell settles after forget")
+        .unwrap();
+    assert_eq!(value(&outcome), json!(42), "cell result still delivered");
+    let rows: i64 =
+        t.db.with(|c| {
+            c.query_row(
+                "SELECT COUNT(*) FROM codemode_repl_session WHERE session_id = 'ses_epoch'",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(rows, 0, "forgotten cell's commit must not persist");
+
+    // A fresh cell afterwards commits normally under the new entry's epoch.
+    let r = cell_msg(
+        &svc,
+        "ses_epoch",
+        Some("msg_epoch"),
+        "epoch_after",
+        &rt,
+        "const y = 1; y",
+        &[],
+    );
+    assert_eq!(value(&r), json!(1));
+    let rows: i64 =
+        t.db.with(|c| {
+            c.query_row(
+                "SELECT COUNT(*) FROM codemode_repl_session WHERE session_id = 'ses_epoch'",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(rows, 1, "post-forget cell persists under the fresh epoch");
+}

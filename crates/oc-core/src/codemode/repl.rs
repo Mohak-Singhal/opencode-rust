@@ -224,6 +224,9 @@ struct EntryState {
     subagent: bool,
     active_runs: HashSet<String>,
     busy: bool,
+    /// Invalidated by `forget` and blob failures (upstream entry epoch): a cell that
+    /// captured an older epoch must not persist its commit.
+    epoch: u64,
 }
 
 struct Entry {
@@ -264,6 +267,7 @@ impl Entry {
                 subagent: false,
                 active_runs: HashSet::new(),
                 busy: false,
+                epoch: 0,
             }),
         }
     }
@@ -570,10 +574,17 @@ impl ReplService {
 
     /// Drops the warm in-memory interpreter without touching persisted state.
     pub fn forget(&self, session_id: &str) {
-        if let Some(entry) = self.entries.lock().remove(session_id)
-            && let Some(handle) = entry.state.lock().handle.take()
-        {
-            forget_handle(handle, entry.cancel.clone());
+        if let Some(entry) = self.entries.lock().remove(session_id) {
+            // Upstream `forget`: bump the epoch so a cell still in flight cannot persist
+            // its commit over the forgotten state when it lands.
+            let handle = {
+                let mut st = entry.state.lock();
+                st.epoch += 1;
+                st.handle.take()
+            };
+            if let Some(handle) = handle {
+                forget_handle(handle, entry.cancel.clone());
+            }
         }
         self.background.lock().remove(session_id);
     }

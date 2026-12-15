@@ -172,6 +172,7 @@ impl ReplService {
     ) -> ExecResult {
         let backend = runtime.backend();
         entry.active_runs.lock().insert(run_id.to_string());
+        let mut captured_epoch = 0;
         let handle = {
             let mut st = entry.state.lock();
             let active_before = !st.active_runs.is_empty();
@@ -184,8 +185,10 @@ impl ReplService {
             if active_before && (st.runtime_id != runtime_id || st.mode_key != mode_key) {
                 Err("A Code Mode REPL cannot change runtime while a cell is active.".to_string())
             } else {
-                self.acquire_handle(entry, &mut st, session_id, runtime, runtime_id, mode_key)
-                    .map(|()| st.handle.as_ref().expect("acquired handle").clone())
+                let acquired =
+                    self.acquire_handle(entry, &mut st, session_id, runtime, runtime_id, mode_key);
+                captured_epoch = st.epoch;
+                acquired.map(|()| st.handle.as_ref().expect("acquired handle").clone())
             }
         };
         let outcome = handle.as_ref().map_err(Clone::clone).and_then(|handle| {
@@ -206,9 +209,15 @@ impl ReplService {
         st.busy = !st.active_runs.is_empty();
         st.last_used_ms = now_ms();
         match outcome {
-            Ok(outcome) if st.active_runs.is_empty() => {
-                self.commit_outcome(entry, &mut st, session_id, message_id, outcome, cancel)
-            }
+            Ok(outcome) if st.active_runs.is_empty() => self.commit_outcome(
+                entry,
+                &mut st,
+                session_id,
+                message_id,
+                outcome,
+                cancel,
+                captured_epoch,
+            ),
             Ok(outcome) => outcome.result,
             Err(error) => {
                 if st.active_runs.is_empty()
@@ -355,6 +364,8 @@ impl ReplService {
         handle.eval_cell(run_id, code, bindings, cancelled)
     }
 
+    // reason: each parameter is an independent input; a parameter struct would only rename them.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn commit_outcome(
         &self,
         entry: &Entry,
@@ -363,8 +374,14 @@ impl ReplService {
         message_id: Option<&str>,
         outcome: CellOutcome,
         _cancel: Option<CancellationToken>,
+        captured_epoch: u64,
     ) -> ExecResult {
         let result = outcome.result;
+        // Upstream commit guard: a `forget` (or sibling blob failure) bumped the epoch
+        // while this cell ran — its snapshot must not overwrite the newer state.
+        if st.epoch != captured_epoch {
+            return result;
+        }
         // Commit (upstream commitEntry): skip the empty first cell, spill cold
         // bindings, then snapshot + save in one transaction.
         let has_user_bindings = outcome
@@ -404,6 +421,9 @@ impl ReplService {
                 entry.cancel.clone(),
             )
         {
+            // Upstream blob-failure invalidation: bump the epoch so sibling in-flight
+            // commits cannot persist over the failed spill.
+            st.epoch += 1;
             tracing::warn!(sessionID = session_id, "REPL unload failed: {e}");
             return result;
         }
