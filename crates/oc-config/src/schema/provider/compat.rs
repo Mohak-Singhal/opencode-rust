@@ -7,9 +7,7 @@ use serde_json::{Number, Value};
 
 use crate::decode::{Decode, finite, int, literal, opt, opt_with, record, req, req_with};
 
-use super::super::{
-    CacheFormat, FreeformFormat, JsonRecord, MaxTokensField, StringRecord,
-};
+use super::super::{CacheFormat, FreeformFormat, JsonRecord, MaxTokensField, StringRecord};
 use super::VariantSettings;
 
 /// `Model.Compatibility`
