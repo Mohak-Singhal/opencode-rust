@@ -374,6 +374,10 @@ impl App {
         }
         let rw: usize = right.iter().map(|x| x.width()).sum();
         if let Some(label) = location {
+            // Upstream's measured location slot varies by mode/run (managed capture:
+            // elided at ~40 cols with gap 2; standalone capture: full label with gap 4 —
+            // its onSizeChange width signal races first layout). Reserve the deterministic
+            // flex remainder (gap 2), matching the managed-mode capture.
             let room = width.saturating_sub(rw + if rw > 0 { 2 } else { 0 });
             left.push(s(locale::truncate_file_path(&label, room), t.text.muted));
         }

@@ -73,9 +73,12 @@ impl App {
 
     pub fn agent_colors(&self) -> HashMap<String, Rgba> {
         let t = self.theme();
+        // Upstream `colors()`: the new-designs palette keeps its vivid accent at 400;
+        // at 200 it is a muted tint (prompt border captures show the difference).
+        let step = if self.config.new_designs() { 400 } else { 200 };
         let mut colors: Vec<Rgba> = Vec::new();
         for i in 0..t.categorical.len() {
-            let c = t.categorical(i, 200);
+            let c = t.categorical(i, step);
             if !colors.iter().any(|x| x.same_value(&c)) {
                 colors.push(c);
             }
@@ -107,7 +110,7 @@ impl App {
         if t.categorical.is_empty() {
             t.text.base
         } else {
-            t.categorical(0, 200)
+            t.categorical(0, if self.config.new_designs() { 400 } else { 200 })
         }
     }
 
