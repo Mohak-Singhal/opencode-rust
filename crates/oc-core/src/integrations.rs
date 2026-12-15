@@ -32,6 +32,12 @@ pub struct Environment {
     pub settings: HashMap<String, Map<String, Value>>,
     /// Whether the Azure CLI (`az`) is on `PATH` (`which("az")`).
     pub azure_cli: bool,
+    /// HTTP context for OAuth flows registered per catalog build (LiteLLM's
+    /// browser sign-in needs a no-redirect client of its own).
+    pub flow_ctx: oc_ai::credentials::http::FlowContext,
+    /// Whether the `litellm` flag is on at this location (registration is
+    /// skipped entirely when off, upstream test 9).
+    pub litellm_enabled: bool,
 }
 
 impl Environment {
@@ -120,6 +126,11 @@ pub fn register(integrations: &Integrations, environment: &Environment) {
 
     // opencode.provider.google.vertex (google-vertex.ts:116-160)
     register_vertex(integrations, environment);
+
+    // opencode.provider.litellm (litellm.ts): browser SSO + API key + env
+    // methods, registered per build because the preset base URL (which
+    // suppresses the form) is config-derived.
+    register_litellm(integrations, environment);
 
     // opencode.provider.neon (neon.ts:7-10)
     integrations.register_method("neon", env(&["NEON_AI_GATEWAY_TOKEN"]));
@@ -277,6 +288,37 @@ fn register_cloudflare_workers(integrations: &Integrations, environment: &Enviro
 }
 
 /// opencode.provider.google.vertex (google-vertex.ts:116-160)
+/// `opencode.provider.litellm`: OAuth impl first (so slot order is
+/// oauth, key, env), then the key and env methods. The baseURL form is
+/// suppressed when a preset root exists (config settings or env).
+fn register_litellm(integrations: &Integrations, environment: &Environment) {
+    if !environment.litellm_enabled {
+        return;
+    }
+    use oc_ai::credentials::flows::litellm;
+    let preset = litellm::resolve_root(
+        environment
+            .settings
+            .get("litellm")
+            .and_then(|settings| settings.get("baseURL"))
+            .and_then(Value::as_str),
+    )
+    .or_else(litellm::env_root);
+    integrations.register_oauth(Arc::new(oc_ai::credentials::flows::LiteLLMBrowser::new(
+        environment.flow_ctx.clone(),
+        preset.clone(),
+    )));
+    integrations.update("litellm", |r| r.name = "LiteLLM".into());
+    integrations.register_method(
+        "litellm",
+        key(
+            Some("LiteLLM API key"),
+            preset.is_none().then(litellm::base_url_form),
+        ),
+    );
+    integrations.register_method("litellm", env(litellm::KEY_ENV));
+}
+
 fn register_vertex(integrations: &Integrations, environment: &Environment) {
     let (projects, locations) = vertex_choices(environment);
     let mut project = json!({

@@ -84,7 +84,7 @@ impl Models {
                     state.integrations.register_method(&spec.id, method(m));
                 }
             }
-            self.register_builtin_integrations(&state, &snapshots, &[]);
+            self.register_builtin_integrations(&state, &snapshots, &[], &[]);
         }
         state.integrations.clone()
     }
@@ -96,6 +96,7 @@ impl Models {
         state: &Arc<LocationIntegrations>,
         snapshots: &[catalog::models_dev::Snapshot],
         sections: &[Value],
+        entries: &[oc_config::schema::Entry],
     ) {
         let integrations = &state.integrations;
         let initial = snapshots.iter().filter_map(|s| {
@@ -109,6 +110,8 @@ impl Models {
             home: crate::integrations::global_home(),
             settings: crate::integrations::settings(initial, sections),
             azure_cli: which::which("az").is_ok(),
+            flow_ctx: oc_ai::credentials::http::FlowContext::new(self.user_agent.clone()),
+            litellm_enabled: oc_config::flag::enabled(entries, "litellm"),
         };
         crate::integrations::register(integrations, &environment);
         state.oauth.call_once(|| {

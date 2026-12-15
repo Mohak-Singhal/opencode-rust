@@ -82,6 +82,10 @@ pub struct Experimental {
     /// Flag: the full Code Mode work in progress.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub full_codemode: Option<bool>,
+    /// Flag: Code Mode REPL persistence across execute calls (2.5.1: on by
+    /// default in local/dev builds; still requires `full_codemode`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codemode_repl: Option<bool>,
     /// Flag: Code Mode `agent()` and `llm()` APIs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codemode_agents: Option<bool>,
@@ -118,6 +122,18 @@ pub struct Experimental {
     /// Flag: write-only environment secrets (2.5.1; opt-in only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub env_secrets: Option<bool>,
+    /// Flag: LiteLLM provider with SSO sign-in and model discovery (2.5.1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub litellm: Option<bool>,
+    /// Flag: company identities for providers and remote MCP servers (2.5.1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identities: Option<bool>,
+    /// Flag: rich media in the TUI (2.5.1 registry entry).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rich_media: Option<bool>,
+    /// Flag: model promotions from models.dev in the model picker (2.5.1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_promotions: Option<bool>,
     /// Settings for the generate_video tool: `false` turns the tool off, `{model}` sets its preferred model
     /// (accepted; video generation is not ported yet).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -162,6 +178,13 @@ impl Experimental {
             "compaction_jobs" => self.compaction_jobs,
             "sqlite_fts" => self.sqlite_fts,
             "browser_stream_tunnel" => self.browser_stream_tunnel,
+            "mcp_apps" => self.mcp_apps,
+            "env_secrets" => self.env_secrets,
+            "litellm" => self.litellm,
+            "identities" => self.identities,
+            "rich_media" => self.rich_media,
+            "model_promotions" => self.model_promotions,
+            "codemode_repl" => self.codemode_repl,
             _ => None,
         }
     }
@@ -181,6 +204,7 @@ impl Decode for Experimental {
             recommended_api: opt(o, "recommended_api")?,
             model_speeds: opt(o, "model_speeds")?,
             full_codemode: opt(o, "full_codemode")?,
+            codemode_repl: opt(o, "codemode_repl")?,
             codemode_agents: opt(o, "codemode_agents")?,
             machines: opt(o, "machines")?,
             machine_relays: opt(o, "machine_relays")?,
@@ -193,6 +217,10 @@ impl Decode for Experimental {
             browser_stream_tunnel: opt(o, "browser_stream_tunnel")?,
             mcp_apps: opt(o, "mcp_apps")?,
             env_secrets: opt(o, "env_secrets")?,
+            litellm: opt(o, "litellm")?,
+            identities: opt(o, "identities")?,
+            rich_media: opt(o, "rich_media")?,
+            model_promotions: opt(o, "model_promotions")?,
             video_generate: opt(o, "video_generate")?,
             part_rows: opt(o, "part_rows")?,
             image_generate: opt(o, "image_generate")?,

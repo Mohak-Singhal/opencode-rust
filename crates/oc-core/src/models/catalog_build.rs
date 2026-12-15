@@ -73,7 +73,7 @@ impl Models {
         };
         let integrations = &state.integrations;
         register_specs(integrations, &dev_specs);
-        self.register_builtin_integrations(&state, &snapshots, &sections);
+        self.register_builtin_integrations(&state, &snapshots, &sections, entries);
         let (claude, local) = start_location_provider_plugins(&host, key, integrations).await;
         // Plugin `integration` transforms run between the internal plugins and the configured ones.
         if let (Some(host), Some(key)) = (&host, key) {

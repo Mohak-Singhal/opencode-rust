@@ -49,6 +49,8 @@ async fn matches_upstream_registrations() {
         home: home.clone(),
         settings: HashMap::new(),
         azure_cli: false,
+        flow_ctx: FlowContext::new("opencode/latest/test/opencode"),
+        litellm_enabled: false,
     };
     register(&integrations, &environment);
     register_oauth(
@@ -127,6 +129,56 @@ async fn matches_upstream_registrations() {
 }
 
 #[test]
+fn litellm_registration_shapes() {
+    let integrations = Integrations::new(Arc::new(MemoryCredentialStore::default()));
+    let home = std::env::temp_dir().join(format!("oc-integrations-litellm-{}", std::process::id()));
+    let base_form = json!([{
+        "key": "baseURL",
+        "pattern": "^https?://\\S+$",
+        "placeholder": "e.g. http://localhost:4000",
+        "required": true,
+        "title": "LiteLLM proxy URL",
+        "type": "string"
+    }]);
+    let environment = Environment {
+        env: Arc::new(|_: &str| None),
+        home: home.clone(),
+        settings: HashMap::new(),
+        azure_cli: false,
+        flow_ctx: FlowContext::new("opencode/latest/test/opencode"),
+        litellm_enabled: true,
+    };
+    register(&integrations, &environment);
+    assert_eq!(
+        methods(&integrations, "litellm"),
+        json!([
+            {"id": "browser", "type": "oauth", "label": "Sign in with LiteLLM", "form": base_form},
+            {"type": "key", "label": "LiteLLM API key", "form": base_form},
+            {"type": "env", "names": ["LITELLM_API_KEY", "LITELLM_PROXY_API_KEY"]}
+        ])
+    );
+    // A preset baseURL in provider settings suppresses both forms.
+    let mut settings = HashMap::new();
+    let mut litellm_settings = serde_json::Map::new();
+    litellm_settings.insert("baseURL".into(), json!("http://localhost:4000/v1"));
+    settings.insert("litellm".into(), litellm_settings);
+    let environment = Environment {
+        settings,
+        ..environment
+    };
+    register(&integrations, &environment);
+    assert_eq!(
+        methods(&integrations, "litellm"),
+        json!([
+            {"id": "browser", "type": "oauth", "label": "Sign in with LiteLLM"},
+            {"type": "key", "label": "LiteLLM API key"},
+            {"type": "env", "names": ["LITELLM_API_KEY", "LITELLM_PROXY_API_KEY"]}
+        ])
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
 fn aws_profiles_from_files() {
     let home = std::env::temp_dir().join(format!("oc-integrations-aws-{}", std::process::id()));
     std::fs::create_dir_all(home.join(".aws")).unwrap();
@@ -141,6 +193,8 @@ fn aws_profiles_from_files() {
         home: home.clone(),
         settings: HashMap::new(),
         azure_cli: false,
+        flow_ctx: FlowContext::new("opencode/latest/test/opencode"),
+        litellm_enabled: false,
     };
     assert_eq!(
         aws_profiles(&environment),
