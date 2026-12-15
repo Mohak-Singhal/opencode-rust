@@ -15,7 +15,7 @@ use super::{
 };
 use crate::codemode::repl::WarmHandle;
 use crate::codemode::repl::store::{
-    TrackedStore, delete_persisted_in_tx, forget_handle, format_matches_backend, load_row_db,
+    TrackedStore, delete_persisted_deferred, forget_handle, format_matches_backend, load_row_db,
     save_row_in_tx, spawn_warm_handle,
 };
 
@@ -58,7 +58,8 @@ impl ReplService {
                         // Mode/build mismatch: clear the stale snapshot before this cell.
                         let sid = session_id.to_string();
                         let _ = self.db.immediate(|c| {
-                            delete_persisted_in_tx(c, &sid).map_err(|e| anyhow::anyhow!(e))
+                            delete_persisted_deferred(c, Some(entry), &sid)
+                                .map_err(|e| anyhow::anyhow!(e))
                         });
                         (
                             None,
@@ -208,7 +209,7 @@ impl ReplService {
         entry.active_runs.lock().remove(run_id);
         st.busy = !st.active_runs.is_empty();
         st.last_used_ms = now_ms();
-        match outcome {
+        let result = match outcome {
             Ok(outcome) if st.active_runs.is_empty() => self.commit_outcome(
                 entry,
                 &mut st,
@@ -237,7 +238,12 @@ impl ReplService {
                     tool_calls: Vec::new(),
                 }
             }
+        };
+        drop(st);
+        if entry.active_runs.lock().is_empty() {
+            super::store::flush_pending_blob_deletes(&self.db, entry);
         }
+        result
     }
 
     pub(super) fn acquire_handle(

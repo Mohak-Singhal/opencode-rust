@@ -11,6 +11,7 @@ use oc_storage::Database;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value as Json, json};
 
+use super::entry::Entry;
 use super::{WarmHandle, compress, decompress};
 #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
 use oc_codemode::repl::BunReplSession;
@@ -335,6 +336,16 @@ pub(super) fn delete_orphan_blobs(conn: &Connection, hashes: &[String]) -> Resul
 /// Deletes the session row, its blob refs, and exclusively-owned blobs.
 /// Caller must already hold a transaction if atomicity with other writes matters.
 pub fn delete_persisted_in_tx(conn: &Connection, session_id: &str) -> Result<(), String> {
+    let released = delete_persisted_refs_in_tx(conn, session_id)?;
+    delete_orphan_blobs(conn, &released)
+}
+
+/// Deletes the session row and its blob refs; returns the released blob hashes
+/// (still present unless exclusively owned — caller decides when to delete them).
+pub(super) fn delete_persisted_refs_in_tx(
+    conn: &Connection,
+    session_id: &str,
+) -> Result<Vec<String>, String> {
     delete_suspended_session_in_tx(conn, session_id)?;
     delete_run_context_session_in_tx(conn, session_id)?;
     conn.execute(
@@ -359,7 +370,37 @@ pub fn delete_persisted_in_tx(conn: &Connection, session_id: &str) -> Result<(),
         params![session_id],
     )
     .map_err(|e| e.to_string())?;
-    delete_orphan_blobs(conn, &released)
+    Ok(released)
+}
+
+/// Deletes persisted state, deferring exclusively-owned blob deletion while
+/// sibling cells are live on `entry` (upstream `pendingCleanup`): a cell still
+/// in flight may fault a just-deleted blob mid-eval. Deferred hashes are
+/// flushed by `flush_pending_blob_deletes` when the last run settles.
+pub(super) fn delete_persisted_deferred(
+    conn: &Connection,
+    entry: Option<&Entry>,
+    session_id: &str,
+) -> Result<(), String> {
+    let released = delete_persisted_refs_in_tx(conn, session_id)?;
+    let busy = entry.is_some_and(|entry| !entry.active_runs.lock().is_empty());
+    match entry {
+        Some(entry) if busy => {
+            entry.pending_blob_deletes.lock().extend(released);
+            Ok(())
+        }
+        _ => delete_orphan_blobs(conn, &released),
+    }
+}
+
+/// Deletes deferred orphan blobs recorded on `entry` (no-op when none pending
+/// or when other sessions still reference the hashes).
+pub(super) fn flush_pending_blob_deletes(db: &Database, entry: &Entry) {
+    let hashes: Vec<String> = entry.pending_blob_deletes.lock().drain().collect();
+    if hashes.is_empty() {
+        return;
+    }
+    let _ = db.immediate(|c| delete_orphan_blobs(c, &hashes).map_err(|e| anyhow::anyhow!(e)));
 }
 
 // reason: each parameter is an independent input; a parameter struct would only rename them.

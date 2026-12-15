@@ -1333,3 +1333,91 @@ async fn codemode_repl_blob_failure_bumps_epoch_and_blocks_sibling_commit() {
         .unwrap();
     assert_eq!(dangling, 0, "every persisted blob ref resolves to a blob");
 }
+
+/// Deferred blob cleanup (upstream `pendingCleanup`): releasing persisted
+/// state while a sibling cell is live on the entry must not delete the
+/// exclusively-owned blobs out from under the sibling; deletion flushes when
+/// the last run settles.
+#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn codemode_repl_release_defers_blob_deletion_while_sibling_live() {
+    let t = test_db();
+    let svc = ReplService::new(t.db.clone());
+    seed_session(&t.db, "ses_defer");
+    insert_message(&t.db, "ses_defer", "msg_defer", 1);
+    let rt = Arc::new(
+        CodeMode::new(
+            vec![ToolEntry::Tool(Box::new(
+                ToolDef::new("wait", "block", json!({"type": "object", "properties": {}}))
+                    .with_output(
+                        json!({"type": "object", "properties": {"value": {"type": "number"}}}),
+                    )
+                    .with_idempotent(true),
+            ))],
+            Arc::new(PingHost),
+            vec![],
+            ExecutionLimits::default(),
+        )
+        .unwrap(),
+    );
+    let r = cell_msg(
+        &svc,
+        "ses_defer",
+        Some("msg_defer"),
+        "defer1",
+        &rt,
+        "var old = 'x'.repeat(600000); old.length",
+        &[],
+    );
+    assert_eq!(value(&r), json!(600000));
+    let hash: String =
+        t.db.with(|c| {
+            c.query_row(
+                "SELECT hash FROM codemode_repl_blob_ref WHERE session_id = 'ses_defer'",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .unwrap();
+    let blob_exists = |db: &Database| {
+        db.with(|c| {
+            c.query_row(
+                "SELECT COUNT(*) FROM codemode_repl_blob WHERE hash = ?1",
+                params![hash],
+                |r| r.get::<_, i64>(0),
+            )
+        })
+        .unwrap()
+    };
+    assert_eq!(blob_exists(&t.db), 1, "seed cell spills old to a blob");
+
+    // Simulate a sibling cell live on the entry across the release.
+    let entry = svc.entries.lock().get("ses_defer").cloned().unwrap();
+    entry.active_runs.lock().insert("ghost_sibling".to_string());
+    {
+        let mut st = entry.state.lock();
+        st.active_runs.insert("ghost_sibling".to_string());
+        st.busy = true;
+    }
+    svc.release_session("ses_defer");
+    let refs: i64 =
+        t.db.with(|c| {
+            c.query_row(
+                "SELECT COUNT(*) FROM codemode_repl_blob_ref WHERE session_id = 'ses_defer'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(refs, 0, "refs are deleted immediately");
+    assert_eq!(
+        blob_exists(&t.db),
+        1,
+        "blob deletion deferred while the sibling is live"
+    );
+
+    // Sibling settles: flush runs and the orphan blob is deleted.
+    entry.active_runs.lock().remove("ghost_sibling");
+    super::store::flush_pending_blob_deletes(&t.db, &entry);
+    assert_eq!(blob_exists(&t.db), 0, "deferred blob deleted after settle");
+}

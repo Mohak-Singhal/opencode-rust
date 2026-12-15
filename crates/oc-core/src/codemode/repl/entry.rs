@@ -45,6 +45,10 @@ pub(super) struct Entry {
     pub(super) suspend_lock: Mutex<()>,
     /// Caller-owned cancellation flag for the warm actor (execute_in sets it).
     pub(super) cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// Blob hashes whose deletion is deferred while sibling cells are live on
+    /// this entry (upstream `pendingCleanup`): a cell faulting a just-deleted
+    /// blob mid-flight must not fail. Flushed when the last run settles.
+    pub(super) pending_blob_deletes: Mutex<HashSet<String>>,
 }
 
 impl Entry {
@@ -54,6 +58,7 @@ impl Entry {
             live_store: Mutex::new(None),
             active_runs: Mutex::new(HashSet::new()),
             suspend_lock: Mutex::new(()),
+            pending_blob_deletes: Mutex::new(HashSet::new()),
             cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             state: Mutex::new(EntryState {
                 handle: None,

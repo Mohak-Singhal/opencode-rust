@@ -37,7 +37,7 @@ mod store;
 
 pub use store::{RunContext, SuspendedRun};
 pub use store::{SessionRow, TrackedStore, delete_persisted_in_tx};
-use store::{forget_handle, load_row, load_row_db};
+use store::{delete_persisted_deferred, forget_handle, load_row, load_row_db};
 
 /// Cells a binding may sit untouched before it spills (upstream `UNLOAD_AFTER_CELLS`).
 pub const UNLOAD_AFTER_CELLS: u64 = 5;
@@ -378,6 +378,8 @@ impl ReplService {
                 if let Some(handle) = st.handle.take() {
                     forget_handle(handle, entry.cancel.clone());
                 }
+                drop(st);
+                store::flush_pending_blob_deletes(&self.db, entry);
                 evicted += 1;
             }
             !hit
@@ -475,20 +477,26 @@ impl ReplService {
     }
 
     /// Removes persisted state and blob refs owned exclusively by the session.
+    /// Blob deletion defers while sibling cells are live on the entry
+    /// (upstream `pendingCleanup`); flushed when the last run settles.
     pub fn release_session(&self, session_id: &str) {
+        let entry = self.entries.lock().get(session_id).cloned();
         self.forget(session_id);
         let session_id = session_id.to_string();
-        let _ = self
-            .db
-            .immediate(|c| delete_persisted_in_tx(c, &session_id).map_err(|e| anyhow::anyhow!(e)));
+        let _ = self.db.immediate(|c| {
+            delete_persisted_deferred(c, entry.as_deref(), &session_id)
+                .map_err(|e| anyhow::anyhow!(e))
+        });
     }
 
     pub fn release_session_in_tx(&self, conn: &Connection, session_id: &str) -> Result<(), String> {
-        delete_persisted_in_tx(conn, session_id)
+        let entry = self.entries.lock().get(session_id).cloned();
+        delete_persisted_deferred(conn, entry.as_deref(), session_id)
     }
 
     /// Drops persisted state when its latest cell is at or after `seq`.
     pub fn release_from(&self, session_id: &str, seq: i64) {
+        let entry = self.entries.lock().get(session_id).cloned();
         self.forget(session_id);
         let session_id = session_id.to_string();
         let _ = self.db.immediate(|c| {
@@ -496,7 +504,8 @@ impl ReplService {
             if let Some(row) = row
                 && row.visible_seq >= seq
             {
-                delete_persisted_in_tx(c, &session_id).map_err(|e| anyhow::anyhow!(e))?;
+                delete_persisted_deferred(c, entry.as_deref(), &session_id)
+                    .map_err(|e| anyhow::anyhow!(e))?;
             }
             Ok(())
         });
@@ -511,7 +520,8 @@ impl ReplService {
         if let Some(row) = load_row(conn, session_id)?
             && row.visible_seq >= seq
         {
-            delete_persisted_in_tx(conn, session_id)?;
+            let entry = self.entries.lock().get(session_id).cloned();
+            delete_persisted_deferred(conn, entry.as_deref(), session_id)?;
         }
         Ok(())
     }
