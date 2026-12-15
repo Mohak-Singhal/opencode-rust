@@ -3,6 +3,85 @@ use tokio_util::sync::CancellationToken;
 use super::*;
 
 #[test]
+fn reply_mentions_resolve_like_upstream() {
+    // Backticked and plain mentions resolve against the session directory.
+    assert_eq!(
+        mentioned_videos(
+            "Rendered `out/clip.mp4` and out/missing.mp4.",
+            "/work",
+            None
+        ),
+        vec![
+            ("/work/out/clip.mp4".to_string(), "video/mp4"),
+            ("/work/out/missing.mp4".to_string(), "video/mp4"),
+        ]
+    );
+    // A span with spaces contributes the whole span plus its words (upstream `mentions`);
+    // the whole-span candidate is later dropped by the existence check in `reply_media`.
+    assert_eq!(
+        mentioned_videos("run `ffmpeg -i in.mov out.mp4` now", "/work", None),
+        vec![
+            ("/work/ffmpeg -i in.mov out.mp4".to_string(), "video/mp4"),
+            ("/work/in.mov".to_string(), "video/quicktime"),
+            ("/work/out.mp4".to_string(), "video/mp4"),
+        ]
+    );
+    // Link targets count; globs and non-file schemes do not.
+    assert_eq!(
+        mentioned_videos(
+            "[watch](out/linked.mp4) and `out/*.mp4` and https://x.test/v.mp4",
+            "/work",
+            None
+        ),
+        vec![("/work/out/linked.mp4".to_string(), "video/mp4")]
+    );
+    // ~/ expands only when a home is supplied (local server).
+    assert_eq!(
+        mentioned_videos("see ~/clip.mp4", "/work", Some("/home/u")),
+        vec![("/home/u/clip.mp4".to_string(), "video/mp4")]
+    );
+    assert!(mentioned_videos("see ~/clip.mp4", "/work", None).is_empty());
+    // Absolute paths stand; duplicates collapse to the first mention.
+    assert_eq!(
+        mentioned_videos("`/abs/a.mp4` again /abs/a.mp4", "/work", None),
+        vec![("/abs/a.mp4".to_string(), "video/mp4")]
+    );
+    // key=value flags name their value.
+    assert_eq!(
+        mentioned_videos("encode --output=out/result.m4v", "/work", None),
+        vec![("/work/out/result.m4v".to_string(), "video/x-m4v")]
+    );
+}
+
+#[test]
+fn reply_media_filters_missing_and_unfinished() {
+    let message: Message = serde_json::from_value(serde_json::json!({
+        "id": "msg_reply", "type": "assistant",
+        "time": {"created": 2000, "completed": 3000},
+        "content": [
+            {"type": "text", "text": "Rendered `out/clip.mp4` and out/missing.mp4 and `out/clip.mp4` again."},
+            {"type": "text", "text": "Also `second.mov`."}
+        ]
+    }))
+    .unwrap();
+    let exists = |file: &str| file != "/work/out/missing.mp4";
+    let items = reply_media(&message, "/work", None, &exists);
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert_eq!(items[0].id, "msg_reply:text:0:0");
+    assert_eq!(items[0].uri, "file:///work/out/clip.mp4");
+    assert_eq!(items[0].name.as_deref(), Some("clip.mp4"));
+    assert_eq!(items[1].id, "msg_reply:text:1:0");
+
+    let unfinished: Message = serde_json::from_value(serde_json::json!({
+        "id": "msg_live", "type": "assistant",
+        "time": {"created": 2000},
+        "content": [{"type": "text", "text": "`out/clip.mp4`"}]
+    }))
+    .unwrap();
+    assert!(reply_media(&unfinished, "/work", None, &exists).is_empty());
+}
+
+#[test]
 fn media_refs() {
     let hash = "e".repeat(64);
     assert_eq!(media_hash(&format!("media:{hash}")), Some(hash.as_str()));

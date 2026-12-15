@@ -73,10 +73,41 @@ pub(super) fn render_part(ctx: &RCtx, r: &PartRef) -> Vec<SLine> {
             if t.is_empty() {
                 return vec![];
             }
-            md_lines(ctx, t, ctx.width.saturating_sub(3), false)
+            let mut out: Vec<SLine> = md_lines(ctx, t, ctx.width.saturating_sub(3), false)
                 .into_iter()
                 .map(|l| l.prefixed(&[pad(3)]))
-                .collect()
+                .collect();
+            // `SessionMedia` under `TextPart`: tiles for the existing videos this text
+            // names (found by the reply existence checks), once the reply has finished.
+            if ctx.image_height > 0 {
+                let ordinal = r
+                    .part
+                    .strip_prefix("text:")
+                    .and_then(|n| n.parse::<usize>().ok());
+                if let Some(ordinal) = ordinal {
+                    let prefix = format!("{}:text:{ordinal}:", m.id);
+                    let uris: Vec<String> = ctx
+                        .reply_media
+                        .iter()
+                        .filter(|item| item.id.starts_with(&prefix))
+                        .map(|item| item.uri.clone())
+                        .collect();
+                    if !uris.is_empty() {
+                        let videos = vec![true; uris.len()];
+                        out.extend(crate::ui::images::session_lines_typed(
+                            uris,
+                            videos,
+                            ctx.image_height,
+                            3,
+                            ctx.width.saturating_sub(5) as u16,
+                            &[],
+                            None,
+                            None,
+                        ));
+                    }
+                }
+            }
+            out
         }
         Content::Reasoning { text, time, .. } => {
             // thinking = "show": header + body with left bars.

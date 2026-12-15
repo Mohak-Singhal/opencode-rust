@@ -70,6 +70,8 @@ pub struct RCtx<'a> {
     pub links: Option<&'a crate::ui::markdown::SessionLinks<'a>>,
     /// Rows of a transcript image strip (`session.image_preview`), 0 when previews are off.
     pub image_height: u16,
+    /// Videos finished replies name that existence checks found (reply-mentioned tiles).
+    pub reply_media: &'a [crate::app::media::MediaItem],
     /// `ToolPart`'s `images` prop: false for the tools listed inside an expanded exploration group.
     pub tool_images: std::cell::Cell<bool>,
     /// `Group`'s `imagesOutside`: the group's tool images are shown by an enclosing group.

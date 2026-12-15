@@ -395,8 +395,13 @@ impl App {
             let directory = self
                 .session()
                 .map(|session| session.location.directory.clone());
-            let items =
-                super::media::collect_media_at(self.store.messages(sid), directory.as_deref());
+            let home = self.reply_home();
+            let items = super::media::collect_media_with_reply(
+                self.store.messages(sid),
+                directory.as_deref(),
+                home.as_deref(),
+                &|file| self.reply_found(file),
+            );
             if let Some(position) = items
                 .iter()
                 .position(|item| item.uri == *uri && item.kind == super::media::MediaKind::Video)
@@ -472,6 +477,129 @@ impl App {
     }
 
     /// Open the session media gallery, including video attachments and tool-produced files.
+    /// Home directory for `~/` reply mentions: only when the server runs on this machine
+    /// (upstream `mentioned()`), else `None` and `~/` paths never resolve.
+    pub(super) fn reply_home(&self) -> Option<String> {
+        if self.opts.local_server {
+            dirs::home_dir()
+                .map(|p| p.display().to_string())
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn reply_found(&self, file: &str) -> bool {
+        self.reply_checks.get(file) == Some(&true)
+    }
+
+    /// Starts existence checks for the videos finished replies in this session name
+    /// (upstream media `checks::exists`): a found file later renders as an inline tile
+    /// and joins the session gallery. Each check runs once; completion bumps
+    /// `reply_epoch` so cached transcript rows re-render with the new tile.
+    pub(super) fn ensure_reply_checks(&mut self, sid: &str) {
+        let Some(directory) = self
+            .store
+            .session(sid)
+            .map(|s| s.location.directory.clone())
+            .filter(|d| !d.is_empty())
+        else {
+            return;
+        };
+        let home = self.reply_home();
+        let mut candidates: Vec<String> = Vec::new();
+        for message in self.store.messages(sid) {
+            if message.kind != "assistant" || message.time.completed.is_none() {
+                continue;
+            }
+            for content in &message.content {
+                let crate::api::types::Content::Text { text, .. } = content else {
+                    continue;
+                };
+                for (file, _) in super::media::mentioned_videos(text, &directory, home.as_deref()) {
+                    if !candidates.contains(&file) {
+                        candidates.push(file);
+                    }
+                }
+            }
+        }
+        // Refresh the cached reply items when the finished-assistant fingerprint or the
+        // checks epoch changed (parsing every reply text per frame would tax long sessions).
+        {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            self.reply_epoch.hash(&mut h);
+            for m in self.store.messages(sid) {
+                if m.kind == "assistant" && m.time.completed.is_some() {
+                    m.id.hash(&mut h);
+                    m.rev.0.hash(&mut h);
+                    m.time.completed.hash(&mut h);
+                }
+            }
+            let fingerprint = h.finish();
+            let stale = self
+                .reply_cache
+                .get(sid)
+                .is_none_or(|(fp, _)| *fp != fingerprint);
+            if stale {
+                let home = self.reply_home();
+                let items: Vec<super::media::MediaItem> = self
+                    .store
+                    .messages(sid)
+                    .iter()
+                    .flat_map(|m| {
+                        super::media::reply_media(m, &directory, home.as_deref(), &|file| {
+                            self.reply_found(file)
+                        })
+                    })
+                    .collect();
+                self.reply_cache
+                    .insert(sid.to_string(), (fingerprint, items));
+            }
+        }
+        let local = self.opts.local_server;
+        for file in candidates {
+            if self.reply_checks.contains_key(&file) || !self.reply_running.insert(file.clone()) {
+                continue;
+            }
+            let client = self.client.clone();
+            let dir = directory.clone();
+            let file_done = file.clone();
+            self.spawn(
+                async move {
+                    let found = if local {
+                        tokio::fs::metadata(&file)
+                            .await
+                            .is_ok_and(|md| md.is_file())
+                    } else {
+                        let rel = file
+                            .strip_prefix(dir.trim_end_matches('/'))
+                            .and_then(|rest| rest.strip_prefix('/'))
+                            .unwrap_or(&file);
+                        let (parent, name) = match rel.rsplit_once('/') {
+                            Some((p, n)) => (p.to_owned(), n.to_owned()),
+                            None => (".".to_owned(), rel.to_owned()),
+                        };
+                        match client.file_list(Some(&parent), Some(&dir)).await {
+                            Ok((_, entries)) => entries.iter().any(|entry| {
+                                entry.kind == "file"
+                                    && entry.path.rsplit('/').next() == Some(name.as_str())
+                            }),
+                            Err(_) => false,
+                        }
+                    };
+                    anyhow::Ok(found)
+                },
+                move |app, result| {
+                    app.reply_running.remove(&file_done);
+                    app.reply_checks.insert(file_done, result.unwrap_or(false));
+                    app.reply_epoch += 1;
+                    app.dirty = true;
+                },
+            );
+        }
+    }
+
     pub(super) fn view_session_media(&mut self) -> bool {
         let Some(sid) = self.session_id() else {
             return false;
@@ -479,7 +607,13 @@ impl App {
         let directory = self
             .session()
             .map(|session| session.location.directory.clone());
-        let items = super::media::collect_media_at(self.store.messages(sid), directory.as_deref());
+        let home = self.reply_home();
+        let items = super::media::collect_media_with_reply(
+            self.store.messages(sid),
+            directory.as_deref(),
+            home.as_deref(),
+            &|file| self.reply_found(file),
+        );
         if items.is_empty() {
             self.toast(super::Toast::new("info", "No session media to view"));
             return true;

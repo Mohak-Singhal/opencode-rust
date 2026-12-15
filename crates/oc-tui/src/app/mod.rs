@@ -145,6 +145,15 @@ pub struct App {
     pub inline_video_finished: HashSet<String>,
     pub inline_video_active: bool,
     pub video_unavailable: HashSet<String>,
+    /// Reply-mentioned video existence checks (upstream media `checks`): resolved server
+    /// path → found; `reply_running` is the in-flight set; `reply_epoch` bumps on each
+    /// completion so cached transcript rows re-render with newly found tiles.
+    pub reply_checks: HashMap<String, bool>,
+    pub reply_running: HashSet<String>,
+    pub reply_epoch: u64,
+    /// Cached reply-mentioned items per session, keyed by content fingerprint — recomputing
+    /// the mention parse per render would tax every frame on long transcripts.
+    pub reply_cache: HashMap<String, (u64, Vec<media::MediaItem>)>,
     /// Terminal images: capabilities, this frame's placements and what the terminal shows.
     pub gfx: crate::graphics::Graphics,
     /// Decoded images by source URI.
@@ -321,6 +330,10 @@ impl App {
             inline_video_finished: HashSet::new(),
             inline_video_active: false,
             video_unavailable: HashSet::new(),
+            reply_checks: HashMap::new(),
+            reply_running: HashSet::new(),
+            reply_epoch: 0,
+            reply_cache: HashMap::new(),
             gfx: crate::graphics::Graphics::new(crate::graphics::Caps::from_env(&|k| {
                 std::env::var(k).ok()
             })),

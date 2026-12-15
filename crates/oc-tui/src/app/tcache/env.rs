@@ -103,6 +103,13 @@ impl App {
             running: self.running_ids(),
             session_agent: self.store.session(sid).and_then(|s| s.agent.clone()),
             home: self.location_dir(),
+            // Cached by ensure_reply_checks (fingerprint + checks epoch); empty until the
+            // mutable sync entry has refreshed it for this session.
+            reply_media: self
+                .reply_cache
+                .get(sid)
+                .map(|(_, items)| items.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -136,6 +143,7 @@ impl App {
             shell_output: &self.shell_output,
             running_sessions: &env.running,
             home: Some(env.home.clone()),
+            reply_media: &env.reply_media,
             index,
             legacy,
             providers: self
@@ -203,6 +211,7 @@ impl App {
     /// Like [`App::transcript_sync`], but with `Some(n)` only the rows within `n` lines of the bottom
     /// must be rendered; more are rendered within [`RENDER_BUDGET`].
     pub fn transcript_sync_need(&mut self, sid: &str, width: usize, need: Option<usize>) {
+        self.ensure_reply_checks(sid);
         if let Some(list) = self.store.messages.get_mut(sid) {
             for m in list.iter_mut().filter(|m| m.rev.0 == 0) {
                 m.rev = Rev::next();

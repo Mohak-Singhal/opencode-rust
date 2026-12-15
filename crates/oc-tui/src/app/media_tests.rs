@@ -700,3 +700,79 @@ fn pip_control_row_press_does_not_drag() {
     a.on_mouse(event(MouseEventKind::Up(MouseButton::Left), 14, 12));
     assert!(a.pip_drag_origin.is_none());
 }
+
+/// Upstream `a_reply_shows_the_videos_it_names_and_the_viewer_lists_them` (port form):
+/// a finished reply naming an existing local video resolves through the existence check,
+/// the missing name does not, and the gallery lists the found file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reply_named_video_resolves_to_gallery() {
+    let (mut a, mut rx, _log) = flow(routes(gone)).await;
+    a.opts.local_server = true;
+    a.config.set("session.image_preview", Some(json!(true)));
+    let work = std::env::temp_dir().join(format!("oc-tui-reply-{}", crate::util::id_body(false)));
+    std::fs::create_dir_all(work.join("out")).unwrap();
+    std::fs::write(work.join("out/clip.mp4"), b"fake-video").unwrap();
+    let sid = "ses_reply_media".to_string();
+    a.store.remember(crate::api::types::SessionInfo {
+        id: sid.clone(),
+        agent: Some("build".into()),
+        location: crate::api::types::LocationRef {
+            directory: work.display().to_string(),
+            workspace_id: None,
+        },
+        ..Default::default()
+    });
+    let reply = Message::from_value(json!({
+        "id": "msg_reply", "type": "assistant", "agent": "build",
+        "time": {"created": 2000, "completed": 3000}, "finish": "stop",
+        "content": [{"type": "text", "id": "t", "text": "Rendered `out/clip.mp4` and out/missing.mp4."}]
+    }))
+    .unwrap();
+    a.store.messages.insert(sid.clone(), vec![reply]);
+
+    a.ensure_reply_checks(&sid);
+    let clip = work.join("out/clip.mp4").display().to_string();
+    let missing = work.join("out/missing.mp4").display().to_string();
+    drive_until(&mut a, &mut rx, 5000, |app| {
+        app.reply_checks.contains_key(&clip)
+    })
+    .await;
+    assert!(a.reply_found(&clip), "existing named video found");
+    drive_until(&mut a, &mut rx, 3000, |app| {
+        app.reply_checks.contains_key(&missing)
+    })
+    .await;
+    assert!(
+        !a.reply_found(&missing),
+        "missing named video stays unfound"
+    );
+    // Next frame's sync refreshes the cached reply items from the completed checks.
+    a.ensure_reply_checks(&sid);
+
+    let home = a.reply_home();
+    let items = crate::app::media::collect_media_with_reply(
+        a.store.messages(&sid),
+        Some(work.to_str().unwrap()),
+        home.as_deref(),
+        &|file| a.reply_found(file),
+    );
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0].id, "msg_reply:text:0:0");
+    assert_eq!(items[0].name.as_deref(), Some("clip.mp4"));
+
+    // The rendered transcript carries an inline strip for the found file.
+    let (lines, _marks) = a.render_transcript_lines(&sid, 100);
+    assert!(
+        lines.iter().any(|l| l.image.as_ref().is_some_and(|img| img
+            .strip
+            .uris
+            .iter()
+            .any(|u| u.contains("clip.mp4")))),
+        "reply strip renders for the found file"
+    );
+
+    // The transcript environment carries the found reply item for inline tiles.
+    let env = a.transcript_env(&sid);
+    assert_eq!(env.reply_media.len(), 1);
+    assert_eq!(env.reply_media[0].uri, items[0].uri);
+}

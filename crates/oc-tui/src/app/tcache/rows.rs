@@ -158,6 +158,7 @@ impl Cx<'_, '_> {
             .collect();
         exp.sort();
         exp.hash(&mut h);
+        v.reply_epoch.hash(&mut h);
         for t in &info.tokens {
             (v.permission_tool.as_deref() == Some(t.as_str())).hash(&mut h);
             v.pending_inputs.get(t).hash(&mut h);

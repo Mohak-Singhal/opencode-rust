@@ -85,6 +85,7 @@ impl TranscriptCache {
             shells: app.shell_ids(),
             shell_output: &app.shell_output,
             running: app.running_ids(),
+            reply_epoch: app.reply_epoch,
         };
         let deps_changed = self.deps.as_ref().is_none_or(|d| !view.matches(d));
         if deps_changed {

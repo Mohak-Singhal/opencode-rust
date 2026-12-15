@@ -82,6 +82,7 @@ struct DepSnap {
     shells: HashSet<String>,
     shell_output: HashMap<String, String>,
     running: HashSet<String>,
+    reply_epoch: u64,
 }
 
 /// The same state, borrowed from the app for this frame.
@@ -92,6 +93,7 @@ struct DepView<'a> {
     shells: HashSet<String>,
     shell_output: &'a HashMap<String, String>,
     running: HashSet<String>,
+    reply_epoch: u64,
 }
 
 impl DepView<'_> {
@@ -101,6 +103,7 @@ impl DepView<'_> {
             && self.pending_inputs == s.pending_inputs
             && self.shells == s.shells
             && self.running == s.running
+            && self.reply_epoch == s.reply_epoch
             && *self.shell_output == s.shell_output
     }
     fn snapshot(&self) -> DepSnap {
@@ -111,6 +114,7 @@ impl DepView<'_> {
             shells: self.shells.clone(),
             shell_output: self.shell_output.clone(),
             running: self.running.clone(),
+            reply_epoch: self.reply_epoch,
         }
     }
 }
@@ -287,6 +291,8 @@ pub(super) struct Env<'a> {
     pub running: HashSet<String>,
     pub session_agent: Option<String>,
     pub home: String,
+    /// Videos finished replies name that the existence checks have found.
+    pub reply_media: Vec<crate::app::media::MediaItem>,
 }
 
 static NO_EXPANDED: std::sync::LazyLock<HashMap<String, bool>> =
