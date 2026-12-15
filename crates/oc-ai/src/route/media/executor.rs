@@ -32,8 +32,13 @@ pub async fn execute(client: &reqwest::Client, call: &MediaCall) -> Result<Media
     for (k, v) in oc_util::trace::headers() {
         builder = builder.header(k, v);
     }
-    if let Some((body, _)) = &call.body {
+    if let Some((body, content_type)) = &call.body {
         builder = builder.body(body.clone());
+        if let Some(content_type) = content_type
+            && !call.headers.contains_key("content-type")
+        {
+            builder = builder.header("content-type", content_type);
+        }
     }
     let started = tokio::time::Instant::now();
     let send = builder.send();
@@ -108,8 +113,13 @@ pub async fn execute_stream(
     for (key, value) in oc_util::trace::headers() {
         builder = builder.header(key, value);
     }
-    if let Some((body, _)) = &call.body {
+    if let Some((body, content_type)) = &call.body {
         builder = builder.body(body.clone());
+        if let Some(content_type) = content_type
+            && !call.headers.contains_key("content-type")
+        {
+            builder = builder.header("content-type", content_type);
+        }
     }
     let send = builder.send();
     let response = match call.timeouts.header {
