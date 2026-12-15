@@ -3,7 +3,7 @@
 
 /// Built-in (internal) plugin ids in activation order (`core/src/plugin/internal.ts` `pre`, the
 /// provider and web-search plugins, `post`), as `plugin.list` reports them.
-pub const BUILTIN_PLUGINS: [&str; 106] = [
+pub const BUILTIN_PLUGINS: [&str; 108] = [
     "opencode.tool.input.repair",
     "opencode.config.worktree",
     "opencode.config.mcp",
@@ -64,6 +64,7 @@ pub const BUILTIN_PLUGINS: [&str; 106] = [
     "opencode.prompt.verbosity",
     "opencode.prompt.identity",
     "opencode.tool.edit",
+    "opencode.tool.env-secret",
     "opencode.tool.glob",
     "opencode.tool.grep",
     "opencode.tool.image-generate",
@@ -107,6 +108,7 @@ pub const BUILTIN_PLUGINS: [&str; 106] = [
     "opencode.config.compatibility",
     "opencode.config.skill",
     "opencode.mcp.skill",
+    "opencode.config.identity",
     "opencode.config.provider",
     // Runs the dynamic npm SDK loader after SDK, instance and external plugins registered their `sdk` hooks (#60380).
     "opencode.provider.dynamic",

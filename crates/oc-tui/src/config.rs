@@ -282,6 +282,10 @@ impl Config {
     pub fn tps(&self) -> bool {
         self.bool("session.tps").unwrap_or(true)
     }
+    /// `session.footer_cost` (2.5.1): show the session's cost beside the tokens in the prompt footer.
+    pub fn footer_cost(&self) -> bool {
+        self.bool("session.footer_cost").unwrap_or(false)
+    }
     pub fn markdown_mode(&self) -> &str {
         self.str("session.markdown").unwrap_or("rendered")
     }

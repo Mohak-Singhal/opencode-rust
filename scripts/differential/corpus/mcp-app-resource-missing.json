@@ -1,0 +1,30 @@
+{
+  "name": "mcp-app-resource-missing",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/mcp/probe/app/resource",
+    "location": true,
+    "body": {
+      "sessionID": "{{sessionID}}",
+      "uri": "ui://probe/view"
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

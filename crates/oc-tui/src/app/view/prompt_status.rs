@@ -169,13 +169,12 @@ impl App {
         segs
     }
 
-    pub(super) fn usage_status(&self) -> Vec<String> {
-        let Some(sid) = self.session_id() else {
-            return vec![];
-        };
-        let Some(session) = self.store.session(sid) else {
-            return vec![];
-        };
+    /// (tokens, percent, cost) for the footer indicator (`Usage` in
+    /// cli-rs prompt_footer): the last assistant message's tokens against
+    /// its model window, and the session family's cost.
+    pub(super) fn usage_data(&self) -> Option<(f64, Option<i64>, f64)> {
+        let sid = self.session_id()?;
+        let session = self.store.session(sid)?;
         let boundary = session.revert.as_ref().map(|r| r.message_id.clone());
         let last = self
             .store
@@ -184,26 +183,25 @@ impl App {
             .rev()
             .filter(|m| boundary.as_ref().is_none_or(|b| m.id < *b))
             .find(|m| m.kind == "assistant" && m.tokens.as_ref().is_some_and(|t| t.total() > 0.0));
-        let mut out = Vec::new();
-        if let Some(m) = last {
-            let tokens = m
-                .tokens
-                .as_ref()
-                .expect("find() required tokens to be Some")
-                .total();
-            let mr = m.model.clone().unwrap_or_default();
-            let ctx = self
-                .models_ref()
-                .iter()
-                .find(|x| x.provider_id == mr.provider_id && x.id == mr.id)
-                .map(|x| x.limit.context)
-                .filter(|c| *c > 0.0);
-            let value = locale::number(tokens);
-            out.push(match ctx {
-                Some(c) => format!("{value} ({}%)", ((tokens / c) * 100.0).round() as i64),
-                None => value,
-            });
-        }
+        let (tokens, percent) = match last {
+            Some(m) => {
+                let tokens = m
+                    .tokens
+                    .as_ref()
+                    .expect("find() required tokens to be Some")
+                    .total();
+                let mr = m.model.clone().unwrap_or_default();
+                let percent = self
+                    .models_ref()
+                    .iter()
+                    .find(|x| x.provider_id == mr.provider_id && x.id == mr.id)
+                    .map(|x| x.limit.context)
+                    .filter(|c| *c > 0.0)
+                    .map(|c| (tokens / c * 100.0).round() as i64);
+                (tokens, percent)
+            }
+            None => (0.0, None),
+        };
         let cost = if session.parent_id.is_some() {
             session.cost
         } else {
@@ -217,10 +215,7 @@ impl App {
                 .map(|id| self.store.session(id).map(|s| s.cost).unwrap_or(0.0))
                 .sum()
         };
-        if cost > 0.0 {
-            out.push(locale::usd(cost));
-        }
-        out
+        (tokens > 0.0 || percent.is_some()).then_some((tokens, percent, cost))
     }
 
     pub(super) fn prompt_footer(&self, t: &Theme, width: usize) -> SLine {
@@ -284,8 +279,8 @@ impl App {
                 t.text.muted,
             ));
         } else if self.builtin_active("opencode.prompt.footer") {
-            let status = self.usage_status();
             let sid = self.session_id().map(|x| x.to_string());
+            let home = sid.is_none();
             // `busyCounts` (2.4.1): a subagent that owns a running job counts too.
             let counts = sid
                 .as_ref()
@@ -316,55 +311,89 @@ impl App {
             } else {
                 String::new()
             };
-            let (usage_ok, shortcuts_ok) = if status.is_empty() {
-                (false, hints && term_w >= 44)
+            let child_key = if live {
+                kb.shortcut("session.child.first")
             } else {
-                let w = term_w.saturating_sub(8);
-                let avail = w.saturating_sub(28.min(w / 2));
-                let usage = status.join(" · ");
-                let sc = if command.is_empty() {
-                    String::new()
-                } else {
-                    format!("{command} commands")
-                };
-                if !sc.is_empty() && sw(&format!("{usage} · {sc}")) <= avail {
-                    (true, true)
-                } else if sw(&usage) <= avail {
-                    (true, false)
-                } else {
-                    (false, false)
-                }
+                String::new()
             };
-            if goal.is_some() || live || !status.is_empty() {
+            // cli-rs prompt_footer view: the palette hint keeps its place before
+            // the indicator; the indicator gets the room the live items and the
+            // hint leave. Items are separated by two spaces.
+            let separator = "  ";
+            let live_width = (if child_key.is_empty() {
+                0
+            } else {
+                sw(&child_key) + 1
+            }) + sw(&items.join(separator));
+            let full_room = {
+                let w = term_w.saturating_sub(8);
+                w.saturating_sub(28.min(w / 2))
+            };
+            let budget = full_room.saturating_sub(if live_width > 0 { live_width + 2 } else { 0 });
+            let hint_text = if command.is_empty() {
+                String::new()
+            } else {
+                format!("{command} commands")
+            };
+            let hint_fits = !hint_text.is_empty() && sw(&hint_text) <= budget;
+            let usage_room = if hint_fits {
+                budget.saturating_sub(sw(&hint_text) + 2)
+            } else {
+                budget
+            };
+            let indicator = if show_details {
+                self.usage_data().map_or_else(Vec::new, |data| {
+                    fitted_indicator(
+                        t,
+                        data,
+                        term_w,
+                        usage_room,
+                        self.sidebar_visible(),
+                        self.config.footer_cost(),
+                    )
+                })
+            } else {
+                Vec::new()
+            };
+            let usage = !indicator.is_empty();
+            let shortcuts = if home {
+                hints && term_w >= 44
+            } else {
+                hint_fits
+            };
+            let busy = goal.is_some() || live || usage;
+            // The agents hint shows while nothing else does, and goes before the palette hint.
+            let agents_text = format!("{} agents", kb.shortcut("agent.cycle"));
+            let agents_fit = hint_fits && sw(&agents_text) + 2 + sw(&hint_text) <= budget;
+            if busy {
                 if live {
                     // A click opens the composer on the first busy tab (`busyTab`).
                     let click = Click::Custom(format!(
                         "{LIVE_CLICK}{}",
                         super::super::composer::busy_tab(counts)
                     ));
-                    let key = kb.shortcut("session.child.first");
-                    if !key.is_empty() {
-                        right.push(s(format!("{key} "), t.text.base).on_click(click.clone()));
+                    if !child_key.is_empty() {
+                        right.push(s(format!("{child_key} "), t.text.base).on_click(click.clone()));
                     }
-                    right.push(s(items.join(" · "), t.text.muted).on_click(click));
+                    right.push(s(items.join(separator), t.text.muted).on_click(click));
                 }
                 if let Some(g) = goal.clone() {
                     if live {
-                        right.push(s(" · ", t.text.muted));
+                        right.push(s(separator, t.text.muted));
                     }
                     right.push(g);
                 }
-                if show_details && usage_ok {
+                if usage {
                     if live || goal.is_some() {
-                        right.push(s(" · ", t.text.muted));
+                        right.push(s(separator, t.text.muted));
                     }
-                    right.push(s(status.join(" · "), t.text.muted));
+                    right.extend(indicator);
                 }
-            } else if show_details && shortcuts_ok {
+            } else if show_details && shortcuts && (home || agents_fit) {
                 right.push(Seg::new(kb.shortcut("agent.cycle"), hint_key));
                 right.push(Seg::new(" agents", hint_label));
             }
-            if show_details && shortcuts_ok {
+            if show_details && shortcuts && (hints && !command.is_empty() || home) {
                 if !right.is_empty() {
                     right.push(pad(2));
                 }
@@ -389,5 +418,146 @@ impl App {
         segs.push(pad(width.saturating_sub(lw + rw)));
         segs.extend(right);
         SLine::new(clip(&segs, width))
+    }
+}
+
+/// How much of the indicator shows, each level adding to the ones before it
+/// (cli-rs `Detail`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Detail {
+    Ring,
+    Percent,
+    Tokens,
+    Cost,
+}
+
+/// The ring filled to the nearest quarter of `percent`.
+fn ring_glyph(percent: i64) -> char {
+    const RING: [char; 5] = ['\u{25cb}', '\u{25d4}', '\u{25d1}', '\u{25d5}', '\u{25cf}'];
+    RING[((percent.clamp(0, 100) + 12) / 25) as usize]
+}
+
+/// The context percent's role at/above the near-full thresholds (80/95).
+fn percent_color(percent: i64, t: &Theme) -> Option<Rgba> {
+    if percent >= 95 {
+        Some(t.text.feedback.error.base)
+    } else if percent >= 80 {
+        Some(t.text.feedback.warning.base)
+    } else {
+        None
+    }
+}
+
+/// A token count in at most four digits and a unit: `800`, `4.5k`, `429k`, `1.2M`.
+fn compact_tokens(tokens: f64) -> String {
+    if tokens >= 999_500.0 {
+        format!("{:.1}M", tokens / 1_000_000.0)
+    } else if tokens >= 9_950.0 {
+        format!("{:.0}k", tokens / 1000.0)
+    } else if tokens >= 1000.0 {
+        format!("{:.1}k", tokens / 1000.0)
+    } else {
+        format!("{tokens:.0}")
+    }
+}
+
+/// A cost in at most six characters, rounded to the unit it shows.
+fn short_money(cost: f64) -> String {
+    if (cost * 100.0).round() < 10_000.0 {
+        format!("${:.2}", (cost * 100.0).round() / 100.0)
+    } else if cost.round() < 1000.0 {
+        format!("${:.0}", cost.round())
+    } else if (cost / 100.0).round() < 1000.0 {
+        format!("${:.1}k", (cost / 100.0).round() / 10.0)
+    } else {
+        format!("${:.0}k", (cost / 1000.0).round())
+    }
+}
+
+/// The indicator at one detail level: ring, near-full percent, tokens, cost.
+fn indicator_segs(t: &Theme, data: (f64, Option<i64>, f64), detail: Detail) -> Vec<Seg> {
+    let (tokens, percent, cost) = data;
+    let mut parts: Vec<Seg> = Vec::new();
+    if detail >= Detail::Ring
+        && let Some(p) = percent
+    {
+        parts.push(s(ring_glyph(p).to_string(), t.text.muted));
+    }
+    if detail >= Detail::Percent
+        && let Some(p) = percent
+        && let Some(color) = percent_color(p, t)
+    {
+        parts.push(s(format!("{p}%"), color));
+    }
+    let mut figures: Vec<String> = Vec::new();
+    if detail >= Detail::Tokens {
+        figures.push(compact_tokens(tokens));
+    }
+    if detail >= Detail::Cost && cost > 0.0 {
+        figures.push(short_money(cost));
+    }
+    if !figures.is_empty() {
+        parts.push(s(figures.join(" "), t.text.muted));
+    }
+    let mut out: Vec<Seg> = Vec::new();
+    for (i, part) in parts.into_iter().enumerate() {
+        if i > 0 {
+            out.push(pad(1));
+        }
+        out.push(part);
+    }
+    out
+}
+
+/// The indicator in `room` cells: cost goes first (and below 60 columns),
+/// then tokens, then ring and percent (cli-rs `fitted_in`).
+fn fitted_indicator(
+    t: &Theme,
+    data: (f64, Option<i64>, f64),
+    width: usize,
+    room: usize,
+    sidebar: bool,
+    show_cost: bool,
+) -> Vec<Seg> {
+    let first = if sidebar {
+        Detail::Ring
+    } else if show_cost && width >= 60 {
+        Detail::Cost
+    } else {
+        Detail::Tokens
+    };
+    for detail in [Detail::Cost, Detail::Tokens, Detail::Percent, Detail::Ring] {
+        if detail > first || (sidebar && detail != Detail::Ring) {
+            continue;
+        }
+        let segs = indicator_segs(t, data, detail);
+        let w: usize = segs.iter().map(|x| x.width()).sum();
+        if w <= room {
+            return segs;
+        }
+    }
+    Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ring_and_compact_formats() {
+        assert_eq!(ring_glyph(0), '\u{25cb}');
+        assert_eq!(ring_glyph(12), '\u{25cb}');
+        assert_eq!(ring_glyph(13), '\u{25d4}');
+        assert_eq!(ring_glyph(50), '\u{25d1}');
+        assert_eq!(ring_glyph(87), '\u{25d5}');
+        assert_eq!(ring_glyph(100), '\u{25cf}');
+        assert_eq!(compact_tokens(800.0), "800");
+        assert_eq!(compact_tokens(4_500.0), "4.5k");
+        assert_eq!(compact_tokens(429_000.0), "429k");
+        assert_eq!(compact_tokens(1_200_000.0), "1.2M");
+        assert_eq!(short_money(4.31), "$4.31");
+        assert_eq!(short_money(312.0), "$312");
+        assert_eq!(short_money(3_100.0), "$3.1k");
+        assert_eq!(short_money(120_000.0), "$120k");
     }
 }

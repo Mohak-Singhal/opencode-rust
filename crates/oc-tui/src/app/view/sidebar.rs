@@ -34,9 +34,9 @@ impl App {
         }
         lines.push(SLine::blank());
         // Context block.
-        let status = self.usage_status();
+        let has_usage = self.usage_data().is_some();
         if let Some(s0) = self.store.session(sid)
-            && (!status.is_empty() || s0.cost > 0.0)
+            && (has_usage || s0.cost > 0.0)
             && self.builtin_active("opencode.sidebar.context")
         {
             lines.push(SLine::new(vec![Seg::new("Context", bold(fg(t.text.base)))]));

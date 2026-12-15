@@ -102,6 +102,15 @@ pub fn settings() -> Vec<SettingsRow> {
     ));
     let (a, b) = onoff();
     v.push(("Session", "TPS", "session.tps", a, b, json!(true)));
+    let (a, b) = onoff();
+    v.push((
+        "Session",
+        "Footer cost",
+        "session.footer_cost",
+        a,
+        b,
+        json!(false),
+    ));
     v.push((
         "Session",
         "New session location",

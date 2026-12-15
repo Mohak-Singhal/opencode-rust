@@ -1,0 +1,30 @@
+{
+  "name": "mcp-app-call-missing",
+  "setup": [
+    {
+      "name": "create-session",
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "sessionID": "$.data.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/mcp/probe/app/call",
+    "location": true,
+    "body": {
+      "sessionID": "{{sessionID}}",
+      "name": "probe_tool"
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

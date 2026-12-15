@@ -11,17 +11,29 @@ use crate::host::{CallResult, ExtensionInvocation, HostValue, ToolInvocation};
 
 pub const NAME: &str = "execute";
 
-/// Invariant model-facing guidance; the changing tool catalog is delivered through the catalog instructions.
+/// Invariant model-facing guidance; the changing tool catalog is delivered through the catalog instructions
+/// (2.5.1 wording).
 pub const DESCRIPTION: &str = concat!(
     "Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.\n",
-    "Write plain JavaScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.\n",
+    "Send plain JavaScript exactly as written: no code fence, JSON or other wrapper.\n",
     "Each call is a fresh program; nothing carries over from earlier calls.\n",
-    "`fetch` is available for HTTP requests. Imports, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep. All other external access goes through `tools`.\n",
-    "Inside `execute`, the only callable tools are those explicitly listed in the Code Mode catalog instructions or returned by the `search` function. Ignore tools shown outside the Code Mode catalog. They are not available in the Code Mode runtime.\n",
-    "Call tools through `tools` using only exact paths and signatures from the catalog. Do not infer or normalize tool names; preserve bracket notation such as `tools.<namespace>[\"tool-name\"](input)`.\n",
+    "`fetch` does HTTP. No imports, direct filesystem access or timers (no `setTimeout` or sleep). All other external access is via `tools`.\n",
+    "Inside `execute`, call only tools listed in the Code Mode catalog instructions or returned by `search`, via `tools` with their exact paths and signatures; ignore tools shown outside that catalog, which this runtime lacks. Don't infer or normalize names; keep bracket notation like `tools.<namespace>[\"tool-name\"](input)`.\n",
     "Prefer an explicit `return`; if omitted, the final top-level expression becomes the result.\n",
-    "Await every call whose completion matters; pending calls are interrupted when execution ends. Do as much as you can in one script: start independent calls together with `Promise.allSettled`, and run dependent steps in order."
+    "Await every call whose completion matters; pending calls are interrupted when the script ends. Do as much as you can in one script: independent calls together with `Promise.allSettled`, dependent steps in order."
 );
+
+const FULL_FETCH_LINE: &str = "`fetch` does HTTP; `Bun.file`, `Bun.write` and `Bun.Glob` replace Node's `fs`. No imports or timers (no `setTimeout` or sleep). All other external access is via `tools`.";
+const REPL_LINE: &str = "Persistent REPL: top-level variables, functions and classes persist across calls (redeclarable); keep reused data in variables instead of re-reading files or re-running commands.";
+const FULL_EXTRA_LINES: &[&str] = &[
+    "If a script is still running after its timeout (2 minutes by default), it moves to the background and keeps going; `background: true` starts it there. Its result arrives later as a <background-result> message that wakes this session, even after your turn ends. Until then, do other work or end your turn. Don't poll, sleep, or run it again.",
+    "Put multi-line text in an input block and read it as `inputs.<name>`; nothing in it needs escaping. Pick a tag absent from the text and close with a line of just that tag, not a comment; for a trailing newline, leave an empty line before it.",
+    "// @input: readme <<'END'",
+    "Run `npm run ${task}` from C:\\work\\app",
+    "END",
+    "await tools.write({ path: \"README.md\", content: inputs.readme })",
+    "A multi-line command works the same way: `tools.shell({ command: inputs.cmd })`.",
+];
 
 /// Upstream `description(full_codemode)`; `has_bun` gates the `Bun.*` runtime contract until `Bun` globals are
 /// registered in the runtime.
@@ -29,41 +41,38 @@ pub fn description_with_runtime(full: bool, has_bun: bool) -> String {
     description_mode(full, has_bun, false)
 }
 
-/// `description(full, repl)` (upstream `codemode/tool.ts:220-228`): with the REPL,
+/// `description(full, repl)` (upstream `codemode/tool.ts`): with the REPL,
 /// top-level declarations persist across calls instead of each call being fresh.
+/// The `Bun.*` fetch line is gated on the runtime registering Bun globals
+/// (`has_bun`); upstream shows it whenever full Code Mode is on.
 pub fn description_mode(full: bool, has_bun: bool, repl: bool) -> String {
     if !full && !repl {
         return DESCRIPTION.to_string();
     }
-    if repl {
-        let fresh = "Each call is a fresh program; nothing carries over from earlier calls.";
-        let lasting = "This is a persistent JavaScript REPL: top-level variables, functions, and classes persist across calls (and can be redeclared), so keep data you'll reuse in variables instead of re-reading files or re-running commands.";
-        if !full {
-            return DESCRIPTION.replacen(fresh, lasting, 1);
-        }
+    let mut lines: Vec<&str> = Vec::new();
+    lines.push(if full {
+        "Run JavaScript in a confined Code Mode runtime to work with files and data, script tool calls and HTTP requests, and compose results."
+    } else {
+        "Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results."
+    });
+    lines.push("Send plain JavaScript exactly as written: no code fence, JSON or other wrapper.");
+    lines.push(if repl {
+        REPL_LINE
+    } else {
+        "Each call is a fresh program; nothing carries over from earlier calls."
+    });
+    lines.push(if full && has_bun {
+        FULL_FETCH_LINE
+    } else {
+        "`fetch` does HTTP. No imports, direct filesystem access or timers (no `setTimeout` or sleep). All other external access is via `tools`."
+    });
+    lines.push("Inside `execute`, call only tools listed in the Code Mode catalog instructions or returned by `search`, via `tools` with their exact paths and signatures; ignore tools shown outside that catalog, which this runtime lacks. Don't infer or normalize names; keep bracket notation like `tools.<namespace>[\"tool-name\"](input)`.");
+    lines.push("Prefer an explicit `return`; if omitted, the final top-level expression becomes the result.");
+    lines.push("Await every call whose completion matters; pending calls are interrupted when the script ends. Do as much as you can in one script: independent calls together with `Promise.allSettled`, dependent steps in order.");
+    if full {
+        lines.extend(FULL_EXTRA_LINES.iter().copied());
     }
-    let first = "Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.";
-    let expanded = "Run JavaScript in a confined Code Mode runtime to work with files and data, script tool calls and HTTP requests, and compose their results.";
-    let fetch = "`fetch` is available for HTTP requests. Imports, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep. All other external access goes through `tools`.";
-    let bun = "`fetch` is available for HTTP requests, and Bun's file APIs (`Bun.file`, `Bun.write`, `Bun.Glob`) for files, in place of Node's `fs`. Imports and timers are unavailable: there is no `setTimeout` or sleep. All other external access goes through `tools`.";
-    let base = DESCRIPTION.replace(first, expanded);
-    let base = if has_bun {
-        base.replace(fetch, bun)
-    } else {
-        base
-    };
-    let base = if repl {
-        base.replacen(
-            "Each call is a fresh program; nothing carries over from earlier calls.",
-            "This is a persistent JavaScript REPL: top-level variables, functions, and classes persist across calls (and can be redeclared), so keep data you'll reuse in variables instead of re-reading files or re-running commands.",
-            1,
-        )
-    } else {
-        base
-    };
-    format!(
-        "{base}\nScripts still running after their timeout move to the background and keep running. Background scripts return a job ID immediately, and you will be notified when they complete; do not poll for them."
-    )
+    lines.join("\n")
 }
 
 /// Upstream `description(full_codemode)`; default mode keeps the invariant description.
@@ -419,7 +428,7 @@ mod tests {
     #[test]
     fn full_description_only_advertises_runtime_apis() {
         let full = description(true);
-        assert!(full.contains("`fetch` is available"));
+        assert!(full.contains("`fetch` does HTTP."));
         assert!(!full.contains("Bun.file"));
         assert!(!full.contains("Bun.write"));
         assert!(!full.contains("Bun.Glob"));

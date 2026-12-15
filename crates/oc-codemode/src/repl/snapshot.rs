@@ -150,8 +150,10 @@ pub fn is_psychoscript_snapshot(bytes: &[u8]) -> bool {
     let Ok(doc) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return false;
     };
-    matches!(doc.get("format").and_then(|v| v.as_u64()), Some(4) | Some(5))
-        && doc.get("header").is_some()
+    matches!(
+        doc.get("format").and_then(|v| v.as_u64()),
+        Some(4) | Some(5)
+    ) && doc.get("header").is_some()
         && doc.get("records").is_some()
         && doc.get("roots").is_some()
 }

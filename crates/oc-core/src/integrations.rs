@@ -88,6 +88,56 @@ pub fn settings(
     out
 }
 
+/// `opencode.provider.google-ai-plan` registration (google-ai-plan.ts).
+fn register_google_ai_plan(integrations: &Integrations) {
+    integrations.update("google-ai-plan", |r| r.name = "Google AI Ultra plan".into());
+    integrations.register_oauth(Arc::new(GoogleAIPlanMethod));
+    // The API-key option is "Gemini API key", kept apart from plan sign-in.
+    integrations.update("google", |r| r.name = "Gemini API key".into());
+    let form = integrations
+        .methods("google")
+        .into_iter()
+        .find_map(|m| match m {
+            Method::Key { form, .. } => form,
+            _ => None,
+        });
+    integrations.register_method("google", key(Some("Gemini API key"), form));
+}
+
+/// The Google AI plan OAuth method shell (`google-ai-plan.ts`): the DPoP
+/// authorize/refresh/revoke flow is deferred; the method registers so the
+/// integration listing matches upstream.
+struct GoogleAIPlanMethod;
+
+#[async_trait::async_trait]
+impl oc_ai::credentials::integration::OAuthMethod for GoogleAIPlanMethod {
+    fn integration_id(&self) -> String {
+        "google-ai-plan".into()
+    }
+
+    fn info(&self) -> oc_ai::credentials::integration::OAuthMethodInfo {
+        oc_ai::credentials::integration::OAuthMethodInfo::new(
+            "google",
+            "Sign in with Google (AI Ultra)",
+        )
+    }
+
+    async fn authorize(
+        &self,
+        _answer: oc_ai::credentials::form::FormAnswer,
+        _scope: tokio_util::sync::CancellationToken,
+    ) -> oc_ai::credentials::integration::FlowResult<oc_ai::credentials::integration::AuthorizeResult>
+    {
+        Err(oc_ai::credentials::integration::FlowError::new(
+            "Google AI plan sign-in is not available in this build yet",
+        ))
+    }
+
+    fn label(&self, value: &oc_ai::credentials::OAuthValue) -> Option<String> {
+        value.meta_str("email").map(str::to_string)
+    }
+}
+
 fn key(label: Option<&str>, form: Option<Vec<Value>>) -> Method {
     Method::Key {
         label: label.map(str::to_string),
@@ -123,6 +173,12 @@ pub fn register(integrations: &Integrations, environment: &Environment) {
     // dedicated token from COPILOT_GITHUB_TOKEN first.
     integrations.remove_method("github-copilot", &key(None, None));
     integrations.register_method("github-copilot", env(&["COPILOT_GITHUB_TOKEN"]));
+
+    // opencode.provider.google-ai-plan (google-ai-plan.ts): the plan OAuth
+    // method, and Google's naming for the API-key option. The full DPoP
+    // authorize/refresh flow is not ported yet; registration matches
+    // upstream's listing (integration name + method).
+    register_google_ai_plan(integrations);
 
     // opencode.provider.google.vertex (google-vertex.ts:116-160)
     register_vertex(integrations, environment);

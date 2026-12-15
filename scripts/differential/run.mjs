@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Differential harness: pinned upstream OpenCode v2.4.6 vs this Rust port.
+// Differential harness: pinned upstream OpenCode v2.5.1 vs this Rust port.
 //
 // Modes:
 //   node scripts/differential/run.mjs --selftest   offline, fixtures only
@@ -31,16 +31,16 @@ const CORPUS_DIR = join(HERE, "corpus");
 const FIXTURES_DIR = join(HERE, "fixtures");
 const REPO_ROOT = join(HERE, "..", "..");
 const DEFAULT_UPSTREAM_REF =
-  process.env.HOME && existsSync(join(process.env.HOME, "oc-ref-246"))
-    ? join(process.env.HOME, "oc-ref-246")
-    : "/tmp/oc-ref-246";
+  process.env.HOME && existsSync(join(process.env.HOME, "oc-ref-251"))
+    ? join(process.env.HOME, "oc-ref-251")
+    : "/tmp/oc-ref-251";
 const DEFAULT_PORT_BINARY = join(
   process.env.CARGO_TARGET_DIR ?? join(REPO_ROOT, "target"),
   "debug",
   "opencode-rs",
 );
 
-const USAGE = `Usage: differential harness (pinned upstream OpenCode v2.4.6 vs this Rust port)
+const USAGE = `Usage: differential harness (pinned upstream OpenCode v2.5.1 vs this Rust port)
 
   node scripts/differential/run.mjs --selftest
       Offline selftest against stored fixtures in scripts/differential/fixtures/.
@@ -51,7 +51,7 @@ const USAGE = `Usage: differential harness (pinned upstream OpenCode v2.4.6 vs t
       Print this differential usage text.
 
   node scripts/differential/run.mjs [--upstream-ref=PATH] [--port-binary=PATH]
-      Full differential run. Provisions pinned upstream v2.4.6 (UPSTREAM_REF env,
+      Full differential run. Provisions pinned upstream v2.5.1 (UPSTREAM_REF env,
       else --upstream-ref, else $HOME/oc-ref-246 (fallback /tmp/oc-ref-246); spawned via bun from its CLI
       entrypoint) and this port (opencode-rs binary: --port-binary, else PORT_BINARY env,
       else $CARGO_TARGET_DIR/debug/opencode-rs, else target/debug/opencode-rs) as foreground
@@ -149,7 +149,7 @@ export function loadCorpus(dir = CORPUS_DIR) {
   return { cases, problems };
 }
 
-// ---------- live provisioning (upstream v2.4.6 + port) ----------
+// ---------- live provisioning (upstream v2.5.1 + port) ----------
 // Both servers run in foreground `serve` mode on free loopback ports with
 // per-side temp HOME/XDG dirs. No password env is set, so each server
 // generates its own password and prints `server password <...>` +
@@ -378,14 +378,28 @@ async function provisionServers(upstreamRef, portBinary) {
   let port = null;
   try {
     const [upstreamPort, portPort] = await Promise.all([freePort(), freePort()]);
-    const cliEntry = join(upstreamRef, "packages", "cli", "src", "index.ts");
-    upstream = spawnServer(
-      "upstream",
-      "bun",
-      [cliEntry, "serve", "--hostname", "127.0.0.1", "--port", String(upstreamPort)],
-      serverEnv(process.env, upstreamHome),
-      cwd,
-    );
+    // Prefer a locally built upstream binary (packages/cli dist) when present:
+    // running from source needs bun's JSX handling to resolve the TUI's
+    // jsxImportSource, which a plain `bun <entry>` does not pick up in 2.5.1.
+    const platDir = `cli-${process.platform}-${process.arch}${process.platform === "linux" ? "" : ""}`;
+    const builtBinary = join(upstreamRef, "packages", "cli", "dist", platDir, "bin", "opencode");
+    const useBuilt = existsSync(builtBinary);
+    if (useBuilt) console.log(`differential: upstream binary ${builtBinary}`);
+    upstream = useBuilt
+      ? spawnServer(
+          "upstream",
+          builtBinary,
+          ["serve", "--hostname", "127.0.0.1", "--port", String(upstreamPort)],
+          serverEnv(process.env, upstreamHome),
+          cwd,
+        )
+      : spawnServer(
+          "upstream",
+          "bun",
+          [join(upstreamRef, "packages", "cli", "src", "index.ts"), "serve", "--hostname", "127.0.0.1", "--port", String(upstreamPort)],
+          serverEnv(process.env, upstreamHome),
+          cwd,
+        );
     port = spawnServer(
       "port",
       portBinary,
@@ -1332,7 +1346,7 @@ async function main() {
   if (!existsSync(upstreamRef) || !statSync(upstreamRef).isDirectory()) {
     console.error(
       `differential: upstream ref not found at ${upstreamRef}. ` +
-        `Set UPSTREAM_REF to a pinned upstream OpenCode v2.4.6 checkout (or pass --upstream-ref=PATH).`,
+        `Set UPSTREAM_REF to a pinned upstream OpenCode v2.5.1 checkout (or pass --upstream-ref=PATH).`,
     );
     process.exit(2);
   }

@@ -164,7 +164,7 @@ fn the_footer_counts_scripts_subagents_with_jobs_and_shells() {
     assert!(
         lines
             .iter()
-            .any(|l| l.contains("↓ 1 script · 2 subagents · 2 shells")),
+            .any(|l| l.contains("↓ 1 script  2 subagents  2 shells")),
         "{}",
         joined(&lines)
     );
@@ -174,7 +174,7 @@ fn the_footer_counts_scripts_subagents_with_jobs_and_shells() {
     assert!(
         lines
             .iter()
-            .any(|l| l.contains("↓ 1 script · 1 subagent · 2 shells")),
+            .any(|l| l.contains("↓ 1 script  1 subagent  2 shells")),
         "{}",
         joined(&lines)
     );

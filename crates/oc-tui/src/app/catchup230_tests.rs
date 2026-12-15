@@ -117,9 +117,9 @@ fn the_footer_live_count_opens_the_right_composer_tab() {
     session(&mut a);
     live_work(&mut a, true);
     let lines = render(&mut a, 100, 40);
-    let (x, y) = at(&lines, "1 subagent · 1 shell");
+    let (x, y) = at(&lines, "1 subagent  1 shell");
     assert!(
-        lines[y as usize].contains("↓ 1 subagent · 1 shell · "),
+        lines[y as usize].contains("↓ 1 subagent  1 shell"),
         "{}",
         joined(&lines)
     );
@@ -136,7 +136,7 @@ fn the_footer_live_count_opens_the_right_composer_tab() {
     // A second click keeps it open.
     a.composer = None;
     let lines = render(&mut a, 100, 40);
-    let (x, y) = at(&lines, "1 subagent · 1 shell");
+    let (x, y) = at(&lines, "1 subagent  1 shell");
     click(&mut a, x, y);
     assert!(a.composer.is_some());
     // Outside the count nothing happens.
@@ -146,7 +146,7 @@ fn the_footer_live_count_opens_the_right_composer_tab() {
 
     a.store.active.insert(CHILD.into(), false);
     let lines = render(&mut a, 100, 40);
-    let (x, y) = at(&lines, "↓ 1 shell · ");
+    let (x, y) = at(&lines, "↓ 1 shell");
     for cx in [x, x + 3] {
         a.composer = None;
         click(&mut a, cx, y);
