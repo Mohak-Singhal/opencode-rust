@@ -1,5 +1,5 @@
 use super::*;
-use oc_tools::host::CodeModeWorkerJob;
+use oc_tools::host::{CodeModeWorkerAskRequest, CodeModeWorkerJob};
 use serde_json::json;
 use std::sync::atomic::AtomicUsize;
 static NEXT_MOCK_WORKER: AtomicUsize = AtomicUsize::new(0);
