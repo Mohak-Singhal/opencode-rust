@@ -188,4 +188,60 @@ impl App {
         crate::clipboard::write(text);
         self.info(toast);
     }
+
+    /// `workspace.directory` (2.5.1): the working-directory menu — copy the
+    /// path, open the folder, or move the session to another workspace.
+    /// `show` does nothing while text is selected, so finishing a drag over
+    /// the location does not open it.
+    pub fn show_working_directory(&mut self, directory: Option<String>) {
+        if self.selection_text().is_some() {
+            return;
+        }
+        let dir = directory
+            .filter(|d| !d.is_empty())
+            .unwrap_or_else(|| self.location_dir());
+        let moves = self.session_id().is_some();
+        let mut opts = vec![
+            crate::ui::dialog::Opt::new("Copy path", "location.copy").desc(dir.clone()),
+            crate::ui::dialog::Opt::new("Open folder", "location.open")
+                .desc("in system file manager"),
+        ];
+        if moves {
+            opts.push(
+                crate::ui::dialog::Opt::new("Workspaces", "session.move")
+                    .desc("to another working directory"),
+            );
+        }
+        let mut select = crate::ui::dialog::Select::new("Working directory", opts);
+        select.render_filter = false;
+        let mut d = crate::ui::dialog::Dialog::select(
+            "working-directory",
+            select,
+            crate::ui::dialog::Size::Medium,
+        );
+        d.data = serde_json::json!(dir);
+        self.open_dialog(d);
+    }
+}
+
+/// Opens a folder in the system file manager (`links.open_path` upstream).
+pub fn open_folder(path: &str) -> Result<(), String> {
+    if cfg!(test) {
+        return Ok(());
+    }
+    let cmd = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(cmd)
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }

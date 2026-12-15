@@ -114,6 +114,26 @@ impl App {
                     _ => {}
                 }
             }
+            "working-directory" => {
+                let dir = d.data.as_str().unwrap_or("").to_string();
+                match v {
+                    "location.copy" => {
+                        self.dialogs.clear();
+                        self.copy(&dir, "Path copied to clipboard");
+                    }
+                    "location.open" => {
+                        self.dialogs.clear();
+                        if let Err(error) = crate::app::commands::open_folder(&dir) {
+                            self.toast(crate::app::Toast::new("error", error));
+                        }
+                    }
+                    "session.move" => {
+                        self.dialogs.clear();
+                        self.run_command("session.move", None);
+                    }
+                    _ => {}
+                }
+            }
             "fork" => {
                 let Some(sid) = self.session_id().map(|s| s.to_string()) else {
                     return;

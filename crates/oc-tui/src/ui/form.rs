@@ -375,6 +375,17 @@ pub fn permission_presentation(
                 None,
             )
         }
+        "artifact_publish" => (
+            "↑".into(),
+            format!(
+                "Publish \"{}\" to {} ({})",
+                text("title").unwrap_or_default(),
+                text("destination").unwrap_or_default(),
+                text("visibility").unwrap_or_default()
+            ),
+            vec![],
+            None,
+        ),
         "doom_loop" => (
             "⟳".into(),
             "Continue after repeated failures".into(),
@@ -497,5 +508,18 @@ mod tests {
             always_lines("edit", &["*".into()]),
             vec!["This will always allow edit for this project."]
         );
+    }
+
+    #[test]
+    fn artifact_publish_title() {
+        let (icon, title, lines, _) = permission_presentation(
+            "artifact_publish",
+            &["local:private".into()],
+            Some(&json!({"title": "Report", "destination": "local", "visibility": "private"})),
+            &|p| p.into(),
+        );
+        assert_eq!(icon, "↑");
+        assert_eq!(title, "Publish \"Report\" to local (private)");
+        assert!(lines.is_empty());
     }
 }

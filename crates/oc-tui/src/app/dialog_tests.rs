@@ -727,3 +727,22 @@ fn plugins_dialog() {
         Some("plugins")
     );
 }
+
+#[test]
+fn working_directory_menu_copy_path() {
+    let mut a = app();
+    session(&mut a);
+    a.run_command("workspace.directory", None);
+    let d = a.dialogs.last_mut().expect("working-directory dialog");
+    assert_eq!(d.purpose, "working-directory");
+    let sel = d.sel().expect("select");
+    let values: Vec<&str> = sel.options.iter().map(|o| o.value.as_str()).collect();
+    assert_eq!(
+        values,
+        vec!["location.copy", "location.open", "session.move"]
+    );
+    assert_eq!(sel.title, "Working directory");
+    a.dialog_outcome(Outcome::Select("location.copy".into()));
+    assert!(a.dialogs.is_empty());
+    assert_eq!(clipboard().as_deref(), Some("/work/proj"));
+}

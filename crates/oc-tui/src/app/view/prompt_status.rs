@@ -379,7 +379,10 @@ impl App {
             // its onSizeChange width signal races first layout). Reserve the deterministic
             // flex remainder (gap 2), matching the managed-mode capture.
             let room = width.saturating_sub(rw + if rw > 0 { 2 } else { 0 });
-            left.push(s(locale::truncate_file_path(&label, room), t.text.muted));
+            left.push(
+                s(locale::truncate_file_path(&label, room), t.text.muted)
+                    .on_click(Click::Custom("workspace.directory".into())),
+            );
         }
         let lw: usize = left.iter().map(|x| x.width()).sum();
         let mut segs = left;

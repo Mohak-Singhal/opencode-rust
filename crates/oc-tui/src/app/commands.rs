@@ -7,6 +7,8 @@ use serde_json::json;
 
 mod dialogs;
 mod helpers;
+
+pub use helpers::open_folder;
 mod model_commands;
 mod pickers;
 mod registry;

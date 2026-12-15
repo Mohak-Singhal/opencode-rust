@@ -237,6 +237,7 @@ impl App {
             "diff.open" => self.open_diff(),
             "stats.open" => self.open_stats(),
             "session.move" => self.open_worktrees_dialog(),
+            "workspace.directory" => self.show_working_directory(args),
             "prompt.images.view" => return self.view_prompt_images(),
             "session.media.view" => return self.view_session_media(),
             "media.pip.toggle"
