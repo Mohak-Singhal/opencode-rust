@@ -16,8 +16,10 @@ use crate::error::json_response;
 
 /// Fixed username.
 pub const USERNAME: &str = "opencode";
-/// Session token lifetime (30 days).
-pub const SESSION_TTL_SECONDS: u64 = 30 * 24 * 60 * 60;
+/// Session cookie lifetime (400 days, the RFC 6265bis browser cookie cap;
+/// 2.5.1). Tokens are stamp-dated this far ahead for rollback compatibility
+/// but never expire by time — password rotation (the signing key) revokes.
+pub const SESSION_COOKIE_SECONDS: u64 = 400 * 24 * 60 * 60;
 /// File ticket lifetime (1 hour).
 pub const FILE_TICKET_TTL_SECONDS: u64 = 60 * 60;
 /// `www-authenticate` challenge.
@@ -144,14 +146,16 @@ impl Auth {
         bool::from(c.password.as_bytes().ct_eq(pw.as_bytes())) || self.verify_session(&c.password)
     }
 
-    /// Issue a pairing session token `<expires>.<sig>` (valid 30 days).
+    /// Issue a pairing session token `<expires>.<sig>`. The stamp is
+    /// deliberately far in the future so an older rolled-back server that
+    /// still checks expiry accepts it; verification ignores the stamp.
     pub fn issue_session(&self) -> Option<String> {
         self.issue_session_at(now_ms())
     }
 
     pub(crate) fn issue_session_at(&self, now: u64) -> Option<String> {
         let pw = self.password.as_ref()?;
-        let expires = (now / 1000 + SESSION_TTL_SECONDS).to_string();
+        let expires = (now / 1000 + SESSION_COOKIE_SECONDS).to_string();
         let sig = sign(pw, &expires);
         Some(format!("{expires}.{sig}"))
     }
@@ -179,9 +183,7 @@ impl Auth {
         {
             return false;
         }
-        if expires * 1000.0 <= now as f64 {
-            return false;
-        }
+        let _ = now;
         let expected = sign(pw, parts[0]);
         expected.len() == parts[1].len()
             && bool::from(expected.as_bytes().ct_eq(parts[1].as_bytes()))

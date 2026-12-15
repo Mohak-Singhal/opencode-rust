@@ -88,7 +88,13 @@ fn pooling_offers_the_modern_revision() {
         effective_config(&pinned).protocol(),
         Some(Protocol::V2026_07_28)
     );
+    // 2.5.1: remote servers pool by default (`pool !== false`).
     let plain = remote(json!({"type": "remote", "url": "https://x"}));
-    assert!(!pooled(&plain));
-    assert_eq!(effective_config(&plain).protocol(), None);
+    assert!(pooled(&plain));
+    assert_eq!(effective_config(&plain).protocol(), Some(Protocol::Auto));
+    let off = remote(json!({"type": "remote", "url": "https://x", "pool": false}));
+    assert!(!pooled(&off));
+    assert_eq!(effective_config(&off).protocol(), None);
+    let legacy_unset = remote(json!({"type": "remote", "url": "https://x", "protocol": "legacy"}));
+    assert!(!pooled(&legacy_unset));
 }

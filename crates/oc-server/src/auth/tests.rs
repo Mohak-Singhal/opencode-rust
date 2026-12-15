@@ -28,9 +28,15 @@ fn session_tokens() {
     let a = auth();
     let now = 1_760_000_000_000;
     let t = a.issue_session_at(now).unwrap();
-    assert!(t.starts_with(&format!("{}.", now / 1000 + SESSION_TTL_SECONDS)));
+    assert!(t.starts_with(&format!("{}.", now / 1000 + SESSION_COOKIE_SECONDS)));
     assert!(a.verify_session_at(&t, now));
-    assert!(!a.verify_session_at(&t, (now / 1000 + SESSION_TTL_SECONDS) * 1000));
+    // 2.5.1: past-stamped tokens still verify (revoked only by rotation).
+    assert!(a.verify_session_at(&t, (now / 1000 + SESSION_COOKIE_SECONDS) * 1000));
+    let stale = a
+        .issue_session_at(now - (SESSION_COOKIE_SECONDS + 60) * 1000)
+        .unwrap();
+    assert!(a.verify_session_at(&stale, now));
+    assert!(!Auth::new(Some("rotated".into())).verify_session_at(&stale, now));
     assert!(!Auth::new(Some("rotated".into())).verify_session_at(&t, now));
     assert!(!a.verify_session_at("abc", now));
     assert!(!a.verify_session_at("1.2.3", now));
