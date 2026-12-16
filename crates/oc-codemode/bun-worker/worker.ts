@@ -744,6 +744,18 @@ const handleRequest = async (request: Request) => {
       promise.then(
         async (outcome: any) => {
           entry.programs.delete(request.run_id ?? "")
+          // Mirror upstream repl.ts `unloadCold`: after each cell, let
+          // psychoscript unload cold binding groups to the store (best
+          // effort memory hygiene; failures keep the cell result).
+          try {
+            await entry.session?.trim()
+            if (entry.session && entry.store) {
+              const live = new Set<string>(
+                (entry.session.bindings() as any[]).map((b: any) => b.storeKey).filter(Boolean),
+              )
+              await flushStaged(entry.store, live)
+            }
+          } catch {}
           await writeResult({ type: "result", result: outcome }, request.req_id)
         },
         async (error: any) => {
