@@ -7,6 +7,19 @@ use crate::tool_runtime::{ToolDef, ToolEntry};
 use futures::future::BoxFuture;
 use serde_json::json;
 
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
+fn bun_available() -> bool {
+    let program = std::env::var_os("OPENCODE_RS_CODEMODE_BUN").unwrap_or_else(|| "bun".into());
+    std::process::Command::new(program)
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
 struct PingHost;
 impl Host for PingHost {
     fn call(
@@ -94,7 +107,7 @@ async fn repl_bun_session_sequential_ops() {
 ))]
 fn repl_bun_sequential_inner() {
     use crate::codemode::ExecutionBackend;
-    if !std::path::Path::new("/opt/homebrew/bin/bun").exists() {
+    if !bun_available() {
         eprintln!("skipping Bun sequential test: no bun binary");
         return;
     }
@@ -188,15 +201,8 @@ async fn repl_bun_suspend_resume_midcell() {
 ))]
 fn repl_bun_suspend_resume_inner() {
     use crate::codemode::ExecutionBackend;
-    if std::env::var_os("OPENCODE_RS_CODEMODE_BUN").is_none()
-        && !std::path::Path::new("/opt/homebrew/bin/bun").exists()
-    {
+    if !bun_available() {
         eprintln!("skipping Bun suspend test: no bun binary");
-        return;
-    }
-    let probe = std::process::Command::new("bun").arg("--version").output();
-    if probe.map(|o| !o.status.success()).unwrap_or(true) {
-        eprintln!("skipping Bun suspend test: bun unavailable");
         return;
     }
     let store = Arc::new(MemorySessionStore::new());

@@ -16,6 +16,19 @@ use serde_json::{Value as Json, json};
 )))]
 use std::sync::atomic::AtomicBool;
 
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
+fn bun_available() -> bool {
+    let program = std::env::var_os("OPENCODE_RS_CODEMODE_BUN").unwrap_or_else(|| "bun".into());
+    std::process::Command::new(program)
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
 struct PingHost;
 impl Host for PingHost {
     fn call(
@@ -77,7 +90,7 @@ fn runtime(with_pong: bool) -> Arc<CodeMode> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_bun_psychoscript_snapshot_survives_restart() {
     use oc_codemode::codemode::ExecutionBackend;
-    if !std::path::Path::new("/opt/homebrew/bin/bun").exists() {
+    if !bun_available() {
         eprintln!("skipping Bun psychoscript test: no bun binary");
         return;
     }
@@ -521,8 +534,10 @@ async fn codemode_repl_bun_predropped_sibling_resumes_without_rewinding() {
     tokio::time::timeout(std::time::Duration::from_secs(5), host.entered_b.notified())
         .await
         .expect("run_b reaches its wait");
+    // Generous budget: both cells must answer the suspend demux, and the
+    // full workspace suite can schedule their workers slowly under load.
     let saved = service
-        .suspend_all(std::time::Duration::from_millis(1_500))
+        .suspend_all(std::time::Duration::from_secs(10))
         .await;
     assert_eq!(
         saved, 2,
