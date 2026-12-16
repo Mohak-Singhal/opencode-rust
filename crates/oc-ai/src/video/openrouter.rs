@@ -449,7 +449,10 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             &*pending_err.kind,
-            ErrorKind::JobIncomplete { state: crate::error::JobState::Running, .. }
+            ErrorKind::JobIncomplete {
+                state: crate::error::JobState::Running,
+                ..
+            }
         ));
         assert!(pending_err.message.contains("has not finished"));
 
@@ -473,7 +476,10 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             &*expired_err.kind,
-            ErrorKind::JobIncomplete { state: crate::error::JobState::Expired, .. }
+            ErrorKind::JobIncomplete {
+                state: crate::error::JobState::Expired,
+                ..
+            }
         ));
         assert_eq!(
             expired_err.message,

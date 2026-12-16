@@ -133,12 +133,7 @@ impl SeedanceVideo {
             // A result read before the job could produce one is a
             // `JobIncomplete` typed outcome (2.5.1 `output.unfinished`).
             VideoState::Running => {
-                return Err(route.unfinished(
-                    response,
-                    crate::error::JobState::Running,
-                    id,
-                    None,
-                ));
+                return Err(route.unfinished(response, crate::error::JobState::Running, id, None));
             }
             VideoState::Failed => return Err(failed_task(&body, response, route)),
             VideoState::Cancelled => {
@@ -150,12 +145,7 @@ impl SeedanceVideo {
                 ));
             }
             VideoState::Expired => {
-                return Err(route.unfinished(
-                    response,
-                    crate::error::JobState::Expired,
-                    id,
-                    None,
-                ));
+                return Err(route.unfinished(response, crate::error::JobState::Expired, id, None));
             }
             VideoState::Completed => {}
             other => {
