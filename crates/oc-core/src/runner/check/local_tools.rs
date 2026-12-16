@@ -200,6 +200,19 @@ impl LocalTools {
         output: crate::codemode_job::Output,
     ) -> (Result<oc_tools::ToolResult, oc_tools::ToolError>, bool) {
         let execute_enabled = self.snapshot.execute_enabled;
+        // A top-level call to a name that is not a direct tool, when the
+        // request offered `execute`, will run as a Code Mode call: the
+        // `execute.before` hooks see `codemode: true`, so input repair
+        // checks the call against the Code Mode tool's schema (2.5.1
+        // `initialCodemode`).
+        let mut ctx = ctx;
+        ctx.codemode = execute_enabled
+            && name != oc_codemode::execute_tool::NAME
+            && self.snapshot.direct_tool(&name).is_none()
+            && self
+                .advertised
+                .values()
+                .any(|n| n == oc_codemode::execute_tool::NAME);
         let requested = self.advertised.get(&name).cloned();
         let known = self.snapshot.direct_tool(&name).is_some()
             || (execute_enabled && name == oc_codemode::execute_tool::NAME);
