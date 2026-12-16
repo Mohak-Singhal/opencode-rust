@@ -248,6 +248,22 @@ pub async fn retry(
     {
         decision = overridden;
     }
+    // The Google AI plan plugin's second retry hook: on a 401, refresh the
+    // access token and replay the request once.
+    if google_ai_plan_applies(plugins, key, &model.provider_id)
+        && error.status == Some(401)
+        && attempt == 2
+        && let Some(integrations) = plugins.google_ai_plan.get(key)
+        && integrations
+            .force_refresh_active(
+                crate::provider_plugins::google_ai_plan::PROVIDER_ID,
+                crate::provider_plugins::google_ai_plan::METHOD_ID,
+            )
+            .await
+            .is_some()
+    {
+        decision = json!({ "retry": true, "delay": 0 });
+    }
     if !plugins.has_hook(key, "session.retry", Some(&model.provider_id)) {
         return decision;
     }

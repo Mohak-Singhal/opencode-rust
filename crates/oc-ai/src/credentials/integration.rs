@@ -200,6 +200,7 @@ async fn refresh_stored(
     id: &str,
     implementation: Arc<dyn OAuthMethod>,
     timeout: std::time::Duration,
+    force_access: Option<String>,
 ) -> Result<Option<CredentialValue>, String> {
     let Some(current) = store.get(id).await.map_err(|e| e.to_string())? else {
         return Ok(None);
@@ -207,7 +208,12 @@ async fn refresh_stored(
     let Some(oauth) = current.value.as_oauth() else {
         return Ok(None);
     };
-    if !expiring(&oauth, clock()) {
+    // `stale`: expiring soon, or (forced refresh) still holding the rejected access token.
+    let stale = match &force_access {
+        Some(rejected) => oauth.access == *rejected,
+        None => expiring(&oauth, clock()),
+    };
+    if !stale {
         tracing::info!(
             credentialID = id,
             reason = "already_refreshed",

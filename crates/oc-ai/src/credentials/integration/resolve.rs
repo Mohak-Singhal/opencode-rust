@@ -111,7 +111,7 @@ impl Integrations {
         if !expiring(&oauth, self.now()) {
             return Ok(Some(credential.value));
         }
-        self.refresh_locked(&credential.id, implementation)
+        self.refresh_locked(&credential.id, implementation, None)
             .await
             .map_err(IntegrationError::authorization)
     }
@@ -120,10 +120,41 @@ impl Integrations {
     /// running refresh and its result, including failures. The refresh runs in its own task under the cross-process
     /// file lock `credential-refresh:<id>`, re-reads the stored credential (another location or process may have
     /// refreshed it meanwhile), takes at most 30 s and is discarded if the row changed while it ran.
+    /// Force-refreshes the integration's active OAuth credential when it
+    /// still holds `method_id`'s rejected access token, whatever its expiry
+    /// (`credentials.refresh(id, { stale: access === rejected })`): another
+    /// process may have rotated it meanwhile, in which case its current
+    /// value comes back. Any failure is `None` (the caller keeps its decision).
+    pub async fn force_refresh_active(
+        &self,
+        integration_id: &str,
+        method_id: &str,
+    ) -> Option<CredentialValue> {
+        let ConnectionInfo::Credential { id, .. } =
+            self.active(integration_id).await.ok().flatten()?
+        else {
+            return None;
+        };
+        let credential = self.store.get(&id).await.ok().flatten()?;
+        let oauth = credential.value.as_oauth()?;
+        if oauth.method_id != method_id {
+            return None;
+        }
+        let implementation = self.implementation(integration_id, method_id)?;
+        if !implementation.can_refresh() {
+            return None;
+        }
+        self.refresh_locked(&id, implementation, Some(oauth.access.clone()))
+            .await
+            .ok()
+            .flatten()
+    }
+
     async fn refresh_locked(
         &self,
         id: &str,
         implementation: Arc<dyn OAuthMethod>,
+        force_access: Option<String>,
     ) -> Result<Option<CredentialValue>, String> {
         use futures::FutureExt;
         let pending = {
@@ -131,11 +162,12 @@ impl Integrations {
             match pending.get(id) {
                 Some(running) => running.clone(),
                 None => {
-                    let (key, store, clock, root) = (
+                    let (key, store, clock, root, force_access) = (
                         id.to_string(),
                         self.store.clone(),
                         self.clock.clone(),
                         self.lock_root.lock().clone(),
+                        force_access.clone(),
                     );
                     let timeout = *self.refresh_timeout.lock();
                     let task = tokio::spawn(async move {
@@ -154,7 +186,15 @@ impl Integrations {
                         let result = match lease {
                             Some(Err(ref error)) => Err(error.clone()),
                             _ => {
-                                refresh_stored(&store, &clock, &key, implementation, timeout).await
+                                refresh_stored(
+                                    &store,
+                                    &clock,
+                                    &key,
+                                    implementation,
+                                    timeout,
+                                    force_access,
+                                )
+                                .await
                             }
                         };
                         if let Some(Ok(lease)) = lease {

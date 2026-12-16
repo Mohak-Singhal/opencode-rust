@@ -3,6 +3,7 @@
 
 pub mod azure;
 pub mod copilot;
+pub mod google_ai_plan;
 pub mod litellm;
 pub mod local;
 pub mod openai;

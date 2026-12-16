@@ -384,6 +384,8 @@ pub struct Plugins {
     pub openai: Arc<crate::provider_plugins::openai::OpenAi>,
     /// The built-in Azure provider plugin's Entra ID token hooks.
     pub azure: Arc<crate::provider_plugins::azure::Azure>,
+    /// Per-location registries for the Google AI plan plugin's retry hook.
+    pub google_ai_plan: Arc<crate::provider_plugins::google_ai_plan::GoogleAIPlanProviders>,
     /// The built-in browser plugin's desktop attachments (`opencode.browser`).
     pub browsers: Arc<crate::browser::Browsers>,
     /// The built-in session warming plugin (`opencode.warming`).
@@ -464,6 +466,7 @@ impl Plugins {
             litellm: crate::provider_plugins::litellm::LiteLLM::new(bus.clone(), version),
             openai: Arc::new(crate::provider_plugins::openai::OpenAi::new()),
             azure: Arc::default(),
+            google_ai_plan: Arc::default(),
             browsers: crate::browser::Browsers::new(bus.clone(), version),
             warming: crate::warming::Warming::new(),
             catalogs: Mutex::new(HashMap::new()),

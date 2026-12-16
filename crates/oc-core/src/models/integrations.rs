@@ -24,6 +24,9 @@ impl Models {
             .clone();
         if created && let Some(plugins) = self.plugins.read().as_ref() {
             plugins.azure.register(key, state.integrations.clone());
+            plugins
+                .google_ai_plan
+                .register(key, state.integrations.clone());
             plugins.local.register(key, state.integrations.clone());
         }
         state
@@ -43,6 +46,7 @@ impl Models {
         if let Some(plugins) = self.plugins.read().as_ref() {
             plugins.openai.remove(key);
             plugins.azure.remove(key);
+            plugins.google_ai_plan.remove(key);
             plugins.local.unregister(key);
             plugins.litellm.close(key);
             plugins.warming.close(key);
@@ -66,6 +70,9 @@ impl Models {
         plugins.local.set_models_dev(self.models_dev.clone());
         for (key, state) in self.by_location.lock().iter() {
             plugins.azure.register(key, state.integrations.clone());
+            plugins
+                .google_ai_plan
+                .register(key, state.integrations.clone());
             plugins.local.register(key, state.integrations.clone());
         }
     }
