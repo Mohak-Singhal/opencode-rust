@@ -26,6 +26,12 @@ pub struct Capabilities {
     /// Whether the model accepts a sampling temperature. Unknown when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<bool>,
+    /// Whether the model accepts `topP`. Unknown when unset.
+    #[serde(default, rename = "topP", skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<bool>,
+    /// Whether the model accepts `topK`. Unknown when unset.
+    #[serde(default, rename = "topK", skip_serializing_if = "Option::is_none")]
+    pub top_k: Option<bool>,
 }
 
 impl Default for Capabilities {
@@ -38,6 +44,8 @@ impl Default for Capabilities {
             input: vec!["text".into(), "image".into()],
             output: vec!["text".into()],
             temperature: None,
+            top_p: None,
+            top_k: None,
         }
     }
 }
@@ -58,6 +66,10 @@ pub struct PartialCapabilities {
     pub output: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<bool>,
+    #[serde(default, rename = "topP", skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<bool>,
+    #[serde(default, rename = "topK", skip_serializing_if = "Option::is_none")]
+    pub top_k: Option<bool>,
     /// `Config.Model.Reasoning` (models.dev v2 shape): rebuilds the variants.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<crate::catalog::config::ConfigReasoning>,
@@ -82,6 +94,8 @@ pub fn merge_capabilities(
         input: config.input.clone().unwrap_or(fallback.input),
         output: config.output.clone().unwrap_or(fallback.output),
         temperature: config.temperature.or(base.and_then(|b| b.temperature)),
+        top_p: config.top_p.or(base.and_then(|b| b.top_p)),
+        top_k: config.top_k.or(base.and_then(|b| b.top_k)),
     }
 }
 

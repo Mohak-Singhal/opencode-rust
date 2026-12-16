@@ -271,6 +271,101 @@ fn instruction_apply(
     Ok(())
 }
 
+/// The instruction state over `session` through message `seq`
+/// (`InstructionState.at`): the epoch baseline plus the deltas of the
+/// update notices up to it. `None` before the epoch start or when a notice
+/// predates recorded deltas (pre-2.5.1 rows).
+#[allow(clippy::type_complexity)]
+fn instruction_at(
+    c: &Connection,
+    session: &str,
+    seq: i64,
+) -> anyhow::Result<Option<(i64, Map<String, Value>, i64, Map<String, Value>)>> {
+    let row: Option<(i64, i64, String, String)> = c
+        .query_row(
+            "SELECT epoch_start, through_seq, initial_values, current_values FROM instruction_state WHERE session_id = ?",
+            [session],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((epoch_start, through_seq, initial_json, current_json)) = row else {
+        return Ok(None);
+    };
+    if seq < epoch_start {
+        return Ok(None);
+    }
+    let initial: Map<String, Value> = serde_json::from_str(&initial_json).unwrap_or_default();
+    if seq >= through_seq {
+        let current: Map<String, Value> = serde_json::from_str(&current_json).unwrap_or_default();
+        return Ok(Some((epoch_start, initial, through_seq, current)));
+    }
+    let notices: Vec<(i64, String)> = {
+        let mut s = c.prepare(
+            "SELECT seq, data FROM session_message WHERE session_id = ? AND type = 'system' AND seq >= ? AND seq <= ? AND json_extract(data, '$.metadata.notice') = 'instructions' ORDER BY seq ASC",
+        )?;
+        let rows = s.query_map(params![session, epoch_start, seq], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let mut current = initial.clone();
+    let mut through = epoch_start;
+    for (notice_seq, data) in &notices {
+        let parsed: Value = serde_json::from_str(data).unwrap_or(Value::Null);
+        let Some(delta) = parsed
+            .get("metadata")
+            .and_then(|m| m.get("instructionDelta"))
+            .and_then(|d| d.as_object())
+        else {
+            return Ok(None);
+        };
+        for (k, v) in delta {
+            if v.as_str() == Some("removed") {
+                current.shift_remove(k);
+            } else {
+                current.insert(k.clone(), v.clone());
+            }
+        }
+        through = *notice_seq;
+    }
+    Ok(Some((epoch_start, initial, through, current)))
+}
+
+/// After a committed revert removed messages from `boundary` on, fold only
+/// the surviving updates, keeping the baseline (`InstructionState.rewind`).
+/// Clears the state when the revert removed the epoch start or the
+/// surviving updates cannot be rebuilt.
+fn instruction_rewind(c: &Connection, session: &str, boundary: i64) -> anyhow::Result<()> {
+    let through: Option<i64> = c
+        .query_row(
+            "SELECT through_seq FROM instruction_state WHERE session_id = ?",
+            [session],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(through) = through else {
+        return Ok(());
+    };
+    if through < boundary {
+        return Ok(());
+    }
+    match instruction_at(c, session, boundary - 1)? {
+        Some((_, _, kept_through, kept_current)) => {
+            c.execute(
+                "UPDATE instruction_state SET through_seq = ?, current_values = ? WHERE session_id = ?",
+                params![kept_through, Value::Object(kept_current).to_string(), session],
+            )?;
+        }
+        None => {
+            c.execute(
+                "DELETE FROM instruction_state WHERE session_id = ?",
+                [session],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn clear_current_retry(c: &Connection, e: &Committing<'_>, session: &str) -> rusqlite::Result<()> {
     if let Some(mut a) = current_assistant(c, e, session)?
         && a.retry.is_some()

@@ -250,6 +250,9 @@ pub fn from_catalog_model(
         .clone()
         .unwrap_or_else(|| resolved.provider_id.clone());
     let mut runtime = runtime.with_provider(&provider);
+    runtime.temperature = resolved.capabilities.temperature;
+    runtime.top_p = resolved.capabilities.top_p;
+    runtime.top_k = resolved.capabilities.top_k;
     let formats = resolved.capabilities.freeform.clone();
     let updates = resolved.capabilities.updates.clone();
     runtime = runtime.map_route(|mut route| {

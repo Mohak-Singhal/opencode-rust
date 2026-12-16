@@ -143,6 +143,8 @@ pub fn auto_model(base_url: &str, remote: &Snapshot) -> Option<ModelInfo> {
         input: vec!["text".into(), "image".into()],
         output: vec!["text".into()],
         temperature: None,
+        top_p: None,
+        top_k: None,
     };
     model.limit = Limit {
         context: min(&mut pool.iter().map(|m| {
@@ -226,6 +228,8 @@ pub fn build(
         input,
         output: vec!["text".into()],
         temperature: None,
+        top_p: None,
+        top_k: None,
     };
     model.variants = variants(remote, messages);
     model.time = ModelTime {

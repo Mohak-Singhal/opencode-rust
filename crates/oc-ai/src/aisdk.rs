@@ -217,6 +217,9 @@ pub fn language_model(info: &ModelInfo, bridge: Arc<dyn AiSdkBridge>) -> Languag
         info: serde_json::to_value(info).unwrap_or(Value::Null),
     }));
     LanguageModel {
+        temperature: None,
+        top_p: None,
+        top_k: None,
         id: model_id,
         provider: provider_id,
         route: Arc::new(route),

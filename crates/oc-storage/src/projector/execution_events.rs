@@ -254,6 +254,8 @@ fn instructions_updated(r: &Run<'_>, delta: &Map<String, Value>, text: &str) -> 
     let mut m = r.meta.clone().unwrap_or_default();
     m.insert("notice".into(), Value::String("instructions".into()));
     m.insert("instructionSources".into(), serde_json::json!(keys));
+    // What the notice changed, so the state at any message can be rebuilt for forks and reverts.
+    m.insert("instructionDelta".into(), Value::Object(delta.clone()));
     r.append(Message::System {
         id: r.from_event.clone(),
         metadata: Some(m),

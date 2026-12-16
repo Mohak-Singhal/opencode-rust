@@ -108,6 +108,8 @@ fn model_info(
             input: modalities(&model.input),
             output: modalities(&model.output),
             temperature: model.temperature,
+            top_p: model.top_p,
+            top_k: model.top_k,
         },
         variants: input.variants.unwrap_or_default(),
         experimental: input

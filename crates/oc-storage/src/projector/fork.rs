@@ -121,11 +121,37 @@ pub(super) fn project_fork(c: &Connection, e: &Committing<'_>, seq: i64) -> anyh
         codemode_repl_fork(c, parent_id, session_id, copied)?;
     }
     if let Some(values) = instructions {
-        let json = Value::Object(values.clone()).to_string();
-        c.execute(
-            "INSERT INTO instruction_state (session_id, epoch_start, through_seq, initial_values, current_values) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-            params![session_id, seq, seq, json, json],
-        )?;
+        // The parent's state through the copied history keeps the fork's
+        // prompt identical to the parent's (cache reuse); before the
+        // parent's last compaction that state is gone and the newest
+        // values supersede every copied notice instead.
+        let folded = copied.and_then(|copied_seq| {
+            super::instruction_at(c, parent_id, copied_seq)
+                .ok()
+                .flatten()
+        });
+        match folded {
+            Some((epoch_start, initial, through, current)) => {
+                c.execute(
+                    "INSERT INTO instruction_state (session_id, epoch_start, through_seq, initial_values, current_values) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                    params![
+                        session_id,
+                        epoch_start,
+                        through,
+                        Value::Object(initial).to_string(),
+                        Value::Object(current).to_string(),
+                    ],
+                )?;
+            }
+            None => {
+                let start = seq.max(copied.map_or(-1, |c| c + 1));
+                let json = Value::Object(values.clone()).to_string();
+                c.execute(
+                    "INSERT INTO instruction_state (session_id, epoch_start, through_seq, initial_values, current_values) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                    params![session_id, start, start, json, json],
+                )?;
+            }
+        }
     }
     Ok(())
 }

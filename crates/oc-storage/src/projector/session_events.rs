@@ -429,12 +429,9 @@ fn commit_revert(c: &Connection, session_id: &str, to: &str, created: u64) -> an
         "UPDATE session_v2 SET revert = NULL, time_updated = ? WHERE id = ?",
         params![created as i64, session_id],
     )?;
-    // `InstructionState.rewind`: the fold is cleared only when the revert removed an update or the
-    // epoch start; otherwise its baseline still matches the surviving history and keeps the prompt cache.
-    c.execute(
-        "DELETE FROM instruction_state WHERE session_id = ? AND through_seq >= ?",
-        params![session_id, boundary],
-    )?;
+    // `InstructionState.rewind`: fold only the surviving updates, keeping
+    // the baseline (and so the prompt cache); clear when unrebuildable.
+    super::instruction_rewind(c, session_id, boundary)?;
     crate::stored::release_from(c, session_id, boundary)?;
     // CodeMode REPL persisted state at/after the revert boundary.
     codemode_repl_release_from(c, session_id, boundary)?;

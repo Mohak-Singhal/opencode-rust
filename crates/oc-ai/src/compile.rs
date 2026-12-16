@@ -65,6 +65,19 @@ pub fn resolve_request_options(request: &LLMRequest) -> LLMRequest {
         ])
         .unwrap_or_default(),
     );
+    // Models that reject a sampling knob fail the whole request, so drop
+    // the ones the catalog marks unsupported (upstream route/client.ts).
+    if let Some(generation) = req.generation.as_mut() {
+        if req.model.temperature == Some(false) {
+            generation.temperature = None;
+        }
+        if req.model.top_p == Some(false) {
+            generation.top_p = None;
+        }
+        if req.model.top_k == Some(false) {
+            generation.top_k = None;
+        }
+    }
     req.provider_options = crate::json::merge_records(&[
         route.provider_options.as_ref(),
         model.provider_options.as_ref(),

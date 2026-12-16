@@ -244,6 +244,8 @@ pub fn apply(editor: &mut ProviderEditor, discovered: &Discovered) {
                 input,
                 output: vec!["text".into()],
                 temperature: None,
+                top_p: None,
+                top_k: None,
             };
             if let Some(context) = spec.context.filter(|c| *c > 0.0) {
                 model.limit.context = context as i64;
@@ -421,7 +423,9 @@ mod tests {
                 updates: None,
                 input: vec!["text".into(), "image".into()],
                 output: vec!["text".into()],
-                temperature: None
+                temperature: None,
+                top_p: None,
+                top_k: None
             }
         );
         assert_eq!((gemma.limit.context, gemma.limit.output), (16_384, 32_000));
@@ -481,7 +485,9 @@ mod tests {
                 updates: None,
                 input: vec!["text".into(), "image".into()],
                 output: vec!["decision".into()],
-                temperature: None
+                temperature: None,
+                top_p: None,
+                top_k: None,
             }
         );
         assert_eq!(model.limit.context, 200_000);

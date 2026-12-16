@@ -370,6 +370,9 @@ impl Route {
             ));
         }
         Ok(LanguageModel {
+            temperature: None,
+            top_p: None,
+            top_k: None,
             id: id.into(),
             provider,
             route: Arc::new(self),
@@ -396,6 +399,11 @@ pub struct LanguageModel {
     pub route: Arc<Route>,
     pub defaults: Option<ModelDefaults>,
     pub compatibility: Option<Compatibility>,
+    /// Sampling-knob support from the catalog model (`capabilities`): when
+    /// `Some(false)` the knob is dropped from generated requests.
+    pub temperature: Option<bool>,
+    pub top_p: Option<bool>,
+    pub top_k: Option<bool>,
 }
 
 impl LanguageModel {

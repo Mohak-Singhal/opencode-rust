@@ -140,3 +140,31 @@ fn moonshot_tuples_values_and_keyword_like_names() {
         expected
     );
 }
+
+#[test]
+fn unsupported_sampling_knobs_are_dropped() {
+    use crate::protocols::openai_chat;
+    use crate::route::{Endpoint, Framing, Route};
+    let route = Route::new(
+        "test",
+        openai_chat::protocol(),
+        Endpoint::new(Some("http://127.0.0.1:1"), "/chat"),
+        Framing::Sse,
+    );
+    let mut model = route.model("test-model").expect("model");
+    model.temperature = Some(false);
+    model.top_p = Some(false);
+    model.top_k = Some(true);
+    let mut request = LLMRequest::new(model);
+    request.generation = Some(GenerationOptions {
+        temperature: Some(0.7),
+        top_p: Some(0.9),
+        top_k: Some(40.0),
+        ..Default::default()
+    });
+    let resolved = resolve_request_options(&request);
+    let generation = resolved.generation.expect("generation");
+    assert_eq!(generation.temperature, None, "temperature dropped");
+    assert_eq!(generation.top_p, None, "topP dropped");
+    assert_eq!(generation.top_k, Some(40.0), "supported knob kept");
+}

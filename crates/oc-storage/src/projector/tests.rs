@@ -218,3 +218,75 @@ fn failed_commit_hook_rolls_back_projection_and_sequence() {
     assert_eq!(message_count, 1, "the projection must be rolled back");
     assert_eq!(seq, -1, "a failed commit must not reserve a sequence");
 }
+
+#[test]
+fn instruction_at_folds_notices_and_rewind_refolds() {
+    let db = crate::Database::memory().unwrap();
+    let notice = |id: &str, delta: Value| {
+        serde_json::json!({
+            "id": id, "type": "system", "text": "u",
+            "metadata": {"notice": "instructions", "instructionDelta": delta}
+        })
+        .to_string()
+    };
+    db.with(|c| {
+        c.execute_batch(
+            "INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('global', '/', 0, 0, '[]');
+             INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated) VALUES ('ses_x', 'global', 's', '/tmp', 'v', 1, 1);",
+        )?;
+        c.execute(
+            "INSERT INTO instruction_state (session_id, epoch_start, through_seq, initial_values, current_values) VALUES (?, ?, ?, ?, ?)",
+            rusqlite::params![
+                "ses_x",
+                10,
+                30,
+                r#"{"a":"h1"}"#,
+                r#"{"a":"h1","b":"h2","c":"h3"}"#
+            ],
+        )?;
+        for (id, seq, delta) in [
+            ("n1", 20, serde_json::json!({"b": "h2"})),
+            ("n2", 30, serde_json::json!({"c": "h3", "a": "removed"})),
+        ] {
+            c.execute(
+                "INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, 'ses_x', 'system', ?, 1, 1, ?)",
+                rusqlite::params![id, seq, notice(id, delta)],
+            )?;
+        }
+        Ok::<(), rusqlite::Error>(())
+    })
+    .unwrap();
+    db.with(|c| {
+        let at10 = instruction_at(c, "ses_x", 10).unwrap().expect("at epoch");
+        assert_eq!(at10.2, 10);
+        assert_eq!(at10.3.get("a").and_then(|v| v.as_str()), Some("h1"));
+        assert!(at10.3.get("b").is_none());
+        let at25 = instruction_at(c, "ses_x", 25).unwrap().expect("at 25");
+        assert_eq!(at25.2, 20);
+        assert_eq!(at25.3.get("b").and_then(|v| v.as_str()), Some("h2"));
+        assert!(instruction_at(c, "ses_x", 5).unwrap().is_none());
+        instruction_rewind(c, "ses_x", 25).unwrap();
+        let row: (i64, String) = c
+            .query_row(
+                "SELECT through_seq, current_values FROM instruction_state WHERE session_id = 'ses_x'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row.0, 20);
+        let current: Value = serde_json::from_str(&row.1).unwrap();
+        assert_eq!(current["b"], "h2");
+        assert_eq!(current["a"], "h1");
+        instruction_rewind(c, "ses_x", 5).unwrap();
+        let exists: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM instruction_state WHERE session_id = 'ses_x'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(exists, 0);
+        Ok::<(), rusqlite::Error>(())
+    })
+    .unwrap();
+}

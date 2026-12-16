@@ -71,6 +71,8 @@ pub fn apply(editor: &mut ProviderEditor, state: &State) {
                 input,
                 output: vec!["text".to_string()],
                 temperature: None,
+                top_p: None,
+                top_k: None,
             };
             if let Some(context) = item.context {
                 model.limit.context = context;

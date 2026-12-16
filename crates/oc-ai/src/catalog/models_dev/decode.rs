@@ -338,6 +338,8 @@ pub(super) struct SourceModel {
     pub(super) tools: bool,
     pub(super) reasoning: ConfigReasoning,
     pub(super) temperature: Option<bool>,
+    pub(super) top_p: Option<bool>,
+    pub(super) top_k: Option<bool>,
     /// `capabilities.service_tier` (decoded for its shape; the speeds that read it are opt-in).
     // reason: decoded for its shape only; nothing reads the value yet.
     #[allow(dead_code)]
@@ -389,6 +391,8 @@ pub(super) fn d_model(value: &Value) -> Decoded<SourceModel> {
             capabilities.get("temperature"),
             "[\"capabilities\"][\"temperature\"]",
         )?,
+        top_p: d_opt_bool(capabilities.get("topP"), "[\"capabilities\"][\"topP\"]")?,
+        top_k: d_opt_bool(capabilities.get("topK"), "[\"capabilities\"][\"topK\"]")?,
         // The faster and slower ways the provider serves the model, such as "priority" or "flex".
         service_tier: match capabilities.get("service_tier") {
             None => None,
