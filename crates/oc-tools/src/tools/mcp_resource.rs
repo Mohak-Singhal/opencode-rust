@@ -80,12 +80,48 @@ impl Tool for ListMcpResources {
             Some(server) => ctx.host.mcp_resources(server).await,
         }
         .map_err(fail)?;
+        // MCP App views (`ui://`) are UI for the client to render, not
+        // content for the model (2.5.1 mcp-resource.ts).
+        let output = without_ui_resources(output);
         Ok(ToolResult {
             output: Some(output),
             content: Vec::new(),
             metadata: None,
         })
     }
+}
+
+/// A resource document without each content part's `_meta`, which is for
+/// MCP App hosts rather than the model (2.5.1).
+fn strip_part_meta(mut resource: Value) -> Value {
+    if let Some(contents) = resource.get_mut("contents").and_then(Value::as_array_mut) {
+        for part in contents.iter_mut() {
+            if let Some(object) = part.as_object_mut() {
+                object.shift_remove("_meta");
+            }
+        }
+    }
+    resource
+}
+
+/// The catalog without MCP App views: `ui://` resources and templates are
+/// UI for the client, not content for the model (2.5.1).
+fn without_ui_resources(mut catalog: Value) -> Value {
+    let strip = |list: &mut Value, key: &str| {
+        if let Some(items) = list.get_mut(key).and_then(Value::as_array_mut) {
+            items.retain(|item| {
+                item.get("uri")
+                    .or_else(|| item.get("uriTemplate"))
+                    .and_then(Value::as_str)
+                    .is_none_or(|uri| !uri.starts_with("ui://"))
+            });
+        }
+    };
+    if catalog.is_object() {
+        strip(&mut catalog, "resources");
+        strip(&mut catalog, "templates");
+    }
+    catalog
 }
 
 #[async_trait]
@@ -146,6 +182,9 @@ impl Tool for ReadMcpResource {
                 input.server
             )));
         };
+        // A part's `_meta` is for MCP App hosts, such as a view's CSP, not for
+        // the model (2.5.1 mcp-resource.ts).
+        let output = strip_part_meta(output);
         let content: Vec<ToolContent> = output
             .get("contents")
             .and_then(Value::as_array)
@@ -176,5 +215,42 @@ impl Tool for ReadMcpResource {
             content,
             metadata: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn mcp_app_views_are_hidden_and_part_meta_stripped() {
+        let catalog = json!({
+            "resources": [
+                {"uri": "ui://probe/view", "name": "view"},
+                {"uri": "file://doc.md", "name": "doc"},
+            ],
+            "templates": [
+                {"uriTemplate": "ui://probe/{id}", "name": "view"},
+                {"uriTemplate": "file://{id}", "name": "doc"},
+            ],
+        });
+        let filtered = without_ui_resources(catalog);
+        assert_eq!(filtered["resources"].as_array().unwrap().len(), 1);
+        assert_eq!(filtered["resources"][0]["uri"], "file://doc.md");
+        assert_eq!(filtered["templates"].as_array().unwrap().len(), 1);
+        assert_eq!(filtered["templates"][0]["uriTemplate"], "file://{id}");
+
+        let resource = json!({
+            "uri": "file://doc.md",
+            "contents": [
+                {"uri": "file://doc.md", "text": "hi", "_meta": {"csp": "x"}},
+                {"uri": "file://doc.md", "text": "there"},
+            ],
+        });
+        let stripped = strip_part_meta(resource);
+        assert!(stripped["contents"][0].get("_meta").is_none());
+        assert_eq!(stripped["contents"][0]["text"], "hi");
+        assert_eq!(stripped["contents"][1]["text"], "there");
     }
 }
