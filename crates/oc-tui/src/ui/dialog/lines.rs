@@ -67,7 +67,11 @@ pub(super) fn media_lines(
     new_designs: bool,
 ) -> Vec<SLine> {
     let current = v.items.get(v.index);
-    let title = format!("Media {} of {}", v.index.saturating_add(1), v.items.len());
+    let title = if v.scanning {
+        format!("Media {} of {}…", v.index.saturating_add(1), v.items.len())
+    } else {
+        format!("Media {} of {}", v.index.saturating_add(1), v.items.len())
+    };
     let mut lines = vec![header(&title, "esc", t, w, new_designs), SLine::blank()];
     lines.push(SLine::new(vec![
         pad(DIALOG_INSET),

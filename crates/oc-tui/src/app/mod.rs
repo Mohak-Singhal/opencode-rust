@@ -160,6 +160,8 @@ pub struct App {
     /// Cached reply-mentioned items per session, keyed by content fingerprint — recomputing
     /// the mention parse per render would tax every frame on long transcripts.
     pub reply_cache: HashMap<String, (u64, Vec<media::MediaItem>)>,
+    /// Whole-session media scans, kept for the last few sessions.
+    pub media_scans: std::collections::VecDeque<media::Scan>,
     /// Geometry of the media viewer's seek bar row from the last render, for mouse scrubbing.
     pub seek_bar_rect: Option<ratatui::layout::Rect>,
     /// Whether a seek timer spawn is outstanding for the active throttle.
@@ -359,6 +361,7 @@ impl App {
             reply_running: HashSet::new(),
             reply_epoch: 0,
             reply_cache: HashMap::new(),
+            media_scans: std::collections::VecDeque::new(),
             seek_bar_rect: None,
             seek_timer_scheduled: false,
             seek_resume_playing: false,

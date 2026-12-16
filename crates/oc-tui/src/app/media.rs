@@ -907,6 +907,9 @@ pub fn reply_media(
 
 mod audio;
 mod cache;
+mod scan;
+
+pub(super) use scan::Scan;
 
 use audio::AudioDesired;
 #[cfg(test)]

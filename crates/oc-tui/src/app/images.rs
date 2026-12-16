@@ -383,7 +383,7 @@ impl App {
     /// The messages the media gallery shows: the visible transcript —
     /// queued pending prompts and anything at/after the revert boundary
     /// (by position) are hidden, as in the transcript itself.
-    fn gallery_messages(&self, sid: &str) -> Vec<crate::api::types::Message> {
+    pub(super) fn gallery_messages(&self, sid: &str) -> Vec<crate::api::types::Message> {
         let all = self.store.messages(sid);
         let queued: HashSet<&str> = self
             .store
@@ -420,13 +420,13 @@ impl App {
             return;
         };
         if let Some(uri) = uris.get(index)
-            && let Some(sid) = self.session_id()
+            && let Some(sid) = self.session_id().map(|s| s.to_string())
         {
+            let visible = self.gallery_messages(&sid);
             let directory = self
                 .session()
                 .map(|session| session.location.directory.clone());
             let home = self.reply_home();
-            let visible = self.gallery_messages(sid);
             let items = super::media::collect_media_with_reply(
                 &visible,
                 directory.as_deref(),
@@ -439,13 +439,7 @@ impl App {
                 .position(|item| item.uri == *uri && item.kind == super::media::MediaKind::Video)
                 .map(|position| items[position].clone())
             {
-                let (unique, position) = super::media::viewer_media(&items, Some(&clicked));
-                let mut dialog = Dialog::new(
-                    "session-media",
-                    Body::Media(Box::new(super::media::MediaViewer::new(unique, position))),
-                );
-                dialog.size = Size::Large;
-                self.open_dialog(dialog);
+                self.open_gallery(&sid, Some(clicked));
                 return;
             }
         }
@@ -635,7 +629,7 @@ impl App {
     }
 
     /// The open media viewer's mutable state (dialog only; PiP scrubbing is not supported).
-    fn media_viewer_mut(&mut self) -> Option<&mut super::media::MediaViewer> {
+    pub(super) fn media_viewer_mut(&mut self) -> Option<&mut super::media::MediaViewer> {
         match self.dialogs.last_mut().map(|d| &mut d.body) {
             Some(crate::ui::dialog::Body::Media(v)) => Some(v),
             _ => None,
@@ -808,33 +802,10 @@ impl App {
     }
 
     pub(super) fn view_session_media(&mut self) -> bool {
-        let Some(sid) = self.session_id() else {
+        let Some(sid) = self.session_id().map(|s| s.to_string()) else {
             return false;
         };
-        let directory = self
-            .session()
-            .map(|session| session.location.directory.clone());
-        let home = self.reply_home();
-        let visible = self.gallery_messages(sid);
-        let items = super::media::collect_media_with_reply(
-            &visible,
-            directory.as_deref(),
-            home.as_deref(),
-            &|file| self.reply_found(file),
-            self.opts.local_server,
-        );
-        if items.is_empty() {
-            self.toast(super::Toast::new("info", "No session media to view"));
-            return true;
-        }
-        let first = items.first().cloned();
-        let (items, _) = super::media::viewer_media(&items, first.as_ref());
-        let mut dialog = Dialog::new(
-            "session-media",
-            Body::Media(Box::new(super::media::MediaViewer::new(items, 0))),
-        );
-        dialog.size = Size::Large;
-        self.open_dialog(dialog);
+        self.open_gallery(&sid, None);
         true
     }
 

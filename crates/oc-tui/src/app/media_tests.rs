@@ -25,19 +25,20 @@ fn session_media_command_opens_navigable_pip_gallery() {
     .unwrap();
     a.store.messages.get_mut(&sid).unwrap().push(media);
     assert!(a.run_command("session.media.view", None));
+    // Upstream opens the gallery at the newest item (`viewer_media` with no target).
     assert!(
-        matches!(a.dialogs.last().map(|d| &d.body), Some(crate::ui::dialog::Body::Media(viewer)) if viewer.items.len() == 2)
+        matches!(a.dialogs.last().map(|d| &d.body), Some(crate::ui::dialog::Body::Media(viewer)) if viewer.items.len() == 2 && viewer.index == 1)
     );
-    a.on_key(Stroke::key("right"));
+    a.on_key(Stroke::key("left"));
     assert!(
-        matches!(a.dialogs.last().map(|d| &d.body), Some(crate::ui::dialog::Body::Media(viewer)) if viewer.index == 1)
+        matches!(a.dialogs.last().map(|d| &d.body), Some(crate::ui::dialog::Body::Media(viewer)) if viewer.index == 0)
     );
     a.on_key(Stroke::key("p"));
     assert!(a.dialogs.is_empty());
     assert!(
         a.pip_media
             .as_ref()
-            .is_some_and(|viewer| viewer.pip && viewer.index == 1)
+            .is_some_and(|viewer| viewer.pip && viewer.index == 0)
     );
 }
 

@@ -9,6 +9,7 @@ impl App {
         if self.route == route {
             return;
         }
+        self.pause_media_scans();
         // Save draft of the current prompt.
         let key = self.session_id().unwrap_or("").to_string();
         if !self.editor.is_empty() {

@@ -33,6 +33,11 @@ pub struct MediaViewer {
     pub pan_y: i16,
     pub show_info: bool,
     pub show_keys: bool,
+    /// The session whose whole-media scan this viewer follows, when open
+    /// from the gallery; `None` for a single-item viewer.
+    pub scan_session: Option<String>,
+    /// A background scan is still reading older pages.
+    pub scanning: bool,
     pub pip_x: i16,
     pub pip_y: i16,
     /// Scrub seek throttle (mouse seek bar) and hover column within the bar.
@@ -293,12 +298,29 @@ impl MediaViewer {
             pan_y: 0,
             show_info: false,
             show_keys: false,
+            scan_session: None,
+            scanning: false,
             pip_x: 0,
             pip_y: 0,
             seek_throttle: super::SeekThrottle::new(std::time::Duration::ZERO),
             seek_hover: None,
             seek_scrubbing: false,
         }
+    }
+
+    /// Follows a growing gallery (upstream viewer `update_items`): keeps the
+    /// current item by its source identity, preserving playback and zoom.
+    pub fn update_items(&mut self, items: Vec<MediaItem>, scanning: bool) {
+        let current = self.items.get(self.index).cloned();
+        self.items = items;
+        self.scanning = scanning;
+        self.index = current
+            .and_then(|cur| {
+                self.items
+                    .iter()
+                    .position(|item| super::media_source_key(item) == super::media_source_key(&cur))
+            })
+            .unwrap_or_else(|| self.index.min(self.items.len().saturating_sub(1)));
     }
     pub fn step(&mut self, delta: isize) {
         let len = self.items.len() as isize;
