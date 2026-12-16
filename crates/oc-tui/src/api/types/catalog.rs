@@ -70,6 +70,8 @@ pub struct ModelInfo {
     pub provider_id: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
     #[serde(default)]
     pub variants: Vec<ModelVariant>,
     #[serde(default)]

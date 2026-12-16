@@ -42,6 +42,22 @@ impl App {
                 self.set_model_speed(if v == "standard" { None } else { Some(v) });
             }
             "model" => {
+                if let Some(category) = v.strip_prefix("expand:") {
+                    let category = category.to_string();
+                    if let Some(dialog) = self.dialogs.last_mut().filter(|d| d.purpose == "model")
+                        && let Some(expanded) = dialog
+                            .data
+                            .get_mut("expanded")
+                            .and_then(|x| x.as_array_mut())
+                        && !expanded
+                            .iter()
+                            .any(|x| x.as_str() == Some(category.as_str()))
+                    {
+                        expanded.push(serde_json::json!(category));
+                    }
+                    self.model_rebuild_base();
+                    return;
+                }
                 let picked = d
                     .data
                     .get("picked")

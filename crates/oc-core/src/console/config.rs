@@ -214,6 +214,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn offers_websearch_only_for_remote_opencode_selection_with_connection() {
+        use oc_ai::credentials::integration::ConnectionInfo;
+        use serde_json::json;
+        let remote = oc_config::schema::Info::from_value(&json!({
+            "websearch": {"provider": "opencode"}
+        }))
+        .expect("remote decodes");
+        let connection = ConnectionInfo::Credential {
+            id: "cred_1".into(),
+            label: "OpenCode".into(),
+            method: "oauth".into(),
+            status: None,
+            experimental: None,
+        };
+        let snapshot = Snapshot {
+            remote: Some(remote.clone()),
+            connection: Some(connection.clone()),
+            ..Snapshot::default()
+        };
+        assert!(snapshot.offers_websearch());
+        let signed_out = Snapshot {
+            remote: Some(remote),
+            ..Snapshot::default()
+        };
+        assert!(!signed_out.offers_websearch());
+        let other = oc_config::schema::Info::from_value(&json!({
+            "websearch": {"provider": "exa"}
+        }))
+        .expect("remote decodes");
+        let other = Snapshot {
+            remote: Some(other),
+            connection: Some(connection),
+            ..Snapshot::default()
+        };
+        assert!(!other.offers_websearch());
+    }
+
+    #[test]
     fn sso_urls_stay_under_the_console_base_path() {
         assert_eq!(
             sso_url("https://opencode.ai/console", "conn 1").unwrap(),

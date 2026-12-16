@@ -252,34 +252,78 @@ impl App {
             // `prioritizeFavorites`: a stable sort, favorites (as of opening) first.
             rest.sort_by_key(|m| !priority.contains(&key(m)));
         }
-        for m in rest {
+        let sections_len = opts.len();
+        let current_value = self.current_model().map(|m| {
+            let base = self
+                .model_list()
+                .into_iter()
+                .find(|item| item.provider_id == m.provider_id && item.id == m.id)
+                .and_then(|item| {
+                    item.experimental
+                        .as_ref()
+                        .and_then(|e| e.speed.as_ref())
+                        .map(|speed| speed.base.clone())
+                })
+                .unwrap_or_else(|| m.id.clone());
+            format!("{}/{}", m.provider_id, base)
+        });
+        let mut rest_base: Vec<serde_json::Value> = Vec::new();
+        for m in &rest {
             let mut o = Opt::new(m.name.clone(), key(m));
             if connected {
                 o.category = Some(pname(&m.provider_id));
             }
-            if self.model_is_favorite(&m.provider_id, &m.id) {
+            let favorite = self.model_is_favorite(&m.provider_id, &m.id);
+            if favorite {
                 o.description = Some("(Favorite)".into());
             }
             if m.free() {
                 o.footer = Some("Free".into());
             }
+            let facts = model_facts(m);
+            if !facts.is_empty() {
+                o.details = vec![facts.clone()];
+            }
             // Shown in a section above; the full list holds it again only while searching.
             o.disabled = sectioned.contains(&key(m));
+            let recent = self
+                .models
+                .recent
+                .iter()
+                .position(|r| {
+                    r.provider_id == m.provider_id
+                        && self.standard_model_id(&r.provider_id, &r.model_id) == m.id
+                })
+                .unwrap_or(usize::MAX);
+            rest_base.push(json!({
+                "title": o.title, "value": o.value, "description": o.description,
+                "category": o.category, "footer": o.footer, "disabled": o.disabled,
+                "details": o.details,
+                "provider_id": m.provider_id,
+                "version": m.family.as_ref().map(|f| format!("{f}\n{}", unversioned(&m.name))),
+                "favorite": favorite,
+                "recent": recent,
+                "current": current_value.as_deref() == Some(key(m).as_str()),
+                "facts": facts,
+            }));
             opts.push(o);
         }
-        let title = provider
-            .as_ref()
-            .map(|p| pname(p))
-            .unwrap_or_else(|| "Select model".into());
-        let base: Vec<serde_json::Value> = opts
+        let sections: Vec<serde_json::Value> = opts[..sections_len]
             .iter()
             .map(|o| {
                 json!({
                     "title": o.title, "value": o.value, "description": o.description,
                     "category": o.category, "footer": o.footer, "disabled": o.disabled,
+                    "details": o.details,
                 })
             })
             .collect();
+        opts.truncate(sections_len);
+        opts.extend(collapse_rest(&rest_base, &[]));
+        let title = provider
+            .as_ref()
+            .map(|p| pname(p))
+            .unwrap_or_else(|| "Select model".into());
         let rows: Vec<serde_json::Value> = models
             .iter()
             .map(|m| {
@@ -303,6 +347,7 @@ impl App {
                     "priority": priority.contains(&key(m)),
                     "recent": recent,
                     "free": m.free(),
+                    "facts": model_facts(m),
                     "variants": m.variants.iter().map(|v| v.id.clone()).collect::<Vec<_>>(),
                 })
             })
@@ -340,7 +385,11 @@ impl App {
             Action::new("model.dialog.favorite", "Favorite"),
         ];
         let mut d = Dialog::select("model", s, Size::Medium);
-        d.data = json!({ "provider": provider, "priority": priority, "rows": rows, "base": base });
+        d.data = json!({
+            "provider": provider, "priority": priority, "rows": rows,
+            "sections": sections, "restBase": rest_base, "expanded": [],
+            "current": current_value,
+        });
         self.open_dialog(d);
     }
 }
@@ -598,6 +647,229 @@ fn variant_search(
     })
 }
 
+/// One serialized option back to an `Opt` (sections and collapsed rest rows).
+fn opt_from_entry(entry: &serde_json::Value) -> Opt {
+    let mut opt = Opt::new(
+        entry
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default(),
+        entry
+            .get("value")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default(),
+    );
+    opt.description = entry
+        .get("description")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    opt.category = entry
+        .get("category")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    opt.footer = entry
+        .get("footer")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    opt.disabled = entry
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    opt.details = entry
+        .get("details")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    opt
+}
+
+/// Each version group shows its newest model and one muted `+N more` row
+/// for the rest until Enter expands the group (upstream `collapsed`); the
+/// current, favorite and recent models always show.
+fn collapse_rest(rest_base: &[serde_json::Value], expanded: &[String]) -> Vec<Opt> {
+    let mut newest = std::collections::HashSet::new();
+    let mut hidden = 0usize;
+    let mut out: Vec<Opt> = Vec::new();
+    for (at, entry) in rest_base.iter().enumerate() {
+        let category = entry
+            .get("category")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let kept = entry
+            .get("disabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+            || entry
+                .get("favorite")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            || entry
+                .get("recent")
+                .and_then(|v| v.as_u64())
+                .is_some_and(|r| r != usize::MAX as u64)
+            || entry
+                .get("current")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            || expanded.iter().any(|c| c == &category);
+        let first = match entry.get("version").and_then(|v| v.as_str()) {
+            None => true,
+            Some(version) => newest.insert((
+                entry
+                    .get("provider_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                version.to_string(),
+            )),
+        };
+        if kept || first {
+            out.push(opt_from_entry(entry));
+        } else {
+            hidden += 1;
+        }
+        let next_category = rest_base.get(at + 1).map(|next| {
+            next.get("category")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string()
+        });
+        if hidden > 0 && next_category.as_deref() != Some(category.as_str()) {
+            let mut older = Opt::new(format!("+{hidden} more"), format!("expand:{category}"));
+            if !category.is_empty() {
+                older.category = Some(category.clone());
+            }
+            out.push(older);
+            hidden = 0;
+        }
+    }
+    out
+}
+
+/// The dialog's unfiltered options: Favorites/Recent sections plus the
+/// collapsed rest (upstream `Catalog::options` with an empty query).
+fn base_options(data: &serde_json::Value, expanded: &[String]) -> Vec<Opt> {
+    let mut out: Vec<Opt> = data
+        .get("sections")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().map(opt_from_entry).collect())
+        .unwrap_or_default();
+    let rest_base: Vec<serde_json::Value> = data
+        .get("restBase")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    out.extend(collapse_rest(&rest_base, expanded));
+    out
+}
+
+/// `title` without its version numbers (upstream `unversioned`): a number
+/// goes unless a letter or digit follows it, so `gpt-oss-20b` keeps its size.
+fn unversioned(title: &str) -> String {
+    let chars: Vec<char> = title.to_lowercase().chars().collect();
+    let mut kept = String::new();
+    let mut at = 0;
+    while at < chars.len() {
+        if !chars[at].is_ascii_digit() {
+            kept.push(chars[at]);
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while chars.get(at).is_some_and(|c| {
+            c.is_ascii_digit() || (*c == '.' && chars.get(at + 1).is_some_and(char::is_ascii_digit))
+        }) {
+            at += 1;
+        }
+        if chars.get(at).is_some_and(|c| c.is_alphanumeric()) {
+            kept.extend(&chars[start..at]);
+        }
+    }
+    kept.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn dollars(value: f64) -> String {
+    format!("{}", (value * 100.0).round() / 100.0)
+}
+
+fn token_count(value: f64) -> String {
+    if value >= 1_000_000.0 {
+        format!("{}M", (value / 100_000.0).round() / 10.0)
+    } else if value >= 1_000.0 {
+        format!("{}K", (value / 1_000.0).round())
+    } else {
+        format!("{value:.0}")
+    }
+}
+
+/// The highlighted model's facts line (upstream `facts`): context window,
+/// price or Free, release month, beta/alpha tag — each only when present.
+fn model_facts(model: &ModelInfo) -> String {
+    let context = (model.limit.context > 0.0)
+        .then(|| format!("{} context", token_count(model.limit.context)));
+    let price = if model.free() {
+        Some("Free".to_string())
+    } else {
+        model.cost.first().map(|cost| {
+            format!(
+                "${}/${} per 1M tokens",
+                dollars(cost.input),
+                dollars(cost.output)
+            )
+        })
+    };
+    let released = model.time.released as i64;
+    let month = (released > 0).then(|| {
+        chrono::DateTime::from_timestamp_millis(released)
+            .map(|d| d.format("%b %Y").to_string())
+            .unwrap_or_default()
+    });
+    let tag = match model.status.as_str() {
+        "beta" => Some("beta".to_string()),
+        "alpha" => Some("alpha".to_string()),
+        _ => None,
+    };
+    [context, price, month, tag]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+impl App {
+    /// Rebuilds the model dialog's unfiltered options from its stored
+    /// sections/rest rows (used when a `+N more` row expands its group).
+    pub(crate) fn model_rebuild_base(&mut self) {
+        let Some(dialog) = self.dialogs.last_mut().filter(|d| d.purpose == "model") else {
+            return;
+        };
+        let data = dialog.data.clone();
+        let expanded: Vec<String> = data
+            .get("expanded")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(sel) = dialog.sel() {
+            sel.options = base_options(&data, &expanded);
+            sel.selected = 0;
+            sel.scroll = 0;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -616,6 +888,56 @@ mod tests {
             "category": provider_name, "favorite": false, "priority": false, "recent": 9999,
             "free": false, "variants": variants,
         })
+    }
+
+    #[test]
+    fn collapse_hides_older_versions_until_expanded() {
+        let entry = |value: &str, version: Option<&str>| {
+            json!({
+                "title": value, "value": value, "description": null, "category": "OpenAI",
+                "footer": null, "disabled": false, "details": ["facts"],
+                "provider_id": "openai", "version": version, "favorite": false,
+                "recent": serde_json::Number::from(u64::MAX), "current": false, "facts": "facts",
+            })
+        };
+        let rest = vec![
+            entry("openai/gpt-6.2", Some("gpt\nGPT Sol")),
+            entry("openai/gpt-6.1", Some("gpt\nGPT Sol")),
+            entry("openai/gpt-6.0", Some("gpt\nGPT Sol")),
+            {
+                let mut o3 = entry("openai/o3", None);
+                o3["category"] = json!("Anthropic");
+                o3["provider_id"] = json!("anthropic");
+                o3
+            },
+        ];
+        let collapsed = collapse_rest(&rest, &[]);
+        let titles: Vec<&str> = collapsed.iter().map(|o| o.title.as_str()).collect();
+        assert_eq!(titles, vec!["openai/gpt-6.2", "+2 more", "openai/o3"]);
+        assert_eq!(collapsed[1].value, "expand:OpenAI");
+        let expanded = collapse_rest(&rest, &["OpenAI".to_string()]);
+        assert_eq!(expanded.len(), 4);
+        assert_eq!(unversioned("GPT-6.2 Sol"), "gpt sol");
+        assert_eq!(unversioned("gpt-oss-120b"), "gpt oss 120b");
+    }
+
+    #[test]
+    fn facts_line_formats_context_price_month_tag() {
+        let mut m = serde_json::from_value::<ModelInfo>(json!({
+            "id": "gpt-5", "modelID": "gpt-5", "providerID": "openai", "name": "GPT-5",
+            "status": "beta",
+            "limit": {"context": 400000, "output": 128000},
+            "cost": [{"input": 1.25, "output": 10.0}],
+            "time": {"released": 1754006400000.0}
+        }))
+        .unwrap();
+        let facts = model_facts(&m);
+        assert!(facts.contains("400K context"), "{facts}");
+        assert!(facts.contains("$1.25/$10 per 1M tokens"), "{facts}");
+        assert!(facts.contains("Aug 2025"), "{facts}");
+        assert!(facts.ends_with("beta"), "{facts}");
+        m.cost = vec![];
+        assert!(!model_facts(&m).contains("Free"));
     }
 
     #[test]
