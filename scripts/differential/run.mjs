@@ -251,11 +251,25 @@ function serverEnv(callerEnv, sideDir) {
   // Phase 8N: the port downloads the pinned opencode-pty daemon binary from
   // npm into the fresh per-side cache on first persistent-terminal use;
   // through the MITM proxy that download fails (503). Point OPENCODE_PTY_BIN
-  // at an already-installed pinned binary (darwin-arm64 0.6.0, sha256
-  // 9a39dc48...) when the host has one; no-op elsewhere.
+  // at an already-installed pinned binary (or pass it in explicitly) so the
+  // persistent-PTY cases compare daemon behaviour rather than the download.
+  if (!env.OPENCODE_PTY_BIN && callerEnv.OPENCODE_PTY_BIN) {
+    env.OPENCODE_PTY_BIN = callerEnv.OPENCODE_PTY_BIN;
+  }
   if (!env.OPENCODE_PTY_BIN && callerEnv.HOME) {
-    const pinnedPty = join(callerEnv.HOME, ".cache", "opencode", "bin", "opencode-pty", "0.6.0-9a39dc481a87f890", "opencode-pty");
-    if (existsSync(pinnedPty)) env.OPENCODE_PTY_BIN = pinnedPty;
+    const ptyRoot = join(callerEnv.HOME, ".cache", "opencode", "bin", "opencode-pty");
+    try {
+      for (const entry of readdirSync(ptyRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !entry.name.startsWith("0.6.0-")) continue;
+        const candidate = join(ptyRoot, entry.name, "opencode-pty");
+        if (existsSync(candidate)) {
+          env.OPENCODE_PTY_BIN = candidate;
+          break;
+        }
+      }
+    } catch {
+      /* no cached daemon */
+    }
   }
   env.NO_PROXY = "127.0.0.1,localhost,::1";
   env.no_proxy = env.NO_PROXY;
@@ -1285,7 +1299,7 @@ function runSelftest() {
   assert(normalize({ b: 1, a: 2 }, []).hasOwnProperty("a"), "normalize sanity check failed");
 
   const reportUp = "# Report\n\n- opencode version: local\n- install/channel: local\n- Log directory: /tmp/upstream\n- OS: Darwin";
-  const reportPort = "# Report\n\n- opencode version: 2.4.6\n- install/channel: latest\n- Log directory: /tmp/port\n- OS: Darwin";
+  const reportPort = "# Report\n\n- opencode version: 2.5.1\n- install/channel: latest\n- Log directory: /tmp/port\n- OS: Darwin";
   assert(
     canonicalStringify(normalize(reportUp, ["runtime-metadata"])) === canonicalStringify(normalize(reportPort, ["runtime-metadata"])),
     "runtime-metadata rule did not mask only build/home-specific report lines",

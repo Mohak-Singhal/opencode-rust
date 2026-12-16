@@ -24,6 +24,9 @@ const ULID_RE = /\b[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}\b/g;
 // Prefixed ids must contain a digit in the suffix, so plain snake_case words
 // (e.g. experimental_session_context_usage) are never mistaken for dynamic ids.
 const PREFIXED_ID_RE = /\b[a-z]{2,6}_(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{8,}\b/g;
+// Shell-integration environment records carry the shell's pid
+// (`pid=123;cwd=...`), which necessarily differs between the two servers.
+const PID_KV_RE = /\bpid=\d+\b/g;
 const ISO_TS_RE =
   /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/g;
 const ISO_DATE_RE = /\b\d{4}-\d{2}-\d{2}\b/g;
@@ -81,6 +84,7 @@ function maskString(value, rules) {
   if (rules.has("ids")) {
     // Prefixed first, so ses_<ulid-shaped-suffix> is consumed as one id.
     out = out.replace(PREFIXED_ID_RE, "<id>");
+    out = out.replace(PID_KV_RE, "pid=<id>");
     out = out.replace(UUID_RE, "<uuid>");
     out = out.replace(ULID_RE, "<ulid>");
   }
