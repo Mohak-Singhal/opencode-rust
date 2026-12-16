@@ -134,6 +134,28 @@ impl App {
                     _ => {}
                 }
             }
+            "automations" => {
+                let rows: Vec<crate::api::AutomationInfo> =
+                    serde_json::from_value(d.data.clone()).unwrap_or_default();
+                if let Some(info) = rows.iter().find(|info| info.id == v) {
+                    let info = info.clone();
+                    self.open_automation_detail(&info);
+                }
+            }
+            "automation" => {
+                let info: Result<crate::api::AutomationInfo, _> =
+                    serde_json::from_value(d.data.clone());
+                if let Ok(info) = info {
+                    if let Some(session) = v.strip_prefix("session:") {
+                        let session = session.to_string();
+                        self.dialogs.clear();
+                        self.navigate(crate::app::Route::Session(session));
+                    } else if matches!(v, "pause" | "resume" | "run" | "delete") {
+                        let id = info.id.clone();
+                        self.automation_action(&id, v);
+                    }
+                }
+            }
             "fork" => {
                 let Some(sid) = self.session_id().map(|s| s.to_string()) else {
                     return;

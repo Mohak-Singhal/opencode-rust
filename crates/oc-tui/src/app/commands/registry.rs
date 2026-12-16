@@ -318,6 +318,7 @@ impl App {
         v.push(cmd("prompt.editor", "Open editor", "Session").slash("editor"));
         v.push(cmd("prompt.skills", "Skills", "Prompt").slash("skills"));
         v.push(cmd("session.move", "Manage workspaces", "Session").slash("worktrees"));
+        v.push(cmd("automations.list", "Automations", "System").slash("automations"));
         v.push(cmd("workspace.directory", "Working directory", "Session"));
         if !self.editor.is_empty() {
             v.push(cmd("prompt.stash", "Stash prompt", "Prompt"));

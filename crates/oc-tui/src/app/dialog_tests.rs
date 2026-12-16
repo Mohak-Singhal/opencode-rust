@@ -746,3 +746,35 @@ fn working_directory_menu_copy_path() {
     assert!(a.dialogs.is_empty());
     assert_eq!(clipboard().as_deref(), Some("/work/proj"));
 }
+
+#[test]
+fn automations_dialog_opens_and_detail_lists_actions() {
+    let mut a = app();
+    session(&mut a);
+    a.run_command("automations.list", None);
+    let d = a.dialogs.last().expect("automations dialog");
+    assert_eq!(d.purpose, "automations");
+
+    let info: crate::api::AutomationInfo = serde_json::from_value(json!({
+        "id": "aut_1", "name": "Nightly cleanup", "directory": "/work/proj",
+        "trigger": {"type": "every", "every": "1 day"},
+        "action": {"type": "prompt", "prompt": "clean up", "to": {"session": "ses_x"}},
+        "tz": "UTC", "status": "active", "runCount": 2,
+        "nextDueAt": 4102444800000.0, "lastRunAt": 1700000000000.0,
+        "lastOutcome": "fired", "lastOutput": "Prompted ses_abc\nreport done"
+    }))
+    .unwrap();
+    a.open_automation_detail(&info);
+    let d = a.dialogs.last_mut().expect("detail dialog");
+    assert_eq!(d.purpose, "automation");
+    let sel = d.sel().unwrap();
+    let values: Vec<&str> = sel.options.iter().map(|o| o.value.as_str()).collect();
+    assert!(values.iter().any(|v| *v == "pause"), "{values:?}");
+    assert!(values.iter().any(|v| *v == "run"), "{values:?}");
+    assert!(values.iter().any(|v| *v == "delete"), "{values:?}");
+    assert!(values.iter().any(|v| *v == "session:ses_abc"), "{values:?}");
+    assert!(
+        sel.options.iter().any(|o| o.title.contains("Every day")),
+        "{values:?}"
+    );
+}

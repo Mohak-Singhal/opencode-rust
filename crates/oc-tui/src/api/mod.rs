@@ -3,7 +3,10 @@
 pub mod sse;
 pub mod types;
 
+mod automations;
 mod catalogs;
+
+pub use automations::AutomationInfo;
 mod sessions;
 mod workspace;
 

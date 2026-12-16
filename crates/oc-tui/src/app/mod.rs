@@ -1,5 +1,6 @@
 //! Application state, event loop and data synchronization (`src/app.tsx`).
 
+pub mod automations;
 pub mod busy;
 pub mod commands;
 pub mod composer;
