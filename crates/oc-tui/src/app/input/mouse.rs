@@ -100,6 +100,29 @@ impl App {
         }
         match m.kind {
             // `DialogButtons`: hovering a button makes it the active one.
+            MouseEventKind::Moved if self.dialogs.is_empty() => {
+                // Hovering a video tile makes it the live-playing one.
+                let hover = self.hits.iter().find_map(|(rect, click)| {
+                    let (x, y) = (m.column, m.row);
+                    if !(x >= rect.x
+                        && x < rect.x + rect.width
+                        && y >= rect.y
+                        && y < rect.y + rect.height)
+                    {
+                        return None;
+                    }
+                    let Click::Custom(id) = click else {
+                        return None;
+                    };
+                    let n: usize = id.strip_prefix(crate::ui::images::CLICK)?.parse().ok()?;
+                    let (uris, _mentions, index, is_video) = self.image_hits.get(n)?;
+                    (*is_video).then(|| uris.get(*index).cloned()).flatten()
+                });
+                if self.hover_video != hover {
+                    self.hover_video = hover;
+                    self.dirty = true;
+                }
+            }
             MouseEventKind::Moved if !self.dialogs.is_empty() => {
                 let (x, y) = (m.column, m.row);
                 let hit = self

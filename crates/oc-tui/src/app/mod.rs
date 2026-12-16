@@ -64,6 +64,9 @@ pub use types::{
     Route, ServiceHooks, SessionView, Toast, TuiOptions,
 };
 
+/// One recorded image-box hit: the strip's URIs, per-item mentions, item index, and video flag.
+pub type ImageHitEntry = (Vec<String>, Vec<Option<String>>, usize, bool);
+
 pub struct App {
     pub opts: TuiOptions,
     pub client: Client,
@@ -181,7 +184,9 @@ pub struct App {
     /// Decoded images by source URI.
     pub images: crate::graphics::store::Store,
     /// The image boxes of this frame: their strip's images and the box's index (`image.preview:<n>` clicks).
-    pub image_hits: Vec<(Vec<String>, Vec<Option<String>>, usize)>,
+    pub image_hits: Vec<ImageHitEntry>,
+    /// The video tile under the mouse: the one tile that plays live.
+    pub hover_video: Option<String>,
     /// Where the last frame put the terminal cursor (`None`: hidden).
     pub frame_cursor: Option<(u16, u16)>,
     pub epilogue: Option<String>,
@@ -383,6 +388,7 @@ impl App {
             })),
             images: Default::default(),
             image_hits: Vec::new(),
+            hover_video: None,
             frame_cursor: None,
             cursor_look: None,
             rail_fx: HashMap::new(),
