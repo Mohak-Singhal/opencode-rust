@@ -3636,6 +3636,7 @@ dependencies = [
  "async-trait",
  "futures",
  "indexmap",
+ "libc",
  "oc-schema",
  "oc-util",
  "regex",
