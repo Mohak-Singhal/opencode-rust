@@ -4,6 +4,7 @@ use crate::app::App;
 
 impl App {
     pub fn scroll(&mut self, up: bool, amount: usize) {
+        self.stills.scrolled();
         let Some(sid) = self.session_id().map(|s| s.to_string()) else {
             return;
         };
@@ -32,6 +33,7 @@ impl App {
     /// per tick, or the macOS-style acceleration with `scroll.acceleration`; fractions carry over
     /// to the next tick in the same direction.
     pub fn wheel_scroll(&mut self, up: bool) {
+        self.stills.scrolled();
         let Some(sid) = self.session_id().map(|s| s.to_string()) else {
             return;
         };

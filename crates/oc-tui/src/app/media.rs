@@ -908,6 +908,7 @@ pub fn reply_media(
 mod audio;
 mod cache;
 mod scan;
+pub mod stills;
 
 pub(super) use scan::Scan;
 
@@ -1515,13 +1516,6 @@ impl SeekThrottle {
     pub fn reset(&mut self) {
         self.last = None;
     }
-}
-
-pub(super) fn inline_frame_uri(uri: &str, frame: u64) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    uri.hash(&mut hasher);
-    format!("video-tile-frame:{:016x}:{frame}", hasher.finish())
 }
 
 /// Configurable terminal playback cap (default 12 fps; bounded to avoid flooding the renderer/process table).
