@@ -355,7 +355,10 @@ impl ReplService {
             // flight at suspend. Pre-await mutations by the suspended cell are
             // not preserved (documented narrowing vs Bun continuations).
             let (result, bindings) = match handle {
-                #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+                #[cfg(all(
+                    feature = "bun-prototype",
+                    any(target_os = "macos", target_os = "linux")
+                ))]
                 WarmHandle::Bun(_) => (
                     handle.resume(run_id, &saved.snapshot, cancelled.clone())?,
                     handle.bindings(cancelled.clone())?,

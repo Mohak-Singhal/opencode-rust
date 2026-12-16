@@ -39,7 +39,10 @@ pub(super) struct Entry {
     pub(super) active_runs: Mutex<HashSet<String>>,
     // Read only by the Bun-backend suspend path; kept (unused) in other builds so the entry layout is uniform.
     #[cfg_attr(
-        not(all(feature = "bun-prototype", target_os = "macos")),
+        not(all(
+            feature = "bun-prototype",
+            any(target_os = "macos", target_os = "linux")
+        )),
         allow(dead_code)
     )]
     pub(super) suspend_lock: Mutex<()>,

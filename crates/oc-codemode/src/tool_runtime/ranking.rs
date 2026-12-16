@@ -19,7 +19,46 @@ fn lower_or_digit(c: char) -> bool {
     c.is_ascii_lowercase() || c.is_ascii_digit()
 }
 
-/// Words split at case changes and non-alphanumerics: `listUserGroups` → list, user, groups.
+/// A letter, number or combining mark: what a word keeps of non-ASCII text (`\p{L}\p{M}\p{N}`).
+fn word_char(c: char) -> bool {
+    c.is_alphanumeric()
+        || matches!(
+            c as u32,
+            0x0300..=0x036F
+                | 0x0483..=0x0489
+                | 0x0591..=0x05BD
+                | 0x0610..=0x061A
+                | 0x064B..=0x065F
+                | 0x0900..=0x0903
+                | 0x093A..=0x094F
+                | 0x0951..=0x0957
+                | 0x0E31..=0x0E3A
+                | 0x0E47..=0x0E4E
+                | 0x1AB0..=0x1AFF
+                | 0x1DC0..=0x1DFF
+                | 0x20D0..=0x20F0
+                | 0xFE20..=0xFE2F
+        )
+}
+
+/// A Chinese or Japanese character: written without spaces, so a run of them is several words.
+fn unspaced(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3040..=0x30FF   // Hiragana, Katakana
+            | 0x3100..=0x312F // Bopomofo
+            | 0x31F0..=0x31FF
+            | 0x3400..=0x4DBF // CJK Extension A
+            | 0x4E00..=0x9FFF // CJK Unified Ideographs
+            | 0xF900..=0xFAFF // CJK Compatibility Ideographs
+            | 0x20000..=0x2FA1F // CJK Extensions B–F, compatibility supplement
+    )
+}
+
+/// Words split at case changes and non-alphanumerics: `listUserGroups` → list, user, groups. Non-ASCII text keeps
+/// its letters and combining marks, composed first so a decomposed accent matches the composed form, and scripts
+/// written without spaces contribute character pairs (2.5.1 #69020: ICU's dictionary segmentation, `搜索记录` →
+/// 搜索, 记录, has no dictionary here, so the run and its pairs are indexed instead).
 pub(super) fn split_words(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut spaced = String::with_capacity(text.len() + 8);
@@ -36,12 +75,31 @@ pub(super) fn split_words(text: &str) -> Vec<String> {
             i += 1;
         }
     }
-    spaced
-        .to_lowercase()
-        .split(|c: char| !lower_or_digit(c))
-        .filter(|t| !t.is_empty())
-        .map(String::from)
-        .collect()
+    use unicode_normalization::UnicodeNormalization;
+    let lower = spaced.as_str().nfc().collect::<String>().to_lowercase();
+    if lower.is_ascii() {
+        return lower
+            .split(|c: char| !lower_or_digit(c))
+            .filter(|t| !t.is_empty())
+            .map(String::from)
+            .collect();
+    }
+    let mut words = Vec::new();
+    for segment in lower.split(|c: char| !word_char(c)) {
+        if segment.is_empty() {
+            continue;
+        }
+        let segment_chars: Vec<char> = segment.chars().collect();
+        let runs = segment_chars.iter().filter(|c| unspaced(**c)).count();
+        words.push(segment.to_string());
+        // One pair is the run itself; two or more also index each adjacent pair.
+        if runs > 2 && runs == segment_chars.len() {
+            for pair in segment_chars.windows(2) {
+                words.push(pair.iter().collect());
+            }
+        }
+    }
+    words
 }
 
 /// Plural endings only, applied the same everywhere: `settings` → `setting`, `statuses` → `status`, `vms` → `vm`.
@@ -246,5 +304,72 @@ impl Prepared {
             }
             lookup
         })
+    }
+}
+
+#[cfg(test)]
+mod split_words_tests {
+    use super::*;
+
+    #[test]
+    fn ascii_words_are_unchanged() {
+        assert_eq!(split_words("listUserGroups"), ["list", "user", "groups"]);
+        assert_eq!(split_words("Read the file"), ["read", "the", "file"]);
+        assert_eq!(split_words(""), Vec::<String>::new());
+    }
+
+    /// 2.5.1 #69020: non-ASCII letters stay whole, and a decomposed accent matches the composed form.
+    #[test]
+    fn non_ascii_words_keep_their_letters() {
+        assert_eq!(split_words("café"), ["café"]);
+        assert_eq!(split_words("cafe\u{301}"), ["café"]);
+        assert_eq!(
+            split_words("Lister le menu du café"),
+            ["lister", "le", "menu", "du", "café"]
+        );
+    }
+
+    /// The upstream contract test for #69020: a query in a script without spaces finds the tool whose
+    /// description holds it.
+    #[test]
+    fn search_matches_non_ascii_words() {
+        use crate::tool_runtime::{Prepared, ToolDef, ToolEntry};
+        let tool = |path: &str, description: &str| {
+            ToolEntry::Tool(Box::new(ToolDef::new(
+                path,
+                description,
+                serde_json::json!({"type": "object"}),
+            )))
+        };
+        let prepared = Prepared::new(vec![
+            tool("notes.find", "搜索记录"),
+            tool("notes.menu", "Lister le menu du café"),
+            tool("notes.archive", "Archive notes"),
+        ])
+        .unwrap();
+        let paths = |query: &str| -> Vec<String> {
+            let result = prepared
+                .search_json(Some(&serde_json::json!({ "query": query })))
+                .unwrap();
+            result["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|item| item["path"].as_str().unwrap_or_default().to_string())
+                .collect()
+        };
+        assert_eq!(paths("记录"), ["tools.notes.find"]);
+        // A decomposed accent (NFD) matches the composed form.
+        assert_eq!(paths("cafe\u{301}"), ["tools.notes.menu"]);
+    }
+
+    /// Scripts written without spaces have no dictionary here, so a run and its adjacent pairs are indexed:
+    /// `记录` and `搜索` both match `搜索记录`.
+    #[test]
+    fn unspaced_scripts_index_pairs() {
+        let words = split_words("搜索记录");
+        assert_eq!(words, ["搜索记录", "搜索", "索记", "记录"]);
+        assert!(split_words("搜索记录").iter().any(|w| w == "记录"));
+        assert_eq!(split_words("记录").len(), 1);
     }
 }

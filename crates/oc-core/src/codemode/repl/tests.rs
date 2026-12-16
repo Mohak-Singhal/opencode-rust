@@ -263,7 +263,10 @@ async fn codemode_repl_bun_handoff_snapshot_resumes_on_fresh_service() {
 /// call is made again on resume), and a fresh service resumes the same run ID
 /// by restoring the snapshot and replaying the cell source (redeclaration of
 /// the cell's own top-level names is cleared by the actor's REPL pre-pass).
-#[cfg(not(all(feature = "bun-prototype", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+)))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn codemode_repl_rust_handoff_snapshot_resumes_on_fresh_service() {
     use tokio::sync::Notify;

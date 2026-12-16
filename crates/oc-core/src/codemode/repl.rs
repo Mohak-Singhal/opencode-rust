@@ -137,14 +137,20 @@ impl ReplService {
             .lock()
             .clone()
             .ok_or_else(|| "REPL has no live handle to suspend".to_string())?;
-        #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+        #[cfg(all(
+            feature = "bun-prototype",
+            any(target_os = "macos", target_os = "linux")
+        ))]
         if matches!(handle.as_ref(), WarmHandle::Bun(_)) {
             return self.suspend_bun_run_blocking(entry, session_id, run_id, deadline, &handle);
         }
         self.suspend_rust_run_blocking(entry, session_id, run_id, deadline, &handle)
     }
 
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     fn suspend_bun_run_blocking(
         &self,
         entry: &Entry,

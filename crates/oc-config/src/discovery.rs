@@ -74,34 +74,154 @@ pub fn claude_disabled() -> bool {
         || truthy(std::env::var("OPENCODE_DISABLE_CLAUDE_CODE_SKILLS").ok())
 }
 
+/// `path.win32.parse(dir).root`: the drive or UNC share a Windows directory sits on.
+fn windows_root(dir: &str) -> String {
+    fn sep(c: char) -> bool {
+        c == '\\' || c == '/'
+    }
+    let mut chars = dir.chars();
+    match (chars.next(), chars.next(), chars.next()) {
+        (Some(letter), Some(':'), rest) if letter.is_ascii_alphabetic() => match rest {
+            Some(c) if sep(c) => format!("{letter}:\\"),
+            _ => format!("{letter}:"),
+        },
+        (Some(a), Some(b), _) if sep(a) && sep(b) => {
+            let mut parts = dir.split(sep).filter(|part| !part.is_empty());
+            let server = parts.next().unwrap_or("");
+            let share = parts.next().unwrap_or("");
+            match (server.is_empty(), share.is_empty()) {
+                (true, _) => String::new(),
+                (false, true) => format!("\\\\{server}\\"),
+                (false, false) => format!("\\\\{server}\\{share}\\"),
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+/// `path.win32.join`: a base already ending in a separator concatenates directly.
+fn windows_join(base: &str, rest: &str) -> String {
+    if base.is_empty() {
+        rest.to_string()
+    } else if base.ends_with(['\\', '/']) {
+        format!("{base}{rest}")
+    } else {
+        format!("{base}\\{rest}")
+    }
+}
+
+/// Windows' own directory read from the kernel, never `%SystemRoot%`/`%windir%`
+/// (`ConfigHost.windowsDirectory`, 2.5.1 #69132).
+pub fn windows_directory() -> String {
+    #[cfg(windows)]
+    if let Some(dir) = read_windows_directory() {
+        return dir;
+    }
+    // Without the kernel read (the Node build), assume Windows' default directory
+    // rather than trust the environment.
+    "C:\\Windows".to_string()
+}
+
+#[cfg(windows)]
+fn read_windows_directory() -> Option<String> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetSystemWindowsDirectoryW(buffer: *mut u16, size: u32) -> u32;
+    }
+    let mut buffer = [0u16; 260];
+    // SAFETY: the buffer is valid for `buffer.len()` UTF-16 units; the call only writes into it.
+    let length = unsafe { GetSystemWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+    if length == 0 || length as usize >= buffer.len() {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buffer[..length as usize]))
+}
+
+/// The effective user's account name from the user database, never `$USER`
+/// (`ConfigHost.userName`, 2.5.1 #69132).
+pub fn user_name() -> Option<String> {
+    #[cfg(unix)]
+    {
+        let mut buffer = vec![0 as libc::c_char; 1024];
+        let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+        // SAFETY: `entry`, `buffer` and `result` outlive the call and are sized as documented.
+        let code = unsafe {
+            libc::getpwuid_r(
+                libc::geteuid(),
+                &mut entry,
+                buffer.as_mut_ptr(),
+                buffer.len(),
+                &mut result,
+            )
+        };
+        if code == 0 && !result.is_null() && !entry.pw_name.is_null() {
+            // SAFETY: `pw_name` points into `buffer`, a valid NUL-terminated string on success.
+            let name = unsafe { std::ffi::CStr::from_ptr(entry.pw_name) }
+                .to_string_lossy()
+                .into_owned();
+            if !name.is_empty() {
+                return Some(name);
+            }
+        }
+        None
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetUserNameW(buffer: *mut u16, size: *mut u32) -> i32;
+        }
+        let mut buffer = [0u16; 257];
+        let mut length = buffer.len() as u32;
+        // SAFETY: `buffer` is valid for `length` UTF-16 units and `length` is a valid size pointer.
+        let ok = unsafe { GetUserNameW(buffer.as_mut_ptr(), &mut length) };
+        if ok == 0 {
+            return None;
+        }
+        let end = (length as usize).saturating_sub(1).min(buffer.len());
+        let name = String::from_utf16_lossy(&buffer[..end]);
+        (!name.is_empty()).then_some(name)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        None
+    }
+}
+
 /// Platform system configuration directory (`/Library/Application Support/opencode`,
-/// `/etc/opencode`, `%ProgramData%\opencode`), `ConfigDiscovery.systemDirectory`.
-pub fn system_directory(platform: &str, program_data: Option<&str>) -> PathBuf {
+/// `/etc/opencode`, `<drive>\\ProgramData\\opencode`), `ConfigDiscovery.systemDirectory`.
+pub fn system_directory(platform: &str, windows_directory: &str) -> PathBuf {
     match platform {
         "darwin" | "macos" => PathBuf::from("/Library/Application Support/opencode"),
-        "win32" | "windows" => {
-            let base = program_data
-                .filter(|p| !p.is_empty())
-                .unwrap_or("C:\\ProgramData");
-            PathBuf::from(format!("{}\\opencode", base.trim_end_matches(['\\', '/'])))
-        }
+        // ProgramData on the drive Windows runs from, never `%ProgramData%`: whoever launches
+        // OpenCode sets its environment, and managed policy must not follow it (2.5.1 #69132).
+        "win32" | "windows" => PathBuf::from(windows_join(
+            &windows_root(windows_directory),
+            "ProgramData\\opencode",
+        )),
         _ => PathBuf::from("/etc/opencode"),
     }
 }
 
 /// The current platform's system configuration directory.
 pub fn platform_system_directory() -> PathBuf {
-    let program_data = std::env::var("ProgramData").ok();
-    system_directory(std::env::consts::OS, program_data.as_deref())
+    system_directory(std::env::consts::OS, &windows_directory())
 }
 
 /// macOS MDM managed preferences plists, most specific first; the first one present wins.
 pub fn preference_paths(user: &str) -> [PathBuf; 2] {
+    let machine = PathBuf::from("/Library/Managed Preferences/ai.opencode.managed.plist");
+    // Anything but one path segment could point the per-user plist outside
+    // Managed Preferences (2.5.1 #69173).
+    if user.is_empty() || user == "." || user == ".." || user.contains(['/', '\0']) {
+        return [machine.clone(), machine];
+    }
     [
         Path::new("/Library/Managed Preferences")
             .join(user)
             .join("ai.opencode.managed.plist"),
-        PathBuf::from("/Library/Managed Preferences/ai.opencode.managed.plist"),
+        machine,
     ]
 }
 
@@ -220,13 +340,6 @@ pub fn walk_up(start: &Path) -> Vec<PathBuf> {
 }
 
 /// `os.userInfo().username`.
-fn whoami_user() -> Option<String> {
-    std::env::var("USER")
-        .ok()
-        .filter(|u| !u.is_empty())
-        .or_else(|| std::env::var("LOGNAME").ok().filter(|u| !u.is_empty()))
-}
-
 fn dedupe(items: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     for item in items {
@@ -335,7 +448,7 @@ pub fn discover(global_config: &Path, home: &Path, directory: &Path, options: &O
     // A custom system directory replaces platform discovery, so it also skips host MDM preferences.
     let preferences =
         if global_enabled && options.system == System::Platform && cfg!(target_os = "macos") {
-            let user = whoami_user().unwrap_or_else(|| "user".into());
+            let user = user_name().unwrap_or_default();
             preference_paths(&user).into_iter().find(|p| p.is_file())
         } else {
             None
@@ -561,4 +674,85 @@ pub fn plan(sources: &Sources) -> Vec<WatchTarget> {
         }
     }
     unique
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_directory_resolves_per_platform() {
+        assert_eq!(
+            system_directory("darwin", "C:\\Windows"),
+            PathBuf::from("/Library/Application Support/opencode")
+        );
+        assert_eq!(
+            system_directory("linux", "C:\\Windows"),
+            PathBuf::from("/etc/opencode")
+        );
+    }
+
+    /// 2.5.1 #69132: `%ProgramData%`, `%SystemDrive%` and `%ALLUSERSPROFILE%` are whatever the
+    /// launching process set, so the Windows directory decides the drive instead.
+    #[test]
+    fn windows_system_directory_follows_the_windows_directory_not_the_environment() {
+        let set = |name: &str, value: &str| unsafe { std::env::set_var(name, value) };
+        set("ProgramData", "D:\\Redirected");
+        set("ALLUSERSPROFILE", "D:\\Redirected");
+        set("SystemDrive", "D:");
+        assert_eq!(
+            system_directory("win32", "E:\\WINDOWS"),
+            PathBuf::from("E:\\ProgramData\\opencode")
+        );
+        assert_eq!(
+            system_directory("win32", "C:\\Windows"),
+            PathBuf::from("C:\\ProgramData\\opencode")
+        );
+    }
+
+    #[test]
+    fn windows_root_handles_drive_and_unc() {
+        assert_eq!(windows_root("C:\\Windows"), "C:\\");
+        assert_eq!(windows_root("C:"), "C:");
+        assert_eq!(
+            windows_root("\\\\server\\share\\Windows"),
+            "\\\\server\\share\\"
+        );
+    }
+
+    #[test]
+    fn preference_paths_require_a_single_segment_name() {
+        let machine = PathBuf::from("/Library/Managed Preferences/ai.opencode.managed.plist");
+        assert_eq!(
+            preference_paths("alex"),
+            [
+                PathBuf::from("/Library/Managed Preferences/alex/ai.opencode.managed.plist"),
+                machine.clone(),
+            ]
+        );
+        for user in ["", ".", "..", "../../tmp/evil", "a/b", "a\0b"] {
+            assert_eq!(preference_paths(user), [machine.clone(), machine.clone()]);
+        }
+    }
+
+    /// 2.5.1 #69132: the account comes from the user database, so a child process with a forged
+    /// `$USER` cannot redirect the per-user managed preferences plist.
+    #[cfg(unix)]
+    #[test]
+    fn user_name_reads_the_user_database() {
+        let forged = |name: &str, value: &str| unsafe { std::env::set_var(name, value) };
+        forged("USER", "../../tmp/evil");
+        forged("LOGNAME", "../../tmp/evil");
+        let expected = String::from_utf8(
+            std::process::Command::new("/usr/bin/id")
+                .arg("-un")
+                .output()
+                .expect("id -un")
+                .stdout,
+        )
+        .expect("utf-8")
+        .trim()
+        .to_string();
+        assert_eq!(user_name().as_deref(), Some(expected.as_str()));
+    }
 }
