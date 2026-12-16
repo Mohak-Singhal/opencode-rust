@@ -256,7 +256,21 @@ impl MachineDriver {
                     .to_string();
                     st.fail_process(&id, &msg);
                 }
-                wire::FailedRequest::Kill => {}
+                wire::FailedRequest::Kill => {
+                    // A refused kill means the worker has no running process by
+                    // that ID, and its exit may never have reached this
+                    // connection: attaching again brings the exit, or a refused
+                    // attach (2.5.1 driver.ts).
+                    let from = st
+                        .processes
+                        .get(&id)
+                        .map(|proc_track| proc_track.delivered)
+                        .unwrap_or(0);
+                    let _ = current.send.send(ToWorker::Attach {
+                        id: id.clone(),
+                        from,
+                    });
+                }
             },
             FromWorker::Output {
                 id,

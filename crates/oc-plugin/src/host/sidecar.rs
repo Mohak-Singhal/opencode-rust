@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::process::{Incoming, Sidecar};
+/// A borrowed [`crate::host::BlockedFn`] (`(target, spec)`).
+pub(crate) type BlockedFnRef = dyn Fn(&str, &str) -> bool + Send + Sync;
+
 use crate::protocol::{Activation, LocationRef, ModuleLoad, Operation, PROTOCOL_VERSION};
 use crate::supervisor::{self, LoadOutcome, Loaded};
 
@@ -340,7 +343,7 @@ impl Inner {
     async fn load_module(
         self: Arc<Self>,
         operation: &Operation,
-        blocked: Option<&(dyn Fn(&str) -> bool + Send + Sync)>,
+        blocked: Option<&BlockedFnRef>,
     ) -> LoadOutcome {
         let Operation::Add { target, .. } = operation else {
             return LoadOutcome::Blocked;
@@ -352,8 +355,15 @@ impl Inner {
         } else {
             &target[..version.unwrap_or(0)]
         };
-        if blocked.is_some_and(|blocked| blocked(unversioned)) {
-            return LoadOutcome::Blocked;
+        // The policy check sees what npm would install (a registry name, a
+        // resolved path, or a Git/URL source) alongside the spec as written
+        // (2.5.1 #69172).
+        if let Some(blocked) = blocked {
+            let installed = crate::npm::installs(target);
+            let seen = installed.as_deref().unwrap_or(unversioned);
+            if blocked(seen, unversioned) {
+                return LoadOutcome::Blocked;
+            }
         }
         let failed = |message: &str, cause: String| {
             let r = format!("err_{:08x}", rand::random::<u32>());

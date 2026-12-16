@@ -210,6 +210,30 @@ pub fn sanitize(pkg: &str) -> String {
         .collect()
 }
 
+/// `Npm.installs(pkg)`: what `pkg` installs — a registry package's name
+/// (an alias resolves to the real package's), a local source's absolute path,
+/// or a Git/URL source as npm records it, which no package name or path
+/// matches. `None` when npm can't parse it (2.5.1 #69172).
+pub fn installs(pkg: &str) -> Option<String> {
+    let pkg = pkg.trim();
+    if pkg.is_empty() {
+        return None;
+    }
+    // A local path is what npm installs, resolved so the policy check and the
+    // load see the same directory.
+    if Path::new(pkg).is_absolute() {
+        return Some(pkg.to_string());
+    }
+    match parse(pkg) {
+        Some(Target::Registry { name, .. }) => Some(name),
+        Some(Target::Git { .. }) => {
+            // npm records a Git source with its scheme; keep the spec as written.
+            Some(pkg.to_string())
+        }
+        None => None,
+    }
+}
+
 /// `cacheKey`.
 pub fn cache_key(pkg: &str) -> String {
     match parse(pkg) {

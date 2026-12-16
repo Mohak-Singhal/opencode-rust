@@ -6,17 +6,29 @@ use std::sync::Arc;
 
 use serde_json::Value as Json;
 
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 use oc_codemode::codemode::ExecResult;
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 use oc_codemode::repl::BunReplSession;
-#[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+#[cfg(all(
+    feature = "bun-prototype",
+    any(target_os = "macos", target_os = "linux")
+))]
 use oc_codemode::repl::SuspendOutcome;
 use oc_codemode::repl::{BindingInfo, CellOutcome, ReplSessionHandle, SessionStore};
 
 pub(super) enum WarmHandle {
     Rust(ReplSessionHandle),
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     Bun(Box<BunReplSession>),
 }
 
@@ -30,7 +42,10 @@ impl WarmHandle {
     ) -> Result<CellOutcome, String> {
         match self {
             WarmHandle::Rust(handle) => handle.eval_cell(code, bindings),
-            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+            #[cfg(all(
+                feature = "bun-prototype",
+                any(target_os = "macos", target_os = "linux")
+            ))]
             WarmHandle::Bun(session) => {
                 let result =
                     session.eval_cell_with_bindings(_run_id, code, _cancelled.clone(), bindings)?;
@@ -53,7 +68,10 @@ impl WarmHandle {
     ) -> Result<Vec<(String, String)>, String> {
         match self {
             WarmHandle::Rust(handle) => handle.unload(names, _store),
-            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+            #[cfg(all(
+                feature = "bun-prototype",
+                any(target_os = "macos", target_os = "linux")
+            ))]
             WarmHandle::Bun(session) => session.unload(names, _cancelled),
         }
     }
@@ -64,7 +82,10 @@ impl WarmHandle {
     ) -> Result<Vec<BindingInfo>, String> {
         match self {
             WarmHandle::Rust(handle) => handle.bindings(),
-            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+            #[cfg(all(
+                feature = "bun-prototype",
+                any(target_os = "macos", target_os = "linux")
+            ))]
             WarmHandle::Bun(session) => session.bindings(_cancelled),
         }
     }
@@ -75,12 +96,18 @@ impl WarmHandle {
     ) -> Result<Vec<u8>, String> {
         match self {
             WarmHandle::Rust(handle) => handle.snapshot(),
-            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+            #[cfg(all(
+                feature = "bun-prototype",
+                any(target_os = "macos", target_os = "linux")
+            ))]
             WarmHandle::Bun(session) => session.save(_cancelled),
         }
     }
 
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     pub(super) fn suspend(
         &self,
         run_id: &str,
@@ -96,7 +123,10 @@ impl WarmHandle {
 
     /// Bun continuation resume. The Rust backend replays instead (see
     /// `eval_run`), so this exists only where the Bun variant does.
-    #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+    #[cfg(all(
+        feature = "bun-prototype",
+        any(target_os = "macos", target_os = "linux")
+    ))]
     pub(super) fn resume(
         &self,
         _run_id: &str,
@@ -120,7 +150,10 @@ impl WarmHandle {
     ) -> Result<(), String> {
         match self {
             WarmHandle::Rust(_) => Ok(()),
-            #[cfg(all(feature = "bun-prototype", target_os = "macos"))]
+            #[cfg(all(
+                feature = "bun-prototype",
+                any(target_os = "macos", target_os = "linux")
+            ))]
             WarmHandle::Bun(session) => session.drop_resumed(_run_id, _snapshot, _cancelled),
         }
     }

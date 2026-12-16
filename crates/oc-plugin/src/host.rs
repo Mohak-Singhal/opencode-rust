@@ -94,7 +94,9 @@ pub enum HostEvent {
 }
 
 /// Managed-policy check: true when `plugin:<target>` is denied.
-pub type BlockedFn = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+/// Whether managed policy blocks a plugin: `(target, spec)` — what npm would
+/// install, and the spec as written (2.5.1 #69172).
+pub type BlockedFn = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
 /// Receives `context.progress(metadata)` calls of a plugin tool.
 pub type ProgressFn = Arc<dyn Fn(Value) + Send + Sync>;
 /// Told whether a plugin tool call is awaiting its stop (`Tool.Context.cancel`, 2.3.0): `true` on `tool.listen`,

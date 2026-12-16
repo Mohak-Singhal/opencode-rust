@@ -419,17 +419,38 @@ fn plugin_info(location: &Location, key: &str) -> serde_json::Value {
     })
 }
 
-/// `PluginModule.load`: managed policy (`plugin.use` on the target without its version) blocks a plugin
-/// before it loads. Every config statement counts, even with `opencode.config.policy` disabled.
+/// `PluginModule.load`: managed policy (`plugin.use` against what npm would
+/// install, or the spec as written) blocks a plugin before it loads. Every
+/// config statement counts, even with `opencode.config.policy` disabled.
 fn managed_policy_block(location: &Location) -> Option<oc_plugin::host::BlockedFn> {
     let statements = crate::policy::statements(&location.entries);
     (!statements.is_empty()).then(|| {
-        Arc::new(move |target: &str| {
-            oc_config::policy::decision(
-                &statements,
-                oc_config::schema::PolicyAction::PluginUse,
-                target,
-            ) == oc_config::schema::PolicyEffect::Deny
+        Arc::new(move |target: &str, spec: &str| {
+            let plugin_use = |effect: oc_config::schema::PolicyEffect| {
+                statements.iter().any(|p| {
+                    p.action == oc_config::schema::PolicyAction::PluginUse && p.effect == effect
+                })
+            };
+            // A spec npm can't parse names nothing a rule could match, so any
+            // `plugin.use` deny blocks it (2.5.1 #69172).
+            if target.is_empty() {
+                return plugin_use(oc_config::schema::PolicyEffect::Deny);
+            }
+            // A deny also matches the spec as written. A Git or URL source is
+            // only allowed by its exact source or a bare `*`, since a wildcard
+            // over a URL is not a safe boundary.
+            statements
+                .iter()
+                .rev()
+                .find(|p| p.action == oc_config::schema::PolicyAction::PluginUse)
+                .is_some_and(|p| {
+                    if p.effect == oc_config::schema::PolicyEffect::Deny {
+                        oc_config::policy::wildcard_match(target, &p.resource)
+                            || oc_config::policy::wildcard_match(spec, &p.resource)
+                    } else {
+                        oc_config::policy::wildcard_match(target, &p.resource)
+                    }
+                })
         }) as oc_plugin::host::BlockedFn
     })
 }
