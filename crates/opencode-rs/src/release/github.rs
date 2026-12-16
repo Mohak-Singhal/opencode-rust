@@ -113,8 +113,13 @@ pub async fn fetch(
                 ),
                 Some(t) => UpgradeError::new(
                     format!("opencode-rs {} was not found", tag_of(t)),
-                    format!("There is no release tagged {} in sphinxid/opencode-rs.", tag_of(t)),
-                    format!("Check the versions at {RELEASES}, then run opencode-rs upgrade again."),
+                    format!(
+                        "There is no release tagged {} in sphinxid/opencode-rs.",
+                        tag_of(t)
+                    ),
+                    format!(
+                        "Check the versions at {RELEASES}, then run opencode-rs upgrade again."
+                    ),
                 ),
             });
         }

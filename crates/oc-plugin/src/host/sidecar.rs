@@ -118,11 +118,16 @@ impl Inner {
     }
 
     fn host_script(&self) -> Result<PathBuf, String> {
-        if let Some(path) = std::env::var_os("OPENCODE_RS_PLUGIN_HOST_JS").filter(|v| !v.is_empty()) {
+        if let Some(path) = std::env::var_os("OPENCODE_RS_PLUGIN_HOST_JS").filter(|v| !v.is_empty())
+        {
             return Ok(PathBuf::from(path));
         }
         let digest = crate::bun::sha256_hex(HOST_JS.as_bytes());
-        let directory = self.options.bin.join("opencode-rs-plugin-host").join(&digest[..16]);
+        let directory = self
+            .options
+            .bin
+            .join("opencode-rs-plugin-host")
+            .join(&digest[..16]);
         let path = directory.join("host.js");
         if std::fs::read(&path).is_ok_and(|bytes| crate::bun::sha256_hex(&bytes) == digest) {
             return Ok(path);

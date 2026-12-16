@@ -146,7 +146,10 @@ fn checksums_from_sha256sum_output() {
         checksum_for(sums, "opencode-rs-v0.1.1-darwin-arm64.tar.gz").map(|s| s.len()),
         Some(64)
     );
-    assert_eq!(checksum_for(sums, "opencode-rs-v0.1.1-windows-x64.zip"), None);
+    assert_eq!(
+        checksum_for(sums, "opencode-rs-v0.1.1-windows-x64.zip"),
+        None
+    );
     assert_eq!(checksum_for(sums, "opencode-rs-v0.1.1-linux-x64.tar"), None);
 }
 
@@ -334,7 +337,10 @@ async fn fetch_errors() {
     let src = source(&gh.api, Some("0.1.0+abc"));
     let none = fetch(&src, None, Duration::from_secs(5)).await.unwrap_err();
     assert_eq!(none.title, "No opencode-rs release found");
-    assert_eq!(none.detail, "sphinxid/opencode-rs has no published release yet.");
+    assert_eq!(
+        none.detail,
+        "sphinxid/opencode-rs has no published release yet."
+    );
 
     gh.set(
         &gh.latest_path(),
@@ -382,7 +388,10 @@ async fn fetch_errors() {
     // Nothing listens on the port any more.
     let closed = {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}/repos/sphinxid/opencode-rs", l.local_addr().unwrap())
+        format!(
+            "http://{}/repos/sphinxid/opencode-rs",
+            l.local_addr().unwrap()
+        )
     };
     let down = fetch(&source(&closed, None), None, Duration::from_secs(5))
         .await
@@ -460,7 +469,10 @@ async fn download_checks_the_archive() {
         },
     );
     let e = download(&get("v0.5.0").await, platform).await.unwrap_err();
-    assert_eq!(e.title, format!("opencode-rs 0.5.0 has no download for {platform}"));
+    assert_eq!(
+        e.title,
+        format!("opencode-rs 0.5.0 has no download for {platform}")
+    );
     assert!(e.retry.contains("/releases/tag/v0.5.0"), "{}", e.retry);
 
     // GitHub's own digest must agree too.

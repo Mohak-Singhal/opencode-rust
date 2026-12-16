@@ -91,8 +91,14 @@ fn login_is_hidden_from_root_help_but_parses_like_auth_login() {
         !top.lines().any(|l| l.trim_start().starts_with("login ")),
         "{top}"
     );
-    let (login, auth) = (render(&["opencode-rs", "login"]), render(&["opencode-rs", "auth", "login"]));
-    assert!(login.contains("opencode-rs login [flags] [<target>]"), "{login}");
+    let (login, auth) = (
+        render(&["opencode-rs", "login"]),
+        render(&["opencode-rs", "auth", "login"]),
+    );
+    assert!(
+        login.contains("opencode-rs login [flags] [<target>]"),
+        "{login}"
+    );
     let sections = |h: &str| h[h.find("ARGUMENTS").unwrap()..].to_string();
     assert_eq!(sections(&login), sections(&auth));
 

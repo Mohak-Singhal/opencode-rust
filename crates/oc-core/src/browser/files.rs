@@ -497,7 +497,10 @@ mod tests {
 
     #[test]
     fn uploads_report_server_paths_and_limits() {
-        let dir = std::env::temp_dir().join(format!("opencode-rs-browser-files-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!(
+            "opencode-rs-browser-files-{}",
+            uuid::Uuid::new_v4()
+        ));
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("a.PNG"), b"png").unwrap();
         let files = read(&["a.PNG".into()], &dir).unwrap();

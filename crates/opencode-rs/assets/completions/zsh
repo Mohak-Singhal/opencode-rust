@@ -4,11 +4,11 @@
 # Static completion script for Zsh
 #
 # Installation:
-#   opencode-rs --completions zsh > ~/.zsh/completions/_ocd
+#   opencode-rs --completions zsh > ~/.zsh/completions/_opencode_rs
 #   then add ~/.zsh/completions to your fpath
 #
 
-_ocd() {
+_opencode_rs() {
   local context state state_descr line
   typeset -A opt_args
 
@@ -879,8 +879,8 @@ _opencode_rs_serve() {
 
 # Handle both direct invocation and autoload
 if [[ "${zsh_eval_context[-1]}" == "loadautofunc" ]]; then
-  _ocd "$@"
+  _opencode_rs "$@"
 else
-  compdef _ocd opencode-rs
+  compdef _opencode_rs opencode-rs
 fi
 ###-end-opencode-rs-completions-###

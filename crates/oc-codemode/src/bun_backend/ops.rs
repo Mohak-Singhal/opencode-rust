@@ -187,7 +187,8 @@ pub(crate) fn execute_op_inner(
         names: sop.names.clone(),
     };
 
-    let reuse_enabled = std::env::var_os("OPENCODE_RS_CODEMODE_BUN_REUSE").is_none_or(|value| value != "0");
+    let reuse_enabled =
+        std::env::var_os("OPENCODE_RS_CODEMODE_BUN_REUSE").is_none_or(|value| value != "0");
     let per_run_cpu_limit_seconds = worker_cpu_limit_seconds(limits);
     let session_key = sop.session_id.clone();
 

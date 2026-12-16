@@ -86,7 +86,7 @@ fn stub(
     (format!("http://{address}"), requests)
 }
 
-fn opencode-rs(server: &str, args: &[&str]) -> Output {
+fn opencode_rs(server: &str, args: &[&str]) -> Output {
     let home = tempfile::tempdir().unwrap();
     Command::new(env!("CARGO_BIN_EXE_opencode-rs"))
         .arg("machine")
@@ -125,7 +125,7 @@ fn update_body(requests: &Requests) -> serde_json::Value {
 
 #[test]
 fn help_lists_the_name_and_all_four_flags() {
-    let output = opencode-rs("http://127.0.0.1:9", &["update", "--help"]);
+    let output = opencode_rs("http://127.0.0.1:9", &["update", "--help"]);
     let stdout = text(&output.stdout);
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert!(stdout.contains("Update a machine's worker"), "{stdout}");
@@ -144,13 +144,13 @@ fn name_and_all_are_mutually_exclusive_and_one_is_required() {
             reply(500, "{}")
         }
     });
-    let both = opencode-rs(&server, &["update", "gpu", "--all"]);
+    let both = opencode_rs(&server, &["update", "gpu", "--all"]);
     assert_eq!(both.status.code(), Some(1));
     assert_eq!(
         text(&both.stderr),
         "Pass a machine name or --all, not both.\n"
     );
-    let neither = opencode-rs(&server, &["update"]);
+    let neither = opencode_rs(&server, &["update"]);
     assert_eq!(neither.status.code(), Some(1));
     assert_eq!(
         text(&neither.stderr),
@@ -170,7 +170,7 @@ fn a_named_update_sends_drain_and_prints_the_answer() {
             )
         }
     });
-    let output = opencode-rs(&server, &["update", "gpu"]);
+    let output = opencode_rs(&server, &["update", "gpu"]);
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(text(&output.stdout), "gpu is downloading worker 0.2.0.\n");
     assert_eq!(update_body(&requests), serde_json::json!({"mode": "drain"}));
@@ -188,7 +188,7 @@ fn to_and_force_are_sent_together() {
             )
         }
     });
-    let output = opencode-rs(&server, &["update", "gpu", "--to", "0.3.0", "--force"]);
+    let output = opencode_rs(&server, &["update", "gpu", "--to", "0.3.0", "--force"]);
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(text(&output.stdout), "gpu already runs worker 0.3.0.\n");
     assert_eq!(
@@ -219,7 +219,7 @@ fn all_skips_every_non_online_machine_and_updates_the_online_ones() {
             )
         }
     });
-    let output = opencode-rs(&server, &["update", "--all"]);
+    let output = opencode_rs(&server, &["update", "--all"]);
     assert!(output.status.success(), "{}", text(&output.stderr));
     let stdout = text(&output.stdout);
     assert!(stdout.contains("Skipping laptop: offline.\n"), "{stdout}");
@@ -251,7 +251,7 @@ fn all_with_no_online_machine_succeeds_without_an_update() {
             )
         }
     });
-    let output = opencode-rs(&server, &["update", "--all"]);
+    let output = opencode_rs(&server, &["update", "--all"]);
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(
         text(&output.stdout),
@@ -279,7 +279,7 @@ fn server_refusals_keep_their_own_message_and_exit_one() {
             )
         }
     });
-    let output = opencode-rs(&server, &["update", "gpu"]);
+    let output = opencode_rs(&server, &["update", "gpu"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(text(&output.stderr), "gpu's worker did not update: boom\n");
 }
@@ -296,7 +296,7 @@ fn an_invalid_version_keeps_the_server_message() {
             )
         }
     });
-    let output = opencode-rs(&server, &["update", "gpu", "--to", "0.x"]);
+    let output = opencode_rs(&server, &["update", "gpu", "--to", "0.x"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(text(&output.stderr), "0.x is not a worker version.\n");
 }
@@ -313,7 +313,7 @@ fn an_unknown_machine_uses_the_machine_not_found_format() {
             )
         }
     });
-    let output = opencode-rs(&server, &["update", "gpu"]);
+    let output = opencode_rs(&server, &["update", "gpu"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(text(&output.stderr), "No machine named \"gpu\".\n");
 }
@@ -327,7 +327,7 @@ fn a_malformed_update_response_is_an_error_not_a_success() {
             reply(200, r#"{"data":"#)
         }
     });
-    let output = opencode-rs(&server, &["update", "gpu"]);
+    let output = opencode_rs(&server, &["update", "gpu"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(
         !output.stderr.is_empty(),
@@ -340,7 +340,7 @@ fn an_unreachable_server_exits_one() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     drop(listener);
-    let output = opencode-rs(&format!("http://{address}"), &["update", "gpu"]);
+    let output = opencode_rs(&format!("http://{address}"), &["update", "gpu"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(
         text(&output.stderr).contains("Could not reach server"),
@@ -366,7 +366,7 @@ fn wait_reports_the_machine_online_on_the_new_version() {
             )
         }
     });
-    let output = opencode-rs(&server, &["update", "gpu", "--wait"]);
+    let output = opencode_rs(&server, &["update", "gpu", "--wait"]);
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(
         text(&output.stdout),

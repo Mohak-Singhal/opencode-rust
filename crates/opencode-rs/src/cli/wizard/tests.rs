@@ -67,8 +67,13 @@ fn command_lines_quote_and_wrap() {
 #[test]
 fn introduction_completion_quit_without_colors() {
     assert_eq!(
-        render_introduction("opencode-rs", "2.2.2", Some("opencode-rs command line interface"), false),
-        "opencode-rs v2.2.2 · Command wizard\nocd command line interface\nBuild a command interactively. Press Ctrl+C to cancel.\n"
+        render_introduction(
+            "opencode-rs",
+            "2.2.2",
+            Some("opencode-rs command line interface"),
+            false
+        ),
+        "opencode-rs v2.2.2 · Command wizard\nopencode-rs command line interface\nBuild a command interactively. Press Ctrl+C to cancel.\n"
     );
     assert_eq!(
         render_completion(&s(&["opencode-rs", "models"]), false),
@@ -117,7 +122,7 @@ fn upstream_transcripts() {
         expected: String,
     }
     let cases: Vec<Case> =
-        serde_json::from_str(include_str!("../../tests/golden/wizard.json")).unwrap();
+        serde_json::from_str(include_str!("../../../tests/golden/wizard.json")).unwrap();
     assert!(cases.len() >= 20);
     let root = spec::root();
     for case in cases {

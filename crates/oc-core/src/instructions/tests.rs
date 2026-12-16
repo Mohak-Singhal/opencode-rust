@@ -259,7 +259,10 @@ fn cwd_environment_matches_upstream_local_and_machine_shapes() {
 
 #[test]
 fn cwd_instructions_load_agents_prefer_it_and_skip_discovery_covered_ancestor() {
-    let root = std::env::temp_dir().join(format!("opencode-rs-cwd-instructions-{}", uuid::Uuid::new_v4()));
+    let root = std::env::temp_dir().join(format!(
+        "opencode-rs-cwd-instructions-{}",
+        uuid::Uuid::new_v4()
+    ));
     let project = root.join("repo");
     let location = project.join("packages/app");
     let elsewhere = root.join("elsewhere");

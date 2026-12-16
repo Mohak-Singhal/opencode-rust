@@ -18,7 +18,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=OPENCODE_RS_REQUIRE_WEB_UI");
     let explicit = std::env::var_os("OPENCODE_RS_WEB_UI_ARCHIVE").is_some_and(|v| !v.is_empty());
     let required = explicit
-        || std::env::var_os("OPENCODE_RS_REQUIRE_WEB_UI").as_deref() == Some(std::ffi::OsStr::new("1"));
+        || std::env::var_os("OPENCODE_RS_REQUIRE_WEB_UI").as_deref()
+            == Some(std::ffi::OsStr::new("1"));
     let dir = manifest.join("web-ui");
     // The directory is committed (with its .gitignore), so watching it never forces a rebuild.
     println!("cargo:rerun-if-changed={}", dir.display());
@@ -69,7 +70,9 @@ fn main_stack() {
     }
     match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
         Ok("msvc") => println!("cargo:rustc-link-arg-bin=opencode-rs=/STACK:{STACK}"),
-        Ok("gnu") | Ok("gnullvm") => println!("cargo:rustc-link-arg-bin=opencode-rs=-Wl,--stack,{STACK}"),
+        Ok("gnu") | Ok("gnullvm") => {
+            println!("cargo:rustc-link-arg-bin=opencode-rs=-Wl,--stack,{STACK}")
+        }
         _ => {}
     }
 }

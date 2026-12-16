@@ -138,7 +138,8 @@ pub(super) async fn pair(global: &Global, input: &Input) -> anyhow::Result<i32> 
                 "  If port {port} is busy locally, forward another port and use it in the link."
             ),
             String::new(),
-            "  To connect from other devices, run `opencode-rs service set hostname 0.0.0.0`.".to_string(),
+            "  To connect from other devices, run `opencode-rs service set hostname 0.0.0.0`."
+                .to_string(),
             String::new(),
         ]
         .join(EOL)
@@ -157,7 +158,8 @@ pub fn remote_warning() -> String {
     .join(EOL)
 }
 
-const REMOTE_NOT_ENABLED: &str = "Remote access was not enabled. To pair locally, run `opencode-rs pair`.";
+const REMOTE_NOT_ENABLED: &str =
+    "Remote access was not enabled. To pair locally, run `opencode-rs pair`.";
 
 /// The consent prompt's terminal (`RemoteConsentPrompt`).
 pub trait ConsentPrompt {

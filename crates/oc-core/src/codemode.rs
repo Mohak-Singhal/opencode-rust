@@ -243,11 +243,12 @@ fn runtime(
         feature = "bun-prototype",
         any(target_os = "macos", target_os = "linux")
     ))]
-    let runtime = if std::env::var_os("OPENCODE_RS_CODEMODE_BACKEND").is_some_and(|value| value == "bun") {
-        runtime.with_execution_backend(oc_codemode::codemode::ExecutionBackend::BunCodeMode)
-    } else {
-        runtime
-    };
+    let runtime =
+        if std::env::var_os("OPENCODE_RS_CODEMODE_BACKEND").is_some_and(|value| value == "bun") {
+            runtime.with_execution_backend(oc_codemode::codemode::ExecutionBackend::BunCodeMode)
+        } else {
+            runtime
+        };
     runtime
 }
 

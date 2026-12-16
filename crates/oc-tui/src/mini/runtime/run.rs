@@ -86,7 +86,9 @@ pub async fn run_mini(opts: TuiOptions, mini: MiniOptions) -> anyhow::Result<i32
     if crate::ensure_event_reader_healthy(crossterm::event::poll(std::time::Duration::ZERO))
         .is_err()
     {
-        return Ok(fail("opencode-rs mini requires a controlling terminal for input"));
+        return Ok(fail(
+            "opencode-rs mini requires a controlling terminal for input",
+        ));
     }
     let TerminalSetup {
         cursor_row,

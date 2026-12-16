@@ -50,7 +50,10 @@ fn machine_update_is_defined_once_in_each_shell() {
     let cases = [
         ("bash", "_opencode_rs_machine_update()"),
         ("zsh", "_opencode_rs_machine_update()"),
-        ("powershell", "$global:_opencode_rs_Completions['machine update']"),
+        (
+            "powershell",
+            "$global:_opencode_rs_Completions['machine update']",
+        ),
     ];
     for (shell, needle) in cases {
         let script = completions(shell);

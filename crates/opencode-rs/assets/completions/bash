@@ -32,7 +32,7 @@ if ! type _init_completion &>/dev/null; then
   }
 fi
 
-_ocd--choices()
+_opencode_rs--choices()
 {
   local _cur="$1" _word="$2"; shift 2
 
@@ -77,7 +77,7 @@ _ocd--choices()
   done
 }
 
-_ocd--paths()
+_opencode_rs--paths()
 {
   local _kind="$1" _cur="$2" _word="$3"
 
@@ -114,13 +114,13 @@ _ocd--paths()
     _rest="${_prefix##*/}"
   fi
 
-  _ocd--choices "${_cur%"$_word"}$_rest" "$_rest" "${_names[@]}"
+  _opencode_rs--choices "${_cur%"$_word"}$_rest" "$_rest" "${_names[@]}"
   for ((_i = 0; _i < ${#COMPREPLY[@]}; _i++)); do
     COMPREPLY[_i]="$_typed${COMPREPLY[_i]}"
   done
 }
 
-_ocd()
+_opencode_rs()
 {
   local cur prev words cword i
   local _command_index=0
@@ -261,7 +261,7 @@ _opencode_rs_upgrade()
   # Flag value completions
   case "$prev" in
     --method|-m)
-      _ocd--choices "$cur" "$_comp_word" 'curl' 'npm' 'pnpm' 'bun' 'yarn' 'vp' 'brew' 'winget'
+      _opencode_rs--choices "$cur" "$_comp_word" 'curl' 'npm' 'pnpm' 'bun' 'yarn' 'vp' 'brew' 'winget'
       return
       ;;
   esac
@@ -292,7 +292,7 @@ _opencode_rs_update()
   # Flag value completions
   case "$prev" in
     --method|-m)
-      _ocd--choices "$cur" "$_comp_word" 'curl' 'npm' 'pnpm' 'bun' 'yarn' 'vp' 'brew' 'winget'
+      _opencode_rs--choices "$cur" "$_comp_word" 'curl' 'npm' 'pnpm' 'bun' 'yarn' 'vp' 'brew' 'winget'
       return
       ;;
   esac
@@ -502,7 +502,7 @@ _opencode_rs_debug_paths()
   done
   case "$_position" in
     0)
-      _ocd--choices "$cur" "$_comp_word" 'db' 'home' 'data' 'config' 'cache' 'state' 'tmp' 'bin' 'log' 'repos'
+      _opencode_rs--choices "$cur" "$_comp_word" 'db' 'home' 'data' 'config' 'cache' 'state' 'tmp' 'bin' 'log' 'repos'
       return
       ;;
   esac
@@ -566,7 +566,7 @@ _opencode_rs_auth_list()
   # Flag value completions
   case "$prev" in
     --format)
-      _ocd--choices "$cur" "$_comp_word" 'default' 'json'
+      _opencode_rs--choices "$cur" "$_comp_word" 'default' 'json'
       return
       ;;
   esac
@@ -950,7 +950,7 @@ _opencode_rs_run()
   # Flag value completions
   case "$prev" in
     --format)
-      _ocd--choices "$cur" "$_comp_word" 'default' 'json'
+      _opencode_rs--choices "$cur" "$_comp_word" 'default' 'json'
       return
       ;;
   esac
@@ -1044,7 +1044,7 @@ _opencode_rs_session_list()
   # Flag value completions
   case "$prev" in
     --format)
-      _ocd--choices "$cur" "$_comp_word" 'table' 'json'
+      _opencode_rs--choices "$cur" "$_comp_word" 'table' 'json'
       return
       ;;
   esac
@@ -1428,5 +1428,5 @@ _opencode_rs_serve()
 
 }
 
-complete -F _ocd opencode-rs
+complete -F _opencode_rs opencode-rs
 ###-end-opencode-rs-completions-###

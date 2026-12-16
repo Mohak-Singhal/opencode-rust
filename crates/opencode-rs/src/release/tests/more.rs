@@ -101,10 +101,11 @@ async fn notify_or_install_by_policy() {
     let dir = tempfile::tempdir().unwrap();
     let g = global(dir.path());
     std::fs::create_dir_all(&g.config).unwrap();
-    let exe = dir
-        .path()
-        .join("bin")
-        .join(if cfg!(windows) { "opencode-rs.exe" } else { "opencode-rs" });
+    let exe = dir.path().join("bin").join(if cfg!(windows) {
+        "opencode-rs.exe"
+    } else {
+        "opencode-rs"
+    });
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, b"old").unwrap();
     let src = Source {

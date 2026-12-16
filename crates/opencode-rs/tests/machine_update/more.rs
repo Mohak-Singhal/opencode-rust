@@ -19,7 +19,7 @@ fn wait_fails_when_the_machine_comes_back_incompatible() {
             )
         }
     });
-    let output = opencode-rs(&server, &["update", "gpu", "--wait"]);
+    let output = opencode_rs(&server, &["update", "gpu", "--wait"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(
         text(&output.stderr).contains(
@@ -264,7 +264,7 @@ fn machine_ids(count: usize) -> Vec<String> {
 fn updates_run_at_most_four_at_a_time_and_all_of_them_run() {
     let ids = machine_ids(10);
     let (server, peak, asked) = update_stub(ids.clone(), Duration::from_millis(250), None);
-    let output = opencode-rs(&server, &["update", "--all"]);
+    let output = opencode_rs(&server, &["update", "--all"]);
     assert!(output.status.success(), "{}", text(&output.stderr));
     let observed = peak.load(Ordering::SeqCst);
     assert!(
@@ -340,7 +340,7 @@ fn a_refused_update_does_not_stop_the_independent_ones() {
         Duration::from_millis(20),
         Some("cpu".into()),
     );
-    let output = opencode-rs(&server, &["update", "--all"]);
+    let output = opencode_rs(&server, &["update", "--all"]);
     assert_eq!(output.status.code(), Some(1));
     let stdout = text(&output.stdout);
     assert!(

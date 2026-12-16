@@ -212,7 +212,8 @@ async fn update_checks_installs_and_offers_a_restart() {
     // The exit epilogue names the new version.
     let epilogue = a.exit_epilogue().unwrap();
     assert!(
-        epilogue.contains("Run \x1b[0m\x1b[1mopencode-rs\x1b[0m\x1b[90m to use \x1b[0m\x1b[1m0.2.0"),
+        epilogue
+            .contains("Run \x1b[0m\x1b[1mopencode-rs\x1b[0m\x1b[90m to use \x1b[0m\x1b[1m0.2.0"),
         "{epilogue:?}"
     );
     assert!(!epilogue.contains("Session"));
