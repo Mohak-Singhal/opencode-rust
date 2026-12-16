@@ -83,6 +83,17 @@ impl App {
             // From the footer indicator: float a hidden sidebar as an overlay
             // at any width; a second click (or a docked sidebar) toggles normally.
             if floating {
+                // Mid-slide-out, a click reverses back in from here.
+                let closing = self.views.get(s).and_then(|v| v.sidebar_float_closing);
+                if let Some((from, start)) = closing {
+                    let now = std::time::Instant::now();
+                    let current = crate::app::commands::helpers::slide_step(start, now, from, 0.0);
+                    let view = self.view(s);
+                    view.sidebar_float_closing = None;
+                    let back = ((1.0 - current) * 96.0) as u64;
+                    view.sidebar_float_since = Some(now - std::time::Duration::from_millis(back));
+                    return;
+                }
                 self.close_sidebar_float(s);
                 return;
             }

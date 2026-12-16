@@ -216,7 +216,10 @@ impl App {
             view.sidebar_float_closing = None;
             return;
         }
-        let openness = slide_openness(view.sidebar_float_since, true, now);
+        let openness = match view.sidebar_float_closing {
+            Some((from, start)) => slide_step(start, now, from, 0.0),
+            None => slide_openness(view.sidebar_float_since, true, now),
+        };
         view.sidebar_float_closing = Some((openness, now));
     }
 
