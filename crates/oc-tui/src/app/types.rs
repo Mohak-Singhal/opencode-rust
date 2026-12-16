@@ -131,6 +131,8 @@ pub struct SessionView {
     pub sidebar_float: bool,
     /// When the floating sidebar started sliding in (slide-in animation).
     pub sidebar_float_since: Option<std::time::Instant>,
+    /// A slide-out in flight: (openness when it started, start instant).
+    pub sidebar_float_closing: Option<(f64, std::time::Instant)>,
     pub loaded: bool,
     /// Invisible lines appended so a jump target can reach the viewport top.
     pub nav_slack: usize,

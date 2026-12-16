@@ -201,6 +201,25 @@ impl App {
         }
     }
 
+    /// Starts the floating sidebar's slide-out (upstream `Slider::toward(0)`);
+    /// without animations it closes at once.
+    pub fn close_sidebar_float(&mut self, sid: &str) {
+        let now = std::time::Instant::now();
+        let animations = self.config.animations();
+        let view = self.view(sid);
+        if !view.sidebar_float && view.sidebar_float_closing.is_none() {
+            return;
+        }
+        if !animations {
+            view.sidebar_float = false;
+            view.sidebar_float_since = None;
+            view.sidebar_float_closing = None;
+            return;
+        }
+        let openness = slide_openness(view.sidebar_float_since, true, now);
+        view.sidebar_float_closing = Some((openness, now));
+    }
+
     /// Whether the floating sidebar is still sliding in (96 ms).
     pub fn sidebar_slide_animating(&self) -> bool {
         self.config.animations()
@@ -305,4 +324,39 @@ pub fn open_folder(path: &str) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// How open a slide-in panel is (upstream frame/slide.rs): 96 ms in 4
+/// steps, easing out cubic; 1 when animations are off or no slide runs.
+pub(crate) fn slide_openness(
+    since: Option<std::time::Instant>,
+    animations: bool,
+    now: std::time::Instant,
+) -> f64 {
+    if !animations {
+        return 1.0;
+    }
+    let Some(since) = since else { return 1.0 };
+    slide_step(since, now, 1.0, 0.0)
+}
+
+/// Stepped ease-out progress from `from` to `to` over the slide duration.
+pub(crate) fn slide_step(
+    start: std::time::Instant,
+    now: std::time::Instant,
+    from: f64,
+    to: f64,
+) -> f64 {
+    const DURATION: f64 = 96.0;
+    const STEPS: f64 = 4.0;
+    let length = DURATION * (to - from).abs().min(1.0);
+    if length <= 0.0 {
+        return to;
+    }
+    let elapsed = now.saturating_duration_since(start).as_secs_f64() * 1000.0;
+    if elapsed >= length {
+        return to;
+    }
+    let step = (elapsed / length * STEPS).ceil() / STEPS;
+    from + (to - from) * (1.0 - (1.0 - step).powi(3))
 }

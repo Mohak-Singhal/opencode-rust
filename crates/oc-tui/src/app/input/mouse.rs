@@ -130,9 +130,8 @@ impl App {
                     });
                 if scrim {
                     if let Some(sid) = self.session_id().map(|s| s.to_string()) {
-                        let view = self.view(&sid);
-                        view.sidebar_float = false;
-                        view.sidebar_open = Some(false);
+                        self.close_sidebar_float(&sid);
+                        self.view(&sid).sidebar_open = Some(false);
                     }
                     self.dirty = true;
                     return;

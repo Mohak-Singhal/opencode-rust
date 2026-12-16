@@ -83,7 +83,7 @@ impl App {
             // From the footer indicator: float a hidden sidebar as an overlay
             // at any width; a second click (or a docked sidebar) toggles normally.
             if floating {
-                self.view(s).sidebar_float = false;
+                self.close_sidebar_float(s);
                 return;
             }
             let rail = if self.vertical_tabs() {
@@ -102,7 +102,7 @@ impl App {
             }
         }
         if floating {
-            self.view(s).sidebar_float = false;
+            self.close_sidebar_float(s);
             return;
         }
         let visible = self.sidebar_visible() && self.active_panel().is_none();

@@ -172,9 +172,8 @@ impl App {
                     || (self.views.get(&sid).and_then(|v| v.sidebar_open) == Some(true)
                         && self.size.0 <= 120))
             {
-                let view = self.view(&sid);
-                view.sidebar_float = false;
-                view.sidebar_open = Some(false);
+                self.close_sidebar_float(&sid);
+                self.view(&sid).sidebar_open = Some(false);
                 return;
             }
         }
