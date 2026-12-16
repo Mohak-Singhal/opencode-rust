@@ -7,7 +7,7 @@ use oc_plugin::HookError;
 use oc_schema::types::ModelRef;
 use serde_json::{Map, Value, json};
 
-use super::builtin::{chatgpt_retry_applies, claude_agent_applies};
+use super::builtin::{chatgpt_retry_applies, claude_agent_applies, google_ai_plan_applies};
 use super::{Kind, model_json};
 use crate::plugins::Plugins;
 
@@ -233,6 +233,20 @@ pub async fn retry(
     // retries permanent billing errors.
     if claude_agent_applies(plugins, key, &model.provider_id) {
         decision = json!({ "retry": false });
+    }
+    // The Google AI plan plugin's retry hooks (google-ai-plan.ts): transient
+    // 503/504s retry on Google's fixed 2s/4s delays, at most twice.
+    if google_ai_plan_applies(plugins, key, &model.provider_id)
+        && let Some(overridden) = oc_ai::catalog::google_ai_plan::transient_retry_decision(
+            error.status,
+            attempt,
+            decision
+                .get("retry")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        )
+    {
+        decision = overridden;
     }
     if !plugins.has_hook(key, "session.retry", Some(&model.provider_id)) {
         return decision;

@@ -28,7 +28,26 @@ pub fn http_hooks(
     let azure = plugins
         .azure_hooks(key, &model.provider_id)
         .then(|| crate::provider_plugins::copilot::user_agent(plugins.version()));
-    if !request && !response && copilot.is_none() && azure.is_none() {
+    // The built-in Google AI plan plugin registers `http.request` (bearer
+    // rewrite) and `http.response` (quota error mapping) for its provider.
+    let google = (model.provider_id == oc_ai::catalog::google_ai_plan::PROVIDER_ID
+        && plugins.builtin_enabled(key, "opencode.provider.google-ai-plan"))
+    .then(|| {
+        let version = plugins.version();
+        let semver = {
+            let parts: Vec<&str> = version.split('.').collect();
+            parts.len() == 3
+                && parts
+                    .iter()
+                    .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+        };
+        if semver {
+            format!("opencode/{version}")
+        } else {
+            "opencode/0.0.0".to_string()
+        }
+    });
+    if !request && !response && copilot.is_none() && azure.is_none() && google.is_none() {
         return None;
     }
     let mut scope = Map::new();
@@ -44,6 +63,7 @@ pub fn http_hooks(
         response,
         copilot,
         azure,
+        google,
     }))
 }
 
@@ -57,6 +77,8 @@ struct PluginHttp {
     copilot: Option<String>,
     /// The Azure Entra hook's user agent, when the built-in hook applies.
     azure: Option<String>,
+    /// The Google AI plan hook's user agent, when the built-in hook applies.
+    google: Option<String>,
 }
 
 pub(super) fn headers_json(headers: &indexmap::IndexMap<String, String>) -> Value {
@@ -81,6 +103,20 @@ pub(super) fn request_json(request: &WireRequest) -> Value {
 #[async_trait::async_trait]
 impl HttpHook for PluginHttp {
     async fn request(&self, mut request: WireRequest) -> Result<WireRequest, String> {
+        if let Some(user_agent) = &self.google {
+            // The Google package sends the token as an API key; this endpoint
+            // takes it as a bearer token and rejects keys (google-ai-plan.ts).
+            request.url = oc_ai::catalog::google_ai_plan::rewrite_interactions_url(&request.url);
+            let token = request.headers.shift_remove("x-goog-api-key");
+            if let Some(token) = token {
+                request
+                    .headers
+                    .insert("authorization".into(), format!("Bearer {token}"));
+            }
+            request
+                .headers
+                .insert("user-agent".into(), user_agent.clone());
+        }
         if let Some(user_agent) = &self.copilot {
             crate::provider_plugins::copilot::http_request(&mut request, user_agent);
         }
@@ -121,8 +157,25 @@ impl HttpHook for PluginHttp {
     async fn response(
         &self,
         request: &WireRequest,
-        response: WireResponse,
+        mut response: WireResponse,
     ) -> Result<WireResponse, String> {
+        if self.google.is_some()
+            && let Some(body) = response.body.clone()
+            && let Some(mapping) = oc_ai::catalog::google_ai_plan::quota_error_mapping(
+                response.status,
+                &body,
+                &response.headers,
+            )
+        {
+            response.status = mapping.status;
+            response.body = Some(mapping.body);
+            if !mapping.keep_headers {
+                response.headers.clear();
+            }
+            if let Some(retry_after) = mapping.retry_after {
+                response.headers.insert("retry-after".into(), retry_after);
+            }
+        }
         if !self.response {
             return Ok(response);
         }
@@ -162,6 +215,6 @@ impl HttpHook for PluginHttp {
     }
 
     fn wants_response(&self) -> bool {
-        self.response
+        self.response || self.google.is_some()
     }
 }

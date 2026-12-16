@@ -118,6 +118,13 @@ pub fn has_retry_hook(plugins: &Arc<Plugins>, key: &str, provider_id: &str) -> b
     plugins.has_hook(key, "session.retry", Some(provider_id))
         || chatgpt_retry_applies(plugins, key, provider_id)
         || claude_agent_applies(plugins, key, provider_id)
+        || google_ai_plan_applies(plugins, key, provider_id)
+}
+
+/// Whether the built-in Google AI plan plugin's hooks run for the provider.
+pub(super) fn google_ai_plan_applies(plugins: &Arc<Plugins>, key: &str, provider_id: &str) -> bool {
+    provider_id == oc_ai::catalog::google_ai_plan::PROVIDER_ID
+        && plugins.builtin_enabled(key, "opencode.provider.google-ai-plan")
 }
 
 pub(super) fn chatgpt_retry_applies(plugins: &Arc<Plugins>, key: &str, provider_id: &str) -> bool {
