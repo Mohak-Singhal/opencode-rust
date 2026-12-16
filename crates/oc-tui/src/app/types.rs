@@ -126,6 +126,9 @@ pub struct SessionView {
     pub scroll_from_bottom: usize,
     pub expanded: HashMap<String, bool>,
     pub sidebar_open: Option<bool>,
+    /// Floated by a click on the footer's indicator: an overlay at any width,
+    /// unrecorded in layout (upstream `float()`).
+    pub sidebar_float: bool,
     pub loaded: bool,
     /// Invisible lines appended so a jump target can reach the viewport top.
     pub nav_slack: usize,

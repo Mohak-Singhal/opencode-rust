@@ -23,7 +23,13 @@ impl App {
         sid: &str,
         cursor: &mut Option<(u16, u16)>,
     ) {
-        let wide = area.width > 120;
+        self.follow_sidebar_setting();
+        let rail = if self.vertical_tabs() {
+            self.rail_width()
+        } else {
+            0
+        };
+        let wide = area.width.saturating_sub(rail) > self.sidebar_width() + 78;
         let sidebar = self.sidebar_visible();
         let mut pane = area;
         let explicit_sidebar = self.views.get(sid).and_then(|v| v.sidebar_open) == Some(true);
@@ -74,14 +80,11 @@ impl App {
                 }
             }
         } else if sidebar && wide {
-            let sw = 42.min(area.width);
+            let sw = self.sidebar_width().min(area.width);
             pane = Rect::new(area.x, area.y, area.width - sw, area.height);
-            self.draw_sidebar(
-                buf,
-                Rect::new(area.right() - sw, area.y, sw, area.height),
-                t,
-                sid,
-            );
+            let rect = Rect::new(area.right() - sw, area.y, sw, area.height);
+            self.sidebar_rect = Some(rect);
+            self.draw_sidebar(buf, rect, t, sid);
         }
         let padx = if area.width < 44 { 1 } else { 2 };
         let inner = Rect::new(
@@ -200,16 +203,21 @@ impl App {
             let h = (pl.0.len() as u16).min(inner.bottom().saturating_sub(y));
             self.render_prompt(buf, Rect::new(inner.x, y, inner.width, h), t, pl, cursor);
         }
-        // Narrow sidebar overlay.
-        if sidebar && !wide && self.views.get(sid).and_then(|v| v.sidebar_open) == Some(true) {
+        // Narrow sidebar overlay (also a floated sidebar at any width).
+        let floating = self.views.get(sid).is_some_and(|v| v.sidebar_float)
+            && self.active_panel().is_none()
+            && self.terminal_visible().is_none();
+        if sidebar
+            && ((floating && !self.panel_fullscreen())
+                || (!wide && self.views.get(sid).and_then(|v| v.sidebar_open) == Some(true)))
+        {
             dim(buf, area, 70, t.background.base);
-            let sw = 42.min(area.width);
-            self.draw_sidebar(
-                buf,
-                Rect::new(area.right() - sw, area.y, sw, area.height),
-                t,
-                sid,
-            );
+            let sw = self.sidebar_width().min(area.width);
+            let rect = Rect::new(area.right() - sw, area.y, sw, area.height);
+            self.sidebar_rect = Some(rect);
+            self.draw_sidebar(buf, rect, t, sid);
+        } else if !wide {
+            self.sidebar_rect = None;
         }
     }
 

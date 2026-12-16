@@ -387,7 +387,13 @@ impl App {
                     if live || goal.is_some() {
                         right.push(s(separator, t.text.muted));
                     }
-                    right.extend(indicator);
+                    // A click floats the sidebar over the transcript.
+                    let float_click = Click::Custom("sidebar.float".into());
+                    right.extend(
+                        indicator
+                            .into_iter()
+                            .map(|seg| seg.on_click(float_click.clone())),
+                    );
                 }
             } else if show_details && shortcuts && (home || agents_fit) {
                 right.push(Seg::new(kb.shortcut("agent.cycle"), hint_key));

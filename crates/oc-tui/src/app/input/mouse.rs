@@ -111,7 +111,34 @@ impl App {
                     self.dialog_button_hover(i);
                 }
             }
-            MouseEventKind::Down(MouseButton::Left) => self.selection_down(m.column, m.row),
+            MouseEventKind::Down(MouseButton::Left) => {
+                // Scrim click: outside an overlay sidebar closes it.
+                let scrim = self.dialogs.is_empty()
+                    && self
+                        .sidebar_rect
+                        .is_some_and(|r| m.column < r.x && m.row >= r.y && m.row < r.y + r.height)
+                    && self.session_id().is_some_and(|sid| {
+                        let view = self.views.get(sid);
+                        let rail = if self.vertical_tabs() {
+                            self.rail_width()
+                        } else {
+                            0
+                        };
+                        view.is_some_and(|v| v.sidebar_float)
+                            || (view.and_then(|v| v.sidebar_open) == Some(true)
+                                && self.size.0.saturating_sub(rail) <= self.sidebar_width() + 78)
+                    });
+                if scrim {
+                    if let Some(sid) = self.session_id().map(|s| s.to_string()) {
+                        let view = self.view(&sid);
+                        view.sidebar_float = false;
+                        view.sidebar_open = Some(false);
+                    }
+                    self.dirty = true;
+                    return;
+                }
+                self.selection_down(m.column, m.row)
+            }
             MouseEventKind::Drag(MouseButton::Left) => {
                 self.selection_drag(m.column, m.row);
             }
@@ -385,6 +412,10 @@ impl App {
         {
             let what = what.to_string();
             self.onboarding_click(&what);
+            return;
+        }
+        if matches!(&c, Click::Custom(x) if x == "sidebar.float") {
+            self.run_command("session.sidebar.toggle", Some("float".into()));
             return;
         }
         if let Click::Custom(x) = &c

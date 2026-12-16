@@ -221,9 +221,12 @@ impl App {
                 self.terminal_open = true;
                 self.new_terminal(&s);
             }
+            "session.tabs.toggle" => {
+                self.toggle_tabs();
+            }
             "session.sidebar.toggle" => {
                 let Some(s) = sid else { return false };
-                self.toggle_sidebar(&s);
+                self.toggle_sidebar(&s, args.as_deref() == Some("float"));
             }
             "session.aside" => {
                 let Some(s) = sid else {

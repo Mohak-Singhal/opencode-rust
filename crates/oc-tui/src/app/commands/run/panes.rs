@@ -2,7 +2,6 @@
 
 use crate::app::App;
 use crate::ui::dialog::{Dialog, Opt, Select, Size};
-use serde_json::json;
 
 impl App {
     /// Focus the left or right pane; false when there is no right pane or a dialog is open.
@@ -76,17 +75,46 @@ impl App {
         self.open_dialog(Dialog::select("terminal", sel, Size::Medium));
     }
 
-    pub(super) fn toggle_sidebar(&mut self, s: &str) {
+    pub(super) fn toggle_sidebar(&mut self, s: &str, float: bool) {
         self.terminal_open = false;
         self.right_focus = false;
+        let floating = self.views.get(s).is_some_and(|v| v.sidebar_float);
+        if float {
+            // From the footer indicator: float a hidden sidebar as an overlay
+            // at any width; a second click (or a docked sidebar) toggles normally.
+            if floating {
+                self.view(s).sidebar_float = false;
+                return;
+            }
+            let rail = if self.vertical_tabs() {
+                self.rail_width()
+            } else {
+                0
+            };
+            let docked_wide = self.sidebar_visible()
+                && self.active_panel().is_none()
+                && self.size.0.saturating_sub(rail) > self.sidebar_width() + 78;
+            if !docked_wide {
+                self.view(s).sidebar_float = true;
+                return;
+            }
+        }
+        if floating {
+            self.view(s).sidebar_float = false;
+            return;
+        }
         let visible = self.sidebar_visible() && self.active_panel().is_none();
         if !visible && self.active_panel().is_some() {
             self.close_panel();
         }
         self.view(s).sidebar_open = Some(!visible);
-        self.config.set(
-            "session.sidebar",
-            Some(json!(if visible { "hide" } else { "auto" })),
-        );
+        // Showing/hiding is layout, kept beside the tabs' widths, not a config edit.
+        let value = if visible { "hide" } else { "auto" };
+        self.keyed.update("layout", move |v| {
+            if !v.is_object() {
+                *v = serde_json::json!({});
+            }
+            v["sidebar"] = serde_json::json!(value);
+        });
     }
 }

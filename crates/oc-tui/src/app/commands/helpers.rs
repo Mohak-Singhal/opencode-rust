@@ -159,6 +159,48 @@ impl App {
             .unwrap_or_default()
     }
 
+    /// The stored sidebar width, clamped to 36..=72 leaving 64 for the session.
+    pub fn sidebar_width(&self) -> u16 {
+        crate::app::tabs::clamp_sidebar_width(self.sidebar_pref, self.size.0)
+    }
+
+    /// The sidebar setting: the layout toggle's stored word wins over config
+    /// (`setting()` in upstream sidebar.rs).
+    pub fn sidebar_setting(&self) -> String {
+        if let Some(v) = self.keyed.get("layout").and_then(|l| {
+            l.get("sidebar")
+                .and_then(|s| s.as_str())
+                .map(str::to_string)
+        }) {
+            return v;
+        }
+        self.config.session_sidebar().to_string()
+    }
+
+    /// A config change is the user's latest word over the toggle: clear the
+    /// layout override and what the toggle opened (`follow_sidebar_setting`).
+    pub fn follow_sidebar_setting(&mut self) {
+        let current = self.config.session_sidebar().to_string();
+        if self.sidebar_config_seen.as_deref() == Some(current.as_str()) {
+            return;
+        }
+        let first = self.sidebar_config_seen.is_none();
+        self.sidebar_config_seen = Some(current);
+        if first {
+            return;
+        }
+        self.keyed.update("layout", |v| {
+            if let Some(obj) = v.as_object_mut() {
+                obj.remove("sidebar");
+            }
+        });
+        if let Some(sid) = self.session_id().map(|s| s.to_string()) {
+            let view = self.view(&sid);
+            view.sidebar_open = None;
+            view.sidebar_float = false;
+        }
+    }
+
     pub fn sidebar_visible(&self) -> bool {
         let Some(s) = self.session() else {
             return false;
@@ -166,15 +208,22 @@ impl App {
         if s.parent_id.is_some() {
             return false;
         }
-        if let Some(open) = self.views.get(&s.id).and_then(|v| v.sidebar_open) {
+        let view = self.views.get(&s.id);
+        if view.is_some_and(|v| v.sidebar_float) {
+            return true;
+        }
+        if let Some(open) = view.and_then(|v| v.sidebar_open) {
             return open;
+        }
+        if self.sidebar_setting() != "auto" {
+            return false;
         }
         let rail = if self.vertical_tabs() {
             self.rail_width()
         } else {
             0
         };
-        self.config.session_sidebar() == "auto" && self.size.0.saturating_sub(rail) > 120
+        self.size.0.saturating_sub(rail) > self.sidebar_width() + 78
     }
 
     pub fn open_dialog(&mut self, d: Dialog) {

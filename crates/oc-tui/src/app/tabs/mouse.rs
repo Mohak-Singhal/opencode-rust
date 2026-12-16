@@ -33,6 +33,11 @@ impl App {
             self.dirty = true;
             return true;
         }
+        // Hidden rail: a click on the left edge brings the tabs back.
+        if self.tabs_hidden && matches!(kind, MouseEventKind::Down(MouseButton::Left)) && x == 0 {
+            self.toggle_tabs();
+            return true;
+        }
         // Rail resize.
         if self.vertical_tabs() {
             let w = self.rail_width();

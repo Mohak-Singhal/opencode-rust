@@ -137,7 +137,17 @@ impl App {
         };
         let removed = self.tabs.remove(pos);
         self.prompt_pulses.remove(&removed);
+        self.store.evict(&removed);
         self.closed_tabs.push(removed);
+        // The closed stack is capped; falling out of it drops the draft.
+        const CLOSED_LIMIT: usize = 25;
+        while self.closed_tabs.len() > CLOSED_LIMIT {
+            let dropped = self.closed_tabs.remove(0);
+            for id in self.store.family_of(&dropped) {
+                self.drafts.remove(&id);
+            }
+            self.drafts.remove(&dropped);
+        }
         self.save_tabs();
         let current_root = self.session_id().map(|s| self.store.root(s));
         if current_root.as_deref() == Some(id) {

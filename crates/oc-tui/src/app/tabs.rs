@@ -14,6 +14,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 pub const SESSION_SIDEBAR_WIDTH: u16 = 42;
+pub const SESSION_SIDEBAR_MIN_WIDTH: u16 = 36;
 pub const SESSION_TABS_COMPACT_WIDTH: u16 = 5;
 pub const SESSION_SIDEBAR_MAX_WIDTH: u16 = 72;
 pub const SESSION_CONTENT_MIN_WIDTH: u16 = 44;
@@ -58,6 +59,15 @@ pub fn session_tab_detail(
         Some(b) => b.to_string(),
         None => project.to_string(),
     }
+}
+
+/// `clamp_sidebar_width` (frame/layout.rs): at least 36, at most 72, always
+/// leaving 64 columns for the session pane.
+pub fn clamp_sidebar_width(w: u16, room: u16) -> u16 {
+    SESSION_SIDEBAR_MIN_WIDTH.max(
+        w.min(SESSION_SIDEBAR_MAX_WIDTH)
+            .min(room.saturating_sub(64)),
+    )
 }
 
 /// `clampVerticalTabsWidth`: `max(5, min(w, 72, termW - 44))`.
@@ -140,7 +150,39 @@ impl App {
 
     /// Whether the vertical rail is shown (`tabs.layout == vertical` and it fits).
     pub fn vertical_tabs(&self) -> bool {
-        self.vertical_tabs_fit() && self.tabs_available()
+        !self.tabs_hidden && self.vertical_tabs_fit() && self.tabs_available()
+    }
+
+    /// Hides or shows the vertical tabs, by key, command or edge click. The
+    /// first hide says how to bring them back (`set_rail_hidden`).
+    pub fn toggle_tabs(&mut self) {
+        self.tabs_hidden = !self.tabs_hidden;
+        let hide = self.tabs_hidden;
+        self.keyed.update("layout", move |v| {
+            if !v.is_object() {
+                *v = serde_json::json!({});
+            }
+            v["tabsHidden"] = serde_json::json!(hide);
+        });
+        if hide && !self.tabs_hinted {
+            self.tabs_hinted = true;
+            self.keyed.update("layout", |v| {
+                if !v.is_object() {
+                    *v = serde_json::json!({});
+                }
+                v["tabsHiddenHinted"] = serde_json::json!(true);
+            });
+            let key = self.keybinds.shortcut("session.tabs.toggle");
+            let message = if key.is_empty() {
+                "Tabs hidden".to_string()
+            } else {
+                format!("Tabs hidden · {key}")
+            };
+            let mut toast = crate::app::Toast::new("info", message);
+            toast.action = Some(("Show tabs".into(), "session.tabs.toggle".into()));
+            self.toast(toast);
+        }
+        self.dirty = true;
     }
 
     /// `tabs.layout == vertical` and the rail fits beside the session's preferred width.

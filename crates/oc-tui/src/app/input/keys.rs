@@ -165,13 +165,16 @@ impl App {
                 self.placeholder = rand::random_range(0..3);
                 return;
             }
-            // Narrow sidebar overlay.
+            // Narrow sidebar overlay (and a floating sidebar at any width).
             if (s.name == "escape" || (s.name == "c" && s.ctrl))
                 && let Some(sid) = self.session_id().map(|x| x.to_string())
-                && self.views.get(&sid).and_then(|v| v.sidebar_open) == Some(true)
-                && self.size.0 <= 120
+                && (self.views.get(&sid).is_some_and(|v| v.sidebar_float)
+                    || (self.views.get(&sid).and_then(|v| v.sidebar_open) == Some(true)
+                        && self.size.0 <= 120))
             {
-                self.view(&sid).sidebar_open = Some(false);
+                let view = self.view(&sid);
+                view.sidebar_float = false;
+                view.sidebar_open = Some(false);
                 return;
             }
         }

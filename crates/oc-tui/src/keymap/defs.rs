@@ -105,6 +105,7 @@ pub const DEFINITIONS: &[(&str, &str, &str)] = &[
     ),
     ("theme.mode.lock", "none", "Lock or unlock theme mode"),
     ("session.sidebar.toggle", "<leader>b", "Toggle sidebar"),
+    ("session.tabs.toggle", "<leader>v", "Toggle tabs"),
     ("pane.focus.left", "<leader>left", "Focus session pane"),
     ("pane.focus.right", "<leader>right", "Focus right pane"),
     ("terminal.select", "<leader>down", "Select terminal"),

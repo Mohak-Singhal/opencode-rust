@@ -192,6 +192,16 @@ pub struct App {
     pub update: update::UpdateUi,
     pub tab_menu: Option<tabs::TabMenu>,
     pub rail_pref: u16,
+    /// The stored sidebar width (`layout.sidebarWidth`), clamped on use.
+    pub sidebar_pref: u16,
+    /// The sidebar rect from the last frame, for scrim-click hit-testing.
+    pub sidebar_rect: Option<ratatui::layout::Rect>,
+    /// `session.sidebar` as last seen by the follow logic.
+    pub sidebar_config_seen: Option<String>,
+    /// Vertical tabs hidden by the user (`layout.tabsHidden`).
+    pub tabs_hidden: bool,
+    /// Whether the first-hide hint toast was already shown (`layout.tabsHiddenHinted`).
+    pub tabs_hinted: bool,
     pub rail_scroll: u16,
     pub resizing: Option<tabs::Resizing>,
     pub last_handle_click: Option<Instant>,
@@ -387,6 +397,11 @@ impl App {
             render_rev: 0,
             tab_menu: None,
             rail_pref: tabs::SESSION_SIDEBAR_WIDTH,
+            sidebar_pref: tabs::SESSION_SIDEBAR_WIDTH,
+            sidebar_rect: None,
+            sidebar_config_seen: None,
+            tabs_hidden: false,
+            tabs_hinted: false,
             rail_scroll: 0,
             resizing: None,
             last_handle_click: None,
@@ -441,6 +456,24 @@ impl App {
             .and_then(|v| v.get("verticalTabsWidth").and_then(|w| w.as_u64()))
         {
             app.rail_pref = w as u16;
+        }
+        if let Some(w) = layout
+            .as_ref()
+            .and_then(|v| v.get("sidebarWidth").and_then(|w| w.as_u64()))
+        {
+            app.sidebar_pref = w as u16;
+        }
+        if let Some(h) = layout
+            .as_ref()
+            .and_then(|v| v.get("tabsHidden").and_then(|h| h.as_bool()))
+        {
+            app.tabs_hidden = h;
+        }
+        if let Some(h) = layout
+            .as_ref()
+            .and_then(|v| v.get("tabsHiddenHinted").and_then(|h| h.as_bool()))
+        {
+            app.tabs_hinted = h;
         }
         app.pane_pref = layout
             .as_ref()

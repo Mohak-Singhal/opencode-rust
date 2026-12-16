@@ -344,6 +344,15 @@ impl App {
                 if open { "Hide sidebar" } else { "Show sidebar" },
                 "Session",
             ));
+            v.push(cmd(
+                "session.tabs.toggle",
+                if self.tabs_hidden {
+                    "Show tabs"
+                } else {
+                    "Hide tabs"
+                },
+                "Session",
+            ));
             let right = self.terminal_visible().is_some() && self.active_panel().is_none();
             if right || self.active_panel().is_some() {
                 v.push(Cmd {

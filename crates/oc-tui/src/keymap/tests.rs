@@ -74,5 +74,5 @@ fn matching() {
     assert_eq!(kb.match_command("diff.last", &[ev]), Match::Full);
     assert_eq!(kb.shortcut("speed.cycle"), "");
     assert_eq!(kb.shortcut("speed.list"), "");
-    assert_eq!(defs::DEFINITIONS.len(), 254);
+    assert_eq!(defs::DEFINITIONS.len(), 255);
 }
