@@ -453,6 +453,8 @@ impl PluginInputs {
         if let Some(state) = litellm {
             plugins.push(Box::new(catalog::litellm::LiteLLM { state }));
         }
+        // opencode.provider.google-ai-plan (google-ai-plan.ts transform).
+        plugins.push(Box::new(catalog::google_ai_plan::GoogleAIPlan));
         // opencode.provider.lmstudio and opencode.provider.ollama (before the OpenCode plugin).
         let (early, late): (Vec<_>, Vec<_>) = self
             .local

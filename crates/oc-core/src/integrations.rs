@@ -91,7 +91,6 @@ pub fn settings(
 /// `opencode.provider.google-ai-plan` registration (google-ai-plan.ts).
 fn register_google_ai_plan(integrations: &Integrations) {
     integrations.update("google-ai-plan", |r| r.name = "Google AI Ultra plan".into());
-    integrations.register_oauth(Arc::new(GoogleAIPlanMethod));
     // The API-key option is "Gemini API key", kept apart from plan sign-in.
     integrations.update("google", |r| r.name = "Gemini API key".into());
     let form = integrations
@@ -102,40 +101,6 @@ fn register_google_ai_plan(integrations: &Integrations) {
             _ => None,
         });
     integrations.register_method("google", key(Some("Gemini API key"), form));
-}
-
-/// The Google AI plan OAuth method shell (`google-ai-plan.ts`): the DPoP
-/// authorize/refresh/revoke flow is deferred; the method registers so the
-/// integration listing matches upstream.
-struct GoogleAIPlanMethod;
-
-#[async_trait::async_trait]
-impl oc_ai::credentials::integration::OAuthMethod for GoogleAIPlanMethod {
-    fn integration_id(&self) -> String {
-        "google-ai-plan".into()
-    }
-
-    fn info(&self) -> oc_ai::credentials::integration::OAuthMethodInfo {
-        oc_ai::credentials::integration::OAuthMethodInfo::new(
-            "google",
-            "Sign in with Google (AI Ultra)",
-        )
-    }
-
-    async fn authorize(
-        &self,
-        _answer: oc_ai::credentials::form::FormAnswer,
-        _scope: tokio_util::sync::CancellationToken,
-    ) -> oc_ai::credentials::integration::FlowResult<oc_ai::credentials::integration::AuthorizeResult>
-    {
-        Err(oc_ai::credentials::integration::FlowError::new(
-            "Google AI plan sign-in is not available in this build yet",
-        ))
-    }
-
-    fn label(&self, value: &oc_ai::credentials::OAuthValue) -> Option<String> {
-        value.meta_str("email").map(str::to_string)
-    }
 }
 
 fn key(label: Option<&str>, form: Option<Vec<Value>>) -> Method {
@@ -511,6 +476,8 @@ pub struct OAuthDeps {
     pub env: EnvSource,
     /// Plugin storage of `opencode.provider.chatgpt` (agent host id).
     pub chatgpt_storage: Arc<dyn KvStore>,
+    /// Plugin storage of `opencode.provider.google-ai-plan` (reconsent flag).
+    pub google_storage: Arc<dyn KvStore>,
     /// `metadata.clientID` of the active ChatGPT token-sharing credential.
     pub chatgpt_client_id: SavedClientId,
 }
@@ -538,6 +505,11 @@ pub fn register_oauth(integrations: &Integrations, deps: OAuthDeps) {
     // opencode.provider.openai (openai.ts:251-254)
     integrations.register_oauth(Arc::new(CodexBrowser::new(ctx.clone())));
     integrations.register_oauth(Arc::new(CodexDevice::new(ctx.clone())));
+    // opencode.provider.google-ai-plan (google-ai-plan.ts)
+    integrations.register_oauth(Arc::new(oc_ai::credentials::flows::GoogleAIPlan::new(
+        ctx.clone(),
+        Some(deps.google_storage.clone()),
+    )));
     // opencode.provider.poe (poe.ts:28-32)
     integrations.register_oauth(Arc::new(PoeBrowser::new(ctx.clone())));
     // opencode.provider.xai (xai.ts:95)

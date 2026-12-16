@@ -59,6 +59,7 @@ async fn matches_upstream_registrations() {
             ctx: FlowContext::new("opencode/latest/test/opencode"),
             env: Arc::new(|_: &str| None),
             chatgpt_storage: Arc::new(MemoryKv::default()),
+            google_storage: Arc::new(MemoryKv::default()),
             chatgpt_client_id: oc_ai::credentials::flows::chatgpt::no_saved_client_id(),
         },
     );

@@ -126,6 +126,10 @@ impl Models {
                 crate::integrations::OAuthDeps {
                     ctx: oc_ai::credentials::http::FlowContext::new(self.user_agent.clone()),
                     env: oc_ai::credentials::process_env(),
+                    google_storage: Arc::new(PluginKv::new(
+                        self.db.clone(),
+                        "opencode.provider.google-ai-plan",
+                    )),
                     chatgpt_storage: Arc::new(PluginKv::new(
                         self.db.clone(),
                         "opencode.provider.chatgpt",
