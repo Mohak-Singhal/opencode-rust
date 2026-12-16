@@ -769,10 +769,10 @@ fn automations_dialog_opens_and_detail_lists_actions() {
     assert_eq!(d.purpose, "automation");
     let sel = d.sel().unwrap();
     let values: Vec<&str> = sel.options.iter().map(|o| o.value.as_str()).collect();
-    assert!(values.iter().any(|v| *v == "pause"), "{values:?}");
-    assert!(values.iter().any(|v| *v == "run"), "{values:?}");
-    assert!(values.iter().any(|v| *v == "delete"), "{values:?}");
-    assert!(values.iter().any(|v| *v == "session:ses_abc"), "{values:?}");
+    assert!(values.contains(&"pause"), "{values:?}");
+    assert!(values.contains(&"run"), "{values:?}");
+    assert!(values.contains(&"delete"), "{values:?}");
+    assert!(values.contains(&"session:ses_abc"), "{values:?}");
     assert!(
         sel.options.iter().any(|o| o.title.contains("Every day")),
         "{values:?}"
