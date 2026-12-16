@@ -46,6 +46,9 @@ impl App {
                 if purpose == "open" {
                     self.open_filter_changed(&f);
                 }
+                if purpose == "model" {
+                    self.model_filter_changed(&f);
+                }
                 if purpose == "palette"
                     && let Some(sel) = self.dialogs.last_mut().and_then(|d| d.sel())
                 {

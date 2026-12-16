@@ -42,12 +42,18 @@ impl App {
                 self.set_model_speed(if v == "standard" { None } else { Some(v) });
             }
             "model" => {
+                let picked = d
+                    .data
+                    .get("picked")
+                    .and_then(|p| p.get(v.strip_prefix("section:").unwrap_or(v)))
+                    .and_then(|x| x.as_str())
+                    .map(str::to_string);
                 self.dialogs.clear();
                 if let Some((p, m)) = v.strip_prefix("section:").unwrap_or(v).split_once('/') {
                     let mref = ModelRef {
                         provider_id: p.into(),
                         id: m.into(),
-                        variant: None,
+                        variant: picked,
                     };
                     self.set_model(mref, true);
                     let info = self.current_model_info();
