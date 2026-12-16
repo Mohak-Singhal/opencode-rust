@@ -129,6 +129,8 @@ pub struct SessionView {
     /// Floated by a click on the footer's indicator: an overlay at any width,
     /// unrecorded in layout (upstream `float()`).
     pub sidebar_float: bool,
+    /// When the floating sidebar started sliding in (slide-in animation).
+    pub sidebar_float_since: Option<std::time::Instant>,
     pub loaded: bool,
     /// Invisible lines appended so a jump target can reach the viewport top.
     pub nav_slack: usize,

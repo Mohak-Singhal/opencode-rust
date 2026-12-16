@@ -95,7 +95,9 @@ impl App {
                 && self.active_panel().is_none()
                 && self.size.0.saturating_sub(rail) > self.sidebar_width() + 78;
             if !docked_wide {
-                self.view(s).sidebar_float = true;
+                let view = self.view(s);
+                view.sidebar_float = true;
+                view.sidebar_float_since = Some(std::time::Instant::now());
                 return;
             }
         }

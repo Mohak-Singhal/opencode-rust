@@ -201,6 +201,18 @@ impl App {
         }
     }
 
+    /// Whether the floating sidebar is still sliding in (96 ms).
+    pub fn sidebar_slide_animating(&self) -> bool {
+        self.config.animations()
+            && self.session_id().is_some_and(|sid| {
+                self.views.get(sid).is_some_and(|v| {
+                    v.sidebar_float
+                        && v.sidebar_float_since
+                            .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(96))
+                })
+            })
+    }
+
     pub fn sidebar_visible(&self) -> bool {
         let Some(s) = self.session() else {
             return false;

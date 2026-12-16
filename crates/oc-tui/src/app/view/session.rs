@@ -14,6 +14,23 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use std::collections::HashSet;
 
+/// How open a slide-in panel is at `now` (upstream frame/slide.rs): 96 ms in
+/// 4 steps, easing out cubic; 1 when animations are off or no slide runs.
+fn slide_openness(since: Option<std::time::Instant>, animations: bool) -> f64 {
+    const DURATION: f64 = 96.0;
+    const STEPS: f64 = 4.0;
+    if !animations {
+        return 1.0;
+    }
+    let Some(since) = since else { return 1.0 };
+    let elapsed = since.elapsed().as_secs_f64() * 1000.0;
+    if elapsed >= DURATION {
+        return 1.0;
+    }
+    let step = (elapsed / DURATION * STEPS).ceil() / STEPS;
+    1.0 - (1.0 - step).powi(3)
+}
+
 impl App {
     pub(super) fn draw_session(
         &mut self,
@@ -217,7 +234,14 @@ impl App {
                 || (!wide && self.views.get(sid).and_then(|v| v.sidebar_open) == Some(true)))
         {
             dim(buf, area, 70, t.background.base);
-            let sw = self.sidebar_width().min(area.width);
+            let full = self.sidebar_width().min(area.width);
+            let openness = if floating {
+                let since = self.views.get(sid).and_then(|v| v.sidebar_float_since);
+                slide_openness(since, self.config.animations())
+            } else {
+                1.0
+            };
+            let sw = ((full as f64 * openness).round() as u16).max(1).min(full);
             let rect = Rect::new(area.right() - sw, area.y, sw, area.height);
             self.sidebar_rect = Some(rect);
             self.draw_sidebar(buf, rect, t, sid);

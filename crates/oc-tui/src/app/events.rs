@@ -443,6 +443,7 @@ impl App {
             || !self.busy.is_empty()
             || self.transcript_pending()
             || self.tab_fx_animating()
+            || self.sidebar_slide_animating()
             || self.view_retry.0.is_some()
             || self.dialogs.last().is_some_and(|d| match &d.body {
                 crate::ui::dialog::Body::GoUpsell(g) => crate::ui::go_upsell::animating(
