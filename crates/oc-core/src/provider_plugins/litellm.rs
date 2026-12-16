@@ -49,6 +49,7 @@ struct Location {
     key: String,
     entries: RwLock<Vec<oc_config::schema::Entry>>,
     integrations: RwLock<Option<Arc<Integrations>>>,
+    identities: RwLock<Option<Arc<crate::identity::IdentityService>>>,
     state: RwLock<Option<LoadedState>>,
     applying: tokio::sync::Mutex<()>,
     loading: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -76,6 +77,8 @@ struct Configured {
     settings_api_key: Option<String>,
     headers: IndexMap<String, String>,
     env_names: Vec<String>,
+    /// The last configured `identity` naming an entry in `identities`.
+    identity: Option<String>,
 }
 
 fn read_configured(entries: &[oc_config::schema::Entry]) -> Configured {
@@ -99,6 +102,9 @@ fn read_configured(entries: &[oc_config::schema::Entry]) -> Configured {
         }
         if let Some(names) = &provider.env {
             configured.env_names.extend(names.iter().cloned());
+        }
+        if provider.identity.is_some() {
+            configured.identity = provider.identity.clone();
         }
     }
     configured
@@ -144,6 +150,7 @@ impl LiteLLM {
                 key: key.to_string(),
                 entries: RwLock::new(Vec::new()),
                 integrations: RwLock::new(None),
+                identities: RwLock::new(None),
                 state: RwLock::new(None),
                 applying: tokio::sync::Mutex::new(()),
                 loading: Mutex::new(None),
@@ -261,13 +268,15 @@ impl LiteLLM {
             .ok()
             .flatten()
             .map(|c| c.key());
-        let _ = location;
+        let named = oc_config::flag::enabled(&location.entries.read(), "identities")
+            .then(|| configured.identity.clone())
+            .flatten();
         [
             oc_ai::credentials::flows::litellm::resolve_root(
                 configured.settings_base_url.as_deref(),
             )
             .unwrap_or_default(),
-            String::new(),
+            named.unwrap_or_default(),
             connection_key.unwrap_or_default(),
             crate::shared_cache::fingerprint(configured.request_api_key().as_deref().unwrap_or("")),
             crate::shared_cache::fingerprint(&headers_json(&configured.headers)),
@@ -275,8 +284,23 @@ impl LiteLLM {
         .join(":")
     }
 
-    /// One discovery load (`LiteLLMPlugin.load` minus the identity branch,
-    /// which lands with the identities feature).
+    /// The location's identity service, built once from its integrations'
+    /// credential store (token resolution needs the store; the integrations
+    /// registry already owns it).
+    fn identity_service(
+        &self,
+        location: &Location,
+        integrations: &Arc<Integrations>,
+    ) -> Arc<crate::identity::IdentityService> {
+        if let Some(service) = location.identities.read().clone() {
+            return service;
+        }
+        let service = crate::identity::IdentityService::new(integrations.store().clone());
+        *location.identities.write() = Some(service.clone());
+        service
+    }
+
+    /// One discovery load (`LiteLLMPlugin.load`).
     async fn load(&self, location: &Location, interval: Duration, force: bool) -> Loaded {
         let Some(integrations) = location.integrations.read().clone() else {
             return Loaded {
@@ -284,15 +308,43 @@ impl LiteLLM {
                 value: None,
             };
         };
-        let configured = read_configured(&location.entries.read());
+        let entries = location.entries.read().clone();
+        let configured = read_configured(&entries);
+        let flag_on = oc_config::flag::enabled(&entries, "identities");
         let connection = integrations
             .active(oc_ai::catalog::litellm::INTEGRATION_ID)
             .await
             .ok()
             .flatten();
-        let resolved = match &connection {
-            Some(c) => integrations.resolve(c).await,
-            None => Ok(None),
+        // A provider that names an identity sends that identity's token
+        // instead, as chat does (litellm.ts load).
+        let named = if flag_on {
+            configured.identity.clone()
+        } else {
+            None
+        };
+        let identity_token = match &named {
+            Some(named) => {
+                let service = self.identity_service(location, &integrations);
+                match service.token(&entries, true, named).await {
+                    Ok(token) => Some(token),
+                    Err(_) => {
+                        return Loaded {
+                            connection: connection.as_ref().map(|c| c.key()),
+                            value: None,
+                        };
+                    }
+                }
+            }
+            None => None,
+        };
+        let resolved = if named.is_some() {
+            Ok(None)
+        } else {
+            match &connection {
+                Some(c) => integrations.resolve(c).await,
+                None => Ok(None),
+            }
         };
         let refused = match &resolved {
             Err(error)
@@ -304,7 +356,9 @@ impl LiteLLM {
             }
             _ => None,
         };
-        if let Some(connection) = &connection {
+        if named.is_none()
+            && let Some(connection) = &connection
+        {
             let status = refused.as_ref().map(|message| {
                 oc_ai::credentials::integration::ConnectionStatus::needs_auth(message.clone(), None)
             });
@@ -317,6 +371,25 @@ impl LiteLLM {
                 value: None,
             };
         }
+        // Chat also fills `{identity:<id>}` in header values with that identity's token.
+        let request_headers = configured.headers.clone();
+        let headers = if flag_on {
+            let service = self.identity_service(location, &integrations);
+            match service
+                .headers(&entries, true, Some(&request_headers))
+                .await
+            {
+                Ok(headers) => headers.unwrap_or_else(|| request_headers.clone()),
+                Err(_) => {
+                    return Loaded {
+                        connection: connection.as_ref().map(|c| c.key()),
+                        value: None,
+                    };
+                }
+            }
+        } else {
+            request_headers.clone()
+        };
         let credential = resolved.ok().flatten();
         let root = oc_ai::credentials::flows::litellm::resolve_root(
             configured.settings_base_url.as_deref(),
@@ -336,20 +409,24 @@ impl LiteLLM {
                 value: Some(None),
             };
         };
-        let api_key = match &credential {
+        let api_key = identity_token.or_else(|| match &credential {
             Some(CredentialValue::Key { key, .. }) => Some(key.clone()),
             Some(CredentialValue::Oauth { access, .. }) => Some(access.clone()),
             _ => configured.request_api_key(),
-        };
-        let secret = match &credential {
-            Some(CredentialValue::Oauth { .. }) => "sign-in".to_string(),
-            _ => crate::shared_cache::fingerprint(api_key.as_deref().unwrap_or("")),
+        });
+        // A sign-in's or identity's token changes on every renewal, but the user it names stays the same.
+        let secret = match &named {
+            Some(named) => format!("identity:{named}"),
+            None => match &credential {
+                Some(CredentialValue::Oauth { .. }) => "sign-in".to_string(),
+                _ => crate::shared_cache::fingerprint(api_key.as_deref().unwrap_or("")),
+            },
         };
         let connection_key = connection.as_ref().map(|c| c.key());
         let key = format!(
             "litellm:{}:{secret}:{}:{root}",
             connection_key.as_deref().unwrap_or("settings"),
-            crate::shared_cache::fingerprint(&headers_json(&configured.headers)),
+            crate::shared_cache::fingerprint(&headers_json(&request_headers)),
         );
         let previous = location
             .state
@@ -362,7 +439,7 @@ impl LiteLLM {
                 let http = self.http.clone();
                 let root = root.clone();
                 let api_key = api_key.clone();
-                let headers = configured.headers.clone();
+                let headers = headers.clone();
                 let user_agent = self.user_agent.clone();
                 move || {
                     let http = http.clone();
@@ -541,5 +618,35 @@ impl LiteLLM {
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oc_config::schema::{Entry, Info};
+    use serde_json::json;
+
+    fn entry(identity: Option<&str>) -> Entry {
+        let mut provider = json!({"settings": {"baseURL": "https://proxy.example.com"}});
+        if let Some(id) = identity {
+            provider["identity"] = json!(id);
+        }
+        let info: Info = serde_json::from_value(json!({
+            "providers": { "litellm": provider }
+        }))
+        .unwrap();
+        Entry::document(None, info)
+    }
+
+    #[test]
+    fn configured_identity_is_the_last_named() {
+        let entries = vec![entry(Some("first")), entry(None), entry(Some("second"))];
+        assert_eq!(
+            read_configured(&entries).identity.as_deref(),
+            Some("second")
+        );
+        let entries = vec![entry(None)];
+        assert_eq!(read_configured(&entries).identity, None);
     }
 }
