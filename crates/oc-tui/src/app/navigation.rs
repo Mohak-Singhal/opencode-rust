@@ -38,6 +38,10 @@ impl App {
             self.close_panel();
         }
         if let Route::Session(id) = self.route.clone() {
+            self.recent_sessions.retain(|recent| recent != &id);
+            self.recent_sessions.insert(0, id.clone());
+            self.recent_sessions.truncate(3);
+            self.retain_transcripts();
             if self.terminals_available {
                 self.refresh_terminals(&id);
             }
@@ -129,6 +133,49 @@ impl App {
         if !self.tabs.contains(&root) {
             self.tabs.push(root);
             self.save_tabs();
+        }
+    }
+
+    /// Keeps the transcripts of the routed session, the two sessions viewed
+    /// just before it while they are short (<=100 messages), and any session
+    /// asking for permission; drops every other one (upstream `retain`).
+    pub fn retain_transcripts(&mut self) {
+        const RETAINED: usize = 2;
+        const RETAINED_MESSAGES: usize = 100;
+        let viewed = match &self.route {
+            Route::Session(id) => Some(id.clone()),
+            _ => None,
+        };
+        let mut keep: std::collections::HashSet<String> = std::collections::HashSet::new();
+        if let Some(id) = &viewed {
+            keep.insert(id.clone());
+        }
+        for id in self
+            .recent_sessions
+            .iter()
+            .filter(|id| Some(*id) != viewed.as_ref())
+            .take(RETAINED)
+        {
+            if self.store.messages(id).len() <= RETAINED_MESSAGES {
+                keep.insert(id.clone());
+            }
+        }
+        let evict: Vec<String> = self
+            .store
+            .messages
+            .keys()
+            .filter(|id| {
+                !keep.contains(*id)
+                    && self
+                        .store
+                        .permissions
+                        .get(*id)
+                        .is_none_or(|pending| pending.is_empty())
+            })
+            .cloned()
+            .collect();
+        for id in evict {
+            self.store.evict(&id);
         }
     }
 

@@ -778,3 +778,36 @@ fn automations_dialog_opens_and_detail_lists_actions() {
         "{values:?}"
     );
 }
+
+#[test]
+fn retention_keeps_current_previous_two_and_permission_pending() {
+    let mut a = app();
+    session(&mut a);
+    let msg = |id: &str| -> crate::api::types::Message {
+        serde_json::from_value(json!({"id": id, "type": "user", "text": "hi"})).unwrap()
+    };
+    for sid in ["s1", "s2", "s3"] {
+        a.store.messages.insert(sid.to_string(), vec![msg("m1")]);
+        a.navigate(crate::app::Route::Session(sid.to_string()));
+    }
+    a.navigate(crate::app::Route::Session("s4".to_string()));
+    // s1 fell out of the retained window (current + previous two, short).
+    assert!(a.store.messages.get("s1").is_none_or(|m| m.is_empty()));
+    assert!(!a.store.messages.get("s2").unwrap().is_empty());
+    assert!(!a.store.messages.get("s3").unwrap().is_empty());
+
+    // A permission-pending session is kept even outside the window.
+    a.store.messages.insert("s1".to_string(), vec![msg("m1")]);
+    a.store.permissions.insert(
+        "s1".to_string(),
+        vec![
+            serde_json::from_value(json!({
+                "id": "per_1", "sessionID": "s1", "permission": "edit", "patterns": ["x"],
+                "metadata": {}, "always": [], "tool": {"messageID": "m1", "callID": "c1"}
+            }))
+            .unwrap(),
+        ],
+    );
+    a.navigate(crate::app::Route::Session("s5".to_string()));
+    assert!(!a.store.messages.get("s1").unwrap().is_empty());
+}

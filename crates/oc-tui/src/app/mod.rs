@@ -162,6 +162,8 @@ pub struct App {
     pub reply_cache: HashMap<String, (u64, Vec<media::MediaItem>)>,
     /// Whole-session media scans, kept for the last few sessions.
     pub media_scans: std::collections::VecDeque<media::Scan>,
+    /// Sessions viewed most recently first, for transcript retention.
+    pub recent_sessions: Vec<String>,
     /// Decoded video-tile stills (poster frames), one decode at a time.
     pub stills: media::stills::Stills,
     /// Geometry of the media viewer's seek bar row from the last render, for mouse scrubbing.
@@ -364,6 +366,7 @@ impl App {
             reply_epoch: 0,
             reply_cache: HashMap::new(),
             media_scans: std::collections::VecDeque::new(),
+            recent_sessions: Vec::new(),
             stills: media::stills::Stills::default(),
             seek_bar_rect: None,
             seek_timer_scheduled: false,
