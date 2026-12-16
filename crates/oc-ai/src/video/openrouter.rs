@@ -222,25 +222,22 @@ impl VideoProtocol for OpenRouterVideo {
                 return Err(ROUTE.failed(response, message, Failure::ProviderInternal));
             }
             VideoState::Cancelled | VideoState::Expired => {
-                let state_name = if status.state == VideoState::Cancelled {
-                    "cancelled"
+                let state = if status.state == VideoState::Cancelled {
+                    crate::error::JobState::Cancelled
                 } else {
-                    "expired"
+                    crate::error::JobState::Expired
                 };
-                let suffix = job
-                    .error
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .map(|e| format!(": {e}"))
-                    .unwrap_or_default();
-                return Err(ROUTE.ended_invalid(
-                    response,
-                    format!("{} job {token} {state_name}{suffix}", ROUTE.name),
-                ));
+                let detail = job.error.as_deref().filter(|s| !s.is_empty());
+                return Err(ROUTE.unfinished(response, state, token, detail));
             }
             VideoState::Completed => {}
             VideoState::Unknown(_) => {
-                return Err(ROUTE.pending(response, token));
+                let quoted = serde_json::to_string(&job.status)
+                    .unwrap_or_else(|_| format!("\"{}\"", job.status));
+                return Err(ROUTE.invalid(
+                    response,
+                    format!("{} reported an unknown job status: {quoted}", ROUTE.name),
+                ));
             }
         }
         let urls = job.unsigned_urls.unwrap_or_default();
@@ -452,7 +449,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             &*pending_err.kind,
-            ErrorKind::InvalidRequest { .. }
+            ErrorKind::JobIncomplete { state: crate::error::JobState::Running, .. }
         ));
         assert!(pending_err.message.contains("has not finished"));
 
@@ -476,11 +473,11 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             &*expired_err.kind,
-            ErrorKind::InvalidRequest { .. }
+            ErrorKind::JobIncomplete { state: crate::error::JobState::Expired, .. }
         ));
         assert_eq!(
             expired_err.message,
-            "OpenRouter Video job gen-vid-1-abc expired: Job exceeded maximum time to live"
+            "OpenRouter Video generation gen-vid-1-abc expired: Job exceeded maximum time to live"
         );
     }
 

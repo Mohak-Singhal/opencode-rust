@@ -435,6 +435,24 @@ pub async fn cancel(client: &reqwest::Client, model: &VideoModel, id: &str) -> R
     Ok(())
 }
 
+/// A status whose provider value the mapping table did not recognize fails
+/// rather than reading as running, which would poll until the deadline
+/// (2.5.1 `MediaProtocol.status`).
+pub(crate) fn reject_unknown_status(
+    response: &MediaResponse,
+    route: &Identity,
+    status: VideoStatus,
+) -> Result<VideoStatus, AIError> {
+    if let VideoState::Unknown(raw) = &status.state {
+        let quoted = serde_json::to_string(raw).unwrap_or_else(|_| format!("\"{raw}\""));
+        return Err(route.invalid(
+            response,
+            format!("{} reported an unknown job status: {quoted}", route.name),
+        ));
+    }
+    Ok(status)
+}
+
 pub(crate) fn value(response: &MediaResponse, route: &Identity) -> Result<Value, AIError> {
     decode_json(response, route)
 }

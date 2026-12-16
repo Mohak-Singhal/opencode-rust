@@ -256,9 +256,16 @@ impl VideoProtocol for GoogleInteractionsVideo {
             .collect();
 
         if status.state == VideoState::Cancelled {
-            return Err(ROUTE.ended_invalid(
+            return Err(ROUTE.unfinished(response, crate::error::JobState::Cancelled, token, None));
+        }
+        if matches!(status.state, VideoState::Unknown(_)) {
+            return Err(ROUTE.invalid(
                 response,
-                format!("{} interaction {token} was cancelled", ROUTE.name),
+                format!(
+                    "{} reported an unknown job status: {}",
+                    ROUTE.name,
+                    serde_json::to_string(&decoded.status).unwrap_or_default()
+                ),
             ));
         }
         if status.state == VideoState::Failed {

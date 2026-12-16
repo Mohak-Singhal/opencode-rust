@@ -155,8 +155,6 @@ fn polling_status_and_safe_percent_escaped_job_paths() {
         ("failed", VideoState::Failed),
         ("cancelled", VideoState::Cancelled),
         ("expired", VideoState::Expired),
-        ("paused", VideoState::Running),
-        ("constructor", VideoState::Running),
     ] {
         assert_eq!(
             protocol
@@ -164,6 +162,19 @@ fn polling_status_and_safe_percent_escaped_job_paths() {
                 .unwrap()
                 .state,
             expected
+        );
+    }
+    // An unrecognized state fails rather than reading as running, which
+    // would poll until the deadline (2.5.1 status table behavior).
+    for wire in ["paused", "constructor"] {
+        let err = protocol
+            .decode_status(&response(json!({"status":wire})))
+            .unwrap_err();
+        assert_eq!(err.tag(), "InvalidProviderOutput");
+        assert!(
+            err.message.contains("reported an unknown job status"),
+            "{}",
+            err.message
         );
     }
     assert!(
@@ -176,11 +187,11 @@ fn polling_status_and_safe_percent_escaped_job_paths() {
             .decode_result(&response(json!({"status":"running"})))
             .unwrap_err()
             .tag(),
-        "InvalidRequest"
+        "JobIncomplete"
     );
     let pending = response(json!({"status":"queued","id":"cgt-1"}));
     let err = protocol.decode_result(&pending).unwrap_err();
-    assert_eq!(err.tag(), "InvalidRequest");
+    assert_eq!(err.tag(), "JobIncomplete");
     assert_eq!(
         err.message,
         "Seedance Video generation cgt-1 has not finished; await it before reading the result"
@@ -309,7 +320,7 @@ fn polled_job_id_is_authoritative_without_response_id() {
         let err = protocol
             .decode_result_for_job(&pending, "cgt-request-token")
             .unwrap_err();
-        assert_eq!(err.tag(), "InvalidRequest");
+        assert_eq!(err.tag(), "JobIncomplete");
         assert_eq!(
             err.message,
             "Seedance Video generation cgt-request-token has not finished; await it before reading the result"
@@ -320,7 +331,7 @@ fn polled_job_id_is_authoritative_without_response_id() {
             .unwrap_err();
         assert_eq!(
             err.message,
-            "Seedance Video task cgt-request-token was cancelled"
+            "Seedance Video generation cgt-request-token was cancelled"
         );
         let other = response(json!({
             "id": "server-incorrect-id",
@@ -368,14 +379,14 @@ fn failure_codes_are_classified_like_upstream() {
             .decode_result(&response(json!({"status":"cancelled","id":"job-c"})))
             .unwrap_err()
             .tag(),
-        "InvalidRequest"
+        "JobIncomplete"
     );
     assert_eq!(
         protocol
             .decode_result(&response(json!({"status":"expired","id":"job-e"})))
             .unwrap_err()
             .tag(),
-        "InvalidRequest"
+        "JobIncomplete"
     );
     assert_eq!(
         protocol

@@ -107,7 +107,7 @@ impl VideoProtocol for XaiVideo {
             .and_then(Value::as_f64)
             .filter(|p| (0.0..=100.0).contains(p))
             .map(|p| p / 100.0);
-        Ok(s)
+        super::reject_unknown_status(r, &ROUTE, s)
     }
     fn decode_result(&self, r: &MediaResponse) -> Result<VideoResult, AIError> {
         let v = value(r, &ROUTE)?;

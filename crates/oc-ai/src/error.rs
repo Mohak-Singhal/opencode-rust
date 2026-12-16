@@ -86,6 +86,16 @@ pub enum CutOffStop {
     ContentFilter,
 }
 
+/// The state of a job whose result was read before it could produce one
+/// (`JobIncompleteError.state`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JobState {
+    Running,
+    Cancelled,
+    Expired,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TransportOperation {
@@ -174,6 +184,13 @@ pub enum ErrorKind {
         #[serde(rename = "timeoutMs", skip_serializing_if = "Option::is_none")]
         timeout_ms: Option<f64>,
     },
+    /// `result()` read a queued job that is still running, or was cancelled
+    /// or expired, so it has no output (2.5.1 `JobIncomplete`).
+    JobIncomplete {
+        state: JobState,
+        #[serde(rename = "jobId")]
+        job_id: String,
+    },
 }
 
 impl ErrorKind {
@@ -192,6 +209,7 @@ impl ErrorKind {
             Self::UnknownProvider => "UnknownProvider",
             Self::AnswerCutOff { .. } => "AnswerCutOff",
             Self::Timeout { .. } => "Timeout",
+            Self::JobIncomplete { .. } => "JobIncomplete",
         }
     }
 }
@@ -326,6 +344,20 @@ impl AIError {
             message,
         )
     }
+    /// `JobIncomplete` for a result read before the job could produce one.
+    pub fn job_incomplete(
+        message: impl Into<String>,
+        state: JobState,
+        job_id: impl Into<String>,
+    ) -> Self {
+        Self::new(
+            ErrorKind::JobIncomplete {
+                state,
+                job_id: job_id.into(),
+            },
+            message,
+        )
+    }
     pub fn unknown_provider(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::UnknownProvider, message)
     }
@@ -405,6 +437,7 @@ impl AIError {
             ErrorKind::UnknownProvider => true,
             // Explicit per upstream: a cut-off answer is never retryable.
             ErrorKind::AnswerCutOff { .. } => false,
+            ErrorKind::JobIncomplete { .. } => false,
             _ => false,
         }
     }

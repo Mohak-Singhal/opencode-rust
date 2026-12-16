@@ -87,6 +87,9 @@ pub fn from_ai(e: &AIError) -> SessionError {
             oc_ai::error::CutOffStop::ContentFilter => "provider.content-filter",
             oc_ai::error::CutOffStop::OutputLimit => "output-limit",
         },
+        // A result read before the job could produce one maps to the
+        // invalid-request session error (2.5.1 to-session-error.ts).
+        ErrorKind::JobIncomplete { .. } => "provider.invalid-request",
         ErrorKind::UnknownProvider => "provider.unknown",
         ErrorKind::Timeout { .. } => "provider.timeout",
     };

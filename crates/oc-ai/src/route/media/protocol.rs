@@ -110,13 +110,55 @@ impl Identity {
 
     /// `output.pending(id)`: `result()` read before generation finished.
     pub fn pending(&self, response: &MediaResponse, id: &str) -> AIError {
-        let mut e = AIError::invalid_request(format!(
-            "{} generation {} has not finished; await it before reading the result",
-            self.name, id
-        ));
+        self.unfinished(response, crate::error::JobState::Running, id, None)
+    }
+
+    /// `output.unfinished(status, id, detail)`: a job that has not completed
+    /// — running (caller misuse), cancelled or expired (no output will ever
+    /// exist). A failed status keeps its own error.
+    pub fn unfinished(
+        &self,
+        response: &MediaResponse,
+        state: crate::error::JobState,
+        id: &str,
+        detail: Option<&str>,
+    ) -> AIError {
+        use crate::error::JobState;
+        let ended = match state {
+            JobState::Running => "has not finished; await it before reading the result",
+            JobState::Cancelled => "was cancelled",
+            JobState::Expired => "expired",
+        };
+        let message = match detail {
+            Some(detail) => format!("{} generation {id} {ended}: {detail}", self.name),
+            None => format!("{} generation {id} {ended}", self.name),
+        };
+        let mut e = AIError::job_incomplete(message, state, id);
         e.body = Some(response.text());
         e.http = Some(Box::new(response.http.clone()));
         e
+    }
+
+    /// `output.status(table, raw, failed)`: map a provider job state string.
+    /// An unknown state fails rather than reading as running, which would
+    /// poll until the deadline.
+    pub fn status_checked<T: Copy>(
+        &self,
+        response: &MediaResponse,
+        mapped: Option<T>,
+        raw: &str,
+    ) -> Result<T, AIError> {
+        match mapped {
+            Some(state) => Ok(state),
+            None => Err(self.invalid(
+                response,
+                format!(
+                    "{} reported an unknown job status: {}",
+                    self.name,
+                    serde_json::to_string(raw).unwrap_or_else(|_| format!("\"{raw}\""))
+                ),
+            )),
+        }
     }
 
     /// `output.ended("cancelled" | "expired", message)`: non-failed terminal error.

@@ -78,8 +78,7 @@ fn state(value: &str) -> VideoStatus {
         "failed" => VideoState::Failed,
         "cancelled" => VideoState::Cancelled,
         "expired" => VideoState::Expired,
-        // Upstream MediaProtocol.STATUS defaults unknown future provider states to running.
-        _ => VideoState::Running,
+        _ => VideoState::Unknown(value.to_string()),
     };
     let reason = match &mapped {
         VideoState::Failed => Some(VideoFailureReason::Failed),
@@ -131,26 +130,31 @@ impl SeedanceVideo {
             .unwrap_or("");
         let route = self.identity();
         match state(body["status"].as_str().expect("validated task status")).state {
+            // A result read before the job could produce one is a
+            // `JobIncomplete` typed outcome (2.5.1 `output.unfinished`).
             VideoState::Running => {
-                return Err(route.failed(
+                return Err(route.unfinished(
                     response,
-                    format!("Seedance Video generation {id} has not finished; await it before reading the result"),
-                    Failure::InvalidRequest,
+                    crate::error::JobState::Running,
+                    id,
+                    None,
                 ));
             }
             VideoState::Failed => return Err(failed_task(&body, response, route)),
             VideoState::Cancelled => {
-                return Err(route.failed(
+                return Err(route.unfinished(
                     response,
-                    format!("Seedance Video task {id} was cancelled"),
-                    Failure::InvalidRequest,
+                    crate::error::JobState::Cancelled,
+                    id,
+                    None,
                 ));
             }
             VideoState::Expired => {
-                return Err(route.failed(
+                return Err(route.unfinished(
                     response,
-                    format!("Seedance Video task {id} expired"),
-                    Failure::InvalidRequest,
+                    crate::error::JobState::Expired,
+                    id,
+                    None,
                 ));
             }
             VideoState::Completed => {}
@@ -330,9 +334,8 @@ impl VideoProtocol for SeedanceVideo {
 
     fn decode_status(&self, response: &MediaResponse) -> Result<VideoStatus, AIError> {
         let body = task(response, self.identity())?;
-        Ok(state(
-            body["status"].as_str().expect("validated task status"),
-        ))
+        let status = state(body["status"].as_str().expect("validated task status"));
+        super::reject_unknown_status(response, self.identity(), status)
     }
 
     fn decode_result(&self, response: &MediaResponse) -> Result<VideoResult, AIError> {

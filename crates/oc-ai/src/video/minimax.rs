@@ -99,7 +99,7 @@ impl VideoProtocol for H3Video {
             .pointer("/error/message")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        Ok(s)
+        super::reject_unknown_status(r, &H3, s)
     }
     fn decode_result(&self, r: &MediaResponse) -> Result<VideoResult, AIError> {
         let v = value(r, &H3)?;

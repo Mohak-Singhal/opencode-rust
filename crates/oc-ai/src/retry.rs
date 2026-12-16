@@ -203,6 +203,7 @@ pub fn session_error_type(error: &AIError) -> &'static str {
             crate::error::CutOffStop::ContentFilter => "provider.content-filter",
             crate::error::CutOffStop::OutputLimit => "output-limit",
         },
+        ErrorKind::JobIncomplete { .. } => "provider.invalid-request",
         ErrorKind::UnknownProvider => "provider.unknown",
         ErrorKind::Timeout { .. } => "provider.timeout",
     }

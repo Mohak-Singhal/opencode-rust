@@ -110,6 +110,9 @@ mod tests {
             Framing::Sse,
         );
         let model = oc_ai::route::LanguageModel {
+            temperature: None,
+            top_p: None,
+            top_k: None,
             id: "claude-sonnet-4".into(),
             provider: "anthropic".into(),
             route: std::sync::Arc::new(route),
