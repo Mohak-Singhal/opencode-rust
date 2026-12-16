@@ -85,6 +85,11 @@ impl App {
             let rect = Rect::new(area.right() - sw, area.y, sw, area.height);
             self.sidebar_rect = Some(rect);
             self.draw_sidebar(buf, rect, t, sid);
+            if self.resizing == Some(super::super::tabs::Resizing::Sidebar) {
+                for y in rect.top()..rect.bottom() {
+                    buf[(rect.x, y)].set_bg(t.background.raised.high.tui());
+                }
+            }
         }
         let padx = if area.width < 44 { 1 } else { 2 };
         let inner = Rect::new(

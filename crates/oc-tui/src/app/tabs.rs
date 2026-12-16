@@ -33,6 +33,7 @@ pub struct TabMenu {
 pub enum Resizing {
     Rail,
     Pane,
+    Sidebar,
 }
 
 #[derive(Clone, Debug, Default)]

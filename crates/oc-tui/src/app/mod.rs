@@ -204,6 +204,8 @@ pub struct App {
     pub sidebar_rect: Option<ratatui::layout::Rect>,
     /// `session.sidebar` as last seen by the follow logic.
     pub sidebar_config_seen: Option<String>,
+    /// A sidebar collapse-drag past the hide threshold is in flight.
+    pub sidebar_drag_hide: bool,
     /// Vertical tabs hidden by the user (`layout.tabsHidden`).
     pub tabs_hidden: bool,
     /// Whether the first-hide hint toast was already shown (`layout.tabsHiddenHinted`).
@@ -409,6 +411,7 @@ impl App {
             sidebar_pref: tabs::SESSION_SIDEBAR_WIDTH,
             sidebar_rect: None,
             sidebar_config_seen: None,
+            sidebar_drag_hide: false,
             tabs_hidden: false,
             tabs_hinted: false,
             rail_scroll: 0,

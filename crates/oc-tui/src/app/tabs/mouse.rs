@@ -74,6 +74,92 @@ impl App {
                 _ => {}
             }
         }
+        // Sidebar resize: the handle sits on the docked sidebar's inner edge,
+        // or at the right screen edge while hidden. Dragging past <18 hides;
+        // dragging out from the edge shows (upstream sidebar_rules).
+        {
+            let rail = if self.vertical_tabs() {
+                self.rail_width()
+            } else {
+                0
+            };
+            let docked = self.sidebar_visible()
+                && self.size.0.saturating_sub(rail) > self.sidebar_width() + 78;
+            let handle_x = if docked {
+                self.sidebar_rect.map(|r| r.x)
+            } else if !self.sidebar_visible() {
+                Some(self.size.0.saturating_sub(1))
+            } else {
+                None
+            };
+            match kind {
+                MouseEventKind::Down(MouseButton::Left) if handle_x.is_some_and(|hx| x == hx) => {
+                    let now = std::time::Instant::now();
+                    if docked
+                        && self
+                            .last_handle_click
+                            .is_some_and(|t| now.duration_since(t).as_millis() < 300)
+                    {
+                        self.sidebar_pref = SESSION_SIDEBAR_WIDTH;
+                        self.save_sidebar_width();
+                        self.last_handle_click = None;
+                    } else {
+                        self.last_handle_click = Some(now);
+                        self.resizing = Some(Resizing::Sidebar);
+                        self.sidebar_drag_hide = false;
+                    }
+                    self.dirty = true;
+                    return true;
+                }
+                MouseEventKind::Drag(MouseButton::Left)
+                    if self.resizing == Some(Resizing::Sidebar) =>
+                {
+                    let raw = self.size.0.saturating_sub(x);
+                    if raw < 18 {
+                        self.sidebar_drag_hide = true;
+                    } else {
+                        self.sidebar_drag_hide = false;
+                        self.sidebar_pref = crate::app::tabs::clamp_sidebar_width(raw, self.size.0);
+                        if !docked {
+                            // Dragging out from the edge shows the sidebar.
+                            self.keyed.update("layout", |v| {
+                                if !v.is_object() {
+                                    *v = serde_json::json!({});
+                                }
+                                v["sidebar"] = serde_json::json!("auto");
+                            });
+                            if let Some(sid) = self.session_id().map(|s| s.to_string()) {
+                                self.view(&sid).sidebar_open = Some(true);
+                            }
+                        }
+                    }
+                    self.dirty = true;
+                    return true;
+                }
+                MouseEventKind::Up(MouseButton::Left)
+                    if self.resizing == Some(Resizing::Sidebar) =>
+                {
+                    self.resizing = None;
+                    if self.sidebar_drag_hide {
+                        self.sidebar_drag_hide = false;
+                        self.keyed.update("layout", |v| {
+                            if !v.is_object() {
+                                *v = serde_json::json!({});
+                            }
+                            v["sidebar"] = serde_json::json!("hide");
+                        });
+                        if let Some(sid) = self.session_id().map(|s| s.to_string()) {
+                            self.view(&sid).sidebar_open = Some(false);
+                        }
+                    } else {
+                        self.save_sidebar_width();
+                    }
+                    self.dirty = true;
+                    return true;
+                }
+                _ => {}
+            }
+        }
         let hit = self.tab_hits.iter().find(|(r, _)| inside(r)).cloned();
         let Some((rect, id)) = hit else { return false };
         match kind {
@@ -103,6 +189,16 @@ impl App {
         }
         self.dirty = true;
         true
+    }
+
+    pub fn save_sidebar_width(&self) {
+        let w = self.sidebar_pref;
+        self.keyed.update("layout", move |v| {
+            if !v.is_object() {
+                *v = serde_json::json!({});
+            }
+            v["sidebarWidth"] = serde_json::json!(w);
+        });
     }
 
     pub fn save_rail_width(&self) {
