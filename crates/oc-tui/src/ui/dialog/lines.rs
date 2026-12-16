@@ -210,13 +210,13 @@ pub(super) fn media_lines(
     if v.show_keys {
         lines.push(SLine::new(vec![
             pad(DIALOG_INSET),
-            seg("Keys: ←/→ seek, [/] media, ⇧←/→ ±1s, ,/. frame, 0–9 jump, ↑/↓ volume, m mute, l loop, p PiP, +/- zoom, f view, r reset, i details, c copy, ? keys", fg(t.text.muted)),
+            seg("Keys: ←/→ items, ⇧←/→ pan/seek, ↑/↓ pan/volume, [/] media, ,/. frame, 0–9 jump, m mute, l loop, p PiP, +/- zoom, f view, r reset, i details, c copy, ? keys", fg(t.text.muted)),
         ]));
     }
     lines.push(SLine::new(vec![
         pad(DIALOG_INSET),
         seg(
-            "←/→ seek · [/] navigate · space play · j/k ±5s · ,/. frame · m mute · l loop · f fit/fill/actual · p PiP",
+            "←/→ items · ⇧←/→ pan/seek · [/] navigate · space play · ,/. frame · m mute · l loop · f fit/fill/actual · p PiP",
             fg(t.text.muted),
         ),
     ]));

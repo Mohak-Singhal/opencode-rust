@@ -250,8 +250,10 @@ fn collect_media_inner(
 /// named in the synthetic text, reachable when local or inside the session location.
 fn generated_item(message: &Message, directory: Option<&str>, local: bool) -> Option<MediaItem> {
     let metadata = message.metadata.as_ref()?;
-    if metadata.get("source")?.as_str()? != "experimental_image_generate"
-        || metadata.get("state")?.as_str()? != "completed"
+    if !matches!(
+        metadata.get("source")?.as_str()?,
+        "generate_image" | "experimental_image_generate"
+    ) || metadata.get("state")?.as_str()? != "completed"
     {
         return None;
     }

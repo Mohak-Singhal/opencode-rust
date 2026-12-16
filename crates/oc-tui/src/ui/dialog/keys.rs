@@ -63,53 +63,58 @@ pub fn handle_key(d: &mut Dialog, s: &Stroke, kb: &Keybinds) -> Outcome {
         },
         Body::Media(v) => match name {
             "escape" | "q" => Outcome::Close,
-            "[" => {
+            "[" | "pageup" => {
                 v.step(-1);
                 Outcome::Handled
             }
-            "]" => {
+            "]" | "pagedown" => {
                 v.step(1);
                 Outcome::Handled
             }
-            "l" if v.current_is_video() => {
+            // Upstream viewer keys: plain arrows always step items; shift+arrows
+            // pan a zoomed image or seek/volume (`arrow()`); `l` loops.
+            "l" => {
                 v.looping = !v.looping;
                 Outcome::Handled
             }
-            "left" | "h" if v.current_is_image() && v.zoom > 1 => {
-                v.pan(-8, 0);
+            "left" if s.shift => {
+                if v.current_is_image() && v.zoom > 1 {
+                    v.pan(-8, 0);
+                } else if v.current_is_video() {
+                    v.seek(-5_000);
+                }
                 Outcome::Handled
             }
-            "right" | "l" if v.current_is_image() && v.zoom > 1 => {
-                v.pan(8, 0);
+            "right" if s.shift => {
+                if v.current_is_image() && v.zoom > 1 {
+                    v.pan(8, 0);
+                } else if v.current_is_video() {
+                    v.seek(5_000);
+                }
                 Outcome::Handled
             }
-            "up" | "k" if v.current_is_image() && v.zoom > 1 => {
-                v.pan(0, -8);
-                Outcome::Handled
-            }
-            "down" | "j" if v.current_is_image() && v.zoom > 1 => {
-                v.pan(0, 8);
-                Outcome::Handled
-            }
-            "left" | "right" if v.current_is_video() => {
-                let dir = if name == "left" { -1 } else { 1 };
-                v.seek(dir * if s.shift { 1_000 } else { 5_000 });
-                Outcome::Handled
-            }
-            "left" | "h" => {
+            "left" => {
                 v.step(-1);
                 Outcome::Handled
             }
-            "right" | "l" => {
+            "right" => {
                 v.step(1);
                 Outcome::Handled
             }
-            "j" | "k" if v.current_is_video() => {
-                v.seek(if name == "j" { 5_000 } else { -5_000 });
+            "up" => {
+                if v.current_is_image() && v.zoom > 1 {
+                    v.pan(0, -8);
+                } else if v.current_is_video() {
+                    v.change_volume(1);
+                }
                 Outcome::Handled
             }
-            "up" | "down" if v.current_is_video() => {
-                v.change_volume(if name == "up" { 1 } else { -1 });
+            "down" => {
+                if v.current_is_image() && v.zoom > 1 {
+                    v.pan(0, 8);
+                } else if v.current_is_video() {
+                    v.change_volume(-1);
+                }
                 Outcome::Handled
             }
             "space" => {

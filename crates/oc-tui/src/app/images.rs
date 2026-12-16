@@ -380,6 +380,36 @@ impl App {
         self.open_dialog(d);
     }
 
+    /// The messages the media gallery shows: the visible transcript —
+    /// queued pending prompts and anything at/after the revert boundary
+    /// (by position) are hidden, as in the transcript itself.
+    fn gallery_messages(&self, sid: &str) -> Vec<crate::api::types::Message> {
+        let all = self.store.messages(sid);
+        let queued: HashSet<&str> = self
+            .store
+            .pending
+            .get(sid)
+            .map(|p| {
+                p.iter()
+                    .filter(|i| i.kind == "user" && i.delivery == "queue")
+                    .map(|i| i.id.as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let boundary_pos = self
+            .store
+            .session(sid)
+            .and_then(|s| s.revert.as_ref().map(|r| r.message_id.clone()))
+            .and_then(|b| all.iter().position(|m| m.id == b));
+        all.iter()
+            .enumerate()
+            .filter(|(at, m)| {
+                !queued.contains(m.id.as_str()) && boundary_pos.is_none_or(|pos| *at < pos)
+            })
+            .map(|(_, m)| m.clone())
+            .collect()
+    }
+
     /// `image.preview:<n>` was clicked.
     pub(super) fn image_click(&mut self, n: &str) {
         let Some((uris, mentions, index)) = n
@@ -396,8 +426,9 @@ impl App {
                 .session()
                 .map(|session| session.location.directory.clone());
             let home = self.reply_home();
+            let visible = self.gallery_messages(sid);
             let items = super::media::collect_media_with_reply(
-                self.store.messages(sid),
+                &visible,
                 directory.as_deref(),
                 home.as_deref(),
                 &|file| self.reply_found(file),
@@ -784,8 +815,9 @@ impl App {
             .session()
             .map(|session| session.location.directory.clone());
         let home = self.reply_home();
+        let visible = self.gallery_messages(sid);
         let items = super::media::collect_media_with_reply(
-            self.store.messages(sid),
+            &visible,
             directory.as_deref(),
             home.as_deref(),
             &|file| self.reply_found(file),

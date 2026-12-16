@@ -265,13 +265,30 @@ fn visible<'a>(
     if queued.is_empty() && boundary.is_none() {
         return Cow::Borrowed(all);
     }
-    let keep =
-        |m: &Message| !queued.contains(m.id.as_str()) && boundary.is_none_or(|b| m.id.as_str() < b);
-    let n = all.iter().position(|m| !keep(m)).unwrap_or(all.len());
-    if all[n..].iter().all(|m| !keep(m)) {
+    // The revert boundary is a position: messages at/after it are hidden.
+    let boundary_pos = boundary.and_then(|b| all.iter().position(|m| m.id == b));
+    let keep = |m: &Message, at: usize| {
+        !queued.contains(m.id.as_str()) && boundary_pos.is_none_or(|pos| at < pos)
+    };
+    let n = all
+        .iter()
+        .enumerate()
+        .position(|(at, m)| !keep(m, at))
+        .unwrap_or(all.len());
+    if all[n..]
+        .iter()
+        .enumerate()
+        .all(|(offset, m)| !keep(m, n + offset))
+    {
         return Cow::Borrowed(&all[..n]);
     }
-    Cow::Owned(all.iter().filter(|m| keep(m)).cloned().collect())
+    Cow::Owned(
+        all.iter()
+            .enumerate()
+            .filter(|(at, m)| keep(m, *at))
+            .map(|(_, m)| m.clone())
+            .collect(),
+    )
 }
 
 fn has_text(m: &Message) -> bool {
