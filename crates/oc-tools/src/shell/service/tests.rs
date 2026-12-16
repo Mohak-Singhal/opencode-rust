@@ -207,7 +207,20 @@ async fn removal_publishes_killed_before_deleted() {
 
 fn pid_alive(pid: i32) -> bool {
     // SAFETY: signal 0 only checks whether the process exists.
-    unsafe { libc::kill(pid, 0) == 0 }
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    // A killed descendant may briefly remain as a zombie reparented to
+    // init. It is no longer running, even though signal 0 still sees it.
+    #[cfg(target_os = "linux")]
+    if let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status"))
+        && status
+            .lines()
+            .any(|line| line.starts_with("State:") && line.contains('Z'))
+    {
+        return false;
+    }
+    true
 }
 
 fn read_pid(path: &Path) -> i32 {
