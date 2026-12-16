@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Measures the shipped HTTP surface against the pinned v2.4.5 OpenAPI document.
+// Measures the shipped HTTP surface against the pinned v2.5.1 OpenAPI document.
 //
 // The generated backend trait has one method per operation that reaches the engine. An operation is
 // implemented when crates/oc-backend overrides that method; the rest answer with the generated

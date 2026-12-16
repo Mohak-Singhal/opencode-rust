@@ -1,6 +1,6 @@
 # OpenCode-compatible Rust CLI
 
-This workspace implements the OpenCode 2.4.6-compatible CLI and HTTP API in Rust. The executable is `opencode-rs`; the API contract is maintained in `assets/openapi.json`.
+This workspace implements the OpenCode 2.5.1-compatible CLI and HTTP API in Rust. The executable is `opencode-rs`; the API contract is maintained in `assets/openapi.json`.
 
 ## Requirements
 
