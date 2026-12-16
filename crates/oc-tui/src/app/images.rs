@@ -611,10 +611,15 @@ impl App {
             let file_done = file.clone();
             self.spawn(
                 async move {
+                    // Tri-state: an error leaves the file unchecked so the next
+                    // pass retries, instead of caching it as missing (upstream
+                    // checks keep only answered files).
                     let found = if local {
-                        tokio::fs::metadata(&file)
-                            .await
-                            .is_ok_and(|md| md.is_file())
+                        match tokio::fs::metadata(&file).await {
+                            Ok(md) => md.is_file(),
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                            Err(e) => anyhow::bail!(e),
+                        }
                     } else {
                         let rel = file
                             .strip_prefix(dir.trim_end_matches('/'))
@@ -624,19 +629,19 @@ impl App {
                             Some((p, n)) => (p.to_owned(), n.to_owned()),
                             None => (".".to_owned(), rel.to_owned()),
                         };
-                        match client.file_list(Some(&parent), Some(&dir)).await {
-                            Ok((_, entries)) => entries.iter().any(|entry| {
-                                entry.kind == "file"
-                                    && entry.path.rsplit('/').next() == Some(name.as_str())
-                            }),
-                            Err(_) => false,
-                        }
+                        let (_, entries) = client.file_list(Some(&parent), Some(&dir)).await?;
+                        entries.iter().any(|entry| {
+                            entry.kind == "file"
+                                && entry.path.rsplit('/').next() == Some(name.as_str())
+                        })
                     };
                     anyhow::Ok(found)
                 },
                 move |app, result| {
                     app.reply_running.remove(&file_done);
-                    app.reply_checks.insert(file_done, result.unwrap_or(false));
+                    if let Ok(found) = result {
+                        app.reply_checks.insert(file_done, found);
+                    }
                     app.reply_epoch += 1;
                     app.dirty = true;
                 },
