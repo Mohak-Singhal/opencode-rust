@@ -586,6 +586,8 @@ impl App {
                 .get(sid)
                 .is_none_or(|(fp, _)| *fp != fingerprint);
             if stale {
+                // A changed transcript asks again: stopped checks restart.
+                self.reply_failures.clear();
                 let home = self.reply_home();
                 let items: Vec<super::media::MediaItem> = self
                     .store
@@ -603,7 +605,15 @@ impl App {
         }
         let local = self.opts.local_server;
         for file in candidates {
-            if self.reply_checks.contains_key(&file) || !self.reply_running.insert(file.clone()) {
+            if self.reply_checks.contains_key(&file) {
+                continue;
+            }
+            if let Some((failures, retry_at)) = self.reply_failures.get(&file)
+                && (*failures >= 12 || *retry_at > std::time::Instant::now())
+            {
+                continue;
+            }
+            if !self.reply_running.insert(file.clone()) {
                 continue;
             }
             let client = self.client.clone();
@@ -639,8 +649,22 @@ impl App {
                 },
                 move |app, result| {
                     app.reply_running.remove(&file_done);
-                    if let Ok(found) = result {
-                        app.reply_checks.insert(file_done, found);
+                    match result {
+                        Ok(found) => {
+                            app.reply_checks.insert(file_done.clone(), found);
+                            app.reply_failures.remove(&file_done);
+                        }
+                        Err(_) => {
+                            let entry = app
+                                .reply_failures
+                                .entry(file_done)
+                                .or_insert((0, std::time::Instant::now()));
+                            entry.0 += 1;
+                            let backoff = std::time::Duration::from_secs(5)
+                                .saturating_mul(2u32.pow(entry.0.saturating_sub(1).min(3)));
+                            entry.1 = std::time::Instant::now()
+                                + backoff.min(std::time::Duration::from_secs(60));
+                        }
                     }
                     app.reply_epoch += 1;
                     app.dirty = true;

@@ -156,6 +156,10 @@ pub struct App {
     /// completion so cached transcript rows re-render with newly found tiles.
     pub reply_checks: HashMap<String, bool>,
     pub reply_running: HashSet<String>,
+    /// Unanswered reply checks: file → (consecutive failures, next retry at).
+    /// Errors back off (5s doubling to 60s, stopping after 12) instead of
+    /// retrying every render pass (upstream `checks.rs`).
+    pub reply_failures: HashMap<String, (u32, std::time::Instant)>,
     pub reply_epoch: u64,
     /// Cached reply-mentioned items per session, keyed by content fingerprint — recomputing
     /// the mention parse per render would tax every frame on long transcripts.
@@ -365,6 +369,7 @@ impl App {
             video_unavailable: HashSet::new(),
             reply_checks: HashMap::new(),
             reply_running: HashSet::new(),
+            reply_failures: HashMap::new(),
             reply_epoch: 0,
             reply_cache: HashMap::new(),
             media_scans: std::collections::VecDeque::new(),

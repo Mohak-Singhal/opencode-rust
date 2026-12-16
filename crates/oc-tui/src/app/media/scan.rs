@@ -60,6 +60,7 @@ fn arrange(
     groups: &[Group],
     head: Option<&str>,
     boundary: Option<&str>,
+    pending: &[(String, Vec<MediaItem>)],
     live: &[(String, Vec<MediaItem>)],
 ) -> Vec<MediaItem> {
     let loaded: HashSet<&str> = live.iter().map(|(id, _)| id.as_str()).collect();
@@ -90,7 +91,13 @@ fn arrange(
         .iter()
         .filter(unloaded)
         .filter_map(|(_, items)| items.as_ref());
-    let newest_first: Vec<&Vec<MediaItem>> = newer.chain(shown).chain(older).collect();
+    let newest_first: Vec<&Vec<MediaItem>> = pending
+        .iter()
+        .map(|(_, items)| items)
+        .chain(newer)
+        .chain(shown)
+        .chain(older)
+        .collect();
     newest_first.into_iter().rev().flatten().cloned().collect()
 }
 
@@ -199,10 +206,54 @@ impl Scan {
     /// with the scanned older/newer groups around it.
     fn items(&self, app: &App) -> Vec<MediaItem> {
         let live = loaded_groups(app, &self.session);
+        // Prompts waiting in the inbox show last, unless a revert is staged
+        // (upstream `pending_rows`): unseen ones only.
+        let pending: Vec<(String, Vec<MediaItem>)> = if self.boundary.is_some() {
+            Vec::new()
+        } else {
+            let directory = app
+                .session()
+                .filter(|s| s.id == self.session)
+                .map(|s| s.location.directory.clone());
+            let home = app.reply_home();
+            let known: HashSet<&str> = live
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .chain(self.groups.iter().map(|(id, _)| id.as_str()))
+                .collect();
+            app.store
+                .pending
+                .get(&self.session)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter(|item| item.kind == "user" && !known.contains(item.id.as_str()))
+                        .rev()
+                        .filter_map(|item| {
+                            let synthetic = serde_json::json!({
+                                "id": item.id,
+                                "type": "user",
+                                "files": item.payload.get("files").cloned().unwrap_or(serde_json::json!([])),
+                            });
+                            let message = Message::from_value(synthetic)?;
+                            let media = collect_media_inner(
+                                std::slice::from_ref(&message),
+                                directory.as_deref(),
+                                home.as_deref(),
+                                app.opts.local_server,
+                                Some(&|file| app.reply_found(file)),
+                            );
+                            (!media.is_empty()).then_some((item.id.clone(), media))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         arrange(
             &self.groups,
             self.head.as_deref(),
             self.boundary.as_deref(),
+            &pending,
             &live,
         )
     }
@@ -542,6 +593,7 @@ mod tests {
             &groups,
             Some("msg_3"),
             None,
+            &[],
             &[live("msg_4"), live("msg_3")],
         );
         assert_eq!(
