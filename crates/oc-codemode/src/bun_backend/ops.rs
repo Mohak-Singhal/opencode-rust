@@ -383,15 +383,30 @@ fn locate_worker() -> Result<(PathBuf, OsString), ExecResult> {
             "Bun Code Mode worker file was not found; set OPENCODE_RS_CODEMODE_BUN_WORKER.",
         ));
     }
-    let bun = std::env::var_os("OPENCODE_RS_CODEMODE_BUN").unwrap_or_else(|| {
-        let homebrew = Path::new("/opt/homebrew/bin/bun");
-        if homebrew.is_file() {
-            homebrew.as_os_str().to_owned()
-        } else {
-            "bun".into()
-        }
-    });
-    Ok((worker_path, bun))
+    Ok((worker_path, resolve_bun()))
+}
+
+/// The Bun executable used for an in-tree worker script. An explicit
+/// `OPENCODE_RS_CODEMODE_BUN` wins, then the Homebrew location (macOS), then the first
+/// `bun` on `PATH`. Resolving to an absolute path matters under the Linux
+/// bubblewrap sandbox: the worker runs with a fixed child `PATH`, so a bare
+/// `bun` would not be found by `execvp` even when it is on the caller's path.
+fn resolve_bun() -> OsString {
+    if let Some(explicit) = std::env::var_os("OPENCODE_RS_CODEMODE_BUN") {
+        return explicit;
+    }
+    let homebrew = Path::new("/opt/homebrew/bin/bun");
+    if homebrew.is_file() {
+        return homebrew.as_os_str().to_owned();
+    }
+    std::env::var_os("PATH")
+        .and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|dir| dir.join("bun"))
+                .find(|candidate| candidate.is_file())
+        })
+        .map(PathBuf::into_os_string)
+        .unwrap_or_else(|| "bun".into())
 }
 
 /// Takes the live worker pinned for `session_key`; a dead pin is terminated and removed.
