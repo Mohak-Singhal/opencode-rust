@@ -213,12 +213,32 @@ impl App {
             }
         }
         // `sortModelOptions`: a stable sort keeping the server's order within each group.
+        // Connected order follows the desktop `popularProviders` list (2.5.1
+        // cli-rs `POPULAR_PROVIDERS`), then provider name; free models keep
+        // their in-provider lead as the final tiebreak.
+        const POPULAR_PROVIDERS: &[&str] = &[
+            "opencode-go",
+            "opencode",
+            "google-ai-plan",
+            "openai",
+            "anthropic",
+            "claude-agent",
+            "github-copilot",
+            "google",
+            "openrouter",
+            "vercel",
+        ];
+        let popular_rank = |id: &str| {
+            POPULAR_PROVIDERS
+                .iter()
+                .position(|p| *p == id)
+                .unwrap_or(POPULAR_PROVIDERS.len())
+        };
         let mut rest: Vec<&ModelInfo> = models.iter().collect();
         rest.sort_by(|a, b| {
             let grouped = if connected {
-                (b.provider_id == "opencode-go")
-                    .cmp(&(a.provider_id == "opencode-go"))
-                    .then((b.provider_id == "opencode").cmp(&(a.provider_id == "opencode")))
+                popular_rank(&a.provider_id)
+                    .cmp(&popular_rank(&b.provider_id))
                     .then(locale::compare(
                         &pname(&a.provider_id),
                         &pname(&b.provider_id),
@@ -253,6 +273,7 @@ impl App {
             .unwrap_or_else(|| "Select model".into());
         let mut s = Select::new(title, opts);
         s.search_in_title = true;
+        s.placeholder = "Search models".into();
         s.flat = true;
         s.current = self.current_model().map(|m| {
             let base = self
