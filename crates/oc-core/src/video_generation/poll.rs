@@ -74,7 +74,18 @@ impl Engine {
                     if matches!(
                         status.state,
                         VideoState::Queued | VideoState::Running | VideoState::Unknown(_)
-                    ) => {}
+                    ) =>
+                {
+                    if let Some(progress) = status.progress {
+                        let _ = self.store_video_outcome(
+                            id,
+                            json!({
+                                "progress": progress,
+                                "updated": chrono::Utc::now().timestamp_millis()
+                            }),
+                        );
+                    }
+                }
                 Ok(status) if status.state == VideoState::Completed => {
                     // Fetch result & write blobs with up to 2 exponential retries (1s, 2s),
                     // rolling back any partial blobs on failure.
@@ -158,7 +169,6 @@ impl Engine {
     ) -> anyhow::Result<Vec<String>> {
         let directory = self.app.global.data.join("blobs");
         tokio::fs::create_dir_all(&directory).await?;
-        let client = self.client.http().clone();
         let mut saved: Vec<String> = Vec::new();
 
         // Videos are blobs: the ID names one immutable sequence of bytes, which is what the job lists.
@@ -196,13 +206,8 @@ impl Engine {
                     MediaSource::Url {
                         url, media_type, ..
                     } => {
-                        let mut req = client.get(&url);
-                        if let Some(headers) = &asset.headers {
-                            for (k, v) in headers {
-                                req = req.header(k.as_str(), v.as_str());
-                            }
-                        }
-                        let response = req.send().await?.error_for_status()?;
+                        let response =
+                            fetch_credentialed_media(&url, asset.headers.as_ref()).await?;
                         let mime = media_type
                             .or_else(|| {
                                 response
@@ -229,15 +234,8 @@ impl Engine {
                     } if provider == "google"
                         && (uri.starts_with("http://") || uri.starts_with("https://")) =>
                     {
-                        let mut req = client.get(&uri);
-                        if let Some(headers) =
-                            oc_ai::video::same_origin_headers(video_model, &uri).await?
-                        {
-                            for (k, v) in headers {
-                                req = req.header(k.as_str(), v.as_str());
-                            }
-                        }
-                        let response = req.send().await?.error_for_status()?;
+                        let headers = oc_ai::video::same_origin_headers(video_model, &uri).await?;
+                        let response = fetch_credentialed_media(&uri, headers.as_ref()).await?;
                         let mime = media_type
                             .or_else(|| {
                                 response
@@ -314,5 +312,58 @@ impl Engine {
             obj.insert(k.clone(), v.clone());
         }
         self.app.db.kv_set(&key(id), &current)
+    }
+}
+
+fn should_forward_headers(initial: &url::Url, current: &url::Url) -> bool {
+    initial.origin() == current.origin()
+}
+
+async fn fetch_credentialed_media(
+    raw_url: &str,
+    headers: Option<&indexmap::IndexMap<String, String>>,
+) -> anyhow::Result<reqwest::Response> {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let initial = url::Url::parse(raw_url)?;
+    let mut current = initial.clone();
+    for _ in 0..10 {
+        let mut req = client.get(current.clone());
+        if should_forward_headers(&initial, &current)
+            && let Some(headers) = headers
+        {
+            for (k, v) in headers {
+                req = req.header(k.as_str(), v.as_str());
+            }
+        }
+        let response = req.send().await?;
+        if response.status().is_redirection()
+            && let Some(loc) = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+        {
+            current = current.join(loc)?;
+            continue;
+        }
+        return Ok(response.error_for_status()?);
+    }
+    anyhow::bail!("Too many redirects fetching media from {raw_url}")
+}
+
+#[cfg(test)]
+mod redirect_security_tests {
+    use super::*;
+
+    #[test]
+    fn cross_origin_redirect_strips_custom_headers() {
+        let a = url::Url::parse("https://api.provider.example/v1/videos/123").unwrap();
+        let same = url::Url::parse("https://api.provider.example/v1/blobs/456").unwrap();
+        let cross_host = url::Url::parse("https://cdn.other.example/video.mp4").unwrap();
+        let cross_scheme = url::Url::parse("http://api.provider.example/v1/blobs/456").unwrap();
+        assert!(should_forward_headers(&a, &same));
+        assert!(!should_forward_headers(&a, &cross_host));
+        assert!(!should_forward_headers(&a, &cross_scheme));
     }
 }

@@ -180,10 +180,27 @@ impl Automations {
         });
     }
 
-    /// One iteration of the loop.
+    pub(super) async fn has_enabled_active_rows(&self) -> bool {
+        let dirs: Vec<String> = self
+            .db
+            .with(|c| {
+                let mut stmt =
+                    c.prepare("SELECT DISTINCT directory FROM automation WHERE status = 'active'")?;
+                stmt.query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()
+            })
+            .unwrap_or_default();
+        for dir in dirs {
+            if self.enabled(&dir).await.unwrap_or(true) {
+                return true;
+            }
+        }
+        false
+    }
+
     pub(super) async fn iteration(self: &Arc<Self>) {
         self.doorbell.close();
-        let active = self.has_active_rows(false);
+        let active = self.has_enabled_active_rows().await;
         let (leading, checked) = {
             let lease = self.lease.lock();
             (lease.leading, lease.checked)
@@ -191,6 +208,15 @@ impl Automations {
         if !active && checked {
             if leading {
                 self.release_leader();
+            }
+            self.doorbell.wait(MAX_SLEEP).await;
+            return;
+        }
+        if !active && self.has_active_rows(false) {
+            if leading {
+                self.release_leader();
+            } else {
+                self.lease.lock().checked = true;
             }
             self.doorbell.wait(MAX_SLEEP).await;
             return;

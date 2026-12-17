@@ -134,8 +134,17 @@ fn replay_parts(items: &[(usize, &AssistantContent)], replay: &Replay<'_>) -> Ve
     content
 }
 
-fn assistant(m: &Assistant, model: &ModelRef, key: &str) -> Vec<Message> {
-    let same_provider = m.model.provider_id == model.provider_id;
+fn assistant(m: &Assistant, model: &ModelRef, key: &str, account: Option<&str>) -> Vec<Message> {
+    let same_account = match (
+        account,
+        m.metadata
+            .as_ref()
+            .and_then(|meta| meta.get("account").and_then(Value::as_str)),
+    ) {
+        (Some(cur), Some(prev)) => cur == prev,
+        _ => true,
+    };
+    let same_provider = same_account && m.model.provider_id == model.provider_id;
     let same_model = same_provider && m.model.id == model.id;
     let kept = kept_content(m);
     // A stream cut by Esc, a crash or a failure may end mid-block, so its last block's provider state is not
@@ -321,6 +330,15 @@ fn compaction_background(metadata: Option<&Metadata>) -> Option<String> {
 }
 
 pub fn to_llm_message(message: &SessionMessage, model: &ModelRef, key: &str) -> Vec<Message> {
+    to_llm_message_for_account(message, model, key, None)
+}
+
+pub fn to_llm_message_for_account(
+    message: &SessionMessage,
+    model: &ModelRef,
+    key: &str,
+    account: Option<&str>,
+) -> Vec<Message> {
     match message {
         SessionMessage::AgentSwitched { .. } | SessionMessage::Idle { .. } => vec![],
         SessionMessage::ModelSwitched {
@@ -404,7 +422,7 @@ pub fn to_llm_message(message: &SessionMessage, model: &ModelRef, key: &str) -> 
                 ),
             )]
         }
-        SessionMessage::Assistant(a) => assistant(a, model, key),
+        SessionMessage::Assistant(a) => assistant(a, model, key, account),
         SessionMessage::Compaction(c) => {
             let CompactionStatus::Completed { summary, .. } = &c.status else {
                 return vec![];
@@ -487,11 +505,20 @@ pub fn to_request_messages(
     model: &ModelRef,
     key: Option<&str>,
 ) -> Vec<Message> {
+    to_request_messages_for_account(messages, model, key, None)
+}
+
+pub fn to_request_messages_for_account(
+    messages: &[SessionMessage],
+    model: &ModelRef,
+    key: Option<&str>,
+    account: Option<&str>,
+) -> Vec<Message> {
     let key = key.unwrap_or(&model.provider_id).to_string();
     messages
         .iter()
         .flat_map(|m| {
-            let mut items = to_llm_message(m, model, &key);
+            let mut items = to_llm_message_for_account(m, model, &key, account);
             if let Some(metadata) = m.metadata() {
                 for item in items
                     .iter_mut()
@@ -505,9 +532,62 @@ pub fn to_request_messages(
         .collect()
 }
 
-/// Strips the stored metadata hooks could read, so it never reaches the provider.
 pub fn strip_metadata(messages: &mut [Message]) {
     for message in messages {
         message.metadata = None;
+    }
+}
+
+#[cfg(test)]
+mod account_switch_tests {
+    use super::*;
+
+    #[test]
+    fn drops_provider_state_when_continuing_under_different_account() {
+        let model = ModelRef {
+            provider_id: "openai".into(),
+            id: "gpt-5".into(),
+            variant: None,
+        };
+        let mut meta = Metadata::new();
+        meta.insert("account".into(), serde_json::json!("acct_a"));
+        let mut native = serde_json::Map::new();
+        native.insert("encrypted_content".into(), serde_json::json!("secret_blob"));
+        let msg = SessionMessage::Assistant(Box::new(Assistant {
+            id: "msg_1".into(),
+            session_id: "ses_1".into(),
+            time: oc_schema::types::TimeRange {
+                created: 1,
+                completed: Some(2),
+            },
+            model: model.clone(),
+            agent: "build".into(),
+            mode: None,
+            cost: None,
+            tokens: None,
+            finish: Some("stop".into()),
+            error: None,
+            metadata: Some(meta),
+            content: vec![AssistantContent::Reasoning {
+                text: "thought".into(),
+                native: Some(native),
+                time: None,
+            }],
+        }));
+        let same =
+            to_request_messages_for_account(&[msg.clone()], &model, Some("openai"), Some("acct_a"));
+        let switched =
+            to_request_messages_for_account(&[msg], &model, Some("openai"), Some("acct_b"));
+        match &same[0].content[0] {
+            ContentPart::Reasoning(r) => assert!(r.provider_metadata.is_some()),
+            _ => panic!("expected reasoning part"),
+        }
+        match &switched[0].content[0] {
+            ContentPart::Reasoning(r) => {
+                assert_eq!(r.text, "thought");
+                assert!(r.provider_metadata.is_none());
+            }
+            _ => panic!("expected reasoning part"),
+        }
     }
 }

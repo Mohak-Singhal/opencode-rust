@@ -4,6 +4,7 @@
 //! cancel without keeping a request object alive.
 
 pub mod google_interactions;
+pub mod meta;
 pub mod minimax;
 pub mod openrouter;
 pub mod seedance;

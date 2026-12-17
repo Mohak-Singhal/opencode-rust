@@ -138,6 +138,23 @@ impl VideoProtocol for XaiVideo {
         result.provider_metadata=Some(json!({"xai":{"requestId":v.get("request_id"),"model":v.get("model"),"respectModeration":v.pointer("/video/respect_moderation")}}).as_object().cloned().unwrap());
         Ok(result)
     }
+    fn cancel_path(&self, id: &str) -> Option<String> {
+        Some(format!("/videos/{}", urlencoding(id)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xai_video_supports_cancel_path() {
+        assert_eq!(
+            XaiVideo.cancel_path("req_abc/1").as_deref(),
+            Some("/videos/req_abc%2F1")
+        );
+        assert_eq!(XaiVideo.cancel_method(), "DELETE");
+    }
 }
 
 fn urlencoding(v: &str) -> String {

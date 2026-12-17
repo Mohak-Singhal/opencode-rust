@@ -13,6 +13,12 @@ pub fn video_model(package: &str, model_id: &str, settings: &Object) -> Option<R
     let mut s = Settings::new(settings);
     Some(match name {
         "xai/videos" => video_simple(model_id, &mut s, &["XAI_API_KEY"], crate::video::xai::model),
+        "meta/videos" => video_simple(
+            model_id,
+            &mut s,
+            &["META_API_KEY"],
+            crate::video::meta::model,
+        ),
         "minimax/videos" => video_simple(
             model_id,
             &mut s,
