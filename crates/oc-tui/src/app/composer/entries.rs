@@ -58,7 +58,9 @@ impl App {
             .jobs_for(sid)
             .into_iter()
             .filter(|job| {
-                job.kind == "codemode" && job.status == "running" && job.session_id == sid
+                matches!(job.kind.as_str(), "codemode" | "image" | "video")
+                    && job.status == "running"
+                    && job.session_id == sid
             })
             .map(|job| ScriptEntry {
                 id: job.id.clone(),
@@ -81,13 +83,10 @@ impl App {
         }
     }
 
-    /// The parent of a session in loaded session info.
     fn parent_of(&self, id: &str) -> Option<String> {
         self.store.session(id).and_then(|s| s.parent_id.clone())
     }
 
-    /// `busyCounts({ sessionID })`: running Code Mode scripts the session owns, subagents in its family that run or
-    /// own a running job, and its running shell commands (the location's in-flight shells).
     pub fn busy_counts(&self, sid: &str) -> BusyCounts {
         let jobs = self.store.jobs_for(sid);
         let scripts = if self
@@ -98,7 +97,11 @@ impl App {
             0
         } else {
             jobs.iter()
-                .filter(|j| j.kind == "codemode" && j.status == "running" && j.session_id == sid)
+                .filter(|j| {
+                    matches!(j.kind.as_str(), "codemode" | "image" | "video")
+                        && j.status == "running"
+                        && j.session_id == sid
+                })
                 .count()
         };
         let subagents = self

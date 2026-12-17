@@ -534,12 +534,19 @@ pub(super) fn render_turn_usage(ctx: &RCtx, ids: &[String]) -> Vec<SLine> {
     let t = last.tokens.clone().unwrap_or_default();
     let new = t.input + t.cache.write;
     let total = t.total();
+    let cache_denom = t.input + t.cache.read + t.cache.write;
+    let cached = if t.cache.read > 0.0 && cache_denom > 0.0 {
+        let pct = ((t.cache.read / cache_denom) * 100.0).round() as u64;
+        format!("{} cached ({pct}%)", locale::grouped(t.cache.read as i64))
+    } else {
+        format!("{} cached", locale::grouped(t.cache.read as i64))
+    };
     let text = format!(
-        "{} step{} · latest: {} new · {} cached · {} total",
+        "{} step{} · latest: {} new · {} · {} total",
         steps.len(),
         if steps.len() == 1 { "" } else { "s" },
         locale::grouped(new as i64),
-        locale::grouped(t.cache.read as i64),
+        cached,
         locale::grouped(total as i64)
     );
     vec![SLine::new(vec![
