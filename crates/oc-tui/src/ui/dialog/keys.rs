@@ -80,18 +80,22 @@ pub fn handle_key(d: &mut Dialog, s: &Stroke, kb: &Keybinds) -> Outcome {
             "left" if s.shift => {
                 if v.current_is_image() && v.zoom > 1 {
                     v.pan(-8, 0);
+                    Outcome::Handled
                 } else if v.current_is_video() {
-                    v.seek(-5_000);
+                    Outcome::Key("seek-back".into())
+                } else {
+                    Outcome::Handled
                 }
-                Outcome::Handled
             }
             "right" if s.shift => {
                 if v.current_is_image() && v.zoom > 1 {
                     v.pan(8, 0);
+                    Outcome::Handled
                 } else if v.current_is_video() {
-                    v.seek(5_000);
+                    Outcome::Key("seek-forward".into())
+                } else {
+                    Outcome::Handled
                 }
-                Outcome::Handled
             }
             "left" => {
                 v.step(-1);

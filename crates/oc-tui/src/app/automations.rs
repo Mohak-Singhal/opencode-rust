@@ -1,18 +1,8 @@
-//! The `/automations` dialog (cli-rs `dialogs/automations`, 2.5.1): the
-//! current directory's project automations in one list — schedule, last run
-//! and next run per row — with one automation opened in the same frame:
-//! what it does, its last output, and pause/resume/run/delete actions.
-//!
-//! Format helpers mirror upstream's `format.rs` (schedule in words, relative
-//! times, row order, offered actions); cron expressions show as written
-//! after "Cron" (upstream's plain-words cron phrases are deferred).
-
 use crate::api::AutomationInfo;
 use crate::app::{App, Toast};
 use crate::ui::dialog::{Dialog, Opt, Select, Size};
 use chrono::{DateTime, Datelike, Local, Timelike};
 use serde_json::json;
-
 impl App {
     /// `automations.list`: opens the list and fetches the directory's rows.
     pub fn open_automations_dialog(&mut self) {
@@ -118,7 +108,6 @@ impl App {
         );
     }
 }
-
 fn info_option(text: String) -> Opt {
     let mut opt = Opt::new(
         text.clone(),
@@ -127,7 +116,6 @@ fn info_option(text: String) -> Opt {
     opt.disabled = true;
     opt
 }
-
 fn row_option(info: &AutomationInfo, now: f64) -> Opt {
     let last = last_run(info, now).unwrap_or_default();
     let next = next_run(info, now);
@@ -138,20 +126,16 @@ fn row_option(info: &AutomationInfo, now: f64) -> Opt {
         .join(" · ");
     Opt::new(info.name.clone(), info.id.clone()).desc(detail)
 }
-
 pub fn now_ms() -> f64 {
     chrono::Utc::now().timestamp_millis() as f64
 }
-
 const MINUTE: f64 = 60_000.0;
 const HOUR: f64 = 60.0 * MINUTE;
 const DAY: f64 = 24.0 * HOUR;
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
 fn at_ms(ms: f64) -> Option<DateTime<Local>> {
     DateTime::from_timestamp_millis(ms as i64).map(|d| d.with_timezone(&Local))
 }
-
 fn short_time(dt: &DateTime<Local>) -> String {
     let hour = dt.hour();
     let (h12, ampm) = match hour {
@@ -162,15 +146,12 @@ fn short_time(dt: &DateTime<Local>) -> String {
     };
     format!("{h12}:{:02} {ampm}", dt.minute())
 }
-
 fn month_day(dt: &DateTime<Local>) -> String {
     format!("{} {}", dt.format("%b"), dt.day())
 }
-
 fn date_time(dt: &DateTime<Local>) -> String {
     format!("{}, {}", month_day(dt), short_time(dt))
 }
-
 /// `relative` in upstream format.rs: "in 12m", "3m ago", "just now", date a week out.
 fn relative(at: f64, now: f64) -> String {
     let delta = at - now;
@@ -191,7 +172,6 @@ fn relative(at: f64, now: f64) -> String {
         _ => far(),
     }
 }
-
 /// `when`: relative within the hour, clock time today, weekday+time within the week.
 fn when(at: f64, now: f64, full: bool) -> String {
     if at <= now {
@@ -220,7 +200,6 @@ fn when(at: f64, now: f64, full: bool) -> String {
         _ => month_day(&then),
     }
 }
-
 /// "Every 15 minutes", "Every hour"; unreadable durations show as written.
 fn interval(every: &str) -> String {
     let every = every.trim();
@@ -247,7 +226,6 @@ fn interval(every: &str) -> String {
         _ => format!("Every {every}"),
     }
 }
-
 fn fmt_count(count: f64) -> String {
     if count == count.trunc() {
         format!("{}", count as i64)
@@ -255,7 +233,6 @@ fn fmt_count(count: f64) -> String {
         format!("{count}")
     }
 }
-
 /// The schedule in words: "Once, Dec 2, 10:00 AM", "Every 15 minutes",
 /// "Weekdays at 9:00 AM", "push from github".
 pub fn schedule(info: &AutomationInfo) -> String {
@@ -303,7 +280,6 @@ pub fn schedule(info: &AutomationInfo) -> String {
         tag => format!("On {tag}"),
     }
 }
-
 pub fn last_run(info: &AutomationInfo, now: f64) -> Option<String> {
     let at = info.last_run_at?;
     let ago = relative(at, now);
@@ -315,7 +291,6 @@ pub fn last_run(info: &AutomationInfo, now: f64) -> Option<String> {
         _ => ago,
     })
 }
-
 pub fn next_run(info: &AutomationInfo, now: f64) -> String {
     match info.status.as_str() {
         "paused" => "paused".into(),
@@ -328,7 +303,6 @@ pub fn next_run(info: &AutomationInfo, now: f64) -> String {
         _ => String::new(),
     }
 }
-
 pub fn last_line(info: &AutomationInfo, now: f64) -> String {
     let Some(text) = last_run(info, now) else {
         return if info.run_count == 0 && info.status == "done" {
@@ -352,7 +326,6 @@ pub fn last_line(info: &AutomationInfo, now: f64) -> String {
         run => format!("{text}, on run {run}"),
     }
 }
-
 pub fn schedule_line(info: &AutomationInfo, now: f64) -> String {
     let schedule = schedule(info);
     let next = if info.status == "active" {
@@ -369,7 +342,6 @@ pub fn schedule_line(info: &AutomationInfo, now: f64) -> String {
         format!("{schedule} · {next}")
     }
 }
-
 /// Row order: failed-and-runnable first, then active by next run, paused, done, unknown; by name inside each.
 pub fn order(a: &AutomationInfo, b: &AutomationInfo) -> std::cmp::Ordering {
     use std::cmp::Ordering;
@@ -393,7 +365,6 @@ pub fn order(a: &AutomationInfo, b: &AutomationInfo) -> std::cmp::Ordering {
         .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         .then_with(|| a.id.cmp(&b.id))
 }
-
 /// The actions a row offers: pause (active), resume (paused), run now
 /// (active timer triggers only), delete (always).
 pub fn offered(info: &AutomationInfo) -> (bool, bool, bool) {
@@ -401,7 +372,6 @@ pub fn offered(info: &AutomationInfo) -> (bool, bool, bool) {
     let event = info.trigger.get("type").and_then(|v| v.as_str()) == Some("event");
     (active, info.status == "paused", active && !event)
 }
-
 /// What the action does, as the open view shows it.
 pub fn action_text(action: &serde_json::Value) -> Option<String> {
     match action.get("type").and_then(|v| v.as_str()) {
@@ -420,13 +390,11 @@ pub fn action_text(action: &serde_json::Value) -> Option<String> {
         _ => None,
     }
 }
-
 pub fn expires_line(info: &AutomationInfo) -> Option<String> {
     info.expires
         .and_then(at_ms)
         .map(|when| format!("Expires {}", date_time(&when)))
 }
-
 /// The session the last run used (upstream `run_session`, subset): the
 /// server's delivery summary line, else a prompt target's session.
 pub fn run_session(info: &AutomationInfo) -> Option<String> {
@@ -452,7 +420,6 @@ pub fn run_session(info: &AutomationInfo) -> Option<String> {
         .and_then(|v| v.as_str())
         .map(str::to_string)
 }
-
 /// The last output without the server's delivery-summary line.
 pub fn output_text(info: &AutomationInfo) -> Option<String> {
     let output = info.last_output.as_deref()?.trim_end();
@@ -468,7 +435,6 @@ pub fn output_text(info: &AutomationInfo) -> Option<String> {
     };
     (!rest.trim().is_empty()).then(|| rest.to_owned())
 }
-
 const DAY_NAMES: [&str; 7] = [
     "Sunday",
     "Monday",
@@ -478,7 +444,6 @@ const DAY_NAMES: [&str; 7] = [
     "Friday",
     "Saturday",
 ];
-
 fn clock_time(hour: u32, minute: u32) -> String {
     let (h12, ampm) = match hour {
         0 => (12, "AM"),
@@ -488,137 +453,6 @@ fn clock_time(hour: u32, minute: u32) -> String {
     };
     format!("{h12}:{minute:02} {ampm}")
 }
-
-/// A five-field cron expression in words (upstream `cron_words`): phrases
-/// from the fullest to the shortest. A month other than every month, and
-/// hours or minutes past a short list or range, have none.
-fn cron_words(cron: &str) -> Option<Vec<String>> {
-    let fields: Vec<&str> = cron.split_whitespace().collect();
-    let [minute, hour, day, month, weekday] = fields[..] else {
-        return None;
-    };
-    let months = match month {
-        "*" => None,
-        month => Some(
-            month
-                .strip_prefix("*/")?
-                .parse::<u32>()
-                .ok()
-                .filter(|every| (2..12).contains(every))?,
-        ),
-    };
-    let (minutes, hours) = (values(minute, 59)?, values(hour, 23)?);
-    let day = match day {
-        "*" => None,
-        day => Some(
-            day.parse::<u32>()
-                .ok()
-                .filter(|day| (1..=31).contains(day))?,
-        ),
-    };
-    let days = match weekday {
-        "*" => None,
-        field => Some(days_words(field)?).filter(|days| days != "Every day"),
-    };
-    let time = |hour: u32, minute: u32| clock_time(hour, minute);
-    let clock = |hour: u32, minute: u32| time(hour, minute).replace(":00", "");
-    if let ([minute], [hour]) = (&minutes[..], &hours[..]) {
-        let (at, short) = (time(*hour, *minute), clock(*hour, *minute));
-        return match (day, days) {
-            (Some(_), Some(_)) => None,
-            (Some(day), None) => Some(match months {
-                Some(every) => vec![
-                    format!("Every {every} months on day {day} at {at}"),
-                    format!("Every {every} months, {} at {short}", ordinal(day)),
-                    format!("Every {every} months"),
-                ],
-                None => vec![
-                    format!("Monthly on day {day} at {at}"),
-                    format!("Monthly, {} at {short}", ordinal(day)),
-                ],
-            }),
-            (None, Some(days)) => Some(vec![
-                format!("{days} at {at}"),
-                format!("{days} at {short}"),
-            ]),
-            (None, None) => Some(vec![format!("Every day at {at}")]),
-        };
-    }
-    if day.is_some() || months.is_some() {
-        return None;
-    }
-    let (first, last) = (hours[0], hours[hours.len() - 1]);
-    let range = hours.len() > 1 && hours.len() < 24 && last - first + 1 == hours.len() as u32;
-    let mut phrases = match (&minutes[..], step(&minutes, 59), step(&hours, 23)) {
-        (_, Some(1), Some(1)) => vec!["Every minute".to_owned()],
-        (_, Some(every), Some(1)) => {
-            vec![
-                format!("Every {every} minutes"),
-                format!("Every {every} min"),
-            ]
-        }
-        ([minute], _, Some(1)) => vec![format!("Every hour at :{minute:02}"), "Hourly".to_owned()],
-        ([minute], _, Some(every)) => {
-            vec![
-                format!("Every {every} hours at :{minute:02}"),
-                format!("Every {every} hours"),
-            ]
-        }
-        ([minute], _, _) if range => vec![
-            format!(
-                "Every hour at :{minute:02} from {} to {}",
-                time(first, *minute),
-                time(last, *minute)
-            ),
-            format!("Hourly, {}–{}", clock(first, *minute), clock(last, *minute)),
-            "Hourly".to_owned(),
-        ],
-        ([minute], _, _) if hours.len() <= 6 => {
-            let times: Vec<String> = hours.iter().map(|hour| time(*hour, *minute)).collect();
-            let (head, tail) = times.split_at(times.len() - 1);
-            let gaps: Vec<u32> = hours.windows(2).map(|pair| pair[1] - pair[0]).collect();
-            let mut phrases = vec![format!("Every day at {} and {}", head.join(", "), tail[0])];
-            if gaps.windows(2).all(|pair| pair[0] == pair[1]) {
-                phrases.push(format!(
-                    "Every {} hours from {}",
-                    gaps[0],
-                    clock(first, *minute)
-                ));
-            }
-            phrases.push(format!("{} times a day", hours.len()));
-            phrases
-        }
-        (_, Some(every), _) if range => {
-            let end = minutes[minutes.len() - 1];
-            vec![
-                format!(
-                    "Every {every} minutes from {} to {}",
-                    time(first, 0),
-                    time(last, end)
-                ),
-                format!(
-                    "Every {every} min, {}–{}",
-                    clock(first, 0),
-                    clock(last, end)
-                ),
-                format!("Every {every} min"),
-            ]
-        }
-        _ => return None,
-    };
-    if let Some(days) = days {
-        let named = match days.as_str() {
-            "Weekdays" | "Weekends" => days.to_lowercase(),
-            _ => days,
-        };
-        let full = phrases.iter().map(|phrase| format!("{phrase} on {named}"));
-        let short = phrases.iter().map(|phrase| format!("{phrase}, {named}"));
-        phrases = full.chain(short).collect();
-        phrases.sort_by_key(|phrase| std::cmp::Reverse(phrase.chars().count()));
-    }
-    Some(phrases)
-}
-
 /// The values a cron field takes from 0 to `max`: `*`, `n`, `a-b`, `*/s`, `a-b/s` and lists.
 fn values(field: &str, max: u32) -> Option<Vec<u32>> {
     let mut set = vec![false; max as usize + 1];
@@ -641,7 +475,6 @@ fn values(field: &str, max: u32) -> Option<Vec<u32>> {
     }
     Some((0..=max).filter(|value| set[*value as usize]).collect())
 }
-
 /// The step of `values` when they run evenly from 0 to `max`, as `*/s` does.
 fn step(values: &[u32], max: u32) -> Option<u32> {
     let every = match values {
@@ -655,7 +488,6 @@ fn step(values: &[u32], max: u32) -> Option<u32> {
         .eq((0..=max).step_by(every as usize))
         .then_some(every)
 }
-
 fn ordinal(day: u32) -> String {
     let suffix = match (day % 10, day % 100) {
         (_, 11..=13) => "th",
@@ -666,61 +498,6 @@ fn ordinal(day: u32) -> String {
     };
     format!("{day}{suffix}")
 }
-
-/// The days of a cron weekday field in words (upstream `days`), reading the
-/// field as the server's cron parser does.
-fn days_words(field: &str) -> Option<String> {
-    let number = |text: &str| -> Option<usize> {
-        text.bytes()
-            .all(|byte| byte.is_ascii_digit())
-            .then(|| text.parse().ok())
-            .flatten()
-    };
-    let value = |text: &str| -> Option<usize> {
-        let value = WEEKDAYS
-            .iter()
-            .position(|name| name.eq_ignore_ascii_case(text))
-            .or_else(|| number(text))?;
-        (value <= 7).then_some(value)
-    };
-    let mut set = [false; 7];
-    for part in field.split(',') {
-        let (range, step) = match part.split_once('/') {
-            Some((range, step)) => (
-                range,
-                Some(number(step).filter(|step| (1..=7).contains(step))?),
-            ),
-            None => (part, None),
-        };
-        let (from, to) = match (range, range.split_once('-')) {
-            ("*", _) => (0, 7),
-            (_, Some((from, to))) => (value(from)?, value(to)?),
-            (single, None) => (
-                value(single)?,
-                if step.is_some() { 7 } else { value(single)? },
-            ),
-        };
-        if from > to {
-            return None;
-        }
-        (from..=to)
-            .step_by(step.unwrap_or(1))
-            .for_each(|day| set[day % 7] = true);
-    }
-    let chosen: Vec<usize> = (0..7).filter(|index| set[*index]).collect();
-    Some(match chosen[..] {
-        [1, 2, 3, 4, 5] => "Weekdays".to_owned(),
-        [0, 6] => "Weekends".to_owned(),
-        [0, 1, 2, 3, 4, 5, 6] => "Every day".to_owned(),
-        [one] => format!("{}s", DAY_NAMES[one]),
-        _ => chosen
-            .iter()
-            .map(|index| WEEKDAYS[*index])
-            .collect::<Vec<_>>()
-            .join(", "),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -816,3 +593,5 @@ mod tests {
         assert_eq!(run_session(&a), None);
     }
 }
+mod split1;
+use split1::*;

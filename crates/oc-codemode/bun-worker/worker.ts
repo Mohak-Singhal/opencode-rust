@@ -441,12 +441,12 @@ const tryDecodeStreamingResponse = (data: [any, any][], extension: string, name:
 
 const decodeHostValue = (value: any, extension: string, name: string): any => {
   if (Array.isArray(value)) return value.map((item, index) => decodeHostValue(item, extension, `${name}.${index}`))
-  if (value === null || typeof value !== "object" || typeof value.$opencode-rs !== "string") {
+  if (value === null || typeof value !== "object" || typeof value["$opencode-rs"] !== "string") {
     if (Array.isArray(value)) return value.map((item) => decodeHostValue(item, extension, name))
     if (value && typeof value === "object") {
       const output: Record<string, unknown> = {}
       for (const [key, item] of Object.entries(value)) {
-        if (item && typeof item === "object" && (item as any).$opencode-rs === "getter_throws") {
+        if (item && typeof item === "object" && (item as any)["$opencode-rs"] === "getter_throws") {
           Object.defineProperty(output, key, {
             enumerable: true,
             configurable: true,
@@ -459,7 +459,7 @@ const decodeHostValue = (value: any, extension: string, name: string): any => {
     return value
   }
   const data = value.value
-  switch (value.$opencode-rs) {
+  switch (value["$opencode-rs"]) {
     case "undefined": return undefined
     case "number": return Number(data)
     case "sparse_array": {
@@ -525,7 +525,7 @@ const decodeHostValue = (value: any, extension: string, name: string): any => {
         const key = keyInfo.key as string
         const symbol = keyInfo.symbol === true
         const propertyKey = symbol ? Symbol.asyncIterator : key
-        if (item && item.$opencode-rs === "host_getter") {
+        if (item && item["$opencode-rs"] === "host_getter") {
           Object.defineProperty(output, propertyKey, {
             get: () => extensionResult(rpcSync("extension_getter", { getter_id: item.value.id }), extension, `${name}.${key}`),
             enumerable: !symbol,
@@ -537,7 +537,7 @@ const decodeHostValue = (value: any, extension: string, name: string): any => {
       }
       return output
     }
-    default: throw new TypeError(`Unknown host value tag '${value.$opencode-rs}'.`)
+    default: throw new TypeError(`Unknown host value tag '${value["$opencode-rs"]}'.`)
   }
 }
 
@@ -552,22 +552,22 @@ const extensionResult = (result: Record<string, unknown>, extension: string, nam
 
 const encodeProgramValue = (value: any, depth = 0): any => {
   if (depth > 32) throw new TypeError("Host extension argument exceeded the maximum value depth of 32.")
-  if (value === undefined) return { $opencode-rs: "undefined", value: null }
+  if (value === undefined) return { "$opencode-rs": "undefined", value: null }
   if (typeof value === "function") {
     const meta = hostFunctionIds.get(value)
-    return meta ? { $opencode-rs: "host_function", value: { id: meta.id } } : { $opencode-rs: "undefined", value: null }
+    return meta ? { "$opencode-rs": "host_function", value: { id: meta.id } } : { "$opencode-rs": "undefined", value: null }
   }
-  if (typeof value === "number" && !Number.isFinite(value)) return { $opencode-rs: "number", value: String(value) }
+  if (typeof value === "number" && !Number.isFinite(value)) return { "$opencode-rs": "number", value: String(value) }
   if (value === null || typeof value !== "object") return value
-  if (value instanceof Date) return { $opencode-rs: "date", value: value.getTime() }
-  if (value instanceof RegExp) return { $opencode-rs: "regexp", value: { source: value.source, flags: value.flags } }
-  if (value instanceof URL) return { $opencode-rs: "url", value: value.href }
-  if (value instanceof URLSearchParams) return { $opencode-rs: "search_params", value: [...value.entries()] }
-  if (value instanceof Headers) return { $opencode-rs: "headers", value: [...value.entries()] }
-  if (value instanceof Map) return { $opencode-rs: "map", value: [...value.entries()].map(([key, item]) => [encodeProgramValue(key, depth + 1), encodeProgramValue(item, depth + 1)]) }
-  if (value instanceof Set) return { $opencode-rs: "set", value: [...value.values()].map((item) => encodeProgramValue(item, depth + 1)) }
-  if (value instanceof Uint8Array) return { $opencode-rs: value instanceof Buffer ? "buffer" : "bytes", value: [...value] }
-  if (value instanceof Error) return { $opencode-rs: "error", value: { name: value.name, message: value.message, cause: "cause" in value ? encodeProgramValue((value as Error & { cause?: unknown }).cause, depth + 1) : null, fields: Object.keys(value).map((key) => [key, encodeProgramValue((value as any)[key], depth + 1)]) } }
+  if (value instanceof Date) return { "$opencode-rs": "date", value: value.getTime() }
+  if (value instanceof RegExp) return { "$opencode-rs": "regexp", value: { source: value.source, flags: value.flags } }
+  if (value instanceof URL) return { "$opencode-rs": "url", value: value.href }
+  if (value instanceof URLSearchParams) return { "$opencode-rs": "search_params", value: [...value.entries()] }
+  if (value instanceof Headers) return { "$opencode-rs": "headers", value: [...value.entries()] }
+  if (value instanceof Map) return { "$opencode-rs": "map", value: [...value.entries()].map(([key, item]) => [encodeProgramValue(key, depth + 1), encodeProgramValue(item, depth + 1)]) }
+  if (value instanceof Set) return { "$opencode-rs": "set", value: [...value.values()].map((item) => encodeProgramValue(item, depth + 1)) }
+  if (value instanceof Uint8Array) return { "$opencode-rs": value instanceof Buffer ? "buffer" : "bytes", value: [...value] }
+  if (value instanceof Error) return { "$opencode-rs": "error", value: { name: value.name, message: value.message, cause: "cause" in value ? encodeProgramValue((value as Error & { cause?: unknown }).cause, depth + 1) : null, fields: Object.keys(value).map((key) => [key, encodeProgramValue((value as any)[key], depth + 1)]) } }
   if (Array.isArray(value)) return value.map((item) => encodeProgramValue(item, depth + 1))
   return Object.fromEntries(Object.keys(value).map((key) => [key, encodeProgramValue(value[key], depth + 1)]))
 }

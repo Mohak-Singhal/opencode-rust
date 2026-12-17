@@ -132,7 +132,7 @@ pub fn zone_make_local() -> Zone {
             // for the Kolkata zone is the legacy "Asia/Calcutta" (TZ-env naming
             // differs and stays on the `local_id` path above).
             .map(|id| {
-                if id == "Asia/Kolkata" {
+                if cfg!(target_os = "macos") && id == "Asia/Kolkata" {
                     "Asia/Calcutta".to_string()
                 } else {
                     id
@@ -177,7 +177,9 @@ pub fn zone_to_string(zone: &Zone) -> String {
     match zone {
         Zone::Named { id, .. } => ICU_ONLY
             .iter()
-            .find(|(_, target)| *target == id)
+            .find(|(name, target)| {
+                *target == id && (cfg!(target_os = "macos") || *name != "Asia/Calcutta")
+            })
             .map(|(name, _)| name.to_string())
             .unwrap_or_else(|| id.clone()),
         Zone::Offset(offset) => offset_to_string(*offset),

@@ -1,13 +1,7 @@
-//! Config source discovery (`core/src/config/discovery.ts`) and the watch plan
-//! (`core/src/config/watch.ts`).
-
-use std::path::{Component, Path, PathBuf};
-
 use serde::Serialize;
-
+use std::path::{Component, Path, PathBuf};
 /// Config file names, lowest priority first within one directory.
 pub const NAMES: [&str; 2] = ["opencode.json", "opencode.jsonc"];
-
 /// The managed system configuration directory option (`Config.Options.system`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum System {
@@ -20,7 +14,6 @@ pub enum System {
     /// A custom directory (`system: "<path>"`); it replaces platform discovery and skips MDM preferences.
     Path(PathBuf),
 }
-
 /// `Config.Options`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Options {
@@ -37,11 +30,9 @@ pub struct Options {
     /// Inline JSONC (`OPENCODE_CONFIG_CONTENT`).
     pub content: Option<String>,
 }
-
 fn truthy(v: Option<String>) -> bool {
     v.is_some_and(|v| v == "1" || v.to_lowercase() == "true")
 }
-
 impl Options {
     /// Server-process wiring from the environment (`server-process.ts:121-130`).
     pub fn from_env() -> Options {
@@ -59,7 +50,6 @@ impl Options {
         }
     }
 }
-
 /// `instructions.claude` (`server-process.ts`, 2.3.1 #64474/#64533): CLAUDE.md stands in where no AGENTS.md exists,
 /// and `~/.claude/CLAUDE.md` for a missing global AGENTS.md, unless `OPENCODE_DISABLE_CLAUDE_CODE` or
 /// `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT` is truthy.
@@ -67,13 +57,11 @@ pub fn instructions_claude() -> bool {
     !(truthy(std::env::var("OPENCODE_DISABLE_CLAUDE_CODE").ok())
         || truthy(std::env::var("OPENCODE_DISABLE_CLAUDE_CODE_PROMPT").ok()))
 }
-
 /// `OPENCODE_DISABLE_CLAUDE_CODE` or `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS` truthy.
 pub fn claude_disabled() -> bool {
     truthy(std::env::var("OPENCODE_DISABLE_CLAUDE_CODE").ok())
         || truthy(std::env::var("OPENCODE_DISABLE_CLAUDE_CODE_SKILLS").ok())
 }
-
 /// `path.win32.parse(dir).root`: the drive or UNC share a Windows directory sits on.
 fn windows_root(dir: &str) -> String {
     fn sep(c: char) -> bool {
@@ -98,7 +86,6 @@ fn windows_root(dir: &str) -> String {
         _ => String::new(),
     }
 }
-
 /// `path.win32.join`: a base already ending in a separator concatenates directly.
 fn windows_join(base: &str, rest: &str) -> String {
     if base.is_empty() {
@@ -109,7 +96,6 @@ fn windows_join(base: &str, rest: &str) -> String {
         format!("{base}\\{rest}")
     }
 }
-
 /// Windows' own directory read from the kernel, never `%SystemRoot%`/`%windir%`
 /// (`ConfigHost.windowsDirectory`, 2.5.1 #69132).
 pub fn windows_directory() -> String {
@@ -121,7 +107,6 @@ pub fn windows_directory() -> String {
     // rather than trust the environment.
     "C:\\Windows".to_string()
 }
-
 #[cfg(windows)]
 fn read_windows_directory() -> Option<String> {
     #[link(name = "kernel32")]
@@ -136,7 +121,6 @@ fn read_windows_directory() -> Option<String> {
     }
     Some(String::from_utf16_lossy(&buffer[..length as usize]))
 }
-
 /// The effective user's account name from the user database, never `$USER`
 /// (`ConfigHost.userName`, 2.5.1 #69132).
 pub fn user_name() -> Option<String> {
@@ -188,7 +172,6 @@ pub fn user_name() -> Option<String> {
         None
     }
 }
-
 /// Platform system configuration directory (`/Library/Application Support/opencode`,
 /// `/etc/opencode`, `<drive>\\ProgramData\\opencode`), `ConfigDiscovery.systemDirectory`.
 pub fn system_directory(platform: &str, windows_directory: &str) -> PathBuf {
@@ -203,12 +186,10 @@ pub fn system_directory(platform: &str, windows_directory: &str) -> PathBuf {
         _ => PathBuf::from("/etc/opencode"),
     }
 }
-
 /// The current platform's system configuration directory.
 pub fn platform_system_directory() -> PathBuf {
     system_directory(std::env::consts::OS, &windows_directory())
 }
-
 /// macOS MDM managed preferences plists, most specific first; the first one present wins.
 pub fn preference_paths(user: &str) -> [PathBuf; 2] {
     let machine = PathBuf::from("/Library/Managed Preferences/ai.opencode.managed.plist");
@@ -224,7 +205,6 @@ pub fn preference_paths(user: &str) -> [PathBuf; 2] {
         machine,
     ]
 }
-
 /// Keys macOS and MDM profiles inject into managed preferences that are not OpenCode config.
 const PREFERENCE_METADATA: [&str; 6] = [
     "PayloadDisplayName",
@@ -234,7 +214,6 @@ const PREFERENCE_METADATA: [&str; 6] = [
     "PayloadVersion",
     "_manualProfile",
 ];
-
 /// Removes MDM payload metadata from `plutil -convert json` output (`stripPreferenceMetadata`).
 pub fn strip_preference_metadata(json: &str) -> String {
     match serde_json::from_str::<serde_json::Value>(json) {
@@ -245,7 +224,6 @@ pub fn strip_preference_metadata(json: &str) -> String {
         _ => json.to_string(),
     }
 }
-
 /// `OPENCODE_FILEWATCHER_DISABLE` / `OPENCODE_DISABLE_FILEWATCHER` truthy → watcher disabled.
 pub fn filewatcher_disabled() -> bool {
     truthy(
@@ -254,14 +232,12 @@ pub fn filewatcher_disabled() -> bool {
             .or_else(|| std::env::var("OPENCODE_DISABLE_FILEWATCHER").ok()),
     )
 }
-
 /// A `.opencode` candidate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectRoot {
     pub path: PathBuf,
     pub present: bool,
 }
-
 /// Eligible sources in priority order (farthest → nearest), including paths that may appear later.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sources {
@@ -276,7 +252,6 @@ pub struct Sources {
     pub claude: Vec<PathBuf>,
     pub agents: Vec<PathBuf>,
 }
-
 /// `path.resolve` (lexical, against the process cwd).
 pub fn absolute(path: &Path) -> PathBuf {
     let joined = if path.is_absolute() {
@@ -288,7 +263,6 @@ pub fn absolute(path: &Path) -> PathBuf {
     };
     lexical(&joined)
 }
-
 /// Lexical normalization (`.`/`..` removal).
 pub fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
@@ -307,22 +281,18 @@ pub fn lexical(path: &Path) -> PathBuf {
         out
     }
 }
-
 /// `FSUtil.resolve`: `path.resolve` then `realpath`, falling back to the unresolved path.
 pub fn resolve(path: &Path) -> PathBuf {
     let resolved = absolute(path);
     oc_util::fs::canonicalize(&resolved).unwrap_or(resolved)
 }
-
 /// `FSUtil.contains(parent, child)` (lexical).
 pub fn contains(parent: &Path, child: &Path) -> bool {
     lexical(child).starts_with(lexical(parent))
 }
-
 fn is_dir(path: &Path) -> bool {
     std::fs::metadata(path).map(|m| m.is_dir()).unwrap_or(false)
 }
-
 /// `fs.up({ targets: ["."], start })`: every existing directory from `start` to the root.
 pub fn walk_up(start: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -338,7 +308,6 @@ pub fn walk_up(start: &Path) -> Vec<PathBuf> {
     }
     out
 }
-
 /// `os.userInfo().username`.
 fn dedupe(items: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
@@ -349,7 +318,6 @@ fn dedupe(items: Vec<PathBuf>) -> Vec<PathBuf> {
     }
     out
 }
-
 /// `ConfigDiscovery.discover`.
 ///
 /// * `global_config` — global config dir `G` (honors `OPENCODE_CONFIG_DIR`);
@@ -477,7 +445,6 @@ pub fn discover(global_config: &Path, home: &Path, directory: &Path, options: &O
         agents: dedupe(agents),
     }
 }
-
 impl Sources {
     /// `Config.compatibility()`: compatibility roots filtered to existing directories.
     pub fn compatibility(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
@@ -492,7 +459,6 @@ impl Sources {
         plan(self)
     }
 }
-
 /// `ConfigWatch.inputs`: paths whose content or presence feeds the loaded config (2.4.1, #62158); other writes
 /// under watched roots do not reload it. Compared without case everywhere: macOS volumes usually are too, and a
 /// false match only costs a reload.
@@ -502,13 +468,11 @@ pub struct Inputs(std::collections::HashSet<String>);
 fn input_key(file: &Path) -> String {
     lexical(file).to_string_lossy().to_lowercase()
 }
-
 impl Inputs {
     pub fn contains(&self, file: &Path) -> bool {
         self.0.contains(&input_key(file))
     }
 }
-
 /// The roots (system, global, project), their config file names, the direct, compatibility and explicit files, and
 /// every file the load read with each one's real path.
 pub fn inputs(sources: &Sources, references: &std::collections::BTreeSet<PathBuf>) -> Inputs {
@@ -539,10 +503,8 @@ pub fn inputs(sources: &Sources, references: &std::collections::BTreeSet<PathBuf
         .collect();
     Inputs(paths.iter().map(|p| input_key(p)).collect())
 }
-
 /// Directories never descended into by scans and recursive watches (`FSUtil.ignoredDirectories`).
 pub const IGNORED_DIRECTORIES: [&str; 5] = ["node_modules", ".git", ".venv", "venv", "__pycache__"];
-
 /// Ignore globs for recursive directory watches (`FSUtil.ignoreGlobs`).
 pub const WATCH_IGNORE: [&str; 6] = [
     "node_modules",
@@ -552,130 +514,6 @@ pub const WATCH_IGNORE: [&str; 6] = [
     "__pycache__",
     "**/{node_modules,.git,.venv,venv,__pycache__}/**",
 ];
-
-/// Debounce applied to reload requests and to domain plugin rebuilds.
-pub const DEBOUNCE_MS: u64 = 100;
-
-/// Wellknown refresh period when any wellknown source exists.
-pub const WELLKNOWN_REFRESH_MS: u64 = 10 * 60 * 1000;
-
-/// One watch the core should maintain (`Watcher.WatchInput`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(untagged)]
-pub enum WatchTarget {
-    /// Recursive watch of a config root.
-    Directory {
-        path: PathBuf,
-        #[serde(rename = "type")]
-        kind: DirectoryKind,
-        ignore: Vec<String>,
-    },
-    /// Non-recursive watch of `path` reporting only the listed child names.
-    Entries {
-        path: PathBuf,
-        #[serde(rename = "type")]
-        kind: EntriesKind,
-        names: Vec<String>,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DirectoryKind {
-    Directory,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum EntriesKind {
-    Entries,
-}
-
-impl WatchTarget {
-    /// Reconciliation key (`JSON.stringify(target)`).
-    pub fn key(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
-    }
-    pub fn path(&self) -> &Path {
-        match self {
-            WatchTarget::Directory { path, .. } | WatchTarget::Entries { path, .. } => path,
-        }
-    }
-}
-
-/// `ConfigWatch.plan`: recursive watches on the global dir and present `.opencode` dirs, plus a
-/// parent `entries` watch for every other candidate not inside a watched directory.
-pub fn plan(sources: &Sources) -> Vec<WatchTarget> {
-    let mut directories: Vec<PathBuf> = sources
-        .system
-        .iter()
-        .filter(|r| r.present)
-        .map(|r| r.path.clone())
-        .collect();
-    directories.extend(sources.global.iter().cloned());
-    directories.extend(
-        sources
-            .project
-            .iter()
-            .filter(|r| r.present)
-            .map(|r| r.path.clone()),
-    );
-    let mut files: Vec<PathBuf> = sources.system.iter().map(|r| r.path.clone()).collect();
-    files.extend(sources.direct.iter().cloned());
-    files.extend(sources.project.iter().map(|r| r.path.clone()));
-    files.extend(sources.claude.iter().cloned());
-    files.extend(sources.agents.iter().cloned());
-    files.extend(sources.explicit.iter().cloned());
-    let mut parents: Vec<(PathBuf, Vec<String>)> = Vec::new();
-    for file in files {
-        if directories.iter().any(|d| &file != d && contains(d, &file)) {
-            continue;
-        }
-        let parent = file
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("/"));
-        let name = file
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        match parents.iter_mut().find(|(p, _)| p == &parent) {
-            Some((_, names)) => names.push(name),
-            None => parents.push((parent, vec![name])),
-        }
-    }
-    let mut out: Vec<WatchTarget> = directories
-        .into_iter()
-        .map(|path| WatchTarget::Directory {
-            path,
-            kind: DirectoryKind::Directory,
-            ignore: WATCH_IGNORE.iter().map(|s| s.to_string()).collect(),
-        })
-        .collect();
-    for (path, names) in parents {
-        let mut names = dedupe(names.into_iter().map(PathBuf::from).collect())
-            .into_iter()
-            .map(|p| p.to_string_lossy().to_string())
-            .collect::<Vec<_>>();
-        names.sort();
-        out.push(WatchTarget::Entries {
-            path,
-            kind: EntriesKind::Entries,
-            names,
-        });
-    }
-    // Map semantics: later duplicates replace earlier ones under the same key.
-    let mut unique: Vec<WatchTarget> = Vec::new();
-    for target in out {
-        if let Some(i) = unique.iter().position(|t| t.key() == target.key()) {
-            unique[i] = target;
-        } else {
-            unique.push(target);
-        }
-    }
-    unique
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -756,3 +594,7 @@ mod tests {
         assert_eq!(user_name().as_deref(), Some(expected.as_str()));
     }
 }
+mod split1;
+pub use split1::{
+    DEBOUNCE_MS, DirectoryKind, EntriesKind, WELLKNOWN_REFRESH_MS, WatchTarget, plan,
+};

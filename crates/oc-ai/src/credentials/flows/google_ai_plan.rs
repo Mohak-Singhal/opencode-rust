@@ -1,19 +1,3 @@
-//! Google AI plan sign-in (`plugin/provider/google-ai-plan.ts` +
-//! `oauth/dpop.ts`, 2.5.1): authorization code with PKCE against Google,
-//! token exchange and refresh bound to a P-256 DPoP device key (RFC 9449)
-//! stored in the credential metadata. The catalog transform and the
-//! session http/retry hooks live elsewhere (deferred).
-
-use std::sync::Arc;
-use std::time::Duration;
-
-use async_trait::async_trait;
-use base64::Engine as _;
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
-use tokio_util::sync::CancellationToken;
-
 use super::{Received, await_deferred, bind};
 use crate::credentials::KvStore;
 use crate::credentials::callback::{Handler, Once, Request, Response};
@@ -25,7 +9,14 @@ use crate::credentials::integration::{
 use crate::credentials::page::{self, CallbackPageOptions};
 use crate::credentials::pkce;
 use crate::credentials::{OAuthValue, now_ms};
-
+use async_trait::async_trait;
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 pub const INTEGRATION_ID: &str = "google-ai-plan";
 pub const METHOD_ID: &str = "google";
 const PLAN_NAME: &str = "Google AI Ultra plan";
@@ -38,7 +29,6 @@ const QUOTA_SCOPE: &str = "https://www.googleapis.com/auth/generative-language.p
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const RECONSENT_KEY: &str = "google-ai-plan-reconsent";
 const CALLBACK_PATH: &str = "/oauth2callback";
-
 /// A private P-256 device key as a JWK, stored with the credential it signs for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DpopKey {
@@ -48,18 +38,15 @@ pub struct DpopKey {
     pub y: String,
     pub d: String,
 }
-
 fn b64(data: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data)
 }
-
 fn b64_decode(text: &str) -> Option<Vec<u8>> {
     base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(text)
         .ok()
         .or_else(|| base64::engine::general_purpose::URL_SAFE.decode(text).ok())
 }
-
 fn element(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     let tag = *input.first()?;
     let first = *input.get(1)? as usize;
@@ -75,7 +62,6 @@ fn element(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     };
     (rest.len() >= len).then(|| (tag, &rest[..len], &rest[len..]))
 }
-
 /// Creates a new device key from a ring PKCS#8 P-256 pair.
 fn generate_key() -> Result<DpopKey, String> {
     use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
@@ -109,7 +95,6 @@ fn generate_key() -> Result<DpopKey, String> {
         d: b64(private),
     })
 }
-
 /// Signs a DPoP proof for a POST to `url` (RFC 9449, ES256 raw R||S).
 fn proof(
     key: &DpopKey,
@@ -156,7 +141,6 @@ fn proof(
         .map_err(|e| e.to_string())?;
     Ok(format!("{signing}.{}", b64(signature.as_ref())))
 }
-
 #[derive(Debug, Deserialize)]
 struct Tokens {
     access_token: String,
@@ -165,7 +149,6 @@ struct Tokens {
     id_token: Option<String>,
     scope: Option<String>,
 }
-
 struct TokenOutcome {
     status: u16,
     tokens: Option<Tokens>,
@@ -173,7 +156,6 @@ struct TokenOutcome {
     nonce: Option<String>,
     server_time: Option<i64>,
 }
-
 #[derive(Debug, Deserialize)]
 struct Claims {
     iss: String,
@@ -183,7 +165,6 @@ struct Claims {
     nonce: Option<String>,
     email: Option<String>,
 }
-
 #[derive(Debug, Deserialize)]
 struct Metadata {
     email: Option<String>,
@@ -193,12 +174,10 @@ struct Metadata {
     #[serde(rename = "dpopNonce", default)]
     dpop_nonce: Option<String>,
 }
-
 pub struct GoogleAIPlan {
     ctx: FlowContext,
     storage: Option<Arc<dyn KvStore>>,
 }
-
 impl GoogleAIPlan {
     pub fn new(ctx: FlowContext, storage: Option<Arc<dyn KvStore>>) -> Self {
         Self { ctx, storage }
@@ -439,7 +418,6 @@ impl GoogleAIPlan {
         Ok(refreshed)
     }
 }
-
 fn callback_error(request: &Request) -> Option<String> {
     match request.param("error").as_deref() {
         Some("access_denied") => Some("Google sign-in was cancelled.".into()),
@@ -448,155 +426,6 @@ fn callback_error(request: &Request) -> Option<String> {
         None => Some("Missing authorization code".into()),
     }
 }
-
-#[async_trait]
-impl OAuthMethod for GoogleAIPlan {
-    fn integration_id(&self) -> String {
-        INTEGRATION_ID.into()
-    }
-
-    fn info(&self) -> OAuthMethodInfo {
-        OAuthMethodInfo::new(METHOD_ID, LABEL)
-    }
-
-    fn can_refresh(&self) -> bool {
-        true
-    }
-
-    fn can_revoke(&self) -> bool {
-        true
-    }
-
-    fn label(&self, value: &OAuthValue) -> Option<String> {
-        value.meta_str("email").map(str::to_string)
-    }
-
-    async fn refresh(&self, value: OAuthValue) -> FlowResult<OAuthValue> {
-        self.refresh_inner(&value).await
-    }
-
-    async fn revoke(&self, value: OAuthValue) -> FlowResult<()> {
-        let form = pkce::form_encode(&[("token", value.refresh.as_str())]);
-        let response = self
-            .ctx
-            .http
-            .post(REVOKE_URL)
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .timeout(Duration::from_secs(5))
-            .body(form)
-            .send()
-            .await
-            .map_err(|e| FlowError::new(e.to_string()))?;
-        if response.status().as_u16() == 200 {
-            Ok(())
-        } else {
-            Err(FlowError::new(format!(
-                "Google revoke failed: HTTP {}",
-                response.status().as_u16()
-            )))
-        }
-    }
-
-    async fn authorize(
-        &self,
-        _answer: FormAnswer,
-        scope: CancellationToken,
-    ) -> FlowResult<AuthorizeResult> {
-        let reconsent = match &self.storage {
-            Some(storage) => storage
-                .get(RECONSENT_KEY)
-                .await
-                .ok()
-                .flatten()
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            None => false,
-        };
-        let nonce = pkce::random_state();
-        let key = generate_key().map_err(FlowError::new)?;
-        let state = pkce::random_state();
-        let pkce_pair = pkce::base64_pkce(32);
-        let (once, rx) = Once::<FlowResult<Received<String>>>::new();
-        let submit_once = once.clone();
-        let expected_state = state.clone();
-        let handler: Handler = Arc::new(move |request: Request| {
-            let once = once.clone();
-            let state = expected_state.clone();
-            Box::pin(async move {
-                let options = CallbackPageOptions::provider(PLAN_NAME);
-                if request.method != "GET" || request.path != CALLBACK_PATH {
-                    return Some(Response::new(404, ""));
-                }
-                // Only a matching state settles the sign-in (`ignoreStateMismatch`):
-                // a stray request (stale tab, prefetch) must not end it.
-                if request.param("state").as_deref() != Some(state.as_str()) {
-                    return Some(Response::html(
-                        400,
-                        page::error("This link belongs to a different sign-in", &options),
-                    ));
-                }
-                if let Some(error) = callback_error(&request) {
-                    once.complete(Err(FlowError::new(error.clone())));
-                    return Some(Response::html(400, page::error(&error, &options)));
-                }
-                let (responder, response) = tokio::sync::oneshot::channel();
-                let code = request.param("code").unwrap_or_default();
-                if !once.complete(Ok(Received {
-                    value: code,
-                    responder: Some(responder),
-                })) {
-                    return Some(Response::new(409, "OAuth callback already received"));
-                }
-                response.await.ok()
-            })
-        });
-        let bound = bind("127.0.0.1", 0, None).await?;
-        let port = bound.port;
-        bound.serve(handler, scope);
-        let redirect = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
-        let mut params = vec![
-            ("client_id", CLIENT_ID.to_string()),
-            ("redirect_uri", redirect.clone()),
-            ("response_type", "code".to_string()),
-            ("scope", format!("openid email profile {QUOTA_SCOPE}")),
-            ("access_type", "offline".to_string()),
-            ("code_challenge", pkce_pair.challenge.clone()),
-            ("code_challenge_method", "S256".to_string()),
-            ("state", state.clone()),
-            ("nonce", nonce.clone()),
-        ];
-        // Omit prompt, unless the last sign-in came back without a refresh token.
-        if reconsent {
-            params.push(("prompt", "consent".to_string()));
-        }
-        let url = format!("{AUTH_URL}?{}", pkce::form_encode(&params));
-        let flow = self.clone_shallow();
-        let verifier = pkce_pair.verifier.clone();
-        let callback = async move {
-            let received = await_deferred(rx).await?;
-            let Received {
-                value: code,
-                responder,
-            } = received;
-            let result = flow.sign_in(&code, &redirect, &verifier, &nonce, key).await;
-            let options = CallbackPageOptions::provider(PLAN_NAME);
-            let page_response = match &result {
-                Ok(_) => Response::html(200, page::success(&options)),
-                Err(error) => Response::html(400, page::error(&error.message, &options)),
-            };
-            Received::<()>::respond(responder, page_response);
-            result
-        };
-        let submit = crate::credentials::redirect::submit(state, submit_once, |code, _params| {
-            Received::pasted(code)
-        });
-        Ok(
-            AuthorizeResult::auto(url, "Complete Google sign-in in your browser.", callback)
-                .with_submit(submit),
-        )
-    }
-}
-
 impl GoogleAIPlan {
     fn clone_shallow(&self) -> Self {
         Self {
@@ -605,7 +434,6 @@ impl GoogleAIPlan {
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -629,3 +457,4 @@ mod tests {
         assert_eq!(b64_decode(parts[2]).unwrap().len(), 64);
     }
 }
+mod split1;

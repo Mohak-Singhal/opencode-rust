@@ -418,5 +418,4 @@ impl TranscriptCache {
 }
 
 #[cfg(test)]
-#[path = "tcache_tests.rs"]
 mod tests;

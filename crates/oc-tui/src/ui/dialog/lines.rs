@@ -1,5 +1,3 @@
-//! Line builders for dialog bodies: images, text, headers, and select lists.
-
 use super::bodies::{TextDialog, button_row};
 use super::footer::{footer_band, footer_lines};
 use super::select::{Item, Select};
@@ -11,7 +9,6 @@ use crate::util::locale;
 use crate::util::locale::width as sw;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
-
 /// `DialogImagePreview` in the legacy layout: the header, blank rows for the image, then `← previous`, the label
 /// and `next →` spread across the row (`justifyContent: space-between`).
 pub(super) fn image_lines(
@@ -59,7 +56,6 @@ pub(super) fn image_lines(
     v.push(SLine::blank());
     v
 }
-
 pub(super) fn media_lines(
     v: &crate::app::media::MediaViewer,
     w: usize,
@@ -88,6 +84,7 @@ pub(super) fn media_lines(
             match current.map(|i| i.kind) {
                 Some(crate::app::media::MediaKind::Video) => "Video",
                 Some(crate::app::media::MediaKind::Image) => "Image",
+                Some(crate::app::media::MediaKind::Other) => "File",
                 None => "No media",
             },
             fg(t.text.muted),
@@ -227,7 +224,6 @@ pub(super) fn media_lines(
     lines.push(SLine::blank());
     lines
 }
-
 pub(super) fn text_lines(
     td: &mut TextDialog,
     w: usize,
@@ -322,16 +318,13 @@ pub(super) fn text_lines(
     v.push(SLine::blank());
     v
 }
-
 pub(super) fn pad(n: usize) -> Seg {
     Seg::new(" ".repeat(n), Style::default())
 }
-
 /// `DialogHeader` at `DIALOG_INSET`: bold title, `esc` (or another close label) at the right.
 pub(super) fn header(title: &str, right: &str, t: &Theme, w: usize, new_designs: bool) -> SLine {
     header_at(title, right, t, w, DIALOG_INSET, new_designs)
 }
-
 fn header_at(
     title: &str,
     right: &str,
@@ -356,7 +349,6 @@ fn header_at(
     ])
     .on_click(Some(Click::Custom("esc".into())))
 }
-
 fn text_header(td: &TextDialog, t: &Theme, w: usize, new_designs: bool) -> SLine {
     let ins = td.inset.unwrap_or(DIALOG_INSET);
     if let Some(view) = &td.title_view {
@@ -400,7 +392,6 @@ fn text_header(td: &TextDialog, t: &Theme, w: usize, new_designs: bool) -> SLine
     segs.push(seg(close, fg(t.text.muted)));
     SLine::new(segs).on_click(Some(Click::Custom("esc".into())))
 }
-
 // reason: many independent inputs; kept as a flat parameter list like its callers.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn select_lines(
@@ -479,7 +470,6 @@ pub(super) fn select_lines(
     out.push(SLine::blank());
     out
 }
-
 /// Title row (or the in-title search input) and the filter input; sets `cursor` to the filter caret.
 fn select_title_lines(
     sel: &Select,
@@ -554,7 +544,6 @@ fn select_title_lines(
         out.push(line);
     }
 }
-
 /// The "no results" / "no items" message of an empty list.
 fn select_empty_lines(sel: &Select, w: usize, t: &Theme, out: &mut Vec<SLine>) {
     let li = DIALOG_LIST_INSET;
@@ -576,7 +565,6 @@ fn select_empty_lines(sel: &Select, w: usize, t: &Theme, out: &mut Vec<SLine>) {
         out.push(SLine::new(l).prefixed(&[pad(li)]));
     }
 }
-
 /// Shared inputs of [`option_rows`].
 struct OptRowCx<'a> {
     sel: &'a Select,
@@ -588,164 +576,5 @@ struct OptRowCx<'a> {
     flat: bool,
     details_w: usize,
 }
-
-/// The row of option `i` (gutter, title, description, footer; filled when active) and its detail rows.
-fn option_rows(cx: &OptRowCx, i: usize, rows: &mut Vec<(SLine, Option<usize>)>) {
-    let (sel, t, w, new_designs) = (cx.sel, cx.t, cx.w, cx.new_designs);
-    let li = DIALOG_LIST_INSET;
-    let o = &sel.options[i];
-    let active = cx.selected_opt == Some(i);
-    let is_current = sel.current.as_deref() == Some(o.value.as_str());
-    let text_c = if active {
-        o.fg.unwrap_or(t.text.action.primary.focused)
-    } else if is_current && !new_designs {
-        t.text.formfield.selected
-    } else {
-        t.text.base
-    };
-    let secondary = if active && !new_designs {
-        text_c
-    } else if active {
-        t.text.action.secondary.focused
-    } else {
-        t.text.muted
-    };
-    let mut st = fg(text_c);
-    if active && !new_designs {
-        st = st.add_modifier(Modifier::BOLD);
-    }
-    // The row spans 1..w-1 (scroll padding); a marker or gutter takes its cell plus
-    // the row gap out of the left padding, so titles line up at the list inset.
-    let mut segs = vec![pad(1)];
-    if let Some(g) = &o.gutter {
-        segs.push(pad(li - 3));
-        let gs = if g.style.fg.is_none() {
-            g.style.fg(text_c.tui())
-        } else {
-            g.style
-        };
-        segs.push(Seg::new(
-            g.text.clone(),
-            if active { gs.fg(text_c.tui()) } else { gs },
-        ));
-        segs.push(pad(1));
-    } else if is_current {
-        segs.push(pad(li - 3));
-        segs.push(Seg::new(
-            if new_designs { "▪" } else { "●" },
-            fg(if new_designs {
-                t.text.formfield.selected
-            } else {
-                text_c
-            }),
-        ));
-        segs.push(pad(1));
-    } else {
-        segs.push(pad(li - 1));
-    }
-    let footer_active_only = o.footer_active_only.unwrap_or(sel.footer_active_only);
-    let footer = if footer_active_only && !active {
-        None
-    } else if cx.flat {
-        o.search_footer
-            .clone()
-            .or(o.category.clone())
-            .or(o.footer.clone())
-    } else {
-        o.footer.clone()
-    };
-    let footer_w = footer.as_deref().map(sw).unwrap_or(0);
-    let row_right = w.saturating_sub(1 + (li - 1));
-    let used: usize = segs.iter().map(|s| s.width()).sum();
-    let avail = row_right.saturating_sub(used + if footer_w > 0 { footer_w + 1 } else { 0 });
-    let tw = o.title_width.unwrap_or(61);
-    let title = if o.truncate_left {
-        locale::truncate_left(&o.title, tw)
-    } else {
-        locale::truncate(&o.title, tw)
-    };
-    let mut text = vec![Seg::new(title, st)];
-    if let Some(dsc) = &o.description
-        && Some(dsc) != o.category.as_ref()
-    {
-        // The description shares the title's text node, so it is bold on the active row too.
-        let mut ds = fg(secondary);
-        if active && !new_designs {
-            ds = ds.add_modifier(Modifier::BOLD);
-        }
-        text.push(seg(format!(" {dsc}"), ds));
-    }
-    segs.extend(clip(&text, avail));
-    if let Some(f) = footer {
-        let fc = match o.footer_color {
-            Some(c) if !active => c,
-            _ => secondary,
-        };
-        let used: usize = segs.iter().map(|s| s.width()).sum();
-        segs.push(pad(row_right.saturating_sub(used + footer_w)));
-        segs.push(seg(f, fg(fc)));
-    }
-    let mut line = SLine::new(segs).on_click(Some(Click::Custom(format!(
-        "opt:{}",
-        cx.vis.iter().position(|x| *x == i).unwrap_or(0)
-    ))));
-    if active {
-        let bgc = o.bg.unwrap_or(t.background.action.primary.focused);
-        let mut ss: Vec<Seg> = line.segs.iter().skip(1).cloned().collect();
-        let used: usize = ss.iter().map(|s| s.width()).sum();
-        ss.push(pad(w.saturating_sub(used + 2)));
-        let ss: Vec<Seg> = ss
-            .into_iter()
-            .map(|s| Seg::new(s.text, s.style.bg(bgc.tui())))
-            .collect();
-        line.segs = std::iter::once(pad(1)).chain(ss).collect();
-    }
-    rows.push((line, Some(i)));
-    for dline in &o.details {
-        rows.push((
-            SLine::new(vec![
-                pad(li),
-                seg(
-                    locale::truncate_middle(dline, cx.details_w),
-                    fg(t.text.muted),
-                ),
-            ]),
-            None,
-        ));
-    }
-}
-
-/// Scrolls `sel` to keep the selected row visible and appends the rows within the list height.
-fn window_rows(
-    sel: &mut Select,
-    rows: Vec<(SLine, Option<usize>)>,
-    selected_opt: Option<usize>,
-    term_h: usize,
-    out: &mut Vec<SLine>,
-) {
-    let list_h = rows.len().min((term_h / 2).saturating_sub(6).max(1));
-    // Keep the selected row visible with minimal scrolling.
-    let sel_row = rows
-        .iter()
-        .position(|(_, i)| *i == selected_opt && i.is_some())
-        .unwrap_or(0);
-    if std::mem::take(&mut sel.center) {
-        // `scrollToSelection(true)`: the selected row goes to the middle of the list.
-        sel.scroll = sel_row.saturating_sub(list_h / 2);
-    } else if sel.selected == 0 {
-        sel.scroll = 0;
-    }
-    if sel_row < sel.scroll {
-        sel.scroll = sel_row;
-    }
-    if sel_row >= sel.scroll + list_h {
-        sel.scroll = sel_row + 1 - list_h;
-    }
-    sel.scroll = sel.scroll.min(rows.len().saturating_sub(list_h));
-    out.extend(
-        rows.into_iter()
-            .skip(sel.scroll)
-            .take(list_h)
-            .map(|(l, _)| l),
-    );
-}
+mod part1;
+use part1::*;

@@ -184,6 +184,16 @@ impl App {
     /// Purpose-specific keys of text dialogs (`Outcome::Key`).
     fn dialog_key(&mut self, purpose: &str, key: &str, d: &dialog::Dialog) {
         match (purpose, key) {
+            ("session-media" | "prompt-media", "seek-back" | "seek-forward") => {
+                let delta_ms: i64 = if key == "seek-back" { -5_000 } else { 5_000 };
+                let target = self.media_viewer_mut().map(|viewer| {
+                    let base = viewer.seek_throttle.pending().unwrap_or(viewer.position_ms);
+                    (base as i64).saturating_add(delta_ms).max(0) as u64
+                });
+                if let Some(target) = target {
+                    self.seek_push(target);
+                }
+            }
             ("session-media" | "prompt-media", "copy-media-path") => {
                 if let Some(Body::Media(viewer)) = self.dialogs.last().map(|dialog| &dialog.body)
                     && let Some(item) = viewer.items.get(viewer.index)

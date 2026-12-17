@@ -44,6 +44,10 @@ sha2.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# JavaScriptCore is an Apple framework: the jsc_backend code is macOS-gated, so the
+# dependency must not even build on Linux/Windows (objc2-javascript-core fails there).
+[target.'cfg(target_os = "macos")'.dependencies]
 objc2-javascript-core = { version = "0.3.2", default-features = false, features = ["JSBase", "JSContextRef", "JSObjectRef", "JSStringRef", "JSValueRef"], optional = true }
 
 [dev-dependencies]

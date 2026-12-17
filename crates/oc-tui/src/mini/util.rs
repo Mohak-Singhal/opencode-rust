@@ -1,8 +1,4 @@
-//! Small ports of shared upstream helpers used by mini: `util/path-format.ts`, `util/tool-display.ts`,
-//! `util/filetype.ts`, `prompt/parse.ts`, `prompt/display.ts`, `ui/select-controller.ts`.
-
 use serde_json::{Map, Value};
-
 /// `os.homedir()`: `$HOME`, or `%USERPROFILE%` on Windows.
 pub fn home_dir() -> String {
     let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
@@ -15,13 +11,11 @@ pub fn home_dir() -> String {
                 .unwrap_or_default()
         })
 }
-
 fn windows_path(input: &str) -> bool {
     let b = input.as_bytes();
     (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
         || input.starts_with("\\\\")
 }
-
 /// `path.posix.normalize` of an absolute or relative path (no trailing slash except root).
 fn normalize(path: &str) -> String {
     let absolute = path.starts_with('/');
@@ -48,7 +42,6 @@ fn normalize(path: &str) -> String {
         joined
     }
 }
-
 /// `path.posix.resolve(base, input)`.
 pub fn resolve(base: &str, input: &str) -> String {
     if input.starts_with('/') {
@@ -57,7 +50,6 @@ pub fn resolve(base: &str, input: &str) -> String {
         normalize(&format!("{base}/{input}"))
     }
 }
-
 /// `path.posix.relative(from, to)` for absolute paths.
 pub fn relative(from: &str, to: &str) -> String {
     let from = normalize(from);
@@ -72,7 +64,6 @@ pub fn relative(from: &str, to: &str) -> String {
     out.extend(&t[common..]);
     out.join("/")
 }
-
 /// The subset of Node's `path.win32` that `path-format.ts` uses, for Windows paths (`C:\dir`, `\\server\share`).
 mod win32 {
     fn is_separator(c: char) -> bool {
@@ -163,7 +154,6 @@ mod win32 {
         out.join("\\")
     }
 }
-
 /// `abbreviateHome(input, home)`.
 pub fn abbreviate_home(input: &str, home: &str) -> String {
     if home.is_empty() {
@@ -189,7 +179,6 @@ pub fn abbreviate_home(input: &str, home: &str) -> String {
     }
     format!("~/{}", rel.split(sep).collect::<Vec<_>>().join("/"))
 }
-
 /// `formatPath(input, {base, home, forwardSlashes: true})`.
 pub fn format_path(input: Option<&str>, base: &str, home: Option<&str>) -> String {
     let Some(input) = input.filter(|s| !s.is_empty()) else {
@@ -232,13 +221,11 @@ pub fn format_path(input: Option<&str>, base: &str, home: Option<&str>) -> Strin
     };
     formatted.replace('\\', "/")
 }
-
 pub fn cwd() -> String {
     std::env::current_dir()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "/".into())
 }
-
 /// `canonicalToolName`.
 pub fn canonical_tool_name(name: &str) -> &str {
     match name {
@@ -248,12 +235,10 @@ pub fn canonical_tool_name(name: &str) -> &str {
         n => n,
     }
 }
-
 /// `finiteNumber`.
 pub fn finite_number(v: Option<&Value>) -> Option<f64> {
     v.and_then(|v| v.as_f64()).filter(|n| n.is_finite())
 }
-
 /// JS `String(value)` for primitives.
 pub fn js_string(v: &Value) -> String {
     match v {
@@ -267,7 +252,6 @@ pub fn js_string(v: &Value) -> String {
         other => other.to_string(),
     }
 }
-
 /// `primitiveInputSummary(input, omit)`: `[key=value, ...]`.
 pub fn primitive_input_summary(input: &Map<String, Value>, omit: &[&str]) -> String {
     let entries: Vec<String> = input
@@ -284,7 +268,6 @@ pub fn primitive_input_summary(input: &Map<String, Value>, omit: &[&str]) -> Str
         format!("[{}]", entries.join(", "))
     }
 }
-
 /// `webSearchProviderName`.
 pub fn web_search_provider_name(provider: Option<&Value>) -> String {
     let Some(p) = provider.and_then(|p| p.as_str()).filter(|p| !p.is_empty()) else {
@@ -297,7 +280,6 @@ pub fn web_search_provider_name(provider: Option<&Value>) -> String {
     let first = c.next().expect("p is non-empty (filtered above)");
     format!("{}{}", first.to_uppercase(), c.as_str())
 }
-
 /// `webSearchProviderLabel`.
 pub fn web_search_provider_label(provider: Option<&Value>) -> String {
     let name = web_search_provider_name(provider);
@@ -307,7 +289,6 @@ pub fn web_search_provider_label(provider: Option<&Value>) -> String {
         format!("Web Search via {name}")
     }
 }
-
 /// `dict(v)`.
 pub fn dict(v: Option<&Value>) -> Map<String, Value> {
     match v {
@@ -315,12 +296,10 @@ pub fn dict(v: Option<&Value>) -> Map<String, Value> {
         _ => Map::new(),
     }
 }
-
 /// `text(v)`.
 pub fn text(v: Option<&Value>) -> String {
     v.and_then(|v| v.as_str()).unwrap_or_default().to_string()
 }
-
 /// `path.extname`.
 pub fn extname(path: &str) -> &str {
     let base = path.rsplit('/').next().unwrap_or(path);
@@ -329,7 +308,6 @@ pub fn extname(path: &str) -> &str {
         Some(i) => &base[i..],
     }
 }
-
 /// `LANGUAGE_EXTENSIONS[ext]` (`util/filetype.ts`).
 pub fn language_extension(ext: &str) -> Option<&'static str> {
     Some(match ext {
@@ -460,10 +438,8 @@ pub fn language_extension(ext: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-
 /// `parseFileLineRange` / `stripFileLineRange`, shared with the full TUI.
 pub use crate::util::prompt_parse::{parse_file_line_range, strip_file_line_range};
-
 /// `parseSlashHead(text)`: `{name, arguments, end}` with `end` a UTF-16 index.
 pub struct SlashHead {
     pub name: String,
@@ -471,7 +447,6 @@ pub struct SlashHead {
     /// Byte index in the text where the name ends.
     pub end: usize,
 }
-
 pub fn parse_slash_head(text: &str) -> Option<SlashHead> {
     let rest = text.strip_prefix('/')?;
     match rest.find([' ', '\t', '\n']) {
@@ -491,11 +466,9 @@ pub fn parse_slash_head(text: &str) -> Option<SlashHead> {
         }
     }
 }
-
 fn js_ws(c: char) -> bool {
     c.is_whitespace() || c == '\u{feff}'
 }
-
 /// `mentionTriggerIndex(text)` (offset in edit units = chars here).
 pub fn mention_trigger_index(text: &str) -> Option<usize> {
     let index = text.rfind('@')?;
@@ -508,7 +481,6 @@ pub fn mention_trigger_index(text: &str) -> Option<usize> {
     }
     None
 }
-
 /// `slashTriggerIndex(text)`.
 pub fn slash_trigger_index(text: &str) -> Option<usize> {
     let mut search = text.len();
@@ -531,12 +503,10 @@ pub fn slash_trigger_index(text: &str) -> Option<usize> {
     }
     None
 }
-
 /// `reconcileSelection`.
 pub fn reconcile_selection(selected: i64, count: i64) -> i64 {
     (count - 1).min(selected).max(0)
 }
-
 /// `moveSelection` with the clamp policy.
 pub fn move_selection_clamp(selected: i64, count: i64, delta: i64) -> i64 {
     if count <= 0 {
@@ -544,11 +514,9 @@ pub fn move_selection_clamp(selected: i64, count: i64, delta: i64) -> i64 {
     }
     reconcile_selection(selected + delta, count)
 }
-
 fn max_offset(count: i64, limit: i64) -> i64 {
     (count - limit).max(0)
 }
-
 /// `revealSelectionOffset`.
 pub fn reveal_selection_offset(offset: i64, count: i64, limit: i64, selected: i64) -> i64 {
     let max = max_offset(count, limit);
@@ -560,7 +528,6 @@ pub fn reveal_selection_offset(offset: i64, count: i64, limit: i64, selected: i6
     }
     offset.min(max).max(0)
 }
-
 /// `moveSelectionOffset`.
 pub fn move_selection_offset(
     offset: i64,
@@ -579,7 +546,6 @@ pub fn move_selection_offset(
     }
     offset.min(max).max(0)
 }
-
 /// `Intl.NumberFormat("en-US", {style: "currency", currency: "USD"})`.
 pub fn money(v: f64) -> String {
     let neg = v < 0.0;
@@ -594,7 +560,6 @@ pub fn money(v: f64) -> String {
     }
     format!("{}${digits}{grouped}.{frac:02}", if neg { "-" } else { "" })
 }
-
 /// Drop leading graphemes covering `width` display cells.
 pub fn skip_width(s: &str, width: usize) -> String {
     use unicode_segmentation::UnicodeSegmentation;
@@ -609,107 +574,4 @@ pub fn skip_width(s: &str, width: usize) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn paths() {
-        assert_eq!(
-            format_path(Some("..cache/result.txt"), "/work/project", None),
-            "..cache/result.txt"
-        );
-        assert_eq!(
-            format_path(Some("../shared/result.txt"), "/work/project", None),
-            "/work/shared/result.txt"
-        );
-        assert_eq!(
-            format_path(Some("/work/project"), "/work/project", None),
-            "."
-        );
-        assert_eq!(
-            format_path(Some("/home/u/x/y"), "/home/u/p", Some("/home/u")),
-            "~/x/y"
-        );
-        assert_eq!(format_path(Some("src/a.ts"), "/w", None), "src/a.ts");
-    }
-
-    // `path-format.ts` with Windows bases goes through `path.win32` on every platform.
-    #[test]
-    fn windows_paths() {
-        assert_eq!(
-            format_path(Some(r"C:\work\project\src\a.ts"), r"C:\work\project", None),
-            "src/a.ts"
-        );
-        assert_eq!(
-            format_path(Some("src/a.ts"), r"C:\work\project", None),
-            "src/a.ts"
-        );
-        assert_eq!(
-            format_path(Some(r"c:\WORK\project"), r"C:\work\project", None),
-            "."
-        );
-        assert_eq!(
-            format_path(Some(r"..\shared\x.txt"), r"C:\work\project", None),
-            "C:/work/shared/x.txt"
-        );
-        assert_eq!(
-            format_path(Some(r"\top\x.txt"), r"C:\work\project", None),
-            "/top/x.txt"
-        );
-        assert_eq!(
-            format_path(Some(r"D:\other\x.txt"), r"C:\work\project", None),
-            "D:/other/x.txt"
-        );
-        assert_eq!(
-            format_path(
-                Some("C:/Users/u/outside/folder"),
-                r"C:\Users\u\project",
-                Some(r"C:\Users\u")
-            ),
-            "~/outside/folder"
-        );
-        assert_eq!(
-            format_path(Some(r"\\srv\share\a\b"), r"\\srv\share\a", None),
-            "b"
-        );
-        assert_eq!(format_path(Some(r"C:\x"), "/posix/base", None), "C:/x");
-        assert_eq!(abbreviate_home(r"C:\Users\u", r"C:\Users\u"), "~");
-        assert_eq!(
-            abbreviate_home(r"C:\Users\other", r"C:\Users\u"),
-            r"C:\Users\other"
-        );
-    }
-
-    #[test]
-    fn slash_heads() {
-        let h = parse_slash_head("/review now please").unwrap();
-        assert_eq!(
-            (h.name.as_str(), h.arguments.as_str(), h.end),
-            ("review", "now please", 7)
-        );
-        let h = parse_slash_head("/new").unwrap();
-        assert_eq!(
-            (h.name.as_str(), h.arguments.as_str(), h.end),
-            ("new", "", 4)
-        );
-        assert!(parse_slash_head("x").is_none());
-    }
-
-    #[test]
-    fn triggers() {
-        assert_eq!(mention_trigger_index("hi @fo"), Some(3));
-        assert_eq!(mention_trigger_index("a@b"), None);
-        assert_eq!(slash_trigger_index("/rev"), Some(0));
-        assert_eq!(slash_trigger_index("x /rev"), Some(2));
-        assert_eq!(slash_trigger_index("a/b"), None);
-        assert_eq!(slash_trigger_index("/a b"), None);
-    }
-
-    #[test]
-    fn currency() {
-        assert_eq!(money(0.0123), "$0.01");
-        assert_eq!(money(1234.5), "$1,234.50");
-    }
-}
+mod part1;

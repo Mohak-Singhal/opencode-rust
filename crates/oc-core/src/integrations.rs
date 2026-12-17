@@ -1,18 +1,3 @@
-//! Integration registrations of the built-in provider and web-search plugins
-//! (`core/src/plugin/provider/*.ts`, `core/src/plugin/websearch/*.ts`).
-//!
-//! Upstream these plugins edit the integration State after the models.dev plugin registered a `key` and an `env`
-//! method per provider, in plugin order (`core/src/plugin/internal.ts`). Methods occupy slots keyed by
-//! `type` (+ `id`), so an update keeps the slot's position: `key` and `env` stay first, OAuth and external
-//! methods follow in registration order. [`register`] replays the data part on every catalog build (right after
-//! the models.dev specs); the OAuth implementations are registered once, through [`register_oauth`].
-
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
-use serde_json::{Map, Value, json};
-
 use oc_ai::credentials::flows::chatgpt::SavedClientId;
 use oc_ai::credentials::flows::{
     ChatGptTokenSharing, CodexBrowser, CodexDevice, ConsoleDevice, CopilotDevice,
@@ -20,7 +5,10 @@ use oc_ai::credentials::flows::{
 };
 use oc_ai::credentials::http::FlowContext;
 use oc_ai::credentials::{EnvSource, Integrations, KvStore, Method};
-
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 /// Inputs the plugins read when they build their methods.
 pub struct Environment {
     /// Process environment.
@@ -39,7 +27,6 @@ pub struct Environment {
     /// skipped entirely when off, upstream test 9).
     pub litellm_enabled: bool,
 }
-
 impl Environment {
     fn var(&self, name: &str) -> Option<String> {
         (self.env)(name)
@@ -53,7 +40,6 @@ impl Environment {
         self.setting(provider, key).and_then(Value::as_str)
     }
 }
-
 /// `Global.Path.home`: `OPENCODE_TEST_HOME`, else the user's home directory.
 pub fn global_home() -> PathBuf {
     std::env::var_os("OPENCODE_TEST_HOME")
@@ -61,7 +47,6 @@ pub fn global_home() -> PathBuf {
         .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
         .unwrap_or_default()
 }
-
 /// `configuredSettings(id)` for every provider: `initial` settings overlaid with each configuration document's
 /// `providers[id].settings` (later documents win per key; `Provider.mergeOverlay`).
 pub fn settings(
@@ -87,7 +72,6 @@ pub fn settings(
     }
     out
 }
-
 /// `opencode.provider.google-ai-plan` registration (google-ai-plan.ts).
 fn register_google_ai_plan(integrations: &Integrations) {
     integrations.update("google-ai-plan", |r| r.name = "Google AI Ultra plan".into());
@@ -102,20 +86,17 @@ fn register_google_ai_plan(integrations: &Integrations) {
         });
     integrations.register_method("google", key(Some("Gemini API key"), form));
 }
-
 fn key(label: Option<&str>, form: Option<Vec<Value>>) -> Method {
     Method::Key {
         label: label.map(str::to_string),
         form,
     }
 }
-
 fn env(names: &[&str]) -> Method {
     Method::Env {
         names: names.iter().map(|n| n.to_string()).collect(),
     }
 }
-
 /// Data registrations of the provider and web-search plugins, in plugin order. Idempotent.
 pub fn register(integrations: &Integrations, environment: &Environment) {
     // opencode.provider.amazon.bedrock (amazon-bedrock.ts:48-83)
@@ -170,7 +151,6 @@ pub fn register(integrations: &Integrations, environment: &Environment) {
     // opencode.websearch.* (websearch/{exa,firecrawl,parallel,tavily,tinyfish}.ts), `WebSearchPlugins` order.
     register_websearch(integrations);
 }
-
 /// opencode.provider.amazon.bedrock (amazon-bedrock.ts:48-83)
 fn register_bedrock(integrations: &Integrations, environment: &Environment) {
     let profiles = aws_profiles(environment);
@@ -201,7 +181,6 @@ fn register_bedrock(integrations: &Integrations, environment: &Environment) {
         },
     );
 }
-
 /// opencode.provider.azure (azure.ts:139-188)
 fn register_azure(integrations: &Integrations, environment: &Environment) {
     let azure_resource = azure_resource_configured(environment);
@@ -228,7 +207,6 @@ fn register_azure(integrations: &Integrations, environment: &Environment) {
         integrations.register_method("azure", azure_cli_method(azure_resource));
     }
 }
-
 /// opencode.provider.cloudflare.ai.gateway (cloudflare-ai-gateway.ts:29-48)
 fn register_cloudflare_gateway(integrations: &Integrations, environment: &Environment) {
     let gateway = "cloudflare-ai-gateway";
@@ -276,7 +254,6 @@ fn register_cloudflare_gateway(integrations: &Integrations, environment: &Enviro
         ),
     );
 }
-
 /// opencode.provider.cloudflare.workers.ai (cloudflare-workers-ai.ts:13-38)
 fn register_cloudflare_workers(integrations: &Integrations, environment: &Environment) {
     let workers = "cloudflare-workers-ai";
@@ -307,7 +284,6 @@ fn register_cloudflare_workers(integrations: &Integrations, environment: &Enviro
     );
     integrations.register_method(workers, key(Some("API key"), workers_form));
 }
-
 /// opencode.provider.google.vertex (google-vertex.ts:116-160)
 /// `opencode.provider.litellm`: OAuth impl first (so slot order is
 /// oauth, key, env), then the key and env methods. The baseURL form is
@@ -339,7 +315,6 @@ fn register_litellm(integrations: &Integrations, environment: &Environment) {
     );
     integrations.register_method("litellm", env(litellm::KEY_ENV));
 }
-
 fn register_vertex(integrations: &Integrations, environment: &Environment) {
     let (projects, locations) = vertex_choices(environment);
     let mut project = json!({
@@ -394,7 +369,6 @@ fn register_vertex(integrations: &Integrations, environment: &Environment) {
         },
     );
 }
-
 /// opencode.provider.snowflake.cortex (snowflake-cortex.ts:82-91)
 fn register_snowflake(integrations: &Integrations) {
     integrations.register_method(
@@ -415,7 +389,6 @@ fn register_snowflake(integrations: &Integrations) {
         env(&["SNOWFLAKE_CORTEX_TOKEN", "SNOWFLAKE_CORTEX_PAT"]),
     );
 }
-
 /// opencode.websearch.* (websearch/{exa,firecrawl,parallel,tavily,tinyfish}.ts), `WebSearchPlugins` order.
 fn register_websearch(integrations: &Integrations) {
     for (id, name, var) in [
@@ -430,7 +403,6 @@ fn register_websearch(integrations: &Integrations) {
         integrations.register_method(id, env(&[var]));
     }
 }
-
 /// `configuredResource` (azure.ts:135, `resolveResourceName` at :532): a non-blank configured
 /// `resourceName`, else `AZURE_RESOURCE_NAME ?? AZURE_COGNITIVE_SERVICES_RESOURCE_NAME` (an empty
 /// `AZURE_RESOURCE_NAME` wins and counts as none), or a configured `baseURL` string.
@@ -447,7 +419,6 @@ pub fn azure_resource_configured(environment: &Environment) -> bool {
             .setting("azure", "baseURL")
             .is_some_and(Value::is_string)
 }
-
 /// The `azure-cli` external method (azure.ts:146-166). The resource field is free text.
 pub fn azure_cli_method(configured_resource: bool) -> Method {
     Method::External {
@@ -466,10 +437,8 @@ pub fn azure_cli_method(configured_resource: bool) -> Method {
         }),
     }
 }
-
 /// `resourcePattern` (azure.ts).
 pub const AZURE_RESOURCE_PATTERN: &str = "^[a-zA-Z0-9][a-zA-Z0-9-]*$";
-
 /// What the OAuth flows need.
 pub struct OAuthDeps {
     pub ctx: FlowContext,
@@ -481,7 +450,6 @@ pub struct OAuthDeps {
     /// `metadata.clientID` of the active ChatGPT token-sharing credential.
     pub chatgpt_client_id: SavedClientId,
 }
-
 /// OAuth method implementations of the provider plugins, in plugin order (internal.ts `ProviderPlugins`). Run once,
 /// after the first [`register`], so OAuth slots follow `key`/`env`.
 pub fn register_oauth(integrations: &Integrations, deps: OAuthDeps) {
@@ -515,7 +483,6 @@ pub fn register_oauth(integrations: &Integrations, deps: OAuthDeps) {
     // opencode.provider.xai (xai.ts:95)
     integrations.register_oauth(Arc::new(XaiDevice::new(ctx)));
 }
-
 /// Profile names from the AWS config and credentials files (amazon-bedrock.ts:26-47): sorted, deduplicated.
 fn aws_profiles(environment: &Environment) -> Vec<String> {
     let files = [
@@ -558,113 +525,7 @@ fn aws_profiles(environment: &Environment) -> Vec<String> {
     out.sort();
     out
 }
-
-/// Projects and locations offered by the Google Cloud credentials form (google-vertex.ts:58-100).
-fn vertex_choices(environment: &Environment) -> (Vec<String>, Vec<String>) {
-    let home = &environment.home;
-    let gcloud = match environment.var("CLOUDSDK_CONFIG").filter(|v| !v.is_empty()) {
-        Some(v) if v == "~" => home.clone(),
-        Some(v) if v.starts_with("~/") => home.join(&v[2..]),
-        Some(v) => PathBuf::from(v),
-        None => home.join(".config").join("gcloud"),
-    };
-    let read = |p: &Path| std::fs::read_to_string(p).ok();
-    let active = format!(
-        "config_{}",
-        read(&gcloud.join("active_config"))
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "default".into())
-    );
-    let mut configs: Vec<String> = std::fs::read_dir(gcloud.join("configurations"))
-        .map(|d| {
-            d.filter_map(|e| e.ok()?.file_name().into_string().ok())
-                .filter(|n| n.starts_with("config_"))
-                .collect()
-        })
-        .unwrap_or_default();
-    configs.sort_by(|a, b| {
-        (b == &active)
-            .cmp(&(a == &active))
-            .then_with(|| oc_schema::collate::locale_compare(a, b))
-    });
-    let contents: Vec<String> = configs
-        .iter()
-        .filter_map(|n| read(&gcloud.join("configurations").join(n)))
-        .collect();
-    let adc = read(&gcloud.join("application_default_credentials.json"))
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| {
-            v.get("quota_project_id")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
-    let configured_project = environment
-        .setting_str("google-vertex", "project")
-        .map(str::to_string)
-        .or_else(|| {
-            [
-                "GOOGLE_VERTEX_PROJECT",
-                "GOOGLE_CLOUD_PROJECT",
-                "GCP_PROJECT",
-                "GCLOUD_PROJECT",
-            ]
-            .iter()
-            .find_map(|n| environment.var(n))
-        });
-    let configured_location = environment
-        .setting_str("google-vertex", "location")
-        .map(str::to_string)
-        .or_else(|| {
-            [
-                "GOOGLE_VERTEX_LOCATION",
-                "GOOGLE_CLOUD_LOCATION",
-                "VERTEX_LOCATION",
-            ]
-            .iter()
-            .find_map(|n| environment.var(n))
-        });
-    let first_match = |content: &str, key: &str| -> Vec<String> {
-        content
-            .lines()
-            .filter_map(|line| {
-                let rest = line.strip_prefix(key)?;
-                let value = rest.trim_start().strip_prefix('=')?.trim_start();
-                value.split_whitespace().next().map(str::to_string)
-            })
-            .collect()
-    };
-    let mut projects: Vec<String> = vec![];
-    let push = |list: &mut Vec<String>, value: Option<String>| {
-        if let Some(v) = value.filter(|v| !v.is_empty())
-            && !list.contains(&v)
-        {
-            list.push(v);
-        }
-    };
-    push(&mut projects, configured_project);
-    for content in &contents {
-        push(
-            &mut projects,
-            first_match(content, "project").into_iter().next(),
-        );
-    }
-    push(&mut projects, adc);
-    let mut locations: Vec<String> = vec![];
-    push(
-        &mut locations,
-        Some(configured_location.unwrap_or_else(|| "global".into())),
-    );
-    for l in ["global", "us", "eu"] {
-        push(&mut locations, Some(l.into()));
-    }
-    for content in &contents {
-        for region in first_match(content, "region") {
-            push(&mut locations, Some(region));
-        }
-    }
-    (projects, locations)
-}
-
+mod split1;
 #[cfg(test)]
 mod tests;
+pub(crate) use split1::vertex_choices;

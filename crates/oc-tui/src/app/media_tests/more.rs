@@ -1,0 +1,516 @@
+use super::*;
+
+#[test]
+fn session_media_command_opens_navigable_pip_gallery() {
+    let mut a = app();
+    let sid = session(&mut a);
+    let media: crate::api::types::Message = serde_json::from_value(json!({
+        "id":"media-message", "type":"user", "files":[
+            {"name":"still.png","mime":"image/png","uri":"data:image/png;base64,AA=="},
+            {"name":"clip.mp4","mime":"video/mp4","uri":"data:video/mp4;base64,AA=="}
+        ]
+    }))
+    .unwrap();
+    a.store.messages.get_mut(&sid).unwrap().push(media);
+    assert!(a.run_command("session.media.view", None));
+    // Upstream opens the gallery at the newest item (`viewer_media` with no target).
+    assert!(
+        matches!(a.dialogs.last().map(|d| &d.body), Some(crate::ui::dialog::Body::Media(viewer)) if viewer.items.len() == 2 && viewer.index == 1)
+    );
+    a.on_key(Stroke::key("left"));
+    assert!(
+        matches!(a.dialogs.last().map(|d| &d.body), Some(crate::ui::dialog::Body::Media(viewer)) if viewer.index == 0)
+    );
+    a.on_key(Stroke::key("p"));
+    assert!(a.dialogs.is_empty());
+    assert!(
+        a.pip_media
+            .as_ref()
+            .is_some_and(|viewer| viewer.pip && viewer.index == 0)
+    );
+}
+
+#[test]
+fn pip_commands_preserve_playback_expand_and_bound_placement() {
+    let mut a = app();
+    let sid = session(&mut a);
+    let media: crate::api::types::Message = serde_json::from_value(json!({
+        "id":"video-message", "type":"user", "files":[
+            {"name":"clip.mp4","mime":"video/mp4","uri":"data:video/mp4;base64,AA=="}
+        ]
+    }))
+    .unwrap();
+    a.store.messages.get_mut(&sid).unwrap().push(media);
+    assert!(a.run_command("session.media.view", None));
+    if let Some(crate::ui::dialog::Body::Media(viewer)) = a.dialogs.last_mut().map(|d| &mut d.body)
+    {
+        viewer.playing = true;
+        viewer.position_ms = 4_250;
+        viewer.looping = true;
+        viewer.toggle_pip();
+    } else {
+        panic!("media viewer should be open");
+    }
+    a.close_dialog();
+    assert!(
+        a.pip_media
+            .as_ref()
+            .is_some_and(|viewer| viewer.playing && viewer.position_ms == 4_250)
+    );
+    assert!(a.run_command("media.pip.move.right", None));
+    assert_eq!(a.pip_media.as_ref().unwrap().pip_x, 2);
+    assert!(a.run_command("media.pip.toggle", None));
+    assert!(!a.pip_media.as_ref().unwrap().playing);
+    assert!(a.run_command("media.pip.expand", None));
+    assert!(a.pip_media.is_none());
+    assert!(
+        matches!(a.dialogs.last().map(|d| &d.body), Some(crate::ui::dialog::Body::Media(viewer)) if viewer.position_ms == 4_250 && viewer.looping && !viewer.playing)
+    );
+    // Muted/volume ride along too (upstream settings round-trip).
+    a.close_dialog();
+    assert!(a.run_command("session.media.view", None));
+    if let Some(crate::ui::dialog::Body::Media(viewer)) = a.dialogs.last_mut().map(|d| &mut d.body)
+    {
+        viewer.muted = true;
+        viewer.volume = 40;
+        viewer.toggle_pip();
+    }
+    a.close_dialog();
+    assert!(a.run_command("media.pip.expand", None));
+    assert!(
+        matches!(a.dialogs.last().map(|d| &d.body), Some(crate::ui::dialog::Body::Media(viewer)) if viewer.muted && viewer.volume == 40),
+        "muted/volume preserved through PiP expand"
+    );
+}
+
+#[test]
+fn pip_can_be_dragged_with_terminal_mouse_events() {
+    let mut a = app();
+    a.pip_media = Some(crate::app::media::MediaViewer::new(
+        vec![crate::app::media::MediaItem {
+            id: "drag-video".into(),
+            kind: crate::app::media::MediaKind::Video,
+            mime: "video/mp4".into(),
+            uri: "data:video/mp4;base64,AA==".into(),
+            name: Some("clip.mp4".into()),
+            path: None,
+            source: None,
+            directory: None,
+        }],
+        0,
+    ));
+    a.pip_rect = Some(ratatui::layout::Rect::new(10, 10, 20, 8));
+    let event = |kind, column, row| MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    a.on_mouse(event(MouseEventKind::Down(MouseButton::Left), 14, 12));
+    a.on_mouse(event(MouseEventKind::Drag(MouseButton::Left), 19, 14));
+    assert_eq!(
+        (
+            a.pip_media.as_ref().unwrap().pip_x,
+            a.pip_media.as_ref().unwrap().pip_y
+        ),
+        (5, 2)
+    );
+    a.on_mouse(event(MouseEventKind::Up(MouseButton::Left), 19, 14));
+    assert!(a.pip_drag_origin.is_none());
+}
+
+#[tokio::test]
+async fn missing_ffplay_shows_a_visible_audio_warning() {
+    let mut a = app();
+    a.media_audio = crate::app::media::MediaAudio::with_binary(
+        std::env::temp_dir()
+            .join("definitely-missing-ffplay")
+            .into_os_string(),
+    );
+    let mut viewer = crate::app::media::MediaViewer::new(
+        vec![crate::app::media::MediaItem {
+            id: "audio-failure".into(),
+            kind: crate::app::media::MediaKind::Video,
+            mime: "video/mp4".into(),
+            uri: "data:video/mp4;base64,AA==".into(),
+            name: Some("clip.mp4".into()),
+            path: None,
+            source: None,
+            directory: None,
+        }],
+        0,
+    );
+    viewer.playing = true;
+    a.pip_media = Some(viewer);
+    a.reconcile_media_audio();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    a.reconcile_media_audio();
+    assert!(
+        a.toast
+            .as_ref()
+            .is_some_and(|toast| toast.message.contains("Audio playback unavailable"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_transcript_reads_with_media_refs_and_undo_loads_a_refs_bytes_before_rewinding() {
+    let (mut a, mut rx, log) = flow(routes(image)).await;
+    let sid = with_shot(&mut a, 1);
+    a.fetch_messages(&sid);
+    a.fetch_pending(&sid);
+    drive_until(&mut a, &mut rx, 3000, |_| log.calls().len() >= 2).await;
+    assert_eq!(
+        log.capability("GET /api/session/ses_test/message "),
+        Some(Some("experimental-media-uri".into()))
+    );
+    assert_eq!(
+        log.capability("GET /api/session/ses_test/inbox "),
+        Some(Some("experimental-media-uri".into()))
+    );
+    // Mini mode and other readers keep inline bytes.
+    a.client.messages(&sid, 10, None).await.unwrap();
+    assert_eq!(log.0.lock().unwrap().last().unwrap().1, None);
+    log.0.lock().unwrap().clear();
+    a.store.messages.insert(
+        sid.clone(),
+        vec![Message::from_value(shot("msg_shot", 1)).unwrap()],
+    );
+
+    a.run_command("session.undo", None);
+    drive_until(&mut a, &mut rx, 3000, |a| {
+        a.editor.text.contains("What is in")
+    })
+    .await;
+    let calls = log.calls();
+    assert_eq!(
+        calls.first().map(String::as_str),
+        Some(format!("GET /api/experimental/media/{HASH} 200").as_str())
+    );
+    assert_eq!(
+        calls.last().map(String::as_str),
+        Some("POST /api/session/ses_test/revert/stage 200")
+    );
+    assert_eq!(
+        a.editor
+            .info()
+            .files
+            .iter()
+            .map(|f| f["uri"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>(),
+        [png_uri()]
+    );
+    // A hash names its bytes: the next restore reads nothing.
+    assert!(a.media.peek(&format!("media:{HASH}")).is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn undo_goes_ahead_without_an_image_the_server_no_longer_has() {
+    let (mut a, mut rx, log) = flow(routes(gone)).await;
+    with_shot(&mut a, 1);
+    a.run_command("session.undo", None);
+    drive_until(&mut a, &mut rx, 3000, |a| {
+        a.editor.text.contains("What is in")
+    })
+    .await;
+    let toast = a.toast.clone().unwrap();
+    assert_eq!(
+        (toast.variant.as_str(), toast.message.as_str()),
+        (
+            "warning",
+            "An image in this message is no longer stored, so it can't be restored"
+        )
+    );
+    assert!(a.editor.info().files.is_empty());
+    assert_eq!(
+        log.calls().last().map(String::as_str),
+        Some("POST /api/session/ses_test/revert/stage 200")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn several_missing_images_are_counted() {
+    let (mut a, mut rx, _) = flow(routes(gone)).await;
+    with_shot(&mut a, 2);
+    a.run_command("session.undo", None);
+    drive_until(&mut a, &mut rx, 3000, |a| {
+        a.editor.text.contains("What is in")
+    })
+    .await;
+    assert_eq!(
+        a.toast.clone().unwrap().message,
+        "2 images in this message are no longer stored, so they can't be restored"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn undo_keeps_the_message_when_an_image_read_fails_for_another_reason() {
+    let (mut a, mut rx, log) = flow(routes(unavailable)).await;
+    with_shot(&mut a, 1);
+    a.run_command("session.undo", None);
+    drive_until(&mut a, &mut rx, 3000, |a| a.toast.is_some()).await;
+    settle(&mut a, &mut rx).await;
+    assert_eq!(
+        log.calls(),
+        [format!("GET /api/experimental/media/{HASH} 503")]
+    );
+    let toast = a.toast.clone().unwrap();
+    assert_eq!(
+        (
+            toast.variant.as_str(),
+            toast.message.as_str(),
+            toast.duration
+        ),
+        ("error", "unavailable", 5000)
+    );
+    assert_eq!(a.editor.text, "");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_undo_reads_media_before_cancelling() {
+    for (media, files) in [(image as fn() -> Reply, 1), (gone, 0)] {
+        let (mut a, mut rx, log) = flow(routes(media)).await;
+        let sid = session(&mut a);
+        let mut payload = shot("msg_queued", 1);
+        payload
+            .as_object_mut()
+            .unwrap()
+            .retain(|k, _| matches!(k.as_str(), "text" | "files"));
+        a.store.admit_local(InboxItem {
+            id: "msg_queued".into(),
+            session_id: sid,
+            kind: "user".into(),
+            payload,
+            delivery: "queue".into(),
+            time: MessageTime {
+                created: 4,
+                ..Default::default()
+            },
+        });
+        a.undo_queued("msg_queued");
+        drive_until(&mut a, &mut rx, 3000, |a| {
+            a.editor.text.contains("What is in")
+        })
+        .await;
+        let status = if files == 1 { 200 } else { 404 };
+        assert_eq!(
+            log.calls(),
+            [
+                format!("GET /api/experimental/media/{HASH} {status}"),
+                "DELETE /api/session/ses_test/inbox/msg_queued 204".into()
+            ]
+        );
+        assert_eq!(a.editor.info().files.len(), files);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_undo_whose_read_fails_cancels_nothing() {
+    let (mut a, mut rx, log) = flow(routes(unavailable)).await;
+    let sid = session(&mut a);
+    let mut payload = shot("msg_queued", 1);
+    payload
+        .as_object_mut()
+        .unwrap()
+        .retain(|k, _| matches!(k.as_str(), "text" | "files"));
+    a.store.admit_local(InboxItem {
+        id: "msg_queued".into(),
+        session_id: sid,
+        kind: "user".into(),
+        payload,
+        delivery: "queue".into(),
+        time: MessageTime {
+            created: 4,
+            ..Default::default()
+        },
+    });
+    a.undo_queued("msg_queued");
+    drive_until(&mut a, &mut rx, 3000, |a| a.toast.is_some()).await;
+    settle(&mut a, &mut rx).await;
+    assert_eq!(
+        log.calls(),
+        [format!("GET /api/experimental/media/{HASH} 503")]
+    );
+    let toast = a.toast.clone().unwrap();
+    assert_eq!(
+        (toast.title.as_deref(), toast.message.as_str()),
+        (Some("Failed to undo pending prompt"), "unavailable")
+    );
+    assert!(a.pending_actions.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revert_reads_media_first() {
+    // Gone: the revert goes ahead with a warning.
+    let (mut a, mut rx, log) = flow(routes(gone)).await;
+    let sid = with_shot(&mut a, 1);
+    a.revert_message(&sid, "msg_shot");
+    drive_until(&mut a, &mut rx, 3000, |a| {
+        a.editor.text.contains("What is in")
+    })
+    .await;
+    assert_eq!(
+        log.calls(),
+        [
+            format!("GET /api/experimental/media/{HASH} 404"),
+            "POST /api/session/ses_test/revert/stage 200".into()
+        ]
+    );
+    assert!(
+        a.toast
+            .clone()
+            .unwrap()
+            .message
+            .contains("no longer stored")
+    );
+    // Unavailable: nothing is reverted.
+    let (mut a, mut rx, log) = flow(routes(unavailable)).await;
+    let sid = with_shot(&mut a, 1);
+    a.revert_message(&sid, "msg_shot");
+    drive_until(&mut a, &mut rx, 3000, |a| a.toast.is_some()).await;
+    settle(&mut a, &mut rx).await;
+    assert_eq!(
+        log.calls(),
+        [format!("GET /api/experimental/media/{HASH} 503")]
+    );
+    assert_eq!(a.editor.text, "");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forking_from_a_prompt_whose_image_is_gone_does_not_fork() {
+    let (mut a, mut rx, log) = flow(routes(gone)).await;
+    let sid = with_shot(&mut a, 1);
+    a.fork(&sid, Some("msg_shot".into()));
+    drive_until(&mut a, &mut rx, 3000, |a| a.toast.is_some()).await;
+    settle(&mut a, &mut rx).await;
+    assert_eq!(
+        log.calls(),
+        [format!("GET /api/experimental/media/{HASH} 404")]
+    );
+    let toast = a.toast.clone().unwrap();
+    assert_eq!(
+        (
+            toast.variant.as_str(),
+            toast.message.as_str(),
+            toast.duration
+        ),
+        ("error", "gone", 5000)
+    );
+    assert!(a.dialogs.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_opens_with_the_prompt_read_back() {
+    let (mut a, mut rx, log) = flow(routes(image)).await;
+    let sid = with_shot(&mut a, 1);
+    a.fork(&sid, Some("msg_shot".into()));
+    drive_until(&mut a, &mut rx, 3000, |a| {
+        a.session_id() == Some("ses_forked")
+    })
+    .await;
+    assert_eq!(
+        log.calls()[..2],
+        [
+            format!("GET /api/experimental/media/{HASH} 200"),
+            "POST /api/session/ses_test/fork 200".into()
+        ]
+    );
+    assert_eq!(a.editor.text, "What is in [Image 1]");
+    assert_eq!(
+        a.editor
+            .info()
+            .files
+            .iter()
+            .map(|f| f["uri"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>(),
+        [png_uri()]
+    );
+}
+
+/// Upstream cli-rs `the_pip_stays_on_screen_wherever_it_is_dragged`, ported: same invariants
+/// over randomized screens/aspects/drags (deterministic LCG in place of their seeded Rng).
+#[test]
+fn pip_size_and_place_stay_on_screen() {
+    let mut state: u64 = 19;
+    let mut below = |n: u64| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) % n.max(1)
+    };
+    let aspects = [16.0 / 9.0, 4.0 / 3.0, 1.0, 9.0 / 16.0, 21.0 / 9.0];
+    for _ in 0..20_000 {
+        let screen = (1 + below(240) as u16, 1 + below(90) as u16);
+        let aspect = aspects[below(aspects.len() as u64) as usize];
+        let cell_aspect = [2.0, 2.2, 1.8][below(3) as usize];
+        let (width, rows) = crate::app::media::pip_size(screen, aspect, cell_aspect);
+        assert!(
+            width <= screen.0.max(1) && width >= screen.0.min(24) && width <= 48,
+            "{width} in {screen:?}"
+        );
+        assert!(
+            rows >= 2 && rows <= (screen.1 / 2).max(2),
+            "{rows} in {screen:?}"
+        );
+        let moved = (below(3) > 0).then(|| (below(600) as i32 - 300, below(200) as i32 - 100));
+        let (left, top) = crate::app::media::pip_place(screen, (width, rows), moved);
+        if width <= screen.0 {
+            assert!(left + width <= screen.0, "{left}+{width} past {screen:?}");
+        }
+        if rows + 2 <= screen.1 {
+            assert!(top + rows + 2 <= screen.1, "{top}+{rows} past {screen:?}");
+        }
+        if let Some((x, y)) = moved {
+            let inside = |value: i32, low: i32, high: i32| low <= value && value <= high;
+            if inside(x, 0, i32::from(screen.0) - i32::from(width)) {
+                assert_eq!(
+                    i32::from(left),
+                    x,
+                    "a drag inside the screen moves it there"
+                );
+            }
+            if inside(y, 0, i32::from(screen.1) - i32::from(rows) - 2) {
+                assert_eq!(i32::from(top), y, "a drag inside the screen moves it there");
+            }
+        }
+    }
+}
+
+/// Upstream `a_press_on_a_pip_control_drags_nothing` (port form): the bottom chrome rows
+/// carrying the PiP controls do not start a drag.
+#[test]
+fn pip_control_row_press_does_not_drag() {
+    let mut a = app();
+    a.pip_media = Some(crate::app::media::MediaViewer::new(
+        vec![crate::app::media::MediaItem {
+            id: "drag-video".into(),
+            kind: crate::app::media::MediaKind::Video,
+            mime: "video/mp4".into(),
+            uri: "data:video/mp4;base64,AA==".into(),
+            name: Some("clip.mp4".into()),
+            path: None,
+            source: None,
+            directory: None,
+        }],
+        0,
+    ));
+    a.pip_rect = Some(ratatui::layout::Rect::new(10, 10, 20, 8));
+    let event = |kind, column, row| MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    // Bottom chrome row (row 17 of rect 10..18): press starts no drag.
+    a.on_mouse(event(MouseEventKind::Down(MouseButton::Left), 14, 17));
+    assert!(
+        a.pip_drag_origin.is_none(),
+        "control-row press must not drag"
+    );
+    a.on_mouse(event(MouseEventKind::Drag(MouseButton::Left), 20, 20));
+    assert_eq!(a.pip_media.as_ref().unwrap().pip_x, 0);
+    // Body press still drags.
+    a.on_mouse(event(MouseEventKind::Down(MouseButton::Left), 14, 12));
+    assert!(a.pip_drag_origin.is_some());
+    a.on_mouse(event(MouseEventKind::Up(MouseButton::Left), 14, 12));
+    assert!(a.pip_drag_origin.is_none());
+}

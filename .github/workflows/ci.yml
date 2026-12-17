@@ -43,6 +43,8 @@ jobs:
         run: python3 crates/oc-server/codegen/gen.py --check
       - name: Parity inventory
         run: node scripts/parity-inventory.mjs
+      - name: Check oc-codemode jsc-prototype feature
+        run: cargo check --locked -p oc-codemode --features jsc-prototype --all-targets
       - name: CodeMode worker dependencies (live Bun tests)
         working-directory: crates/oc-codemode/bun-worker
         run: bun install --frozen-lockfile

@@ -1,17 +1,12 @@
-//! Building and caching the model catalog for a location.
-
-use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
-
+use super::{HashWriter, LocationIntegrations, Models, method, release_freed_memory};
 use oc_ai::catalog;
 use oc_ai::catalog::{Access, Catalog, ConfigProviders};
 use oc_ai::credentials::Integrations;
 use oc_config::schema::Entry;
 use serde_json::Value;
-
-use super::{HashWriter, LocationIntegrations, Models, method, release_freed_memory};
-
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 impl Models {
     /// Build the location catalog (models.dev → data plugins → configured providers).
     pub async fn catalog(&self, entries: &[Entry]) -> anyhow::Result<Catalog> {
@@ -188,7 +183,6 @@ impl Models {
         build_location_catalog(&slot, &inputs, &access, plugins_host, key, integrations).await
     }
 }
-
 /// The config documents' `providers` sections, the integration documents' providers and the configured default
 /// model.
 fn config_documents(
@@ -245,7 +239,6 @@ fn config_documents(
     });
     (sections, integration_documents, default_model)
 }
-
 fn hash_config_documents(
     fingerprint: &mut DefaultHasher,
     sections: &[Value],
@@ -260,7 +253,6 @@ fn hash_config_documents(
     format!("{integration_documents:?}").hash(fingerprint);
     format!("{default_model:?}").hash(fingerprint);
 }
-
 /// Starts the location's claude-agent plugin and lists the providers its local model servers serve, removing the
 /// integration of each one discovered without the integration's connection.
 async fn start_location_provider_plugins(
@@ -298,7 +290,6 @@ async fn start_location_provider_plugins(
     }
     (claude, local)
 }
-
 /// The provider plugins' login settings and the Copilot login's base URL, from the integrations' stored
 /// credentials.
 async fn credential_logins(
@@ -318,7 +309,6 @@ async fn credential_logins(
     );
     (logins, copilot_login)
 }
-
 /// Names the integrations in `specs` and registers their sign-in methods.
 fn register_specs(integrations: &Integrations, specs: &[catalog::IntegrationSpec]) {
     for spec in specs {
@@ -330,7 +320,6 @@ fn register_specs(integrations: &Integrations, specs: &[catalog::IntegrationSpec
         }
     }
 }
-
 /// Each integration's connection keys, also hashed into the fingerprint.
 async fn integration_access(
     integrations: &Integrations,
@@ -352,17 +341,14 @@ async fn integration_access(
     }
     Ok(access)
 }
-
 fn copilot_revision(copilot: bool, host: &Arc<crate::plugins::Plugins>) -> u64 {
     if copilot { host.copilot.revision() } else { 0 }
 }
-
 fn litellm_revision(litellm: bool, host: &Arc<crate::plugins::Plugins>) -> u64 {
     if litellm { host.litellm.revision() } else { 0 }
 }
-
 /// Everything the catalog plugins of one build are made from.
-struct PluginInputs {
+pub(crate) struct PluginInputs {
     snapshots: Arc<Vec<catalog::models_dev::Snapshot>>,
     sections: Vec<Value>,
     integration_documents: Vec<catalog::config::IntegrationDocument>,
@@ -382,7 +368,6 @@ struct PluginInputs {
     caps_on: bool,
     litellm_on: bool,
 }
-
 impl PluginInputs {
     /// Hashes the inputs (with the plugin host's catalog state) into the catalog fingerprint.
     fn hash_into(&self, fingerprint: &mut DefaultHasher, plugin_state: Option<u64>) {
@@ -506,16 +491,14 @@ impl PluginInputs {
         plugins
     }
 }
-
 /// A location's cached catalog and the fingerprint of the inputs a build is keyed by.
-struct CatalogSlot<'s> {
+pub(crate) struct CatalogSlot<'s> {
     state: &'s LocationIntegrations,
     fingerprint: DefaultHasher,
     copilot: bool,
     litellm: bool,
     generation: u64,
 }
-
 impl CatalogSlot<'_> {
     /// The fingerprint finished with the Copilot plugin's state and revision.
     fn key(&self, copilot_revision: u64, litellm_revision: u64) -> u64 {
@@ -552,69 +535,5 @@ impl CatalogSlot<'_> {
         Ok(catalog)
     }
 }
-
-/// Builds a plugin location's catalog through the plugin host's `provider` and `model` transforms; the first
-/// build with the Copilot plugin enabled waits for its load and is redone when the load changed its state.
-async fn build_location_catalog(
-    slot: &CatalogSlot<'_>,
-    inputs: &PluginInputs,
-    access: &Access,
-    plugins_host: Arc<crate::plugins::Plugins>,
-    key: &str,
-    integrations: &Arc<Integrations>,
-) -> anyhow::Result<Catalog> {
-    let copilot = slot.copilot;
-    let litellm = slot.litellm;
-    let key = key.to_string();
-    let mut first = true;
-    loop {
-        let revision = (
-            copilot_revision(copilot, &plugins_host),
-            litellm_revision(litellm, &plugins_host),
-        );
-        let mut plugins = inputs.plugins(
-            copilot.then(|| plugins_host.copilot.state(&key)),
-            litellm.then(|| plugins_host.litellm.state(&key)),
-        );
-        let post = plugins.len() - 2;
-        let (p1, k1, p2, k2) = (
-            plugins_host.clone(),
-            key.clone(),
-            plugins_host.clone(),
-            key.clone(),
-        );
-        let catalog = Catalog::build_staged(
-            &mut plugins,
-            post,
-            access,
-            async move |records| p1.provider_records(&k1, records).await,
-            async move |models, default, records| {
-                p2.model_records(&k2, models, default, records).await
-            },
-        )
-        .await;
-        if !(copilot || litellm) || !first {
-            return slot.store(revision, catalog);
-        }
-        first = false;
-        // The plugins load when the location first needs them (upstream: on
-        // activation); the first build waits for those loads and is redone
-        // when either changed the state.
-        let mut changed = false;
-        if copilot {
-            let headers = catalog
-                .provider(catalog::copilot::PROVIDER_ID)
-                .and_then(|p| p.headers.clone());
-            changed |= plugins_host
-                .copilot
-                .register(&key, integrations, headers)
-                .await;
-        }
-        if litellm {
-            changed |= plugins_host.litellm.register(&key, integrations).await;
-        }
-        if !changed {
-            return slot.store(revision, catalog);
-        }
-    }
-}
+mod split1;
+pub(crate) use split1::build_location_catalog;
