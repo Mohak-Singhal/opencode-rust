@@ -197,8 +197,10 @@ pub fn job_info(job: oc_core::job::ListedJob) -> oc_server::generated::JobInfo {
             status,
             title,
             time,
+            progress: None,
             shell_id,
             command,
+            persistent: None,
         }
         .into(),
         JobRecovery::Subagent {
@@ -214,6 +216,7 @@ pub fn job_info(job: oc_core::job::ListedJob) -> oc_server::generated::JobInfo {
             status,
             title,
             time,
+            progress: None,
             child_session_id,
             agent,
             description,
@@ -226,6 +229,7 @@ pub fn job_info(job: oc_core::job::ListedJob) -> oc_server::generated::JobInfo {
             status,
             title,
             time,
+            progress: None,
         }
         .into(),
         JobRecovery::Image {
@@ -239,6 +243,7 @@ pub fn job_info(job: oc_core::job::ListedJob) -> oc_server::generated::JobInfo {
             status,
             title,
             time,
+            progress: None,
             path,
             model,
         }
@@ -252,6 +257,7 @@ pub fn job_info(job: oc_core::job::ListedJob) -> oc_server::generated::JobInfo {
             status,
             title,
             time,
+            progress: None,
             path,
         }
         .into(),

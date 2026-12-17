@@ -421,4 +421,35 @@ impl ExperimentalBackend for Engine {
     ) -> Result<Vec<MachineFileEntry>, ApiError> {
         self.experimental_machine_file_list_inherent(ctx, req).await
     }
+
+    async fn experimental_location_scratch(
+        &self,
+        ctx: &RequestContext,
+        _req: ExperimentalLocationScratchRequest,
+    ) -> Result<LocationPublicRef, ApiError> {
+        let loc = self.locations.get(&ctx.location.directory).await?;
+        if !oc_config::flag::enabled(&loc.location.entries, "no_project") {
+            return Err(ApiError::forbidden("No project is disabled"));
+        }
+        let dir = self
+            .app
+            .global
+            .data
+            .join("scratch")
+            .join(oc_schema::id::create(false, None));
+        let mut builder = tokio::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            builder.mode(0o700);
+        }
+        builder
+            .create(&dir)
+            .await
+            .map_err(|e| ApiError::defect(format!("Failed to create scratch directory: {e}")))?;
+        let canonical = tokio::fs::canonicalize(&dir).await.unwrap_or(dir);
+        Ok(LocationPublicRef {
+            directory: canonical.display().to_string(),
+        })
+    }
 }

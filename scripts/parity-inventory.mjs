@@ -44,7 +44,6 @@ collectRs("crates/oc-backend/src/", "crates/oc-backend/src/")
 const documentedGaps = new Set([
   "experimental_session_asset",
   "experimental_automation_update",
-  "experimental_location_scratch",
   "experimental_generate_speech",
   "experimental_generate_transcription",
 ])
