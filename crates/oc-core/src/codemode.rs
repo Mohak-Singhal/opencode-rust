@@ -153,11 +153,16 @@ fn node<'a>(root: &'a mut Node, path: &str) -> &'a mut Node {
     current
 }
 
-/// The CodeMode tool tree of a snapshot (core's `runtime()`): namespaces first, then tools at their qualified paths.
-fn entries(snapshot: &Snapshot) -> Vec<ToolEntry> {
+fn entries(snapshot: &Snapshot, include_direct: bool) -> Vec<ToolEntry> {
     let mut root = Node::default();
     for namespace in &snapshot.namespaces {
         node(&mut root, &namespace.name).namespace = Some(namespace.description.clone());
+    }
+    if include_direct {
+        for (name, tool) in &snapshot.direct {
+            node(&mut root, &qualified_name(tool.as_ref())).tool =
+                Some((name.clone(), tool.clone()));
+        }
     }
     for (name, tool) in &snapshot.codemode {
         node(&mut root, &qualified_name(tool.as_ref())).tool = Some((name.clone(), tool.clone()));
@@ -178,8 +183,6 @@ fn entries(snapshot: &Snapshot) -> Vec<ToolEntry> {
                 description: definition.description,
                 input: ToolSchema::Json(definition.input_schema),
                 freeform: definition.freeform.is_some(),
-                // Without a declared output the value is the joined text or null. JSON Schema, which Code Mode renders
-                // but does not check: a plugin may have renamed the call to a tool with another output (#64333).
                 output: Some(ToolSchema::Json(
                     definition
                         .output_schema
@@ -199,7 +202,6 @@ fn entries(snapshot: &Snapshot) -> Vec<ToolEntry> {
     out
 }
 
-// reason: each parameter is an independent input; a parameter struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 fn runtime(
     snapshot: &Snapshot,
@@ -210,11 +212,10 @@ fn runtime(
     opencode_fetch: Option<oc_codemode::web::ApiFetch>,
     bun: Option<Arc<dyn Extension>>,
     agents: Option<Arc<dyn Extension>>,
+    include_direct: bool,
 ) -> CodeMode {
     let (authorize, redirect) = checks.unzip();
     let client = Arc::new(oc_codemode::web::ReqwestClient::manual());
-    // A session's `opencode://` request: the local-only flag gates only the in-process router dispatch; the shell
-    // permission assertion still runs before either dispatch or the release/disabled refusal.
     let refusal = opencode_fetch
         .is_none()
         .then(|| oc_codemode::web::OPENCODE_DISABLED.to_string());
@@ -226,13 +227,11 @@ fn runtime(
         opencode_authorize,
         opencode_fetch,
     )];
-    // `codemode/path.ts` (2.3.1 #64476): with `full_codemode`, the host's `path` module, `resolve` and `relative`
-    // starting from the session's directory. Its calls show no progress rows (only `fetch`'s do).
     extensions.extend(path.map(oc_codemode::path::extension));
     extensions.extend(bun);
     extensions.extend(agents);
     let runtime = CodeMode::new(
-        entries(snapshot),
+        entries(snapshot, include_direct),
         host,
         extensions,
         ExecutionLimits::default(),
@@ -302,6 +301,7 @@ pub fn catalog_inventory(snapshot: &Snapshot) -> Vec<catalog::CatalogEntry> {
         None,
         None,
         None,
+        false,
     )
     .catalog();
     catalog::inventory(&descriptions, &namespaces, &pinned)

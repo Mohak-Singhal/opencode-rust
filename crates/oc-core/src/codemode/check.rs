@@ -166,7 +166,7 @@ pub async fn check(
         unattended,
     });
     let runtime = match CodeMode::new(
-        entries(snapshot),
+        entries(snapshot, true),
         host,
         std::iter::once(fetch).chain(agents).collect(),
         limits,

@@ -368,6 +368,10 @@ pub(super) async fn execute_dispatch(
         let flag = env.repl.cancel_token_of(&ctx.session_id);
         flag.store(false, std::sync::atomic::Ordering::Relaxed);
         let mode_key = codemode_repl::mode_key(ctx.config.codemode_agents);
+        let session_bindings = vec![(
+            "sessionID".to_string(),
+            Value::String(ctx.session_id.clone()),
+        )];
         let cell = env.repl.run_cell(
             &ctx.session_id,
             Some(&ctx.message_id),
@@ -381,7 +385,7 @@ pub(super) async fn execute_dispatch(
             )),
             Arc::new(runtime.clone()),
             code,
-            &[],
+            &session_bindings,
             Some(cancel.clone()),
         );
         tokio::select! {
@@ -438,9 +442,6 @@ pub async fn execute_in(
     execute_env(snapshot, input, ctx, hooks, path, None).await
 }
 
-/// [`execute_in`] with the environment a persistent REPL needs: the shared
-/// [`codemode_repl::ReplService`] and whether this session runs as a subagent.
-/// `None` keeps one-shot behavior (no flag, no service, or a non-Rust backend).
 pub async fn execute_env(
     snapshot: &Snapshot,
     input: Value,
@@ -458,8 +459,9 @@ pub async fn execute_env(
     let files = Arc::new(Mutex::new(Vec::new()));
     let tools = Arc::new(
         snapshot
-            .codemode
+            .direct
             .iter()
+            .chain(snapshot.codemode.iter())
             .map(|(name, tool)| (qualified_name(tool.as_ref()), name.clone(), tool.clone()))
             .collect(),
     );
@@ -509,7 +511,12 @@ pub async fn execute_env(
         opencode_fetch,
         bun,
         agents,
-    );
+        true,
+    )
+    .with_bindings(vec![(
+        "sessionID".to_string(),
+        Value::String(ctx.session_id.clone()),
+    )]);
     // Leaf-1.2.5 (G8) + Phase 9: armed REPL cells run on the Bun/psychoscript
     // backend when compiled in, so persisted snapshots are upstream-compatible.
     // Bun is mandatory in supported builds: there is no operator override
