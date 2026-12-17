@@ -244,6 +244,12 @@ pub struct ModelInfo {
 pub struct ModelExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<ModelSpeed>,
+    #[serde(
+        rename = "defaultVariant",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub default_variant: Option<String>,
 }
 
 /// `Model.Speed`: set on a model that is another model served faster or slower, such as "gpt-5.5-fast" for

@@ -58,9 +58,7 @@ impl App {
             .jobs_for(sid)
             .into_iter()
             .filter(|job| {
-                matches!(job.kind.as_str(), "codemode" | "image" | "video")
-                    && job.status == "running"
-                    && job.session_id == sid
+                job.kind == "codemode" && job.status == "running" && job.session_id == sid
             })
             .map(|job| ScriptEntry {
                 id: job.id.clone(),
@@ -97,11 +95,7 @@ impl App {
             0
         } else {
             jobs.iter()
-                .filter(|j| {
-                    matches!(j.kind.as_str(), "codemode" | "image" | "video")
-                        && j.status == "running"
-                        && j.session_id == sid
-                })
+                .filter(|j| j.kind == "codemode" && j.status == "running" && j.session_id == sid)
                 .count()
         };
         let subagents = self

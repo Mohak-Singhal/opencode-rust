@@ -2,10 +2,10 @@
   "name": "location-scratch",
   "request": {
     "method": "POST",
-    "path": "/api/location/scratch",
+    "path": "/api/experimental/location/scratch",
     "body": {}
   },
-  "expectStatus": 200,
+  "expectStatus": 403,
   "normalize": [
     "ids",
     "timestamps",

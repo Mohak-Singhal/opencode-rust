@@ -9,7 +9,7 @@
         "body": {}
       },
       "capture": {
-        "SID": "$.id"
+        "SID": "$.data.id"
       }
     }
   ],

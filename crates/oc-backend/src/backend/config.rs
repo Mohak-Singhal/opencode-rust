@@ -19,7 +19,13 @@ impl Engine {
             std::env::var("OPENCODE_FLAGS").ok().as_deref(),
         );
         let mut result = indexmap::IndexMap::new();
-        for key in ["full_codemode", "mcp_apps", "env_secrets"] {
+        for key in [
+            "full_codemode",
+            "mcp_apps",
+            "env_secrets",
+            "sidebar_multi_select",
+            "no_project",
+        ] {
             if let Some(flag) = flags.get(key) {
                 result.insert(key.to_string(), flag.enabled);
             }

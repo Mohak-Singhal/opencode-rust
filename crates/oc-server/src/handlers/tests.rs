@@ -132,6 +132,7 @@ const COVERED_SPECIALS: &[Op] = &[
     Op::ExperimentalMcpClient,
     Op::PtyConnect,
     Op::ExperimentalPersistentPtyConnect,
+    Op::ExperimentalGenerateSpeech,
 ];
 
 #[test]

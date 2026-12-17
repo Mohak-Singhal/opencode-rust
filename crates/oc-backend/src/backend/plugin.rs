@@ -127,7 +127,7 @@ impl Engine {
         Err(ApiError::plugin_not_found(
             req.id.clone(),
             format!(
-                "No active plugin with a ./gui-experimental bundle: {}",
+                "No active plugin with a ./gui-experimental manifest: {}",
                 req.id
             ),
         ))

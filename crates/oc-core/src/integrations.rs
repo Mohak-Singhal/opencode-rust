@@ -129,6 +129,8 @@ pub fn register(integrations: &Integrations, environment: &Environment) {
     // opencode.provider.google.vertex (google-vertex.ts:116-160)
     register_vertex(integrations, environment);
 
+    register_kong(integrations, environment);
+
     // opencode.provider.litellm (litellm.ts): browser SSO + API key + env
     // methods, registered per build because the preset base URL (which
     // suppresses the form) is config-derived.
@@ -285,6 +287,34 @@ fn register_cloudflare_workers(integrations: &Integrations, environment: &Enviro
     integrations.register_method(workers, key(Some("API key"), workers_form));
 }
 /// opencode.provider.google.vertex (google-vertex.ts:116-160)
+fn register_kong(integrations: &Integrations, environment: &Environment) {
+    let preset = environment
+        .setting_str("kong", "baseURL")
+        .filter(|s| !s.trim().is_empty())
+        .is_some()
+        || environment
+            .var("KONG_BASE_URL")
+            .is_some_and(|s| !s.trim().is_empty());
+    integrations.update("kong", |r| r.name = "Kong AI Gateway".into());
+    integrations.register_method(
+        "kong",
+        key(
+            Some("Kong API key"),
+            (!preset).then(|| {
+                vec![json!({
+                    "type": "string",
+                    "key": "baseURL",
+                    "title": "Kong route URL",
+                    "description": "The route's URL without /chat/completions",
+                    "placeholder": "e.g. https://kong.example.com/openai",
+                    "format": "uri",
+                    "required": true,
+                })]
+            }),
+        ),
+    );
+    integrations.register_method("kong", env(&["KONG_API_KEY"]));
+}
 /// `opencode.provider.litellm`: OAuth impl first (so slot order is
 /// oauth, key, env), then the key and env methods. The baseURL form is
 /// suppressed when a preset root exists (config settings or env).

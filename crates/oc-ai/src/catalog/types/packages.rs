@@ -241,7 +241,6 @@ pub const CATALOG_PACKAGES: &[&str] = &[
     "@opencode/ai/providers/cohere/embeddings",
     "@opencode/ai/providers/deepinfra/embeddings",
     "@opencode/ai/providers/digitalocean/embeddings",
-    "@opencode/ai/providers/elevenlabs",
     "@opencode/ai/providers/fireworks/embeddings",
     "@opencode/ai/providers/google-vertex/embeddings",
     "@opencode/ai/providers/google/embeddings",

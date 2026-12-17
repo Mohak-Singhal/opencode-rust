@@ -152,6 +152,7 @@ impl Tool for ImageGenerateTool {
         // Upstream ImageGenerateTool.Plugin registers only as a Code Mode tool.
         ToolOptions {
             codemode: true,
+            pinned: true,
             ..ToolOptions::default()
         }
     }

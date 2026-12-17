@@ -337,6 +337,7 @@ pub(super) struct SourceModel {
     pub(super) output: Vec<String>,
     pub(super) tools: bool,
     pub(super) reasoning: ConfigReasoning,
+    pub(super) reasoning_default: Option<Value>,
     pub(super) temperature: Option<bool>,
     pub(super) top_p: Option<bool>,
     pub(super) top_k: Option<bool>,
@@ -387,6 +388,11 @@ pub(super) fn d_model(value: &Value) -> Decoded<SourceModel> {
             capabilities.get("reasoning"),
             "[\"capabilities\"][\"reasoning\"]",
         )?,
+        reasoning_default: capabilities
+            .get("reasoning")
+            .and_then(Value::as_object)
+            .and_then(|r| r.get("default"))
+            .cloned(),
         temperature: d_opt_bool(
             capabilities.get("temperature"),
             "[\"capabilities\"][\"temperature\"]",

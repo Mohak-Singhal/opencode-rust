@@ -91,6 +91,19 @@ fn utf16_prefix(s: &str, units: usize) -> String {
     String::from_utf16_lossy(&u)
 }
 
+fn first_sentence(line: &str) -> String {
+    let bytes = line.as_bytes();
+    for (i, ch) in line.char_indices() {
+        if matches!(ch, '.' | '!' | '?') {
+            let next = i + ch.len_utf8();
+            if next == bytes.len() || line[next..].starts_with(char::is_whitespace) {
+                return line[..next].to_string();
+            }
+        }
+    }
+    line.to_string()
+}
+
 struct FlatTool {
     path: String,
     description: String,
@@ -219,10 +232,21 @@ pub fn summarize(inventory: &[CatalogEntry], budget: Option<usize>) -> Summary {
     let mut namespaces: Vec<Ns> = groups
         .into_iter()
         .map(|(name, mut entries)| {
+            let is_single_tool = entries.len() == 1 && entries[0].path == name;
             let description = namespace_meta
                 .iter()
                 .find(|(k, _)| *k == name)
-                .and_then(|(_, d)| d.clone());
+                .and_then(|(_, d)| d.clone())
+                .or_else(|| {
+                    if is_single_tool && !entries[0].pinned {
+                        let first =
+                            js_trim(entries[0].description.split('\n').next().unwrap_or(""));
+                        let sentence = first_sentence(first);
+                        (!sentence.is_empty()).then_some(sentence)
+                    } else {
+                        None
+                    }
+                });
             entries.sort_by(|a, b| js_lt(&a.path, &b.path));
             let summary = NamespaceSummary {
                 name,
@@ -365,8 +389,10 @@ mod tests {
         assert_eq!(summary.total, 1);
         assert_eq!(summary.namespaces[0].entries.len(), 1);
         let text = render(&summary);
-        assert!(text.ends_with("## Code Mode tools (call only inside `execute`)\n\n- github (1 tool) // GitHub\n  - tools.github.list(): Promise<void> // List things"));
-        assert!(text.contains("The catalog is complete."));
+        assert!(text.ends_with("## Namespaces\n\nA namespace is not a tool. Call `search({ namespace })` to find its tools.\n- github // GitHub\n  - tools.github.list(): Promise<void> // List things"));
+        assert!(
+            text.contains("Tools with signatures below are ready to call on `tools` with `await`.")
+        );
     }
 
     #[test]
@@ -389,7 +415,6 @@ mod tests {
         let shown = summary.namespaces[0].entries.len();
         assert!(shown < 50);
         let text = render(&summary);
-        assert!(text.contains("The catalog is partial."));
-        assert!(text.contains(&format!("- ns (50 tools, {} shown)", shown)));
+        assert!(text.contains("## Namespaces\n\nA namespace is not a tool. Call `search({ namespace })` to find its tools.\n- ns (more: search)"));
     }
 }

@@ -83,6 +83,10 @@ impl SearchProvider for PerplexityProvider {
         }
     }
 
+    fn requires_key(&self) -> bool {
+        true
+    }
+
     async fn execute(&self, query: &str) -> Result<Vec<SearchResult>, ProviderError> {
         let key = self
             .store

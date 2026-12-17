@@ -512,6 +512,7 @@ impl Tool for VideoGenerateTool {
     fn options(&self) -> ToolOptions {
         ToolOptions {
             codemode: true,
+            pinned: true,
             ..ToolOptions::default()
         }
     }

@@ -89,7 +89,7 @@ pub fn register_integration(integrations: &Integrations) {
         PROVIDER_ID,
         Method::External {
             id: METHOD_ID.into(),
-            label: "Claude Code login (claude auth login)".into(),
+            label: "Claude Agent".into(),
             form: None,
         },
     );

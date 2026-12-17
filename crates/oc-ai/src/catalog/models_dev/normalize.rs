@@ -59,6 +59,30 @@ struct ModelInput {
     variants: Option<Vec<Variant>>,
     request_settings: Option<Object>,
     speed: Option<ModelSpeed>,
+    default_variant: Option<String>,
+}
+
+fn default_variant(
+    reasoning_supported: bool,
+    default: Option<&Value>,
+    variants: &[Variant],
+) -> Option<String> {
+    if !reasoning_supported {
+        return None;
+    }
+    let obj = default?.as_object()?;
+    let id = match (obj.get("type")?.as_str()?, obj.get("value")?) {
+        ("effort", Value::String(value)) => value.as_str(),
+        ("toggle", Value::Bool(value)) => {
+            if *value {
+                "thinking"
+            } else {
+                "none"
+            }
+        }
+        _ => return None,
+    };
+    variants.iter().find(|v| v.id == id).map(|v| v.id.clone())
 }
 
 fn model_info(
@@ -112,9 +136,14 @@ fn model_info(
             top_k: model.top_k,
         },
         variants: input.variants.unwrap_or_default(),
-        experimental: input
-            .speed
-            .map(|speed| ModelExperimental { speed: Some(speed) }),
+        experimental: if input.speed.is_some() || input.default_variant.is_some() {
+            Some(ModelExperimental {
+                speed: input.speed,
+                default_variant: input.default_variant,
+            })
+        } else {
+            None
+        },
         time: ModelTime {
             released: released(&model.release_date),
         },
@@ -237,7 +266,22 @@ fn expand_model(
         probe.package = Some(route.package.clone());
     }
     let variants = variant::resolve(&probe, &variant::supports(&model.reasoning));
+    let preferred = (!route.package.is_empty())
+        .then(|| {
+            default_variant(
+                model.reasoning.supported,
+                model.reasoning_default.as_ref(),
+                &variants,
+            )
+        })
+        .flatten();
     base.variants = variants.clone();
+    if let Some(default_variant) = preferred.clone() {
+        base.experimental = Some(ModelExperimental {
+            speed: base.experimental.and_then(|e| e.speed),
+            default_variant: Some(default_variant),
+        });
+    }
     models.push(base);
     let modes: Vec<(&String, SourceMode)> = model
         .modes
@@ -310,6 +354,7 @@ fn expand_model(
                     id: name.to_owned(),
                     faster: tier != "standby" && tier != "flex",
                 }),
+                default_variant: preferred.clone(),
                 ..Default::default()
             },
         ));
@@ -339,6 +384,7 @@ fn expand_model(
                 body: options.body.clone(),
                 variants: Some(variants.clone()),
                 speed,
+                default_variant: preferred.clone(),
                 ..Default::default()
             },
         ));

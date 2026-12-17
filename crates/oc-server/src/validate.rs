@@ -167,6 +167,12 @@ fn check(schema: &Value, name: Option<&str>, v: &Value, path: &mut Vec<Seg>) -> 
     {
         return Err(issue(path, "Expected never".into()));
     }
+    if let Some(members) = schema.get("allOf").and_then(Value::as_array) {
+        for member in members {
+            check(member, name, v, path)?;
+        }
+        return Ok(());
+    }
     if let Some(members) = schema.get("anyOf").and_then(Value::as_array) {
         return check_union(schema, name, members, v, path);
     }

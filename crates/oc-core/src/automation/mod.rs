@@ -79,7 +79,7 @@ pub const DEFAULT_ENABLED: bool = true;
 pub const COMMAND_TEMPLATE: &str = include_str!("../../../../assets/prompt/command/automation.txt");
 pub const COMMAND: &str = "automation";
 pub const COMMAND_DESCRIPTION: &str =
-    "create an automation, or list, pause, resume and delete this project's automations";
+    "create an automation, or list, update, pause, resume and delete this project's automations";
 pub const PLUGIN_ID: &str = "opencode.tool.automation";
 
 /// `Automation.runSessionID`: the child session a `{subagent}` run starts, derived from the run so a retry adopts it.

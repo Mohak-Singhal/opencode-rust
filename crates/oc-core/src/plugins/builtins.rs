@@ -3,7 +3,7 @@
 
 /// Built-in (internal) plugin ids in activation order (`core/src/plugin/internal.ts` `pre`, the
 /// provider and web-search plugins, `post`), as `plugin.list` reports them.
-pub const BUILTIN_PLUGINS: [&str; 110] = [
+pub const BUILTIN_PLUGINS: [&str; 118] = [
     "opencode.tool.input.repair",
     "opencode.config.worktree",
     "opencode.config.mcp",
@@ -21,8 +21,8 @@ pub const BUILTIN_PLUGINS: [&str; 110] = [
     "opencode.models.dev",
     "opencode.provider.amazon.bedrock",
     "opencode.provider.azure",
+    "opencode.provider.bifrost",
     "opencode.provider.cerebras",
-    "opencode.provider.claude-context-caps",
     "opencode.provider.chatgpt",
     "opencode.provider.cloudflare.ai.gateway",
     "opencode.provider.cloudflare.workers.ai",
@@ -33,6 +33,7 @@ pub const BUILTIN_PLUGINS: [&str; 110] = [
     "opencode.provider.google-ai-plan",
     "opencode.provider.google.vertex",
     "opencode.provider.kilo",
+    "opencode.provider.kong",
     "opencode.provider.litellm",
     "opencode.provider.llmgateway",
     "opencode.provider.lmstudio",
@@ -43,14 +44,17 @@ pub const BUILTIN_PLUGINS: [&str; 110] = [
     "opencode.provider.opencode",
     "opencode.provider.snowflake.cortex",
     "opencode.provider.openai",
+    "opencode.provider.openai.persistent-reminders",
     "opencode.provider.openai-context-caps",
     "opencode.provider.openrouter",
     "opencode.provider.poe",
+    "opencode.provider.portkey",
     "opencode.provider.prompt-cache-key",
     "opencode.provider.sap.ai.core",
     "opencode.provider.vllm",
     "opencode.provider.xai",
     "opencode.provider.zenmux",
+    "opencode.provider.claude-context-caps",
     "opencode.provider.claude-agent",
     "opencode.websearch.exa",
     "opencode.websearch.firecrawl",
@@ -63,6 +67,7 @@ pub const BUILTIN_PLUGINS: [&str; 110] = [
     "opencode.prompt.anthropic",
     "opencode.prompt.arcee",
     "opencode.prompt.meta",
+    "opencode.prompt.kimi",
     "opencode.prompt.verbosity",
     "opencode.prompt.identity",
     "opencode.tool.edit",
@@ -81,8 +86,10 @@ pub const BUILTIN_PLUGINS: [&str; 110] = [
     // 2.3.1: replaces `opencode.tool.schedule`; its tools and `/automation` need automations enabled (top-level `automations`, 2.4.1).
     "opencode.tool.automation",
     "opencode.tool.cancel",
+    "opencode.tool.wait",
     "opencode.tool.cd",
     "opencode.tool.machine",
+    "opencode.tool.cross-session",
     "opencode.tool.session-interrupt",
     "opencode.tool.session-search",
     "opencode.tool.shell",
@@ -112,6 +119,7 @@ pub const BUILTIN_PLUGINS: [&str; 110] = [
     "opencode.mcp.skill",
     "opencode.config.identity",
     "opencode.config.provider",
+    "opencode.provider.discovery",
     // Runs the dynamic npm SDK loader after SDK, instance and external plugins registered their `sdk` hooks (#60380).
     "opencode.provider.dynamic",
     "opencode.config.websearch",

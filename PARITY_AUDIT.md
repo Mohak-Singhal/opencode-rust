@@ -50,16 +50,28 @@ All 216 `oc_server::generated::Backend` engine methods have concrete backend imp
   - Prompt cache hit rate percentage in turn usage (`crates/oc-tui/src/ui/transcript/groups.rs`).
   - Direct-child subagent spend and session family cost (`crates/oc-tui/src/app/view/prompt_status.rs`).
 
-### Remaining (Non-Blocking Provider/Catalog Enhancements)
+### Remaining / In Verification
 
-- **Native Gateway Adapters**: Native first-class adapters for **Kong AI Gateway**, **Portkey**, and **Bifrost** are not yet standalone modules in `crates/oc-ai/src/providers/` (currently usable via OpenAI-compatible custom baseURL/headers).
+- **Batch 3 Differential Fixes (Committed, Awaiting Fedora Re-Verification)**:
+  - `agent-list`: updated `assets/prompt/agent/explore.txt` line 6 to match upstream `v2.6.0` (`packages/core/src/plugin/agent.ts:13`).
+  - `integration-list` & `zz-wellknown-list`: added `register_kong` (`"Kong AI Gateway"`, `"Kong API key"` with `baseURL` form when unset, and `KONG_API_KEY` env method) in `crates/oc-core/src/integrations.rs`.
+  - `session-context-raw` & `session-context-usage`: updated `crates/oc-codemode/src/catalog/{mod.rs,render.rs}` to the `v2.6.0` Code Mode catalog layout (`## Tools`, `Other tools`, `## Namespaces`, indentation, and `first_sentence` summaries) and pinned `generate_image` and `generate_video`.
+  - `opencode.session.create` (in `opencode` Code Mode namespace) is not yet implemented in `crates/oc-tools/src/tools/opencode.rs`.
+- **Native Gateway Adapters**: Native first-class adapters for **Portkey** and **Bifrost** are not yet standalone modules in `crates/oc-ai/src/providers/` (currently usable via OpenAI-compatible custom baseURL/headers). **Kong AI Gateway** integration registration is now added in `crates/oc-core/src/integrations.rs`.
 - **Perplexity Native Provider**: Supported via `@ai-sdk/perplexity` bridge (`crates/oc-ai/src/aisdk/tests.rs`); native Rust protocol adapter not yet added.
 - **GPT-6.3 Astra Catalog Entry**: `gpt-6-astra` and `gpt-6.2-astra` + `assets/prompt/system/gpt-astra.txt` are present (`crates/oc-ai/src/catalog/openai.rs`, `crates/oc-core/src/prompt.rs`); explicit `gpt-6.3-astra` catalog ID can be added when upstream catalog JSON is refreshed.
 
-### Blocked (Environment / Host Constraints)
+### Live Verification Status
 
-- **Live 249-Case Differential Execution & Full Linux Workspace Test Suite**: Blocked in the current session because the remote Fedora Linux compute host (`/home/fefora/oc-port`, `/home/fefora/oc-ref-260`) is unreachable from this session and local macOS `/` disk has ~1.2 GiB free (insufficient for full-workspace debug test linking and release binary build).
-- **Windows Native Build Verification**: Not executed on a Windows host in this session.
+- **Passed (macOS static checks)**: `cargo fmt --all -- --check`, `python3 crates/oc-server/codegen/gen.py --check`, `node scripts/parity-inventory.mjs` (217 operations, 216/216 implemented, 0 stubs), and `node scripts/differential/run.mjs --selftest`.
+- **Passed (Fedora baseline before differential fixes)**: all 17 workspace crates passed tests (`oc-config`: 134/0, `oc-core --lib`: 467/0, `oc-server`: 75/0, `oc-storage`: 12/0, `oc-tui`: 706/0/5 ignored, `opencode-rs`: 145/0) and `cargo clippy --locked --workspace --all-targets -- -D warnings` (0 warnings).
+- **Differential Progress (Fedora against `v2.6.0` `/home/fefora/oc-ref-260`)**:
+  - Baseline 249-case run: **234 PASS / 15 FAIL**.
+  - After Batch 1 fixes (`15` cases re-run): **8 PASS / 7 FAIL** (`command-list`, `feature-flags`, `model-list`, `plugin-gui-missing`, `session-asset-disabled`, `session-list`, `skill-list`, `websearch-providers` passed).
+  - After Batch 2 fixes (`7` cases re-run, `-j 4` debug build #2 exit `0`): **2 PASS / 5 FAIL** (`location-scratch`, `plugin-list` passed; remaining 5 failures were `agent-list`, `integration-list`, `zz-wellknown-list`, `session-context-raw`, `session-context-usage`, all addressed by Batch 3).
+- **Blocked (Current Session)**: Checking Fedora debug build #3 (`-j 4`, `/tmp/oc-build-dbg3.log`), re-running the 5 failing cases + full 249-case differential suite, running modified-crate unit tests (`oc-ai`, `oc-tools`, `oc-codemode`, `oc-core`), and running the Fedora `-j 4` release build + `--version`/`--help` smoke checks are blocked because neither `mac-os-01b30b` nor `linux-dca7ee` MCP is connected in this session.
+- **Skipped**: `cargo-audit` (not installed on Fedora).
+- **Not Tested**: Windows native build verification.
 
 ### Out of Scope (Desktop / Web UI)
 

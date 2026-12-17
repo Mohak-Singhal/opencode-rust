@@ -177,6 +177,9 @@ impl std::error::Error for ProviderError {}
 #[async_trait]
 pub trait SearchProvider: Send + Sync {
     fn info(&self) -> ProviderInfo;
+    fn requires_key(&self) -> bool {
+        false
+    }
     async fn execute(&self, query: &str) -> Result<Vec<SearchResult>, ProviderError>;
 }
 

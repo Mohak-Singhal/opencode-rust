@@ -16,6 +16,7 @@ pub const NAME: &str = "execute";
 pub const DESCRIPTION: &str = concat!(
     "Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.\n",
     "Send plain JavaScript exactly as written: no code fence, JSON or other wrapper.\n",
+    "The `sessionID` global is the calling session's ID.\n",
     "Each call is a fresh program; nothing carries over from earlier calls.\n",
     "`fetch` does HTTP. No imports, direct filesystem access or timers (no `setTimeout` or sleep). All other external access is via `tools`.\n",
     "Inside `execute`, call only tools listed in the Code Mode catalog instructions or returned by `search`, via `tools` with their exact paths and signatures; ignore tools shown outside that catalog, which this runtime lacks. Don't infer or normalize names; keep bracket notation like `tools.<namespace>[\"tool-name\"](input)`.\n",
@@ -56,6 +57,7 @@ pub fn description_mode(full: bool, has_bun: bool, repl: bool) -> String {
         "Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results."
     });
     lines.push("Send plain JavaScript exactly as written: no code fence, JSON or other wrapper.");
+    lines.push("The `sessionID` global is the calling session's ID.");
     lines.push(if repl {
         REPL_LINE
     } else {

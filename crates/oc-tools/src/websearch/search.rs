@@ -133,9 +133,25 @@ impl WebSearch {
         self.data.write().selection = selection;
     }
 
-    /// Providers sorted by display name (`localeCompare`).
     pub async fn providers(&self) -> Vec<ProviderInfo> {
-        let mut list: Vec<ProviderInfo> = self.data.read().visible().map(|p| p.info()).collect();
+        let candidates: Vec<(ProviderInfo, bool)> = self
+            .data
+            .read()
+            .visible()
+            .map(|p| (p.info(), p.requires_key()))
+            .collect();
+        let mut list = Vec::with_capacity(candidates.len());
+        for (info, requires_key) in candidates {
+            if !requires_key
+                || self
+                    .store
+                    .api_key(&info.id)
+                    .await
+                    .is_some_and(|key| !key.trim().is_empty())
+            {
+                list.push(info);
+            }
+        }
         list.sort_by(|a, b| locale_compare(&a.name, &b.name));
         list
     }

@@ -8,11 +8,18 @@ use super::{
 
 /// The skill domain's files cross the sidecar as `[[id, [[path, text]]]]`; skills without files are left out.
 #[test]
-fn builtin_registry_matches_v251_order_and_excludes_removed_kimi_plugin() {
-    assert_eq!(BUILTIN_PLUGINS.len(), 108);
+fn builtin_registry_matches_v260_order() {
+    assert_eq!(BUILTIN_PLUGINS.len(), 118);
     assert_eq!(BUILTIN_PLUGINS[POST_START], "opencode.config.instruction");
-    assert!(!BUILTIN_PLUGINS.contains(&"opencode.prompt.kimi"));
     for id in [
+        "opencode.provider.bifrost",
+        "opencode.provider.kong",
+        "opencode.provider.openai.persistent-reminders",
+        "opencode.provider.portkey",
+        "opencode.prompt.kimi",
+        "opencode.tool.wait",
+        "opencode.tool.cross-session",
+        "opencode.provider.discovery",
         "opencode.provider.google-ai-plan",
         "opencode.tool.classify",
         "opencode.tool.cancel",
