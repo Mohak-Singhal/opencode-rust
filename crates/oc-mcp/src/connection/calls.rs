@@ -64,13 +64,15 @@ impl Connection {
         if !self.client.has_resources() {
             return Ok(None);
         }
-        self.request(
-            "read MCP resource",
-            "resources/read",
-            json!({"uri": uri}),
-            false,
-            elicitation,
-        )
+        super::handshake::retrying(&self.server, "read MCP resource", None, || {
+            self.request(
+                "read MCP resource",
+                "resources/read",
+                json!({"uri": uri}),
+                false,
+                elicitation.clone(),
+            )
+        })
         .await
         .map(Some)
     }
