@@ -1,0 +1,23 @@
+{
+  "name": "generate-transcription-unknown",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/experimental/generate/transcription",
+    "location": true,
+    "body": {
+      "model": {
+        "providerID": "probe",
+        "id": "m"
+      },
+      "audio": {
+        "data": "SUQzAwAAAAA=",
+        "mime": "audio/mpeg"
+      }
+    }
+  },
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

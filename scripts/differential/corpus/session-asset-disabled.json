@@ -1,0 +1,26 @@
+{
+  "name": "session-asset-disabled",
+  "setup": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/session",
+        "location": true,
+        "body": {}
+      },
+      "capture": {
+        "SID": "$.id"
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/experimental/session/{{SID}}/asset",
+    "location": true
+  },
+  "expectStatus": 503,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

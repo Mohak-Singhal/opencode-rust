@@ -7,7 +7,7 @@
 //   node scripts/differential/run.mjs              full mode (needs live servers)
 //
 // Full mode resolves the upstream ref (UPSTREAM_REF env, --upstream-ref, or
-// $HOME/oc-ref-246 (fallback /tmp/oc-ref-246)), loads scripts/differential/corpus/*.json, and replays each
+// $HOME/oc-ref-260 (fallback /tmp/oc-ref-260)), loads scripts/differential/corpus/*.json, and replays each
 // case against both servers via the transport seam below. Exit codes:
 //   0  all cases pass ("differential passed") / --help / --selftest pass
 //   1  any case mismatches (first differing path is printed)
@@ -52,7 +52,7 @@ const USAGE = `Usage: differential harness (pinned upstream OpenCode v2.6.0 vs t
 
   node scripts/differential/run.mjs [--upstream-ref=PATH] [--port-binary=PATH]
       Full differential run. Provisions pinned upstream v2.6.0 (UPSTREAM_REF env,
-      else --upstream-ref, else $HOME/oc-ref-246 (fallback /tmp/oc-ref-246); spawned via bun from its CLI
+      else --upstream-ref, else $HOME/oc-ref-260 (fallback /tmp/oc-ref-260); spawned via bun from its CLI
       entrypoint) and this port (opencode-rs binary: --port-binary, else PORT_BINARY env,
       else $CARGO_TARGET_DIR/debug/opencode-rs, else target/debug/opencode-rs) as foreground
       servers on free loopback ports with per-side temp HOME/XDG dirs, captures
@@ -394,7 +394,7 @@ async function provisionServers(upstreamRef, portBinary) {
     const [upstreamPort, portPort] = await Promise.all([freePort(), freePort()]);
     // Prefer a locally built upstream binary (packages/cli dist) when present:
     // running from source needs bun's JSX handling to resolve the TUI's
-    // jsxImportSource, which a plain `bun <entry>` does not pick up in 2.5.1.
+    // jsxImportSource, which a plain `bun <entry>` does not pick up in v2.6.0.
     const platDir = `cli-${process.platform}-${process.arch}${process.platform === "linux" ? "" : ""}`;
     const builtBinary = join(upstreamRef, "packages", "cli", "dist", platDir, "bin", "opencode");
     const useBuilt = existsSync(builtBinary);

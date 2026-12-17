@@ -1,0 +1,16 @@
+{
+  "name": "automation-update-missing",
+  "request": {
+    "method": "PATCH",
+    "path": "/api/experimental/automation/aut_01J00000000000000000000000",
+    "location": true,
+    "body": {
+      "name": "renamed"
+    }
+  },
+  "expectStatus": 404,
+  "normalize": [
+    "ids",
+    "timestamps"
+  ]
+}

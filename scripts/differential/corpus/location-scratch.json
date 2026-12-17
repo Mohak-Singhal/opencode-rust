@@ -1,0 +1,15 @@
+{
+  "name": "location-scratch",
+  "request": {
+    "method": "POST",
+    "path": "/api/location/scratch",
+    "body": {}
+  },
+  "expectStatus": 200,
+  "normalize": [
+    "ids",
+    "timestamps",
+    "$.directory",
+    "$.root"
+  ]
+}

@@ -1,6 +1,6 @@
 name: Differential (upstream parity)
 
-# The 244-case differential corpus compares this port against the pinned
+# The 249-case differential corpus compares this port against the pinned
 # upstream OpenCode v2.6.0 release side-by-side. It needs a full upstream
 # checkout, so it runs manually / weekly rather than on every push.
 
