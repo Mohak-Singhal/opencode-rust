@@ -143,20 +143,6 @@ impl VideoProtocol for XaiVideo {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn xai_video_supports_cancel_path() {
-        assert_eq!(
-            XaiVideo.cancel_path("req_abc/1").as_deref(),
-            Some("/videos/req_abc%2F1")
-        );
-        assert_eq!(XaiVideo.cancel_method(), "DELETE");
-    }
-}
-
 fn urlencoding(v: &str) -> String {
     v.bytes()
         .map(|b| {
@@ -180,4 +166,18 @@ pub fn model(
         d.base_url = Some(BASE.into());
     }
     VideoModel::from_route(protocol, id, &d, provider_options)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xai_video_supports_cancel_path() {
+        assert_eq!(
+            XaiVideo.cancel_path("req_abc/1").as_deref(),
+            Some("/videos/req_abc%2F1")
+        );
+        assert_eq!(XaiVideo.cancel_method(), "DELETE");
+    }
 }

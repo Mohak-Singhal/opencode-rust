@@ -408,6 +408,7 @@ fn extract_reply_mentions(text: &str) -> Vec<String> {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_file_path_asset(
     out: &mut Vec<AssetRecord>,
     seq: i64,
@@ -475,6 +476,7 @@ fn push_file_path_asset(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_blob_or_uri_asset(
     out: &mut Vec<AssetRecord>,
     db: &Database,
@@ -590,6 +592,7 @@ fn push_blob_or_uri_asset(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn extract_metadata_attachments(
     out: &mut Vec<AssetRecord>,
     db: &Database,
@@ -681,10 +684,10 @@ pub fn extract_session_assets(
 
     for (seq, msg) in messages {
         // Stop at or after a staged revert message
-        if let Some(rev_id) = revert_msg_id {
-            if msg.id() == rev_id {
-                break;
-            }
+        if let Some(rev_id) = revert_msg_id
+            && msg.id() == rev_id
+        {
+            break;
         }
 
         match msg {
@@ -737,44 +740,45 @@ pub fn extract_session_assets(
                         }
                     }
                 }
-                if let Some(meta) = metadata {
-                    if let Some(arr) = meta.get("attachments").and_then(Value::as_array) {
+                if let Some(meta) = metadata
+                    && let Some(arr) = meta.get("attachments").and_then(Value::as_array)
+                {
+                    extract_metadata_attachments(
+                        &mut assets,
+                        db,
+                        seq,
+                        &session.id,
+                        &id,
+                        "attachment",
+                        AssetSource::User,
+                        arr,
+                        &base_dir,
+                        &env_id,
+                        time.created,
+                    );
+                }
+            }
+            Message::Synthetic {
+                id,
+                metadata: Some(meta),
+                time,
+                ..
+            } => {
+                for key in ["generated", "assets", "files", "media"] {
+                    if let Some(arr) = meta.get(key).and_then(Value::as_array) {
                         extract_metadata_attachments(
                             &mut assets,
                             db,
                             seq,
                             &session.id,
                             &id,
-                            "attachment",
-                            AssetSource::User,
+                            "generated",
+                            AssetSource::Generated,
                             arr,
                             &base_dir,
                             &env_id,
                             time.created,
                         );
-                    }
-                }
-            }
-            Message::Synthetic {
-                id, metadata, time, ..
-            } => {
-                if let Some(meta) = metadata {
-                    for key in ["generated", "assets", "files", "media"] {
-                        if let Some(arr) = meta.get(key).and_then(Value::as_array) {
-                            extract_metadata_attachments(
-                                &mut assets,
-                                db,
-                                seq,
-                                &session.id,
-                                &id,
-                                "generated",
-                                AssetSource::Generated,
-                                arr,
-                                &base_dir,
-                                &env_id,
-                                time.created,
-                            );
-                        }
                     }
                 }
             }
@@ -957,24 +961,23 @@ pub fn extract_session_assets(
                                     | "generate_video"
                                     | "image_generate"
                                     | "video_generate"
-                            ) {
-                                if let Some(meta) = metadata {
-                                    for key in ["generated", "assets", "files", "media"] {
-                                        if let Some(arr) = meta.get(key).and_then(Value::as_array) {
-                                            extract_metadata_attachments(
-                                                &mut assets,
-                                                db,
-                                                seq,
-                                                &session.id,
-                                                &msg_id,
-                                                "generated",
-                                                AssetSource::Generated,
-                                                arr,
-                                                &base_dir,
-                                                &env_id,
-                                                created,
-                                            );
-                                        }
+                            ) && let Some(meta) = metadata
+                            {
+                                for key in ["generated", "assets", "files", "media"] {
+                                    if let Some(arr) = meta.get(key).and_then(Value::as_array) {
+                                        extract_metadata_attachments(
+                                            &mut assets,
+                                            db,
+                                            seq,
+                                            &session.id,
+                                            &msg_id,
+                                            "generated",
+                                            AssetSource::Generated,
+                                            arr,
+                                            &base_dir,
+                                            &env_id,
+                                            created,
+                                        );
                                     }
                                 }
                             }
@@ -1028,18 +1031,16 @@ pub fn list_session_assets(
         None
     };
 
-    // Apply `type` filter
-    if let Some(ref types) = query.types {
-        if !types.is_empty() {
-            records.retain(|r| types.contains(&r.kind));
-        }
+    if let Some(ref types) = query.types
+        && !types.is_empty()
+    {
+        records.retain(|r| types.contains(&r.kind));
     }
 
-    // Apply ordering
     match query.order {
         AssetOrder::Asc => records.sort_by_key(|r| (r.seq, r.position)),
         AssetOrder::Desc => {
-            records.sort_by(|a, b| (b.seq, b.position).cmp(&(a.seq, a.position)));
+            records.sort_by_key(|a| std::cmp::Reverse((a.seq, a.position)));
         }
     }
 

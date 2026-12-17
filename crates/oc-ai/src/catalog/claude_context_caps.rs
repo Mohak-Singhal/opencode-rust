@@ -25,7 +25,7 @@ pub fn capped_limit(family: Option<&str>, limit: &Limit) -> Option<Limit> {
     if !family.is_some_and(|f| f.starts_with("claude")) || input_window(limit) <= CONTEXT_CAP {
         return None;
     }
-    let mut next = limit.clone();
+    let mut next = *limit;
     next.context = CONTEXT_CAP;
     Some(next)
 }

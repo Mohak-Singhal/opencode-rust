@@ -237,111 +237,110 @@ pub(crate) fn erase_typescript(code: &str) -> String {
             out.push_str(&code[start..i]);
             continue;
         }
-        if stmt_start && is_ident_start(b) {
-            if let Some((word, end)) = word_at(bytes, i) {
-                if word == "interface" {
-                    let next = skip_ws(bytes, end);
-                    if word_at(bytes, next).is_some() {
-                        let mut p = next;
-                        while p < len && bytes[p] != b'{' {
-                            p += 1;
-                        }
-                        if p < len && bytes[p] == b'{' {
-                            let mut depth = 1usize;
-                            p += 1;
-                            while p < len && depth > 0 {
-                                if bytes[p] == b'{' {
-                                    depth += 1;
-                                } else if bytes[p] == b'}' {
-                                    depth -= 1;
-                                }
-                                p += 1;
-                            }
-                            push_blank(&mut out, &code[i..p]);
-                            i = p;
-                            continue;
-                        }
+        if stmt_start
+            && is_ident_start(b)
+            && let Some((word, end)) = word_at(bytes, i)
+        {
+            if word == "interface" {
+                let next = skip_ws(bytes, end);
+                if word_at(bytes, next).is_some() {
+                    let mut p = next;
+                    while p < len && bytes[p] != b'{' {
+                        p += 1;
                     }
-                } else if word == "type" {
-                    let next = skip_ws(bytes, end);
-                    if let Some((_, name_end)) = word_at(bytes, next) {
-                        let mut p = skip_ws(bytes, name_end);
-                        if p < len && bytes[p] == b'<' {
-                            p = skip_type_expr(bytes, p, &[b'=']);
-                        }
-                        p = skip_ws(bytes, p);
-                        if p < len && bytes[p] == b'=' {
-                            p += 1;
-                            let mut brace = 0usize;
-                            let mut paren = 0usize;
-                            let mut bracket = 0usize;
-                            while p < len {
-                                match bytes[p] {
-                                    b'{' => brace += 1,
-                                    b'}' => brace = brace.saturating_sub(1),
-                                    b'(' => paren += 1,
-                                    b')' => paren = paren.saturating_sub(1),
-                                    b'[' => bracket += 1,
-                                    b']' => bracket = bracket.saturating_sub(1),
-                                    b';' if brace == 0 && paren == 0 && bracket == 0 => {
-                                        p += 1;
-                                        break;
-                                    }
-                                    b'\n' if brace == 0 && paren == 0 && bracket == 0 => {
-                                        break;
-                                    }
-                                    _ => {}
-                                }
-                                p += 1;
+                    if p < len && bytes[p] == b'{' {
+                        let mut depth = 1usize;
+                        p += 1;
+                        while p < len && depth > 0 {
+                            if bytes[p] == b'{' {
+                                depth += 1;
+                            } else if bytes[p] == b'}' {
+                                depth -= 1;
                             }
-                            push_blank(&mut out, &code[i..p]);
-                            i = p;
-                            continue;
-                        }
-                    }
-                } else if word == "import" {
-                    let next = skip_ws(bytes, end);
-                    if let Some(("type", _)) = word_at(bytes, next) {
-                        let mut p = next;
-                        while p < len && bytes[p] != b';' && bytes[p] != b'\n' {
-                            p += 1;
-                        }
-                        if p < len && bytes[p] == b';' {
                             p += 1;
                         }
                         push_blank(&mut out, &code[i..p]);
                         i = p;
                         continue;
                     }
-                } else if matches!(word, "const" | "let" | "var") {
-                    out.push_str(word);
-                    i = end;
-                    stmt_start = false;
-                    after_var_decl = true;
-                    last_sig = b'a';
-                    continue;
                 }
-            }
-        }
-
-        if is_ident_start(b) && matches!(last_sig, b'a' | b')' | b']' | b'}' | b'\'' | b'"' | b'`')
-        {
-            if let Some((word, end)) = word_at(bytes, i) {
-                if word == "as" || word == "satisfies" {
-                    let next = skip_ws(bytes, end);
-                    if next > end && next < len {
-                        let type_end =
-                            skip_type_expr(bytes, next, &[b';', b',', b')', b']', b'}', b'\n']);
-                        push_blank(&mut out, &code[i..type_end]);
-                        i = type_end;
+            } else if word == "type" {
+                let next = skip_ws(bytes, end);
+                if let Some((_, name_end)) = word_at(bytes, next) {
+                    let mut p = skip_ws(bytes, name_end);
+                    if p < len && bytes[p] == b'<' {
+                        p = skip_type_expr(bytes, p, b"=");
+                    }
+                    p = skip_ws(bytes, p);
+                    if p < len && bytes[p] == b'=' {
+                        p += 1;
+                        let mut brace = 0usize;
+                        let mut paren = 0usize;
+                        let mut bracket = 0usize;
+                        while p < len {
+                            match bytes[p] {
+                                b'{' => brace += 1,
+                                b'}' => brace = brace.saturating_sub(1),
+                                b'(' => paren += 1,
+                                b')' => paren = paren.saturating_sub(1),
+                                b'[' => bracket += 1,
+                                b']' => bracket = bracket.saturating_sub(1),
+                                b';' if brace == 0 && paren == 0 && bracket == 0 => {
+                                    p += 1;
+                                    break;
+                                }
+                                b'\n' if brace == 0 && paren == 0 && bracket == 0 => {
+                                    break;
+                                }
+                                _ => {}
+                            }
+                            p += 1;
+                        }
+                        push_blank(&mut out, &code[i..p]);
+                        i = p;
                         continue;
                     }
                 }
+            } else if word == "import" {
+                let next = skip_ws(bytes, end);
+                if let Some(("type", _)) = word_at(bytes, next) {
+                    let mut p = next;
+                    while p < len && bytes[p] != b';' && bytes[p] != b'\n' {
+                        p += 1;
+                    }
+                    if p < len && bytes[p] == b';' {
+                        p += 1;
+                    }
+                    push_blank(&mut out, &code[i..p]);
+                    i = p;
+                    continue;
+                }
+            } else if matches!(word, "const" | "let" | "var") {
+                out.push_str(word);
+                i = end;
+                stmt_start = false;
+                after_var_decl = true;
+                last_sig = b'a';
+                continue;
+            }
+        }
+
+        if is_ident_start(b)
+            && matches!(last_sig, b'a' | b')' | b']' | b'}' | b'\'' | b'"' | b'`')
+            && let Some((word, end)) = word_at(bytes, i)
+            && (word == "as" || word == "satisfies")
+        {
+            let next = skip_ws(bytes, end);
+            if next > end && next < len {
+                let type_end = skip_type_expr(bytes, next, b";,)]}\n");
+                push_blank(&mut out, &code[i..type_end]);
+                i = type_end;
+                continue;
             }
         }
 
         if b == b':' && after_var_decl && paren_depth == 0 {
-            let type_end = skip_type_expr(bytes, i + 1, &[b'=', b';', b',', b'\n']);
+            let type_end = skip_type_expr(bytes, i + 1, b"=;,\n");
             push_blank(&mut out, &code[i..type_end]);
             i = type_end;
             after_var_decl = false;
@@ -349,20 +348,20 @@ pub(crate) fn erase_typescript(code: &str) -> String {
         }
 
         if b == b'?' && paren_depth > 0 && i + 1 < len && bytes[i + 1] == b':' {
-            let type_end = skip_type_expr(bytes, i + 2, &[b',', b')', b'=']);
+            let type_end = skip_type_expr(bytes, i + 2, b",)=");
             push_blank(&mut out, &code[i..type_end]);
             i = type_end;
             continue;
         }
         if b == b':' && paren_depth > 0 && last_sig == b'a' {
-            let type_end = skip_type_expr(bytes, i + 1, &[b',', b')', b'=']);
+            let type_end = skip_type_expr(bytes, i + 1, b",)=");
             push_blank(&mut out, &code[i..type_end]);
             i = type_end;
             continue;
         }
 
         if b == b':' && last_sig == b')' {
-            let type_end = skip_type_expr(bytes, i + 1, &[b'{', b';', b'\n']);
+            let type_end = skip_type_expr(bytes, i + 1, b"{;\n");
             push_blank(&mut out, &code[i..type_end]);
             i = type_end;
             continue;

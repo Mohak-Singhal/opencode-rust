@@ -555,27 +555,34 @@ mod account_switch_tests {
         native.insert("encrypted_content".into(), serde_json::json!("secret_blob"));
         let msg = SessionMessage::Assistant(Box::new(Assistant {
             id: "msg_1".into(),
-            session_id: "ses_1".into(),
-            time: oc_schema::types::TimeRange {
+            metadata: Some(meta),
+            time: oc_schema::message::AssistantTime {
                 created: 1,
                 completed: Some(2),
+                ..Default::default()
             },
-            model: model.clone(),
             agent: "build".into(),
-            mode: None,
-            cost: None,
-            tokens: None,
-            finish: Some("stop".into()),
-            error: None,
-            metadata: Some(meta),
+            model: model.clone(),
             content: vec![AssistantContent::Reasoning {
                 text: "thought".into(),
                 native: Some(native),
                 time: None,
             }],
+            snapshot: None,
+            finish: Some(oc_schema::FinishReason::Stop),
+            raw_finish: None,
+            native: None,
+            cost: None,
+            tokens: None,
+            error: None,
+            retry: None,
         }));
-        let same =
-            to_request_messages_for_account(&[msg.clone()], &model, Some("openai"), Some("acct_a"));
+        let same = to_request_messages_for_account(
+            std::slice::from_ref(&msg),
+            &model,
+            Some("openai"),
+            Some("acct_a"),
+        );
         let switched =
             to_request_messages_for_account(&[msg], &model, Some("openai"), Some("acct_b"));
         match &same[0].content[0] {
