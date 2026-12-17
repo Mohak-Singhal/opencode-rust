@@ -1,5 +1,7 @@
-//! Audio transcription. This module exposes a resumable route shape and an OpenAI-compatible multipart
-//! implementation for `/audio/transcriptions`.
+//! Audio transcription (`packages/ai/src/transcription.ts` and
+//! `protocols/{openai,deepgram,google}-transcription.ts`).
+//! Supports OpenAI/OpenAI-compatible/OpenCode (`/audio/transcriptions`), Deepgram (`/v1/listen`),
+//! and Google/Vertex (`generateContent`).
 
 use crate::error::AIError;
 use crate::image;
@@ -8,11 +10,20 @@ use crate::media::MediaAsset;
 use crate::route::auth::{Auth, bearer_options};
 use crate::route::media::{self, FormData, MediaBody, MediaEndpoint, MediaPath};
 use crate::types::HttpOptions;
+use base64::Engine as _;
 use futures::{Stream, StreamExt};
 use indexmap::IndexMap;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::pin::Pin;
 use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TranscriptionProtocol {
+    #[default]
+    OpenAI,
+    Deepgram,
+    Google,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimestampGranularity {
@@ -29,12 +40,22 @@ pub struct Segment {
     pub speaker: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Word {
+    pub text: String,
+    pub start_seconds: f64,
+    pub end_seconds: f64,
+    pub speaker: Option<String>,
+    pub confidence: Option<f64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TranscriptionResponse {
     pub text: String,
     pub language: Option<String>,
     pub duration_seconds: Option<f64>,
     pub segments: Vec<Segment>,
+    pub words: Vec<Word>,
     pub provider_metadata: Option<Object>,
 }
 
@@ -52,10 +73,21 @@ pub type TranscriptionStream =
 pub struct TranscriptionModel {
     pub id: String,
     pub provider: String,
+    pub protocol: TranscriptionProtocol,
     pub endpoint: MediaEndpoint<TranscriptionRequest>,
     pub auth: Arc<dyn Auth>,
     pub http: Option<HttpOptions>,
     pub provider_options: Option<Object>,
+}
+
+impl std::fmt::Debug for TranscriptionModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TranscriptionModel")
+            .field("id", &self.id)
+            .field("provider", &self.provider)
+            .field("protocol", &self.protocol)
+            .finish()
+    }
 }
 
 #[derive(Clone)]
@@ -85,6 +117,7 @@ impl TranscriptionModel {
         Self {
             id: id.into(),
             provider: "openai".into(),
+            protocol: TranscriptionProtocol::OpenAI,
             endpoint,
             auth: bearer_options(api_key, &["OPENAI_API_KEY"]),
             http,
@@ -112,23 +145,45 @@ fn merged_http(request: &TranscriptionRequest) -> Option<HttpOptions> {
     HttpOptions::merge(&[request.model.http.as_ref(), request.http.as_ref()])
 }
 
-/// Transcribe one audio asset with an OpenAI-compatible endpoint. URL assets are downloaded before multipart upload.
+/// Transcribe one audio asset using the model's protocol.
 pub async fn generate(
     client: &reqwest::Client,
     request: TranscriptionRequest,
 ) -> Result<TranscriptionResponse, AIError> {
     let (encoded, media_type) = image::materialize(client, &request.audio).await?;
-    use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
+        .decode(&encoded)
         .map_err(|error| {
             AIError::invalid_request(format!("Invalid transcription audio: {error}"))
         })?;
+    if bytes.is_empty() {
+        return Err(AIError::invalid_request(
+            "Transcription audio must not be empty",
+        ));
+    }
+    match request.model.protocol {
+        TranscriptionProtocol::OpenAI => generate_openai(client, request, bytes, media_type).await,
+        TranscriptionProtocol::Deepgram => {
+            generate_deepgram(client, request, bytes, media_type).await
+        }
+        TranscriptionProtocol::Google => {
+            generate_google(client, request, encoded, media_type).await
+        }
+    }
+}
+
+async fn generate_openai(
+    client: &reqwest::Client,
+    request: TranscriptionRequest,
+    bytes: Vec<u8>,
+    media_type: String,
+) -> Result<TranscriptionResponse, AIError> {
     let filename = match media_type.as_str() {
-        "audio/wav" => "audio.wav",
-        "audio/mp4" => "audio.m4a",
+        "audio/wav" | "audio/x-wav" => "audio.wav",
+        "audio/mp4" | "audio/m4a" => "audio.m4a",
         "audio/ogg" => "audio.ogg",
         "audio/flac" => "audio.flac",
+        "audio/webm" => "audio.webm",
         _ => "audio.mp3",
     };
     let mut form = FormData::new();
@@ -141,15 +196,15 @@ pub async fn generate(
         form.append("prompt", prompt);
     }
     form.append("response_format", "verbose_json");
-    if request.timestamps != TimestampGranularity::None {
-        form.append(
-            "timestamp_granularities[]",
-            match request.timestamps {
-                TimestampGranularity::Segment => "segment",
-                TimestampGranularity::Word => "word",
-                TimestampGranularity::None => "segment",
-            },
-        );
+    match request.timestamps {
+        TimestampGranularity::Segment => {
+            form.append("timestamp_granularities[]", "segment");
+        }
+        TimestampGranularity::Word => {
+            form.append("timestamp_granularities[]", "word");
+            form.append("timestamp_granularities[]", "segment");
+        }
+        TimestampGranularity::None => {}
     }
     for options in [
         request.model.provider_options.as_ref(),
@@ -189,39 +244,185 @@ pub async fn generate(
         out.cause = Some(error.to_string());
         out
     })?;
-    let text = value
-        .get("text")
+    decode_transcript(&value)
+}
+
+async fn generate_deepgram(
+    client: &reqwest::Client,
+    request: TranscriptionRequest,
+    bytes: Vec<u8>,
+    media_type: String,
+) -> Result<TranscriptionResponse, AIError> {
+    let mut query: IndexMap<String, Vec<String>> = IndexMap::new();
+    query.insert("model".into(), vec![request.model.id.clone()]);
+    query.insert("smart_format".into(), vec!["true".into()]);
+    if let Some(language) = &request.language {
+        query.insert("language".into(), vec![language.clone()]);
+    } else {
+        query.insert("detect_language".into(), vec!["true".into()]);
+    }
+    if request.diarize {
+        query.insert("diarize_model".into(), vec!["latest".into()]);
+    }
+    if request.diarize || request.timestamps == TimestampGranularity::Segment {
+        query.insert("utterances".into(), vec!["true".into()]);
+    }
+    let body = MediaBody::Binary {
+        value: bytes,
+        content_type: media_type,
+        query: Some(query),
+    };
+    let http = merged_http(&request);
+    let response = media::submit(
+        client,
+        &request.model.endpoint,
+        request.model.auth.as_ref(),
+        http.as_ref(),
+        &request,
+        &body,
+    )
+    .await?;
+    let value: Value = serde_json::from_slice(&response.body).map_err(|error| {
+        AIError::invalid_output(
+            "deepgram-transcription",
+            "Deepgram returned an invalid response",
+        )
+        .with_body(response.text())
+        .with_cause(error)
+    })?;
+    let channel = value.pointer("/results/channels/0").ok_or_else(|| {
+        AIError::invalid_output("deepgram-transcription", "Deepgram returned no transcript")
+    })?;
+    let alternative = channel.pointer("/alternatives/0").ok_or_else(|| {
+        AIError::invalid_output("deepgram-transcription", "Deepgram returned no transcript")
+    })?;
+    let text = alternative
+        .get("transcript")
         .and_then(Value::as_str)
-        .ok_or_else(|| {
-            AIError::invalid_output("openai-transcription", "Transcription response has no text")
-        })?
+        .unwrap_or_default()
         .to_string();
-    let segments = value
-        .get("segments")
+    let words: Vec<Word> = alternative
+        .get("words")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|row| {
+        .filter_map(|w| {
+            let word = w
+                .get("punctuated_word")
+                .or_else(|| w.get("word"))
+                .and_then(Value::as_str)?
+                .to_string();
+            Some(Word {
+                text: word,
+                start_seconds: w.get("start")?.as_f64()?,
+                end_seconds: w.get("end")?.as_f64()?,
+                speaker: w
+                    .get("speaker")
+                    .and_then(Value::as_i64)
+                    .map(|s| s.to_string()),
+                confidence: w.get("confidence").and_then(Value::as_f64),
+            })
+        })
+        .collect();
+    let segments: Vec<Segment> = value
+        .pointer("/results/utterances")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|u| {
             Some(Segment {
-                text: row.get("text")?.as_str()?.to_string(),
-                start_seconds: row.get("start")?.as_f64()?,
-                end_seconds: row.get("end")?.as_f64()?,
-                speaker: row
-                    .get("speaker_id")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
+                text: u.get("transcript")?.as_str()?.to_string(),
+                start_seconds: u.get("start")?.as_f64()?,
+                end_seconds: u.get("end")?.as_f64()?,
+                speaker: u
+                    .get("speaker")
+                    .and_then(Value::as_i64)
+                    .map(|s| s.to_string()),
             })
         })
         .collect();
     Ok(TranscriptionResponse {
         text,
-        language: value
-            .get("language")
+        language: channel
+            .get("detected_language")
             .and_then(Value::as_str)
             .map(str::to_lowercase),
-        duration_seconds: value.get("duration").and_then(Value::as_f64),
+        duration_seconds: value.pointer("/metadata/duration").and_then(Value::as_f64),
         segments,
-        provider_metadata: Some(value.as_object().cloned().unwrap_or_default()),
+        words,
+        provider_metadata: value.as_object().cloned(),
+    })
+}
+
+async fn generate_google(
+    client: &reqwest::Client,
+    request: TranscriptionRequest,
+    encoded: String,
+    media_type: String,
+) -> Result<TranscriptionResponse, AIError> {
+    if request.timestamps == TimestampGranularity::Word {
+        return Err(AIError::unsupported(
+            "media.timestamps",
+            "Google Transcription does not support word-level timestamps",
+            Some("google-transcription"),
+            None,
+        ));
+    }
+    let mut instruction = String::from("Transcribe the following audio accurately.");
+    if let Some(lang) = &request.language {
+        instruction.push_str(&format!(" Language: {lang}."));
+    }
+    if let Some(prompt) = &request.prompt {
+        instruction.push_str(&format!(" Context: {prompt}"));
+    }
+    let mut value = Object::new();
+    value.insert(
+        "contents".into(),
+        json!([{
+            "role": "user",
+            "parts": [
+                { "text": instruction },
+                { "inlineData": { "mimeType": media_type, "data": encoded } }
+            ]
+        }]),
+    );
+    let body = MediaBody::json(value);
+    let http = merged_http(&request);
+    let response = media::submit(
+        client,
+        &request.model.endpoint,
+        request.model.auth.as_ref(),
+        http.as_ref(),
+        &request,
+        &body,
+    )
+    .await?;
+    let parsed: Value = serde_json::from_slice(&response.body).map_err(|error| {
+        AIError::invalid_output(
+            "google-transcription",
+            "Google Transcription returned an invalid response",
+        )
+        .with_body(response.text())
+        .with_cause(error)
+    })?;
+    let text = parsed
+        .pointer("/candidates/0/content/parts")
+        .and_then(Value::as_array)
+        .map(|parts| {
+            parts
+                .iter()
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .unwrap_or_default();
+    Ok(TranscriptionResponse {
+        text,
+        language: request.language.map(|l| l.to_lowercase()),
+        duration_seconds: None,
+        segments: Vec::new(),
+        words: Vec::new(),
+        provider_metadata: parsed.as_object().cloned(),
     })
 }
 
@@ -250,6 +451,28 @@ fn decode_transcript(value: &Value) -> Result<TranscriptionResponse, AIError> {
             })
         })
         .collect();
+    let words = value
+        .get("words")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            Some(Word {
+                text: row
+                    .get("word")
+                    .or_else(|| row.get("text"))?
+                    .as_str()?
+                    .to_string(),
+                start_seconds: row.get("start")?.as_f64()?,
+                end_seconds: row.get("end")?.as_f64()?,
+                speaker: row
+                    .get("speaker_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                confidence: row.get("confidence").and_then(Value::as_f64),
+            })
+        })
+        .collect();
     Ok(TranscriptionResponse {
         text,
         language: value
@@ -258,6 +481,7 @@ fn decode_transcript(value: &Value) -> Result<TranscriptionResponse, AIError> {
             .map(str::to_lowercase),
         duration_seconds: value.get("duration").and_then(Value::as_f64),
         segments,
+        words,
         provider_metadata: value.as_object().cloned(),
     })
 }
@@ -267,14 +491,15 @@ pub async fn stream(
     client: &reqwest::Client,
     request: TranscriptionRequest,
 ) -> Result<TranscriptionStream, AIError> {
-    if request.model.id.starts_with("whisper") {
+    if request.model.protocol != TranscriptionProtocol::OpenAI
+        || request.model.id.starts_with("whisper")
+    {
         let response = generate(client, request).await?;
         return Ok(
             futures::stream::once(async move { Ok(TranscriptionEvent::Finish(response)) }).boxed(),
         );
     }
     let (encoded, media_type) = image::materialize(client, &request.audio).await?;
-    use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(encoded)
         .map_err(|error| {

@@ -16,6 +16,7 @@ use crate::inbox::{self, InboxRow, Locks};
 mod fork;
 
 pub use fork::ForkError;
+pub mod asset;
 pub mod history;
 pub mod search;
 pub mod title;

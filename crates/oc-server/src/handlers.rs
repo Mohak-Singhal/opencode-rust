@@ -243,17 +243,27 @@ async fn skill_file(app: &App, call: &Call, uri: &Uri) -> Result<Response, ApiEr
 }
 
 async fn generate_speech(app: &App, call: Call) -> Result<Response, ApiError> {
-    let body = call.json_body_for("experimental.generate.speech")?;
+    let body: crate::generated::GenerateSpeechRequest =
+        call.json_body_for("experimental.generate.speech")?;
+    let content_type = match body.format.as_deref().unwrap_or("mp3") {
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "pcm" => "audio/pcm",
+        "opus" => "audio/ogg",
+        "aac" => "audio/aac",
+        "flac" => "audio/flac",
+        _ => "application/octet-stream",
+    };
     let req = crate::generated::ExperimentalGenerateSpeechRequest { body };
     let out = app
         .backend
         .experimental_generate_speech(&call.ctx, req)
         .await?;
     let mut res = (StatusCode::OK, out).into_response();
-    res.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/octet-stream"),
-    );
+    res.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(res)
 }
 

@@ -88,6 +88,23 @@ impl SystemBackend for Engine {
             .await
     }
 
+    async fn experimental_generate_speech(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalGenerateSpeechRequest,
+    ) -> Result<bytes::Bytes, ApiError> {
+        self.experimental_generate_speech_inherent(ctx, req).await
+    }
+
+    async fn experimental_generate_transcription(
+        &self,
+        ctx: &RequestContext,
+        req: ExperimentalGenerateTranscriptionRequest,
+    ) -> Result<GenerateTranscriptionResponse, ApiError> {
+        self.experimental_generate_transcription_inherent(ctx, req)
+            .await
+    }
+
     async fn experimental_generate_video_create(
         &self,
         ctx: &RequestContext,

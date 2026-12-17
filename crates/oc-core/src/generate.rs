@@ -57,13 +57,15 @@ fn model_type(model: &oc_ai::catalog::ModelInfo) -> &str {
     model.kind.as_deref().unwrap_or("chat")
 }
 
-/// `models.available(["chat", "image", "video", "decision"])`.
+/// `models.available(["chat", "image", "video", "decision", "transcription", "speech"])`.
 fn generation_models(catalog: &oc_ai::catalog::Catalog) -> Vec<&oc_ai::catalog::ModelInfo> {
     catalog.available_models_of(&[
         "chat".to_string(),
         "image".to_string(),
         "video".to_string(),
         "decision".to_string(),
+        "transcription".to_string(),
+        "speech".to_string(),
     ])
 }
 
@@ -499,6 +501,195 @@ impl Engine {
                 "tokens".into(),
                 tokens(usage.input_tokens, usage.output_tokens),
             );
+        }
+        if let Some(native) = response.provider_metadata {
+            out.insert("native".into(), Value::Object(native));
+        }
+        Ok(Value::Object(out))
+    }
+
+    /// `Generate.speech`: synthesize speech audio (`POST /api/experimental/generate/speech`).
+    /// Returns `(mime, bytes)`.
+    pub async fn generate_speech(
+        self: &Arc<Self>,
+        directory: &str,
+        input: &Value,
+    ) -> Result<(String, Vec<u8>), GenerateError> {
+        let model: ModelRef = serde_json::from_value(input["model"].clone()).map_err(|e| {
+            GenerateError::InvalidRequest {
+                message: e.to_string(),
+                field: Some("model".into()),
+            }
+        })?;
+        let MediaModel::Speech(speech_model) = self
+            .media_model(directory, MediaType::Speech, &model)
+            .await?
+        else {
+            unreachable!()
+        };
+        let text = input
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if text.is_empty() {
+            return Err(GenerateError::InvalidRequest {
+                message: "Speech text must not be empty".into(),
+                field: Some("text".into()),
+            });
+        }
+        let mut request = oc_ai::speech::SpeechRequest::new(speech_model, text);
+        request.voice = match input.get("voice") {
+            Some(Value::String(s)) => Some(s.clone()),
+            Some(Value::Object(obj)) => obj.get("id").and_then(Value::as_str).map(String::from),
+            _ => None,
+        };
+        request.format = input
+            .get("format")
+            .and_then(Value::as_str)
+            .map(String::from);
+        request.speed = input.get("speed").and_then(Value::as_f64);
+        request.language = input
+            .get("language")
+            .and_then(Value::as_str)
+            .map(String::from);
+        request.instructions = input
+            .get("instructions")
+            .and_then(Value::as_str)
+            .map(String::from);
+        let http = self.client.http().clone();
+        let response = oc_ai::speech::generate(&http, request)
+            .await
+            .map_err(|e| provider_error(&model, &e))?;
+        let mime =
+            oc_ai::speech::format_mime(input.get("format").and_then(Value::as_str)).to_string();
+        let bytes = match response.audio.source {
+            oc_ai::media::MediaSource::Bytes { data, .. } => data,
+            oc_ai::media::MediaSource::Base64 { data, .. } => {
+                use base64::Engine as _;
+                base64::engine::general_purpose::STANDARD
+                    .decode(data)
+                    .map_err(|e| GenerateError::ProviderRequest {
+                        provider_id: model.provider_id.clone(),
+                        reason: "provider",
+                        message: format!("Invalid base64 audio from provider: {e}"),
+                        status: None,
+                        retry_after_ms: None,
+                    })?
+            }
+            oc_ai::media::MediaSource::Url { .. } | oc_ai::media::MediaSource::Ref { .. } => {
+                return Err(GenerateError::ProviderRequest {
+                    provider_id: model.provider_id.clone(),
+                    reason: "provider",
+                    message: "Unexpected URL/Ref audio response".into(),
+                    status: None,
+                    retry_after_ms: None,
+                });
+            }
+        };
+        Ok((mime, bytes))
+    }
+
+    /// `Generate.transcription`: transcribe inline base64 audio (`POST /api/experimental/generate/transcription`).
+    pub async fn generate_transcription(
+        self: &Arc<Self>,
+        directory: &str,
+        input: &Value,
+    ) -> Result<Value, GenerateError> {
+        let model: ModelRef = serde_json::from_value(input["model"].clone()).map_err(|e| {
+            GenerateError::InvalidRequest {
+                message: e.to_string(),
+                field: Some("model".into()),
+            }
+        })?;
+        let MediaModel::Transcription(transcription_model) = self
+            .media_model(directory, MediaType::Transcription, &model)
+            .await?
+        else {
+            unreachable!()
+        };
+        let audio_data = input
+            .pointer("/audio/data")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let audio_mime = input
+            .pointer("/audio/mime")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if audio_data.is_empty() || audio_mime.is_empty() {
+            return Err(GenerateError::InvalidRequest {
+                message: "Audio data and mime are required".into(),
+                field: Some("audio".into()),
+            });
+        }
+        let mut request = oc_ai::transcription::TranscriptionRequest::new(
+            transcription_model,
+            oc_ai::MediaAsset::base64(audio_data, audio_mime),
+        );
+        request.language = input
+            .get("language")
+            .and_then(Value::as_str)
+            .map(String::from);
+        request.prompt = input
+            .get("prompt")
+            .and_then(Value::as_str)
+            .map(String::from);
+        let requested_timestamps = input.get("timestamps").and_then(Value::as_str);
+        request.timestamps = match requested_timestamps {
+            Some("segment") => oc_ai::transcription::TimestampGranularity::Segment,
+            Some("word") => oc_ai::transcription::TimestampGranularity::Word,
+            _ => oc_ai::transcription::TimestampGranularity::None,
+        };
+        let http = self.client.http().clone();
+        let response =
+            crate::retry::one_shot(|| oc_ai::transcription::generate(&http, request.clone()))
+                .await
+                .map_err(|e| provider_error(&model, &e))?;
+        let mut out = Map::new();
+        out.insert("text".into(), json!(response.text));
+        if let Some(language) = response.language {
+            out.insert("language".into(), json!(language));
+        }
+        if let Some(duration) = response.duration_seconds {
+            out.insert("duration".into(), oc_ai::json::num(duration));
+        }
+        // Times come back only when asked for, matching upstream `packages/core/src/generate.ts`.
+        if requested_timestamps.is_some() {
+            if !response.segments.is_empty() {
+                out.insert(
+                    "segments".into(),
+                    Value::Array(
+                        response
+                            .segments
+                            .into_iter()
+                            .map(|s| {
+                                json!({
+                                    "text": s.text,
+                                    "startSeconds": s.start_seconds,
+                                    "endSeconds": s.end_seconds,
+                                })
+                            })
+                            .collect(),
+                    ),
+                );
+            }
+            if !response.words.is_empty() {
+                out.insert(
+                    "words".into(),
+                    Value::Array(
+                        response
+                            .words
+                            .into_iter()
+                            .map(|w| {
+                                json!({
+                                    "text": w.text,
+                                    "startSeconds": w.start_seconds,
+                                    "endSeconds": w.end_seconds,
+                                })
+                            })
+                            .collect(),
+                    ),
+                );
+            }
         }
         if let Some(native) = response.provider_metadata {
             out.insert("native".into(), Value::Object(native));

@@ -12,10 +12,14 @@ use serde_json::Value;
 mod decision;
 mod image;
 mod image_platforms;
+mod speech;
+mod transcription;
 mod video;
 
 pub use decision::decision_model;
 pub use image::image_model;
+pub use speech::speech_model;
+pub use transcription::transcription_model;
 pub use video::video_model;
 
 type Result<T> = std::result::Result<T, ProviderConfigurationError>;

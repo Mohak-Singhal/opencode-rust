@@ -2,10 +2,11 @@
 
 use oc_server::generated::{
     ExperimentalGenerateDecisionsRequest, ExperimentalGenerateImageRequest,
-    ExperimentalGenerateTextRequest, ExperimentalGenerateVideoCreateRequest,
+    ExperimentalGenerateSpeechRequest, ExperimentalGenerateTextRequest,
+    ExperimentalGenerateTranscriptionRequest, ExperimentalGenerateVideoCreateRequest,
     ExperimentalGenerateVideoGetRequest, ExperimentalMediaGetRequest, GenerateDecisionsResponse,
-    GenerateImageResponse, GenerateTextResponse, GenerateVideoCreateResponse,
-    GenerateVideoGetResponse, VideoNotFoundErrorEncoded,
+    GenerateImageResponse, GenerateTextResponse, GenerateTranscriptionResponse,
+    GenerateVideoCreateResponse, GenerateVideoGetResponse, VideoNotFoundErrorEncoded,
 };
 use oc_server::{ApiError, RequestContext};
 use serde_json::{Value, json};
@@ -84,6 +85,40 @@ impl Engine {
         };
         let body = serde_json::to_value(&req.body).map_err(|e| defect(e.to_string()))?;
         match runner.generate_decisions(&directory, &body).await {
+            Ok(data) => from_json(json!({ "data": data })),
+            Err(e) => Err(generate_error(e)),
+        }
+    }
+
+    pub(super) async fn experimental_generate_speech_inherent(
+        &self,
+        _ctx: &RequestContext,
+        req: ExperimentalGenerateSpeechRequest,
+    ) -> Result<bytes::Bytes, ApiError> {
+        let directory = self.app.global.config.display().to_string();
+        self.locations.get(&directory).await?;
+        let Some(runner) = &self.runner else {
+            return Err(unavailable("generate"));
+        };
+        let body = serde_json::to_value(&req.body).map_err(|e| defect(e.to_string()))?;
+        match runner.generate_speech(&directory, &body).await {
+            Ok((_mime, bytes)) => Ok(bytes::Bytes::from(bytes)),
+            Err(e) => Err(generate_error(e)),
+        }
+    }
+
+    pub(super) async fn experimental_generate_transcription_inherent(
+        &self,
+        _ctx: &RequestContext,
+        req: ExperimentalGenerateTranscriptionRequest,
+    ) -> Result<GenerateTranscriptionResponse, ApiError> {
+        let directory = self.app.global.config.display().to_string();
+        self.locations.get(&directory).await?;
+        let Some(runner) = &self.runner else {
+            return Err(unavailable("generate"));
+        };
+        let body = serde_json::to_value(&req.body).map_err(|e| defect(e.to_string()))?;
+        match runner.generate_transcription(&directory, &body).await {
             Ok(data) => from_json(json!({ "data": data })),
             Err(e) => Err(generate_error(e)),
         }

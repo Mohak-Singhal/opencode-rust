@@ -41,11 +41,7 @@ collectRs("crates/oc-backend/src/", "crates/oc-backend/src/")
 
 // Operations the server deliberately answers with the generated error default. The audit documents
 // each one with the upstream source that was not ported and the reason.
-const documentedGaps = new Set([
-  "experimental_session_asset",
-  "experimental_generate_speech",
-  "experimental_generate_transcription",
-])
+const documentedGaps = new Set([])
 
 const missing = methods.filter((method) => !overrides.has(method))
 const unaccounted = missing.filter((method) => !documentedGaps.has(method))

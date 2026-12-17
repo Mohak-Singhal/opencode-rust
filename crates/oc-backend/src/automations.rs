@@ -234,6 +234,10 @@ impl Engine {
             api::AutomationUpdatePayloadExpires::String(s) => Some(s),
             api::AutomationUpdatePayloadExpires::Literal(_) => None,
         });
+        let timeout = body.timeout.map(|t| match t {
+            api::AutomationUpdatePayloadTimeout::String(s) => Some(s),
+            api::AutomationUpdatePayloadTimeout::Literal(_) => None,
+        });
         let trigger = match body.trigger {
             Some(t) => Some(serde_json::to_value(t).map_err(|e| invalid(e.to_string()))?),
             None => None,
@@ -247,12 +251,18 @@ impl Engine {
             trigger,
             action,
             expires,
+            timeout,
             state: body.state,
         };
-        match self.automations.update(id, input).await {
+        match oc_core::permission::unattended(Vec::new(), self.automations.update(id, input)).await
+        {
             Ok(value) => info(value),
             Err(AutomationError::Invalid(message)) => Err(invalid(message)),
             Err(AutomationError::Disabled) => Err(disabled()),
+            Err(AutomationError::Blocked(message)) | Err(AutomationError::Corrected(message)) => {
+                Err(ApiError::forbidden(message))
+            }
+            Err(AutomationError::SessionNotFound(sid)) => Err(ApiError::session_not_found(&sid)),
             Err(error @ AutomationError::NotFound(_)) => Err(managed(error, id)),
             Err(other) => Err(defect(other.message())),
         }

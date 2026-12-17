@@ -398,4 +398,18 @@ impl Engine {
         }
         Ok(())
     }
+
+    pub(super) async fn session_asset_enabled(&self) -> bool {
+        let directory = self.app.global.config.display().to_string();
+        let Ok(loc) = self.locations.get(&directory).await else {
+            return false;
+        };
+        oc_config::flag::resolve(
+            &loc.location.entries,
+            oc_util::version::CHANNEL,
+            std::env::var("OPENCODE_FLAGS").ok().as_deref(),
+        )
+        .get("session_asset")
+        .is_some_and(|flag| flag.enabled)
+    }
 }

@@ -62,6 +62,7 @@ CREATE TABLE `automation` (
           `retry_at` integer,
           `state` text,
           `event_position` text,
+          `timeout` text,
           `time_created` integer NOT NULL,
           `time_updated` integer NOT NULL
         );
@@ -382,3 +383,43 @@ CREATE TABLE `space` (
 CREATE INDEX `space_revision_idx` ON `space` (`space`,`revision`);
 CREATE INDEX `space_live_idx` ON `space` (`space`,`revision`) WHERE "space"."value" is not null;
 CREATE INDEX `space_tombstone_idx` ON `space` (`space`,`revision`,`value`) WHERE "space"."value" is null;
+CREATE TABLE `blob_ref_v2` (
+          `session_id` text NOT NULL,
+          `message_id` text NOT NULL,
+          `blob_id` text NOT NULL,
+          `seq` integer NOT NULL,
+          CONSTRAINT `blob_ref_v2_pk` PRIMARY KEY(`session_id`, `message_id`, `blob_id`),
+          CONSTRAINT `fk_blob_ref_v2_session_id_session_v2_id_fk` FOREIGN KEY (`session_id`) REFERENCES `session_v2`(`id`) ON DELETE CASCADE,
+          CONSTRAINT `fk_blob_ref_v2_blob_id_blob_v2_id_fk` FOREIGN KEY (`blob_id`) REFERENCES `blob_v2`(`id`) ON DELETE CASCADE
+        );
+CREATE INDEX `blob_v2_session_hash_idx` ON `blob_v2` (`session_id`,`hash`);
+CREATE INDEX `blob_ref_v2_blob_idx` ON `blob_ref_v2` (`blob_id`);
+CREATE INDEX `blob_ref_v2_session_seq_idx` ON `blob_ref_v2` (`session_id`,`seq`);
+CREATE TABLE `session_asset` (
+          `id` text PRIMARY KEY,
+          `session_id` text NOT NULL,
+          `message_id` text NOT NULL,
+          `seq` integer NOT NULL,
+          `position` integer NOT NULL,
+          `call_id` text,
+          `source` text NOT NULL,
+          `type` text NOT NULL,
+          `mime` text NOT NULL,
+          `name` text,
+          `key` text NOT NULL,
+          `blob_id` text,
+          `path` text,
+          `environment_id` text,
+          `bytes` integer,
+          `width` integer,
+          `height` integer,
+          `duration_ms` integer,
+          `text` text,
+          `time_created` integer NOT NULL,
+          `time_updated` integer NOT NULL,
+          CONSTRAINT `fk_session_asset_session_id_session_v2_id_fk` FOREIGN KEY (`session_id`) REFERENCES `session_v2`(`id`) ON DELETE CASCADE,
+          CONSTRAINT `fk_session_asset_blob_id_blob_v2_id_fk` FOREIGN KEY (`blob_id`) REFERENCES `blob_v2`(`id`) ON DELETE SET NULL
+        );
+CREATE INDEX `session_asset_session_seq_idx` ON `session_asset` (`session_id`,`seq`,`position`);
+CREATE INDEX `session_asset_session_key_idx` ON `session_asset` (`session_id`,`key`);
+CREATE INDEX `session_asset_blob_idx` ON `session_asset` (`blob_id`);

@@ -421,4 +421,127 @@ impl SessionBackend for Engine {
     ) -> Result<SessionStatsInfo, ApiError> {
         self.experimental_session_stats_inherent(ctx, req).await
     }
+
+    async fn experimental_session_asset(
+        &self,
+        _ctx: &RequestContext,
+        req: ExperimentalSessionAssetRequest,
+    ) -> Result<SessionAssetListResponse, ApiError> {
+        use oc_core::session::asset::{
+            self, AssetError, AssetOrder, AssetSource, AssetType, ListQuery,
+        };
+
+        if !self.session_asset_enabled().await {
+            return Err(ApiError::service_unavailable(
+                "Session assets are off. Turn on the session_asset flag.",
+                Some("session_asset".to_string()),
+            ));
+        }
+
+        let session = self.session(&req.session_id)?;
+        let limit = asset::parse_limit(req.limit.as_deref())
+            .map_err(|e| ApiError::invalid_request(e.to_string()))?;
+        let cursor = match req.cursor.as_deref() {
+            Some(c) => {
+                Some(asset::parse_cursor(c).map_err(|e| ApiError::invalid_request(e.to_string()))?)
+            }
+            None => None,
+        };
+        let types = req.r#type.map(|ts| {
+            ts.into_iter()
+                .map(|t| match t {
+                    SessionAssetType::Image => AssetType::Image,
+                    SessionAssetType::Video => AssetType::Video,
+                    SessionAssetType::Audio => AssetType::Audio,
+                    SessionAssetType::Document => AssetType::Document,
+                })
+                .collect()
+        });
+        let order = match req.order.unwrap_or(SessionAssetOrder::Asc) {
+            SessionAssetOrder::Asc => AssetOrder::Asc,
+            SessionAssetOrder::Desc => AssetOrder::Desc,
+        };
+        let source = req.source.map(|s| match s {
+            SessionAssetSource::User => AssetSource::User,
+            SessionAssetSource::Tool => AssetSource::Tool,
+            SessionAssetSource::Generated => AssetSource::Generated,
+            SessionAssetSource::Reply => AssetSource::Reply,
+            SessionAssetSource::Written => AssetSource::Written,
+        });
+
+        let query = ListQuery {
+            types,
+            order,
+            counts: req.counts.unwrap_or(false),
+            source,
+            message_id: req.message_id,
+            distinct: req.distinct.unwrap_or(false),
+            limit,
+            cursor,
+        };
+
+        let result =
+            asset::list_session_assets(&self.app.db, &session, &query).map_err(|e| match e {
+                AssetError::InvalidCursor(m) | AssetError::InvalidLimit(m) => {
+                    ApiError::invalid_request(m)
+                }
+                AssetError::Other(err) => defect(err),
+            })?;
+
+        let data = result
+            .data
+            .into_iter()
+            .map(|r| SessionAssetInfo {
+                id: r.id,
+                session_id: r.session_id,
+                message_id: r.message_id,
+                call_id: r.call_id,
+                source: match r.source {
+                    AssetSource::User => SessionAssetSource::User,
+                    AssetSource::Tool => SessionAssetSource::Tool,
+                    AssetSource::Generated => SessionAssetSource::Generated,
+                    AssetSource::Reply => SessionAssetSource::Reply,
+                    AssetSource::Written => SessionAssetSource::Written,
+                },
+                r#type: match r.kind {
+                    AssetType::Image => SessionAssetType::Image,
+                    AssetType::Video => SessionAssetType::Video,
+                    AssetType::Audio => SessionAssetType::Audio,
+                    AssetType::Document => SessionAssetType::Document,
+                },
+                mime: r.mime,
+                name: r.name,
+                key: r.key,
+                blob_id: r.blob_id.map(Value::String),
+                path: r.path,
+                environment_id: r.environment_id,
+                bytes: r.bytes.map(|b| b as f64),
+                size: r.size.map(|s| BlobSize {
+                    width: s.width,
+                    height: s.height,
+                }),
+                duration_ms: r.duration_ms.map(|d| d as f64),
+                text: r.text,
+                time: SessionAssetTime {
+                    created: r.created as f64,
+                    updated: r.updated as f64,
+                },
+            })
+            .collect();
+
+        let counts = result.counts.map(|c| SessionAssetCounts {
+            image: c.image as f64,
+            video: c.video as f64,
+            audio: c.audio as f64,
+            document: c.document as f64,
+        });
+
+        Ok(SessionAssetListResponse {
+            data,
+            cursor: SessionAssetListResponseCursor {
+                next: result.next_cursor,
+            },
+            counts,
+        })
+    }
 }

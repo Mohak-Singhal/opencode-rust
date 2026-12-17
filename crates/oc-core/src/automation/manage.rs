@@ -16,7 +16,26 @@ pub struct UpdateInput {
     pub trigger: Option<Value>,
     pub action: Option<Value>,
     pub expires: Option<Option<String>>,
+    pub timeout: Option<Option<String>>,
     pub state: Option<Value>,
+}
+
+fn validate_timeout(timeout: Option<&str>, action: &Value) -> Result<(), AutomationError> {
+    let Some(raw) = timeout else {
+        return Ok(());
+    };
+    if kind(action) == "prompt" {
+        return Err(AutomationError::Invalid(
+            "Only code and shell automations support timeout".into(),
+        ));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || time::duration_millis(trimmed).is_none_or(|ms| !ms.is_finite() || ms <= 0.0)
+    {
+        return Err(AutomationError::Invalid(format!("Invalid timeout: {raw}")));
+    }
+    Ok(())
 }
 
 impl Automations {
@@ -194,6 +213,7 @@ impl Automations {
             )
             .await
             .map_err(missing)?;
+        validate_timeout(input.timeout.as_deref(), &action)?;
 
         let id = oc_schema::id::ascending("aut");
         let event_position = (kind(&trigger) == "event")
@@ -222,6 +242,7 @@ impl Automations {
             ("action", Sql::Text(action.to_string())),
             ("next_due_at", opt(due)),
             ("expires_at", opt(expires_at)),
+            ("timeout", input.timeout.map(Sql::Text).unwrap_or(Sql::Null)),
             ("time_created", Sql::Integer(now)),
             ("time_updated", Sql::Integer(now)),
         ];
@@ -332,12 +353,21 @@ impl Automations {
     /// `update(id, input)`: updates fields in place while keeping the automation's id and history.
     pub async fn update(&self, id: &str, input: UpdateInput) -> Result<Value, AutomationError> {
         let row = self.find_visible(id).await?;
+        let owner = match &row.session_id {
+            Some(sid) => Some(self.session(sid)?),
+            None => None,
+        };
         let now = self.clock.now();
         let name = input.name.unwrap_or_else(|| row.name.clone());
-        let action = input.action.unwrap_or_else(|| row.action.clone());
+        let raw_action = input.action.clone().unwrap_or_else(|| row.action.clone());
         let (trigger, tz, next_due_at) = match input.trigger {
             None => (row.trigger.clone(), row.tz.clone(), row.next_due_at),
             Some(raw_trigger) => {
+                if kind(&raw_trigger) == "event" && kind(&row.trigger) != "event" {
+                    return Err(AutomationError::Invalid(
+                        "Create an event automation from a tool call in a local session".into(),
+                    ));
+                }
                 let tz_opt = if kind(&raw_trigger) == "event" {
                     None
                 } else {
@@ -348,10 +378,38 @@ impl Automations {
                         .or_else(|| Some(row.tz.clone()))
                 };
                 let zone = Self::resolve_zone(tz_opt.as_deref())?;
-                let (t, due) = Self::first_due(&raw_trigger, &action, &zone, now)?;
+                let (t, due) = Self::first_due(&raw_trigger, &raw_action, &zone, now)?;
                 (t, time::zone_to_string(&zone), due)
             }
         };
+        let action = if input.action.is_some() {
+            let synth = CreateInput {
+                session_id: row.session_id.clone(),
+                directory: Some(row.directory.clone()),
+                name: name.clone(),
+                trigger: trigger.clone(),
+                action: raw_action,
+                expires: None,
+                timeout: None,
+            };
+            self.resolve_action(
+                &synth,
+                owner.as_ref(),
+                &trigger,
+                &row.directory,
+                &row.project_id,
+                None,
+            )
+            .await?
+        } else {
+            row.action.clone()
+        };
+        let timeout = match input.timeout {
+            None => row.timeout.clone(),
+            Some(None) => None,
+            Some(Some(t)) => Some(t),
+        };
+        validate_timeout(timeout.as_deref(), &action)?;
         let expires_at =
             match input.expires {
                 None => row.expires_at,
@@ -374,24 +432,35 @@ impl Automations {
         } else {
             row.status.clone()
         };
-        let state_text = state.to_string();
-        let _ = self.db.with(|c| {
-            c.execute(
-                "UPDATE automation SET name = ?, \"trigger\" = ?, tz = ?, action = ?, status = ?, next_due_at = ?, expires_at = ?, state = ?, time_updated = ? WHERE id = ?",
-                rusqlite::params![
-                    name,
-                    trigger.to_string(),
-                    tz,
-                    action.to_string(),
-                    status,
-                    next_due_at,
-                    expires_at,
-                    state_text,
-                    now,
-                    id,
-                ],
-            )
-        });
+        let state_text = if state.is_null() {
+            None
+        } else {
+            Some(state.to_string())
+        };
+        let trigger_changed = trigger != row.trigger;
+        self.db
+            .with(|c| {
+                c.execute(
+                    "UPDATE automation SET name = ?, \"trigger\" = ?, tz = ?, action = ?, status = ?, next_due_at = ?, expires_at = ?, timeout = ?, state = ?, time_updated = ? WHERE id = ?",
+                    rusqlite::params![
+                        name,
+                        trigger.to_string(),
+                        tz,
+                        action.to_string(),
+                        status,
+                        next_due_at,
+                        expires_at,
+                        timeout,
+                        state_text,
+                        now,
+                        id,
+                    ],
+                )
+            })
+            .map_err(|e| AutomationError::Other(e.to_string()))?;
+        if trigger_changed {
+            self.remove_watch(id);
+        }
         self.doorbell.open();
         let updated = self.find(id)?;
         Ok(self.info(&updated))

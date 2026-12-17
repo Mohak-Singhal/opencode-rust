@@ -11,6 +11,7 @@ pub struct CreateInput {
     pub trigger: Value,
     pub action: Value,
     pub expires: Option<String>,
+    pub timeout: Option<String>,
 }
 
 impl CreateInput {
@@ -24,6 +25,7 @@ impl CreateInput {
             trigger: input.get("trigger").cloned().unwrap_or(Value::Null),
             action: input.get("action").cloned().unwrap_or(Value::Null),
             expires: text("expires"),
+            timeout: text("timeout"),
         }
     }
 }
@@ -101,13 +103,15 @@ pub struct Row {
     pub state: Value,
     /// An event watch's authorizing agent and resume point.
     pub event_position: Option<Value>,
+    /// Optional run duration timeout for code/shell actions (e.g. "10 minutes").
+    pub timeout: Option<String>,
     pub time_created: i64,
     pub time_updated: i64,
 }
 
 pub(super) const COLUMNS: &str = "id, project_id, session_id, directory, name, \"trigger\", tz, action, status, next_due_at, expires_at, \
      run_count, failures, last_run_at, last_message_id, last_outcome, last_output, retry_at, state, event_position, \
-     time_created, time_updated";
+     timeout, time_created, time_updated";
 
 pub(super) fn json_column(text: Option<String>) -> Option<Value> {
     text.and_then(|t| serde_json::from_str(&t).ok())
@@ -136,8 +140,9 @@ impl Row {
             retry_at: r.get(17)?,
             state: json_column(r.get(18)?).unwrap_or(Value::Null),
             event_position: json_column(r.get(19)?).filter(|v| !v.is_null()),
-            time_created: r.get(20)?,
-            time_updated: r.get(21)?,
+            timeout: r.get(20)?,
+            time_created: r.get(21)?,
+            time_updated: r.get(22)?,
         })
     }
 
@@ -175,6 +180,9 @@ impl Row {
         }
         if let Some(v) = &self.last_output {
             out.insert("lastOutput".into(), json!(v));
+        }
+        if let Some(v) = &self.timeout {
+            out.insert("timeout".into(), json!(v));
         }
         if running {
             out.insert("running".into(), json!(true));
