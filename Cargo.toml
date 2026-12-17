@@ -1,6 +1,24 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = [
+    "crates/oc-ai",
+    "crates/oc-backend",
+    "crates/oc-codemode",
+    "crates/oc-config",
+    "crates/oc-core",
+    "crates/oc-git",
+    "crates/oc-mcp",
+    "crates/oc-persistent-pty",
+    "crates/oc-plugin",
+    "crates/oc-schema",
+    "crates/oc-server",
+    "crates/oc-storage",
+    "crates/oc-tools",
+    "crates/oc-tui",
+    "crates/oc-tunnel",
+    "crates/oc-util",
+    "crates/opencode-rs",
+]
 
 [workspace.package]
 version = "2.5.1"
