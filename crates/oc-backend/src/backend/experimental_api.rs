@@ -173,6 +173,14 @@ impl ExperimentalBackend for Engine {
         self.automation_run(&req.automation_id).await
     }
 
+    async fn experimental_automation_update(
+        &self,
+        _ctx: &RequestContext,
+        req: ExperimentalAutomationUpdateRequest,
+    ) -> Result<AutomationInfo, ApiError> {
+        self.automation_update(&req.automation_id, req.body).await
+    }
+
     async fn experimental_automation_delete(
         &self,
         _ctx: &RequestContext,

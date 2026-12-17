@@ -103,6 +103,24 @@ pub fn store_directory(data: &Path, project_id: &str, worktree: &Path) -> PathBu
         .join(oc_util::hash::fast(worktree.to_string_lossy().as_bytes()))
 }
 
+fn real_or_abs(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// v2.6.0 (`packages/core/src/snapshot.ts` `tooBroad`): skip automatic snapshots when the
+/// session directory is the filesystem root, `$HOME`, or an ancestor of OpenCode's data directory.
+pub fn is_too_broad(directory: &Path, home: &Path, data: &Path) -> bool {
+    let dir = real_or_abs(directory);
+    if dir.parent().is_none() {
+        return true;
+    }
+    if dir == real_or_abs(home) {
+        return true;
+    }
+    let data_real = real_or_abs(data);
+    data_real.starts_with(&dir)
+}
+
 impl Snapshots {
     pub fn new(git: Git, location: SnapshotLocation) -> Self {
         Snapshots {
@@ -124,6 +142,11 @@ impl Snapshots {
     fn enabled(&self) -> bool {
         self.inner.location.vcs.as_deref() == Some("git")
             && self.inner.enabled.load(Ordering::SeqCst)
+            && !is_too_broad(
+                &self.inner.location.directory,
+                &oc_util::global::os_home(),
+                &self.inner.location.data,
+            )
     }
 
     /// Lazily discovered and cached (including failure). Runs in its own task so a cancelled
@@ -381,4 +404,28 @@ async fn initialize(
         worktree,
         snapshot_repository,
     })
+}
+
+#[cfg(test)]
+mod too_broad_tests {
+    use super::*;
+
+    #[test]
+    fn skips_root_home_and_data_ancestors() {
+        let home = Path::new("/tmp/oc-test-home");
+        let data = Path::new("/tmp/oc-test-home/.local/share/opencode");
+        assert!(is_too_broad(Path::new("/"), home, data));
+        assert!(is_too_broad(home, home, data));
+        assert!(is_too_broad(
+            Path::new("/tmp/oc-test-home/.local"),
+            home,
+            data
+        ));
+        assert!(is_too_broad(data, home, data));
+        assert!(!is_too_broad(
+            Path::new("/tmp/oc-test-home/projects/app"),
+            home,
+            data
+        ));
+    }
 }

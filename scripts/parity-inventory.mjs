@@ -43,7 +43,6 @@ collectRs("crates/oc-backend/src/", "crates/oc-backend/src/")
 // each one with the upstream source that was not ported and the reason.
 const documentedGaps = new Set([
   "experimental_session_asset",
-  "experimental_automation_update",
   "experimental_generate_speech",
   "experimental_generate_transcription",
 ])

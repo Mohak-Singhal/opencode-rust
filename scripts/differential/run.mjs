@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Differential harness: pinned upstream OpenCode v2.5.1 vs this Rust port.
+// Differential harness: pinned upstream OpenCode v2.6.0 vs this Rust port.
 //
 // Modes:
 //   node scripts/differential/run.mjs --selftest   offline, fixtures only
@@ -31,16 +31,16 @@ const CORPUS_DIR = join(HERE, "corpus");
 const FIXTURES_DIR = join(HERE, "fixtures");
 const REPO_ROOT = join(HERE, "..", "..");
 const DEFAULT_UPSTREAM_REF =
-  process.env.HOME && existsSync(join(process.env.HOME, "oc-ref-251"))
-    ? join(process.env.HOME, "oc-ref-251")
-    : "/tmp/oc-ref-251";
+  process.env.HOME && existsSync(join(process.env.HOME, "oc-ref-260"))
+    ? join(process.env.HOME, "oc-ref-260")
+    : "/tmp/oc-ref-260";
 const DEFAULT_PORT_BINARY = join(
   process.env.CARGO_TARGET_DIR ?? join(REPO_ROOT, "target"),
   "debug",
   "opencode-rs",
 );
 
-const USAGE = `Usage: differential harness (pinned upstream OpenCode v2.5.1 vs this Rust port)
+const USAGE = `Usage: differential harness (pinned upstream OpenCode v2.6.0 vs this Rust port)
 
   node scripts/differential/run.mjs --selftest
       Offline selftest against stored fixtures in scripts/differential/fixtures/.
@@ -51,7 +51,7 @@ const USAGE = `Usage: differential harness (pinned upstream OpenCode v2.5.1 vs t
       Print this differential usage text.
 
   node scripts/differential/run.mjs [--upstream-ref=PATH] [--port-binary=PATH]
-      Full differential run. Provisions pinned upstream v2.5.1 (UPSTREAM_REF env,
+      Full differential run. Provisions pinned upstream v2.6.0 (UPSTREAM_REF env,
       else --upstream-ref, else $HOME/oc-ref-246 (fallback /tmp/oc-ref-246); spawned via bun from its CLI
       entrypoint) and this port (opencode-rs binary: --port-binary, else PORT_BINARY env,
       else $CARGO_TARGET_DIR/debug/opencode-rs, else target/debug/opencode-rs) as foreground
@@ -149,7 +149,7 @@ export function loadCorpus(dir = CORPUS_DIR) {
   return { cases, problems };
 }
 
-// ---------- live provisioning (upstream v2.5.1 + port) ----------
+// ---------- live provisioning (upstream v2.6.0 + port) ----------
 // Both servers run in foreground `serve` mode on free loopback ports with
 // per-side temp HOME/XDG dirs. No password env is set, so each server
 // generates its own password and prints `server password <...>` +
@@ -1299,7 +1299,7 @@ function runSelftest() {
   assert(normalize({ b: 1, a: 2 }, []).hasOwnProperty("a"), "normalize sanity check failed");
 
   const reportUp = "# Report\n\n- opencode version: local\n- install/channel: local\n- Log directory: /tmp/upstream\n- OS: Darwin";
-  const reportPort = "# Report\n\n- opencode version: 2.5.1\n- install/channel: latest\n- Log directory: /tmp/port\n- OS: Darwin";
+  const reportPort = "# Report\n\n- opencode version: 2.6.0\n- install/channel: latest\n- Log directory: /tmp/port\n- OS: Darwin";
   assert(
     canonicalStringify(normalize(reportUp, ["runtime-metadata"])) === canonicalStringify(normalize(reportPort, ["runtime-metadata"])),
     "runtime-metadata rule did not mask only build/home-specific report lines",
@@ -1360,7 +1360,7 @@ async function main() {
   if (!existsSync(upstreamRef) || !statSync(upstreamRef).isDirectory()) {
     console.error(
       `differential: upstream ref not found at ${upstreamRef}. ` +
-        `Set UPSTREAM_REF to a pinned upstream OpenCode v2.5.1 checkout (or pass --upstream-ref=PATH).`,
+        `Set UPSTREAM_REF to a pinned upstream OpenCode v2.6.0 checkout (or pass --upstream-ref=PATH).`,
     );
     process.exit(2);
   }

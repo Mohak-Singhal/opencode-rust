@@ -10,6 +10,15 @@ use super::{
 use crate::automation::record::{COLUMNS, CreateInput, Row, kind, pick};
 use crate::automation::timing::{expired, finished, following, parse_time};
 
+#[derive(Debug, Clone, Default)]
+pub struct UpdateInput {
+    pub name: Option<String>,
+    pub trigger: Option<Value>,
+    pub action: Option<Value>,
+    pub expires: Option<Option<String>>,
+    pub state: Option<Value>,
+}
+
 impl Automations {
     /// `resolveAction`: resolves a prompt's target and checks a code action, both in the automation's directory.
     pub(super) async fn resolve_action(
@@ -318,6 +327,74 @@ impl Automations {
     pub async fn get(&self, id: &str) -> Result<Value, AutomationError> {
         let row = self.find_visible(id).await?;
         Ok(self.info(&row))
+    }
+
+    /// `update(id, input)`: updates fields in place while keeping the automation's id and history.
+    pub async fn update(&self, id: &str, input: UpdateInput) -> Result<Value, AutomationError> {
+        let row = self.find_visible(id).await?;
+        let now = self.clock.now();
+        let name = input.name.unwrap_or_else(|| row.name.clone());
+        let action = input.action.unwrap_or_else(|| row.action.clone());
+        let (trigger, tz, next_due_at) = match input.trigger {
+            None => (row.trigger.clone(), row.tz.clone(), row.next_due_at),
+            Some(raw_trigger) => {
+                let tz_opt = if kind(&raw_trigger) == "event" {
+                    None
+                } else {
+                    raw_trigger
+                        .get("tz")
+                        .and_then(Value::as_str)
+                        .map(String::from)
+                        .or_else(|| Some(row.tz.clone()))
+                };
+                let zone = Self::resolve_zone(tz_opt.as_deref())?;
+                let (t, due) = Self::first_due(&raw_trigger, &action, &zone, now)?;
+                (t, time::zone_to_string(&zone), due)
+            }
+        };
+        let expires_at =
+            match input.expires {
+                None => row.expires_at,
+                Some(None) => None,
+                Some(Some(expires)) => {
+                    let zone = Self::resolve_zone(Some(&tz))?;
+                    Some(parse_time(&expires, &zone, now).ok_or_else(|| {
+                        AutomationError::Invalid(format!("Invalid time: {expires}"))
+                    })?)
+                }
+            };
+        if expires_at.is_some_and(|e| next_due_at.unwrap_or(now) > e) {
+            return Err(AutomationError::Invalid(
+                "The automation expires before it next runs".into(),
+            ));
+        }
+        let state = input.state.unwrap_or_else(|| row.state.clone());
+        let status = if row.status == "done" && kind(&trigger) != "event" && next_due_at.is_some() {
+            "active".to_string()
+        } else {
+            row.status.clone()
+        };
+        let state_text = state.to_string();
+        let _ = self.db.with(|c| {
+            c.execute(
+                "UPDATE automation SET name = ?, \"trigger\" = ?, tz = ?, action = ?, status = ?, next_due_at = ?, expires_at = ?, state = ?, time_updated = ? WHERE id = ?",
+                rusqlite::params![
+                    name,
+                    trigger.to_string(),
+                    tz,
+                    action.to_string(),
+                    status,
+                    next_due_at,
+                    expires_at,
+                    state_text,
+                    now,
+                    id,
+                ],
+            )
+        });
+        self.doorbell.open();
+        let updated = self.find(id)?;
+        Ok(self.info(&updated))
     }
 
     pub async fn pause(&self, id: &str) -> Result<Value, AutomationError> {

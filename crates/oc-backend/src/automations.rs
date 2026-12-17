@@ -225,6 +225,39 @@ impl Engine {
         }
     }
 
+    pub async fn automation_update(
+        &self,
+        id: &str,
+        body: api::AutomationUpdatePayload,
+    ) -> Result<api::AutomationInfo, ApiError> {
+        let expires = body.expires.map(|e| match e {
+            api::AutomationUpdatePayloadExpires::String(s) => Some(s),
+            api::AutomationUpdatePayloadExpires::Literal(_) => None,
+        });
+        let trigger = match body.trigger {
+            Some(t) => Some(serde_json::to_value(t).map_err(|e| invalid(e.to_string()))?),
+            None => None,
+        };
+        let action = match body.action {
+            Some(a) => Some(serde_json::to_value(a).map_err(|e| invalid(e.to_string()))?),
+            None => None,
+        };
+        let input = oc_core::automation::UpdateInput {
+            name: body.name,
+            trigger,
+            action,
+            expires,
+            state: body.state,
+        };
+        match self.automations.update(id, input).await {
+            Ok(value) => info(value),
+            Err(AutomationError::Invalid(message)) => Err(invalid(message)),
+            Err(AutomationError::Disabled) => Err(disabled()),
+            Err(error @ AutomationError::NotFound(_)) => Err(managed(error, id)),
+            Err(other) => Err(defect(other.message())),
+        }
+    }
+
     pub async fn automation_delete(&self, id: &str) -> Result<(), ApiError> {
         self.automations
             .remove(id)

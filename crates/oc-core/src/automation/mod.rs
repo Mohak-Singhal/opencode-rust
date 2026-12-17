@@ -46,6 +46,7 @@ mod scheduler;
 mod timing;
 mod watches;
 
+pub use manage::UpdateInput;
 use record::COLUMNS;
 pub use record::{CreateInput, Row, encode_action, encode_trigger};
 pub use timing::{following, next_cron, parse_time};
