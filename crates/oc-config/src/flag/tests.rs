@@ -40,7 +40,9 @@ fn every(enabled: bool, source: Source) -> IndexMap<&'static str, State> {
     REGISTRY
         .iter()
         .map(|(k, _)| {
-            let state = if OPT_IN_ONLY.contains(k) {
+            let state = if OPT_IN_ONLY.contains(k)
+                || (LOCAL_ONLY.contains(k) && source != Source::Default)
+            {
                 State {
                     enabled: false,
                     source: Source::Default,
@@ -70,26 +72,32 @@ fn registry_order_and_retired_keys() {
         [
             "todo",
             "media_blob",
+            "session_asset",
             "artifacts",
             "console_watches",
             "model_promotions",
-            "recommended_api",
             "model_speeds",
             "full_codemode",
+            "codemode_wait",
+            "subagent_join",
             "codemode_repl",
+            "codemode_shell_timeout",
             "codemode_agents",
             "machines",
             "home_memory",
             "project_overlay",
             "opencode_api",
-            "mcp_skills",
+            "idle_compaction",
             "compaction_jobs",
             "sqlite_fts",
-            "litellm",
+            "portkey",
+            "bifrost",
+            "identity_status",
             "browser_stream_tunnel",
-            "identities",
             "rich_media",
             "mcp_apps",
+            "no_project",
+            "sidebar_multi_select",
             "env_secrets"
         ]
     );
@@ -136,7 +144,7 @@ fn schema_descriptions() {
     assert!(
         schema_description("opencode_api")
             .unwrap()
-            .ends_with("experimental.opencode_api: true.")
+            .ends_with("unavailable in releases.")
     );
     assert_eq!(schema_description("mcp_events"), None);
 }
@@ -177,7 +185,7 @@ fn opencode_api_turns_on_only_by_name_and_only_in_local_and_dev_builds() {
             let entries: Vec<Entry> = experimental.map(doc).into_iter().collect();
             get(&entries, channel, overrides, "opencode_api")
         };
-    assert_eq!(resolve_api("dev", Some("all"), None), (false, "default"));
+    assert_eq!(resolve_api("dev", Some("all"), None), (true, "env"));
     assert_eq!(
         resolve_api("local", Some("opencode_api"), None),
         (true, "env")

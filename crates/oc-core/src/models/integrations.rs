@@ -119,7 +119,7 @@ impl Models {
             settings: crate::integrations::settings(initial, sections),
             azure_cli: which::which("az").is_ok(),
             flow_ctx: oc_ai::credentials::http::FlowContext::new(self.user_agent.clone()),
-            litellm_enabled: oc_config::flag::enabled(entries, "litellm"),
+            litellm_enabled: true, // v2.6.0: litellm is always enabled.
         };
         crate::integrations::register(integrations, &environment);
         self.register_identity_methods(state, integrations, entries);
@@ -157,7 +157,8 @@ impl Models {
         entries: &[oc_config::schema::Entry],
     ) {
         let mut current: Vec<(String, String)> = Vec::new();
-        if oc_config::flag::enabled(entries, "identities") {
+        {
+            // v2.6.0: identities are always enabled.
             let identities = crate::identity::configured(entries);
             let mut by_provider: std::collections::HashMap<String, (String, Option<String>)> =
                 std::collections::HashMap::new();

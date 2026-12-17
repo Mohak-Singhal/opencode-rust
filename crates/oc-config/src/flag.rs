@@ -29,6 +29,10 @@ pub const REGISTRY: &[(&str, &str)] = &[
         "Store new session media once in a deduplicated blob table instead of inline in every message row.",
     ),
     (
+        "session_asset",
+        "List the images, videos, audio and documents a session shows at GET /api/experimental/session/:sessionID/asset, from a server-side index that session.asset.* events keep current.",
+    ),
+    (
         "artifacts",
         "Enable experimental artifacts backed by pluggable providers.",
     ),
@@ -41,10 +45,6 @@ pub const REGISTRY: &[(&str, &str)] = &[
         "Send a model's promotion from models.dev with it (free, or a share off its price until a day), for the model picker to show what's on offer.",
     ),
     (
-        "recommended_api",
-        "Deprecated: OpenCode 2.4.6 removed this flag and always uses each model's recommended API from models.dev. The key is still accepted for configuration compatibility but no longer changes routing.",
-    ),
-    (
         "model_speeds",
         "Offer a model's faster and slower service tiers (fast, flex…) as speeds of that model: one entry in the model picker with a speed selector, instead of a separate entry per tier such as gpt-5.5-fast.",
     ),
@@ -53,8 +53,20 @@ pub const REGISTRY: &[(&str, &str)] = &[
         "Enable the full Code Mode work in progress.",
     ),
     (
+        "codemode_wait",
+        "Offer the wait tool for background jobs. Requires full Code Mode and explicit opt-in on every channel.",
+    ),
+    (
+        "subagent_join",
+        "Let subagent work join before it reports: mark a shell persistent to keep it running after its session reports, and stop offering the wait tool.",
+    ),
+    (
         "codemode_repl",
         "Keep Code Mode top-level declarations alive across execute calls within a session, persisted to SQLite with lazy unloading of cold bindings. Requires full_codemode.",
+    ),
+    (
+        "codemode_shell_timeout",
+        "Give the shell tool in Code Mode a `timeout` (default 10 minutes, max 2 hours) that stops the command and returns its output so far with `timedOut: true`, instead of letting it run until it exits.",
     ),
     (
         "codemode_agents",
@@ -66,19 +78,19 @@ pub const REGISTRY: &[(&str, &str)] = &[
     ),
     (
         "home_memory",
-        "Give sessions in the home folder a persistent memory/, docs/ and scripts/ workspace the agent can use freely, tidied by a daily maintenance session that reads the day's home-folder conversations.",
+        "Give sessions a shared global memory/, docs/ and scripts/ workspace the agent can use freely, tidied by a daily maintenance session that reads recent conversations across projects.",
     ),
     (
         "project_overlay",
-        "Load a personal config dir for each project from ~/.config/opencode/project/<project-id>/, read like an extra .opencode dir that ranks above the repo's own, and let home memory keep the skills it builds for the user there.",
+        "Load a personal config dir for each project from ~/.config/opencode/project/<project-id>/, read like an extra .opencode dir that ranks above the repo's own.",
     ),
     (
         "opencode_api",
-        "Let Code Mode scripts call the OpenCode HTTP API with fetch(\"opencode:///api/...\"), in-process and already signed in. Calls require the shell permission for the equivalent `opencode api <method> <path>` command. Only in local and dev builds, and off there until you opt in with OPENCODE_FLAGS=opencode_api or experimental.opencode_api: true.",
+        "Let Code Mode scripts call the OpenCode HTTP API with fetch(\"opencode:///api/...\"), in-process and already signed in, with calls checked as the equivalent opencode api shell command. On by default in local and dev builds and unavailable in releases.",
     ),
     (
-        "mcp_skills",
-        "Load skills from MCP servers that offer them (the io.modelcontextprotocol/skills extension), named <server>:<skill>. A server that offers skills no longer has its instructions included.",
+        "idle_compaction",
+        "Prepare a summary for idle sessions with at least 200k input tokens before the prompt cache expires and use it on a cold resume. Off by default in every build.",
     ),
     (
         "compaction_jobs",
@@ -89,16 +101,20 @@ pub const REGISTRY: &[(&str, &str)] = &[
         "Build an SQLite full-text index of session titles and message text in the background, and enable the opencode.session.search and opencode.session.read tools. The index covers every session in the database and starts while any loaded location enables it; SQLite keeps it current from then on, also after this is turned off.",
     ),
     (
-        "litellm",
-        "Offer LiteLLM in /connect, by signing in through the proxy or with a key, and load the models it allows with their limits, tool and image support.",
+        "portkey",
+        "Offer Portkey in /connect and load the models a Portkey API key can use from its Model Catalog, with limits, capabilities and prices from models.dev.",
+    ),
+    (
+        "bifrost",
+        "Offer Bifrost in /connect and load the models a Bifrost virtual key can use from the gateway, with its limits and prices and capabilities from models.dev.",
+    ),
+    (
+        "identity_status",
+        "Report a provider that signs in through an OpenID Connect identity as needing a sign-in while nobody is signed in to that identity, before the first sign-in and after signing out, so /connect and the desktop app ask for one.",
     ),
     (
         "browser_stream_tunnel",
         "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.",
-    ),
-    (
-        "identities",
-        "Let providers and remote MCP servers name an identity from `identities`, a company sign-in (OpenID Connect) or a token command, and send its token as a bearer token.",
     ),
     (
         "rich_media",
@@ -109,13 +125,27 @@ pub const REGISTRY: &[(&str, &str)] = &[
         "Show MCP Apps (the io.modelcontextprotocol/ui extension) in the desktop app: the interactive view an MCP server attaches to a tool draws in a sandboxed frame under the call, and can call that server's tools with the session's permissions. Tools the server shows only to its app are hidden from the model.",
     ),
     (
+        "no_project",
+        "Start desktop sessions without choosing a project, each in its own persistent working directory.",
+    ),
+    (
+        "sidebar_multi_select",
+        "In the desktop and web app sidebar, select several sessions or tabs with shift-click and cmd/ctrl-click and act on them together: archive, delete, pin, mute, mark read, regenerate titles and close tabs.",
+    ),
+    (
         "env_secrets",
         "Store write-only environment secrets, inject them into shell commands and scrub them from tool output. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=env_secrets or experimental.env_secrets: true.",
     ),
 ];
 
 /// `ConfigFlag.optInOnly`: flags that `all` and `all_flags` skip, off by default on every channel.
-pub const OPT_IN_ONLY: &[&str] = &["todo", "env_secrets", "model_speeds", "opencode_api"];
+pub const OPT_IN_ONLY: &[&str] = &[
+    "todo",
+    "codemode_wait",
+    "env_secrets",
+    "model_speeds",
+    "idle_compaction",
+];
 
 /// `ConfigFlag.localOnly`: flags that stay off outside local and dev builds, whatever `OPENCODE_FLAGS` or config say.
 pub const LOCAL_ONLY: &[&str] = &["opencode_api"];

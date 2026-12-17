@@ -366,7 +366,7 @@ impl Models {
                 None => self.default_location.clone(),
             };
             let entries = state.entries.read().clone();
-            let flag_on = oc_config::flag::enabled(&entries, "identities");
+            let flag_on = true; // v2.6.0: identities are always enabled.
             let token = self
                 .identities
                 .token(&entries, flag_on, &named)

@@ -117,11 +117,11 @@ pub fn video_generate(entries: &[Entry]) -> Option<&crate::schema::VideoGenerate
     })
 }
 
-/// `experimental.subagent_depth ?? 1`.
+/// `experimental.subagent_depth ?? 2`.
 pub fn subagent_depth(entries: &[Entry]) -> u64 {
     experimental(entries)
         .and_then(|e| e.subagent_depth)
-        .unwrap_or(1)
+        .unwrap_or(2)
 }
 
 /// Configured `plugins` items from all documents in order.

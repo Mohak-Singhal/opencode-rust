@@ -3,7 +3,7 @@
 
 /// Built-in (internal) plugin ids in activation order (`core/src/plugin/internal.ts` `pre`, the
 /// provider and web-search plugins, `post`), as `plugin.list` reports them.
-pub const BUILTIN_PLUGINS: [&str; 108] = [
+pub const BUILTIN_PLUGINS: [&str; 110] = [
     "opencode.tool.input.repair",
     "opencode.config.worktree",
     "opencode.config.mcp",
@@ -22,6 +22,7 @@ pub const BUILTIN_PLUGINS: [&str; 108] = [
     "opencode.provider.amazon.bedrock",
     "opencode.provider.azure",
     "opencode.provider.cerebras",
+    "opencode.provider.claude-context-caps",
     "opencode.provider.chatgpt",
     "opencode.provider.cloudflare.ai.gateway",
     "opencode.provider.cloudflare.workers.ai",
@@ -54,6 +55,7 @@ pub const BUILTIN_PLUGINS: [&str; 108] = [
     "opencode.websearch.exa",
     "opencode.websearch.firecrawl",
     "opencode.websearch.parallel",
+    "opencode.websearch.perplexity",
     "opencode.websearch.tavily",
     "opencode.websearch.tinyfish",
     "opencode.tool.patch",

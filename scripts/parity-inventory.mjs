@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Measures the shipped HTTP surface against the pinned v2.5.1 OpenAPI document.
+// Measures the shipped HTTP surface against the pinned v2.6.0 OpenAPI document.
 //
 // The generated backend trait has one method per operation that reaches the engine. An operation is
 // implemented when crates/oc-backend overrides that method; the rest answer with the generated
@@ -41,15 +41,21 @@ collectRs("crates/oc-backend/src/", "crates/oc-backend/src/")
 
 // Operations the server deliberately answers with the generated error default. The audit documents
 // each one with the upstream source that was not ported and the reason.
-const documentedGaps = new Set([])
+const documentedGaps = new Set([
+  "experimental_session_asset",
+  "experimental_automation_update",
+  "experimental_location_scratch",
+  "experimental_generate_speech",
+  "experimental_generate_transcription",
+])
 
 const missing = methods.filter((method) => !overrides.has(method))
 const unaccounted = missing.filter((method) => !documentedGaps.has(method))
 const closed = [...documentedGaps].filter((method) => overrides.has(method))
 
 const problems = []
-if (operations.length !== 212) problems.push(`expected 212 operations, measured ${operations.length}`)
-if (methods.length !== 211) problems.push(`expected 211 engine methods, measured ${methods.length}`)
+if (operations.length !== 217) problems.push(`expected 217 operations, measured ${operations.length}`)
+if (methods.length !== 216) problems.push(`expected 216 engine methods, measured ${methods.length}`)
 for (const method of unaccounted) problems.push(`${method} has no engine override and is not a documented gap`)
 for (const method of closed) problems.push(`${method} is now implemented; drop it from the documented gaps`)
 

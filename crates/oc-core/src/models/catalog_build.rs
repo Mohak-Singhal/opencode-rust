@@ -51,7 +51,7 @@ impl Models {
         );
         let config = ConfigProviders::from_documents(&sections)
             .with_default_model(default_model)
-            .with_identities_enabled(oc_config::flag::enabled(entries, "identities"));
+            .with_identities_enabled(true); // v2.6.0: identities are always enabled.
         // Plugin order (core/src/plugin/internal.ts): models.dev, then the provider and web-search plugins, then
         // the configured-provider plugin.
         let dev_specs = catalog::models_dev::integrations(&snapshots);
@@ -136,8 +136,7 @@ impl Models {
             chatgpt_on,
             openai_on,
             caps_on,
-            litellm_on: builtin(crate::provider_plugins::litellm::PLUGIN_ID)
-                && oc_config::flag::enabled(entries, "litellm"),
+            litellm_on: builtin(crate::provider_plugins::litellm::PLUGIN_ID), // v2.6.0: litellm is always enabled.
         };
         inputs.hash_into(&mut fingerprint, plugin_state);
         // The Copilot plugin's loaded state is an input too: its revision when the cached catalog
@@ -474,6 +473,8 @@ impl PluginInputs {
                 sign_in: self.sign_in.clone(),
             }));
         }
+        // opencode.provider.claude-context-caps (v2.6.0).
+        plugins.push(Box::new(catalog::claude_context_caps::ClaudeContextCaps));
         // opencode.provider.vllm.
         plugins.push(Box::new(catalog::local::LocalProviders { providers: late }));
         // opencode.provider.claude-agent, the last provider plugin.

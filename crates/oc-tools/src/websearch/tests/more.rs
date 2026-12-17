@@ -545,7 +545,14 @@ fn integrations_match_upstream() {
     let list = integrations();
     assert_eq!(
         list.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
-        vec!["exa", "firecrawl", "parallel", "tavily", "tinyfish"]
+        vec![
+            "exa",
+            "firecrawl",
+            "parallel",
+            "perplexity",
+            "tavily",
+            "tinyfish"
+        ]
     );
     assert_eq!(list[1].name, "Firecrawl");
     assert_eq!(
@@ -557,5 +564,6 @@ fn integrations_match_upstream() {
             }
         ]
     );
-    assert_eq!(list[4].name, "TinyFish");
+    assert_eq!(list[3].name, "Perplexity");
+    assert_eq!(list[5].name, "TinyFish");
 }

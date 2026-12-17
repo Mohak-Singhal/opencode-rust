@@ -9,7 +9,6 @@
 //! `{ state?, done?, send? }`.
 
 use std::collections::HashSet;
-use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
@@ -22,10 +21,10 @@ use crate::permission::{AssertInput, PermissionError};
 pub const TIMEOUT_MS: u64 = 30_000;
 const MAX_OUTPUT_BYTES: usize = 32 * 1024;
 
-/// `CODE_LIMITS`: 30 s and 32 KB of output; no tool call cap since 2.4.1 (#65236).
+/// `CODE_LIMITS`: 32 KB of output; no default timeout cap since v2.6.0 and no tool call cap since 2.4.1 (#65236).
 pub fn code_limits() -> ExecutionLimits {
     ExecutionLimits {
-        timeout_ms: Some(TIMEOUT_MS as f64),
+        timeout_ms: None,
         max_tool_calls: None,
         max_output_bytes: Some(MAX_OUTPUT_BYTES as f64),
     }

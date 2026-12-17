@@ -60,6 +60,8 @@ pub struct ConfiguredModel {
 struct Input {
     prompt: String,
     images: Option<Vec<String>>,
+    aspect: Option<String>,
+    resolution: Option<String>,
     model: Option<String>,
     path: Option<String>,
 }

@@ -20,6 +20,7 @@
 //! let resolved = catalog.resolve("anthropic", "claude-sonnet-4-5", Some("high"), credential.as_ref())?;
 //! ```
 
+pub mod claude_context_caps;
 pub mod config;
 pub mod copilot;
 pub mod google_ai_plan;

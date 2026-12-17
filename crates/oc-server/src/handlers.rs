@@ -69,6 +69,7 @@ pub(crate) async fn special(
         Op::ExperimentalArtifactsView => artifacts_view(app, &call, &uri).await,
 
         Op::ExperimentalSkillFile => skill_file(app, &call, &uri).await,
+        Op::ExperimentalGenerateSpeech => generate_speech(app, call).await,
 
         Op::FsRead => fs_read(app, &call, &uri).await,
 
@@ -232,6 +233,21 @@ async fn skill_file(app: &App, call: &Call, uri: &Uri) -> Result<Response, ApiEr
             &call.ctx,
             crate::backend::SkillFileRequest { skill_id, path },
         )
+        .await?;
+    let mut res = (StatusCode::OK, out).into_response();
+    res.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    Ok(res)
+}
+
+async fn generate_speech(app: &App, call: Call) -> Result<Response, ApiError> {
+    let body = call.json_body_for("experimental.generate.speech")?;
+    let req = crate::generated::ExperimentalGenerateSpeechRequest { body };
+    let out = app
+        .backend
+        .experimental_generate_speech(&call.ctx, req)
         .await?;
     let mut res = (StatusCode::OK, out).into_response();
     res.headers_mut().insert(

@@ -129,7 +129,7 @@ impl LiteLLM {
 
     async fn inputs(
         &self,
-        location: &Location,
+        _location: &Location,
         integrations: &Arc<Integrations>,
         configured: &Configured,
     ) -> String {
@@ -139,9 +139,8 @@ impl LiteLLM {
             .ok()
             .flatten()
             .map(|c| c.key());
-        let named = oc_config::flag::enabled(&location.entries.read(), "identities")
-            .then(|| configured.identity.clone())
-            .flatten();
+        // v2.6.0: identities are always enabled.
+        let named = configured.identity.clone();
         [
             oc_ai::credentials::flows::litellm::resolve_root(
                 configured.settings_base_url.as_deref(),
@@ -181,7 +180,7 @@ impl LiteLLM {
         };
         let entries = location.entries.read().clone();
         let configured = read_configured(&entries);
-        let flag_on = oc_config::flag::enabled(&entries, "identities");
+        let flag_on = true; // v2.6.0: identities are always enabled.
         let connection = integrations
             .active(oc_ai::catalog::litellm::INTEGRATION_ID)
             .await

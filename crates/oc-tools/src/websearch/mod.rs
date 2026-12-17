@@ -10,6 +10,7 @@ mod exa;
 mod firecrawl;
 mod http;
 mod parallel;
+mod perplexity;
 mod tavily;
 mod tinyfish;
 
@@ -22,6 +23,7 @@ pub use exa::ExaProvider;
 pub use firecrawl::FirecrawlProvider;
 pub use http::{MAX_RESPONSE_BYTES, parse_response};
 pub use parallel::ParallelProvider;
+pub use perplexity::PerplexityProvider;
 pub use tavily::TavilyProvider;
 pub use tinyfish::TinyFishProvider;
 
@@ -243,6 +245,7 @@ pub fn integrations() -> Vec<IntegrationDescriptor> {
         ("exa", "Exa", "EXA_API_KEY"),
         ("firecrawl", "Firecrawl", "FIRECRAWL_API_KEY"),
         ("parallel", "Parallel", "PARALLEL_API_KEY"),
+        ("perplexity", "Perplexity", "PERPLEXITY_API_KEY"),
         ("tavily", "Tavily", "TAVILY_API_KEY"),
         ("tinyfish", "TinyFish", "TINYFISH_API_KEY"),
     ]

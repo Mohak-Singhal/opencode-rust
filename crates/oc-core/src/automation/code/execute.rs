@@ -14,15 +14,8 @@ pub async fn run(
     if !std::path::Path::new(directory).is_dir() {
         return Err(AutomationError::DirectoryNotFound(directory.to_string()));
     }
-    match tokio::time::timeout(
-        Duration::from_millis(TIMEOUT_MS),
-        run_once(automations, session, action, input, directory),
-    )
-    .await
-    {
-        Ok(outcome) => outcome,
-        Err(_) => Ok(Outcome::failed(format!("Timed out after {TIMEOUT_MS}ms"))),
-    }
+    // v2.6.0: no default 30s timeout cap unless an automation configures one.
+    run_once(automations, session, action, input, directory).await
 }
 
 async fn run_once(

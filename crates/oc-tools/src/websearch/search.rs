@@ -8,9 +8,9 @@ use parking_lot::{Mutex, RwLock};
 
 use super::{
     Affinity, Cooldown, DEFAULT_USER_AGENT, Data, DenyFn, ExaProvider, FirecrawlProvider,
-    PROVIDER_KEY, ParallelProvider, ProviderInfo, Response, SearchProvider, Selection,
-    TavilyProvider, TinyFishProvider, WebSearch, WebSearchError, WebSearchStore, cooldown_millis,
-    locale_compare, system_now,
+    PROVIDER_KEY, ParallelProvider, PerplexityProvider, ProviderInfo, Response, SearchProvider,
+    Selection, TavilyProvider, TinyFishProvider, WebSearch, WebSearchError, WebSearchStore,
+    cooldown_millis, locale_compare, system_now,
 };
 
 impl WebSearch {
@@ -26,6 +26,11 @@ impl WebSearch {
             ua.clone(),
         )));
         service.add_provider(Arc::new(ParallelProvider::new(
+            client.clone(),
+            store.clone(),
+            ua.clone(),
+        )));
+        service.add_provider(Arc::new(PerplexityProvider::new(
             client.clone(),
             store.clone(),
             ua.clone(),

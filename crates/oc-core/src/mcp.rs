@@ -165,14 +165,15 @@ pub async fn manager(
         pool: Some(pool.clone()),
         // OpenCode 2.4.1+ always declares the MCP Events extension; servers may expose it after negotiation.
         mcp_events: true,
-        mcp_skills: oc_config::flag::enabled(&location.entries, "mcp_skills"),
+        mcp_skills: true, // v2.6.0: MCP skills are enabled by default.
         directory: location.directory.clone(),
         client_info: ClientInfo {
             name: "opencode".into(),
             version: version.into(),
         },
         credentials: Some(Arc::new(McpCreds(credentials.clone(), Some(locks)))),
-        identity_tokens: oc_config::flag::enabled(&location.entries, "identities").then(|| {
+        identity_tokens: Some({
+            // v2.6.0: identities are always enabled.
             Arc::new(IdentityTokens {
                 service: crate::identity::IdentityService::new(credentials.clone()),
                 entries: location.entries.clone(),

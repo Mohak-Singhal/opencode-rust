@@ -146,7 +146,37 @@ pub struct Experimental {
     /// Settings for the image generation tool: `false` turns the tool off, `{model}` sets its preferred model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_generate: Option<ImageGenerate>,
-    /// Maximum subagent nesting depth. Defaults to 1.
+    /// Flag: list session media assets at GET /api/experimental/session/:sessionID/asset (2.6.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_asset: Option<bool>,
+    /// Flag: offer the wait tool for background jobs (2.6.0; opt-in only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codemode_wait: Option<bool>,
+    /// Flag: let subagent work join before it reports (2.6.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subagent_join: Option<bool>,
+    /// Flag: give Code Mode shell tool a timeout (2.6.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codemode_shell_timeout: Option<bool>,
+    /// Flag: prepare summary for idle sessions >= 200k input tokens (2.6.0; opt-in only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_compaction: Option<bool>,
+    /// Flag: offer Portkey in /connect and load models from its catalog (2.6.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub portkey: Option<bool>,
+    /// Flag: offer Bifrost in /connect and load models from its gateway (2.6.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bifrost: Option<bool>,
+    /// Flag: report OIDC-identity providers as needing sign-in when signed out (2.6.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_status: Option<bool>,
+    /// Flag: start desktop sessions without choosing a project (2.6.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_project: Option<bool>,
+    /// Flag: multi-select sessions or tabs in desktop/web sidebar (2.6.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidebar_multi_select: Option<bool>,
+    /// Maximum subagent nesting depth. Defaults to 2.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subagent_depth: Option<u64>,
     /// How long a location can go without session activity before its services are unloaded
@@ -185,6 +215,16 @@ impl Experimental {
             "rich_media" => self.rich_media,
             "model_promotions" => self.model_promotions,
             "codemode_repl" => self.codemode_repl,
+            "session_asset" => self.session_asset,
+            "codemode_wait" => self.codemode_wait,
+            "subagent_join" => self.subagent_join,
+            "codemode_shell_timeout" => self.codemode_shell_timeout,
+            "idle_compaction" => self.idle_compaction,
+            "portkey" => self.portkey,
+            "bifrost" => self.bifrost,
+            "identity_status" => self.identity_status,
+            "no_project" => self.no_project,
+            "sidebar_multi_select" => self.sidebar_multi_select,
             _ => None,
         }
     }
@@ -224,6 +264,16 @@ impl Decode for Experimental {
             video_generate: opt(o, "video_generate")?,
             part_rows: opt(o, "part_rows")?,
             image_generate: opt(o, "image_generate")?,
+            session_asset: opt(o, "session_asset")?,
+            codemode_wait: opt(o, "codemode_wait")?,
+            subagent_join: opt(o, "subagent_join")?,
+            codemode_shell_timeout: opt(o, "codemode_shell_timeout")?,
+            idle_compaction: opt(o, "idle_compaction")?,
+            portkey: opt(o, "portkey")?,
+            bifrost: opt(o, "bifrost")?,
+            identity_status: opt(o, "identity_status")?,
+            no_project: opt(o, "no_project")?,
+            sidebar_multi_select: opt(o, "sidebar_multi_select")?,
             subagent_depth: opt_with(o, "subagent_depth", non_negative_int)?,
             location_idle_timeout: opt(o, "location_idle_timeout")?,
             policies: opt(o, "policies")?,

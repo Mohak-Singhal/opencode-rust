@@ -157,6 +157,7 @@ SPECIAL = {
                               "crate::backend::PersistentPtyAttachment"),
     "experimental.artifacts.view": ("crate::backend::ArtifactViewRequest", "crate::backend::ArtifactView"),
     "experimental.skill.file": ("crate::backend::SkillFileRequest", "bytes::Bytes"),
+    "experimental.generate.speech": ("", "bytes::Bytes"),
     "experimental.mcp.client": ("crate::backend::McpClientAttachRequest", "crate::backend::McpClientAttachment"),
     "experimental.browser.tunnel": ("crate::backend::BrowserTunnelRequest", "Box<dyn crate::backend::BrowserTunnelSession>"),
     "rpc.call": None,      # generated normally, but defects map to RpcInternalError

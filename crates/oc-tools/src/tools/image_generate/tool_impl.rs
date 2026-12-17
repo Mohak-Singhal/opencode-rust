@@ -40,52 +40,67 @@ async fn run(
     let generated = tokio::time::timeout(GENERATE_TIMEOUT, host.generate_image(request))
         .await
         .map_err(|_| "Image generation timed out after 30 minutes.".to_string())??;
-    let Some(image) = generated
+    let Some(all_images) = generated
         .get("images")
         .and_then(Value::as_array)
-        .and_then(|a| a.first())
+        .filter(|a| !a.is_empty())
     else {
         return Err(format!("{reference} returned no image."));
     };
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(image["data"].as_str().unwrap_or_default())
-        .unwrap_or_default();
-    let file = PathBuf::from(format!(
-        "{}{}",
-        stem.display(),
-        extension(crate::mime::detect_media(&bytes).unwrap_or("image/png")).unwrap_or(".png")
-    ));
-    // The edit prompt covered the requested path. Replacing a different existing file needs its own approval; a new
-    // file only has to pass the deny rules.
-    if let Some(target) = &target
-        && file != target.absolute
-    {
-        let actual = file_access::resolve(&ctx, &file.to_string_lossy(), Some(Kind::File));
-        let replaces = tokio::fs::metadata(&file).await.is_ok();
-        let request = ctx.permission("edit", vec![actual.resource], None, None);
-        let result = if replaces {
-            host.ask_permission(crate::host::PermissionRequest {
-                save: Some(vec!["*".into()]),
-                ..request
-            })
-            .await
+    // v2.6.0: save every returned image with its detected MIME extension.
+    let mut saved: Vec<String> = Vec::with_capacity(all_images.len());
+    for (idx, image) in all_images.iter().enumerate() {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(image["data"].as_str().unwrap_or_default())
+            .unwrap_or_default();
+        let ext =
+            extension(crate::mime::detect_media(&bytes).unwrap_or("image/png")).unwrap_or(".png");
+        let file = if all_images.len() == 1 {
+            PathBuf::from(format!("{}{ext}", stem.display()))
         } else {
-            host.check_permission(request).await
+            PathBuf::from(format!("{}-{}{ext}", stem.display(), idx + 1))
         };
-        result.map_err(permission_message)?;
-    }
-    if let Some(parent) = file.parent() {
-        tokio::fs::create_dir_all(parent)
+        // The edit prompt covered the requested path. Replacing a different existing file needs its own approval; a new
+        // file only has to pass the deny rules.
+        if let Some(target) = &target
+            && file != target.absolute
+        {
+            let actual = file_access::resolve(&ctx, &file.to_string_lossy(), Some(Kind::File));
+            let replaces = tokio::fs::metadata(&file).await.is_ok();
+            let request = ctx.permission("edit", vec![actual.resource], None, None);
+            let result = if replaces {
+                host.ask_permission(crate::host::PermissionRequest {
+                    save: Some(vec!["*".into()]),
+                    ..request
+                })
+                .await
+            } else {
+                host.check_permission(request).await
+            };
+            result.map_err(permission_message)?;
+        }
+        if let Some(parent) = file.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        tokio::fs::write(&file, &bytes)
             .await
             .map_err(|e| e.to_string())?;
+        saved.push(file.display().to_string());
     }
-    tokio::fs::write(&file, &bytes)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(format!(
-        "Image request finished. Saved image: {} ({reference}).\nUse the read tool on this path to view the image.",
-        file.display()
-    ))
+    if saved.len() == 1 {
+        Ok(format!(
+            "Image request finished. Saved image: {} ({reference}).\nUse the read tool on this path to view the image.",
+            saved[0]
+        ))
+    } else {
+        Ok(format!(
+            "Image request finished. Saved {} images: {} ({reference}).\nUse the read tool on these paths to view the images.",
+            saved.len(),
+            saved.join(", ")
+        ))
+    }
 }
 
 /// `notifyWhenDone`: the job's outcome as an `<image>` notice in the session, then the background record settles.
@@ -229,6 +244,12 @@ impl Tool for ImageGenerateTool {
         request.insert("model".into(), Value::Object(model_ref));
         request.insert("prompt".into(), json!(input.prompt));
         request.insert("n".into(), json!(1));
+        if let Some(aspect) = &input.aspect {
+            request.insert("aspect".into(), json!(aspect));
+        }
+        if let Some(resolution) = &input.resolution {
+            request.insert("resolution".into(), json!(resolution));
+        }
         if !images.is_empty() || input.images.is_some() {
             request.insert("images".into(), Value::Array(images));
         }

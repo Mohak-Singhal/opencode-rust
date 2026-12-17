@@ -522,7 +522,14 @@ async fn service_registers_builtins_in_plugin_order() {
         .collect();
     assert_eq!(
         ids,
-        vec!["exa", "firecrawl", "parallel", "tavily", "tinyfish"]
+        vec![
+            "exa",
+            "firecrawl",
+            "parallel",
+            "perplexity",
+            "tavily",
+            "tinyfish"
+        ]
     );
     let names: Vec<_> = service
         .providers()
@@ -532,6 +539,13 @@ async fn service_registers_builtins_in_plugin_order() {
         .collect();
     assert_eq!(
         names,
-        vec!["Exa", "Firecrawl", "Parallel", "Tavily", "TinyFish"]
+        vec![
+            "Exa",
+            "Firecrawl",
+            "Parallel",
+            "Perplexity",
+            "Tavily",
+            "TinyFish"
+        ]
     );
 }
