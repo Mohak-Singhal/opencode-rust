@@ -30,6 +30,7 @@ mod first_party;
 mod gateways;
 mod google;
 mod hosted;
+pub mod proxy_gateways;
 
 use azure::{azure, azure_messages};
 use bedrock::{amazon_bedrock, mantle};
@@ -412,6 +413,9 @@ pub fn language_model(package: &str, model_id: &str, settings: &Object) -> Resul
         | "vercel-ai-gateway/responses" => vercel(model_id, &mut s, name),
         "cloudflare-ai-gateway" => cloudflare_gateway(model_id, &mut s),
         "cloudflare-workers-ai" => cloudflare_workers(model_id, &mut s),
+        "bifrost" => proxy_gateways::bifrost(model_id, &mut s),
+        "kong" => proxy_gateways::kong(model_id, &mut s),
+        "portkey" => proxy_gateways::portkey(model_id, &mut s),
         _ => Err(ProviderConfigurationError::new(
             package,
             format!("Provider package {package} is not installed"),
