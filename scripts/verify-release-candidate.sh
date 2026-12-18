@@ -15,10 +15,19 @@ trap 'rm -rf "$root"' EXIT
 python3 - "$archive" <<'PY'
 import sys,tarfile,pathlib
 with tarfile.open(sys.argv[1], 'r:gz') as tar:
-    for item in tar:
+    members=tar.getmembers()
+    if len(members)>20 or not members:
+        raise SystemExit('unexpected archive entry count')
+    roots=set()
+    for item in members:
         p=pathlib.PurePosixPath(item.name)
-        if p.is_absolute() or '..' in p.parts or not (item.isdir() or item.isfile()):
+        if (not item.name or p.is_absolute() or '..' in p.parts
+            or not (item.isdir() or item.isfile())
+            or item.issym() or item.islnk()):
             raise SystemExit('unsafe archive entry: '+item.name)
+        roots.add(p.parts[0])
+    if len(roots)!=1:
+        raise SystemExit('archive must contain exactly one top-level directory')
 PY
 tar -xzf "$archive" -C "$root"
 base="$(find "$root" -mindepth 1 -maxdepth 1 -type d | head -1)"
