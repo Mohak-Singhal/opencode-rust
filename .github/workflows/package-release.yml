@@ -61,6 +61,8 @@ jobs:
           cp LICENSE LICENSE-opencode "dist/${name}/"
           tar -czf "dist/${name}.tar.gz" -C dist "${name}"
           (cd dist && shasum -a 256 "${name}.tar.gz" > SHA256SUMS)
+          bash scripts/verify-release-candidate.sh "dist/${name}.tar.gz" "$PLATFORM"
+          (cd dist && shasum -a 256 -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: release-candidate-${{ matrix.platform }}
