@@ -17,15 +17,14 @@ See [`PARITY_AUDIT.md`](./PARITY_AUDIT.md) for detailed file-level evidence and 
 
 ## Remaining
 
-- [ ] Verify Batch 3 differential fixes on Fedora (check `/tmp/oc-build-dbg3.exit`, re-run the 5 failing cases and full 249-case suite against `/home/fefora/oc-ref-260`).
-- [ ] Run modified-crate unit tests (`oc-ai`, `oc-tools`, `oc-codemode`, `oc-core`) and Fedora `-j 4` release build + `--version`/`--help` smoke checks.
-- [ ] Implement `opencode.session.create` in `crates/oc-tools/src/tools/opencode.rs` for full Code Mode namespace parity.
+- [ ] Implement `opencode.session.create` in `crates/oc-tools/src/tools/opencode.rs` for full Code Mode namespace parity (`session-context-raw` / `session-context-usage`).
+- [ ] Re-run `zz-oauth-gitlab-complete` when port `8080` is free, and re-run `model-list` / `session-context-raw` against a matching `oc-ref-263` binary once available.
+- [ ] Run modified-crate unit tests (`oc-ai`, `oc-tools`, `oc-codemode`, `oc-core`) and Fedora `-j 4` release build on the latest binary.
 - [ ] Native Rust provider adapters for Portkey, Bifrost, and Perplexity (Kong AI Gateway registration added in `crates/oc-core/src/integrations.rs`; others usable via OpenAI-compatible baseURL / `@ai-sdk/perplexity` bridge).
 - [ ] Add `gpt-6.3-astra` ID to bundled OpenAI catalog snapshot when refreshing upstream `models.dev` data.
 
 ## Blocked
 
-- [ ] **Priority 10 (Live Fedora Re-Verification)**: Checking Fedora debug build #3 (`-j 4`, PID `1262163`), full 249-case differential re-run, modified-crate unit tests, and `-j 4` release build are blocked in this session because neither `mac-os-01b30b` nor `linux-dca7ee` MCP is connected.
 - [ ] Windows native build verification.
 
 ## Out of Scope

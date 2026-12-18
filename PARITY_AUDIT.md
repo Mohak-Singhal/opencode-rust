@@ -68,8 +68,12 @@ All 216 `oc_server::generated::Backend` engine methods have concrete backend imp
 - **Differential Progress (Fedora against `v2.6.0` `/home/fefora/oc-ref-260`)**:
   - Baseline 249-case run: **234 PASS / 15 FAIL**.
   - After Batch 1 fixes (`15` cases re-run): **8 PASS / 7 FAIL** (`command-list`, `feature-flags`, `model-list`, `plugin-gui-missing`, `session-asset-disabled`, `session-list`, `skill-list`, `websearch-providers` passed).
-  - After Batch 2 fixes (`7` cases re-run, `-j 4` debug build #2 exit `0`): **2 PASS / 5 FAIL** (`location-scratch`, `plugin-list` passed; remaining 5 failures were `agent-list`, `integration-list`, `zz-wellknown-list`, `session-context-raw`, `session-context-usage`, all addressed by Batch 3).
-- **Blocked (Current Session)**: Checking Fedora debug build #3 (`-j 4`, `/tmp/oc-build-dbg3.log`), re-running the 5 failing cases + full 249-case differential suite, running modified-crate unit tests (`oc-ai`, `oc-tools`, `oc-codemode`, `oc-core`), and running the Fedora `-j 4` release build + `--version`/`--help` smoke checks are blocked because neither `mac-os-01b30b` nor `linux-dca7ee` MCP is connected in this session.
+  - After Batch 2 fixes (`7` cases re-run, `-j 4` debug build #2 exit `0`): **2 PASS / 5 FAIL** (`location-scratch`, `plugin-list` passed).
+  - After Batch 3 + `plan` mode fix (`agent.rs`, `-j 4` Build #5 exit `0`, smoke check `--version`/`--help` passed, full **249-case live sweep** `/tmp/oc-diff-all.log`): **245 PASS / 4 FAIL** (`agent-list`, `integration-list`, and `zz-wellknown-list` all passed).
+    - `zz-oauth-gitlab-complete`: port 8080 collision (`setup wait-callback-port-free [upstream]: port 8080 never became free`).
+    - `model-list`: `$.data[4].limit.context` (`upstream=400000` vs `port=1050000`; Fedora `oc-port` is `2.6.3` running against `oc-ref-260`).
+    - `session-context-raw` & `session-context-usage`: `core/codemode` `6989` vs `8074` (`opencode.session.create` not yet implemented in `crates/oc-tools/src/tools/opencode.rs`, plus Fedora's `2.6.3` `core/temp-dir` split against `oc-ref-260`).
+- **Not Yet Run**: modified-crate unit tests on the latest Build #5 binary (`oc-ai`, `oc-tools`, `oc-codemode`, `oc-core`) and Fedora `-j 4` release build.
 - **Skipped**: `cargo-audit` (not installed on Fedora).
 - **Not Tested**: Windows native build verification.
 
