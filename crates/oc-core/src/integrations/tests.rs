@@ -51,6 +51,8 @@ async fn matches_upstream_registrations() {
         azure_cli: false,
         flow_ctx: FlowContext::new("opencode/latest/test/opencode"),
         litellm_enabled: false,
+        bifrost_enabled: true,
+        portkey_enabled: true,
     };
     register(&integrations, &environment);
     register_oauth(
@@ -148,6 +150,8 @@ fn litellm_registration_shapes() {
         azure_cli: false,
         flow_ctx: FlowContext::new("opencode/latest/test/opencode"),
         litellm_enabled: true,
+        bifrost_enabled: true,
+        portkey_enabled: true,
     };
     register(&integrations, &environment);
     assert_eq!(
@@ -196,6 +200,8 @@ fn aws_profiles_from_files() {
         azure_cli: false,
         flow_ctx: FlowContext::new("opencode/latest/test/opencode"),
         litellm_enabled: false,
+        bifrost_enabled: true,
+        portkey_enabled: true,
     };
     assert_eq!(
         aws_profiles(&environment),
@@ -214,6 +220,8 @@ fn bifrost_and_portkey_registration_shapes() {
         azure_cli: false,
         flow_ctx: FlowContext::new("opencode/latest/test/opencode"),
         litellm_enabled: false,
+        bifrost_enabled: true,
+        portkey_enabled: true,
     };
     register_bifrost(&integrations, &environment);
     register_portkey(&integrations, &environment);
@@ -265,6 +273,8 @@ fn bifrost_and_portkey_registration_shapes() {
         azure_cli: false,
         flow_ctx: FlowContext::new("opencode/latest/test/opencode"),
         litellm_enabled: false,
+        bifrost_enabled: true,
+        portkey_enabled: true,
     };
     register_bifrost(&preset_integrations, &preset_env);
     register_portkey(&preset_integrations, &preset_env);

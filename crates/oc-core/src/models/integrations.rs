@@ -120,6 +120,8 @@ impl Models {
             azure_cli: which::which("az").is_ok(),
             flow_ctx: oc_ai::credentials::http::FlowContext::new(self.user_agent.clone()),
             litellm_enabled: true, // v2.6.0: litellm is always enabled.
+            bifrost_enabled: oc_config::flag::enabled(entries, "bifrost"),
+            portkey_enabled: oc_config::flag::enabled(entries, "portkey"),
         };
         crate::integrations::register(integrations, &environment);
         self.register_identity_methods(state, integrations, entries);

@@ -239,6 +239,18 @@ impl ToolHost for CoreHost {
         self.session_create(parent_id, title, agent, model).await
     }
 
+    async fn session_create_independent(
+        &self,
+        directory: &str,
+        title: Option<&str>,
+        agent: Option<&str>,
+        model: Option<ModelRef>,
+        prompt: Option<&str>,
+    ) -> Result<SessionSummary, String> {
+        self.session_create_independent(directory, title, agent, model, prompt)
+            .await
+    }
+
     async fn session_switch_agent(&self, session_id: &str, agent: &str) -> Result<(), String> {
         self.session_switch_agent(session_id, agent).await
     }

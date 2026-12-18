@@ -26,6 +26,8 @@ pub struct Environment {
     /// Whether the `litellm` flag is on at this location (registration is
     /// skipped entirely when off, upstream test 9).
     pub litellm_enabled: bool,
+    pub bifrost_enabled: bool,
+    pub portkey_enabled: bool,
 }
 impl Environment {
     fn var(&self, name: &str) -> Option<String> {
@@ -295,6 +297,9 @@ fn register_cloudflare_workers(integrations: &Integrations, environment: &Enviro
 }
 /// opencode.provider.bifrost (bifrost.ts:153-168)
 fn register_bifrost(integrations: &Integrations, environment: &Environment) {
+    if !environment.bifrost_enabled {
+        return;
+    }
     let preset = environment
         .setting_str("bifrost", "baseURL")
         .filter(|s| !s.trim().is_empty())
@@ -352,6 +357,9 @@ fn register_kong(integrations: &Integrations, environment: &Environment) {
 }
 /// opencode.provider.portkey (portkey.ts:111-126)
 fn register_portkey(integrations: &Integrations, environment: &Environment) {
+    if !environment.portkey_enabled {
+        return;
+    }
     let preset = environment
         .setting_str("portkey", "baseURL")
         .filter(|s| !s.trim().is_empty())

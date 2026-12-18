@@ -76,6 +76,42 @@ impl CoreHost {
         })
     }
 
+    pub(super) async fn session_create_independent(
+        &self,
+        directory: &str,
+        title: Option<&str>,
+        agent: Option<&str>,
+        model: Option<ModelRef>,
+        prompt: Option<&str>,
+    ) -> Result<SessionSummary, String> {
+        let s = self
+            .app
+            .sessions
+            .create(crate::session::CreateInput {
+                parent_id: None,
+                location: Some(oc_schema::types::LocationRef {
+                    directory: directory.into(),
+                    workspace_id: None,
+                }),
+                title: title.map(Into::into),
+                agent: agent.map(Into::into),
+                model,
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(text) = prompt {
+            self.session_prompt(&s.id, text, Some(true)).await?;
+        }
+        Ok(SessionSummary {
+            id: s.id,
+            parent_id: s.parent_id,
+            agent: s.agent,
+            model: s.model,
+            directory: s.location.directory,
+        })
+    }
+
     pub(super) async fn session_switch_agent(
         &self,
         session_id: &str,

@@ -146,6 +146,17 @@ pub trait ToolHost: Send + Sync {
         Err(unsupported("sessions"))
     }
 
+    async fn session_create_independent(
+        &self,
+        _directory: &str,
+        _title: Option<&str>,
+        _agent: Option<&str>,
+        _model: Option<ModelRef>,
+        _prompt: Option<&str>,
+    ) -> Result<SessionSummary, String> {
+        Err(unsupported("sessions"))
+    }
+
     async fn session_switch_agent(&self, _session_id: &str, _agent: &str) -> Result<(), String> {
         Err(unsupported("sessions"))
     }

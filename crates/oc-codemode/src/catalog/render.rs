@@ -37,10 +37,20 @@ fn is_single_tool(ns: &NamespaceSummary) -> bool {
 }
 
 fn unindent_top_level_entry(line: &str) -> String {
-    line.split('\n')
-        .map(|l| l.strip_prefix("  ").unwrap_or(l))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::with_capacity(line.len());
+    for (i, part) in line.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+            if let Some(rest) = part.strip_prefix("  ").filter(|_| part.starts_with("    //")) {
+                out.push_str(rest);
+            } else {
+                out.push_str(part);
+            }
+        } else {
+            out.push_str(part.strip_prefix("  ").unwrap_or(part));
+        }
+    }
+    out
 }
 
 fn indent_namespace_entry(line: &str) -> String {

@@ -44,6 +44,7 @@ pub fn namespace() -> Namespace {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind2 {
+    SessionCreate,
     SessionRename,
     SessionMove,
     WorktreeCreate,
@@ -58,6 +59,7 @@ pub struct OpenCodeTool {
 
 pub fn tools() -> Vec<Arc<dyn Tool>> {
     [
+        Kind2::SessionCreate,
         Kind2::SessionRename,
         Kind2::SessionMove,
         Kind2::WorktreeCreate,
@@ -73,6 +75,12 @@ pub fn tools() -> Vec<Arc<dyn Tool>> {
 impl OpenCodeTool {
     fn info(&self) -> (&'static str, &'static str, &'static str, bool) {
         match self.kind {
+            Kind2::SessionCreate => (
+                "create",
+                "Create independent sessions in existing directories only when explicitly requested by the user. Use the built-in subagent tool for ordinary delegation; subagents return results through their normal final response, not session prompting tools.",
+                include_str!("../../schemas/opencode_session_create.json"),
+                true,
+            ),
             Kind2::SessionRename => (
                 "rename",
                 "Rename a session, or omit sessionID to rename the current session. Use a short, specific title that summarizes the work being done.",
@@ -239,6 +247,9 @@ struct Args {
     session_id: Option<String>,
     title: Option<String>,
     directory: Option<String>,
+    agent: Option<String>,
+    model: Option<String>,
+    prompt: Option<String>,
     name: Option<String>,
     force: Option<bool>,
     query: Option<String>,
@@ -263,7 +274,10 @@ impl Tool for OpenCodeTool {
     fn options(&self) -> ToolOptions {
         let (_, _, _, pinned) = self.info();
         // `rename` and `move` live in `opencode.session` (2.4.1; registry IDs unchanged).
-        let namespace = if matches!(self.kind, Kind2::SessionRename | Kind2::SessionMove) {
+        let namespace = if matches!(
+            self.kind,
+            Kind2::SessionCreate | Kind2::SessionRename | Kind2::SessionMove
+        ) {
             "opencode.session"
         } else {
             "opencode"
@@ -306,6 +320,65 @@ impl Tool for OpenCodeTool {
         let args: Args = decode(input)?;
         let host = &ctx.host;
         match self.kind {
+            Kind2::SessionCreate => {
+                let leaf = "Unable to create session".to_string();
+                let from = host
+                    .session_get(&ctx.session_id)
+                    .await
+                    .map_err(|m| err(leaf.clone(), m))?;
+                let raw_dir = args.directory.as_deref().map(js::trim).unwrap_or(".");
+                let resolved = file_access::resolve_path(
+                    std::path::Path::new(&from.directory),
+                    raw_dir,
+                    &ctx.global.home,
+                );
+                let directory = resolved.to_string_lossy().into_owned();
+                if !resolved.is_dir() {
+                    return Err(ToolError::new(format!(
+                        "Directory does not exist: {directory}"
+                    )));
+                }
+                let model = match args.model {
+                    Some(raw) => {
+                        let (base, variant) = match raw.split_once('#') {
+                            Some((b, v)) => (b, Some(v.to_string())),
+                            None => (raw.as_str(), None),
+                        };
+                        let (provider_id, model_id) = base
+                            .split_once('/')
+                            .ok_or_else(|| ToolError::new(format!("Invalid model reference: {raw}")))?;
+                        Some(oc_schema::types::ModelRef {
+                            provider_id: provider_id.into(),
+                            id: model_id.into(),
+                            variant,
+                        })
+                    }
+                    None => from.model.clone(),
+                };
+                let created = host
+                    .session_create_independent(
+                        &directory,
+                        args.title.as_deref(),
+                        args.agent.as_deref(),
+                        model,
+                        args.prompt.as_deref(),
+                    )
+                    .await
+                    .map_err(|m| err(leaf, m))?;
+                let suffix = if args.prompt.is_some() {
+                    " Initial prompt delivered."
+                } else {
+                    ""
+                };
+                Ok(ToolResult::text(format!(
+                    "Created session {} in {}.{suffix}",
+                    created.id, created.directory
+                ))
+                .with_output(json!({
+                    "sessionID": created.id,
+                    "directory": created.directory
+                })))
+            }
             Kind2::SessionRename => {
                 let session = args.session_id.unwrap_or_else(|| ctx.session_id.clone());
                 let title = js::trim(args.title.as_deref().unwrap_or("")).to_string();
