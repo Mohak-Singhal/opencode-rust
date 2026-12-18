@@ -60,3 +60,19 @@ CI runs the check mode on every push and pull request.
 - [Update System Acceptance](UPDATE_SYSTEM_ACCEPTANCE.md) records the verification results and remaining release-activation prerequisites.
 
 Windows CI is currently a manual readiness workflow; Windows runtime support is not yet release-verified.
+
+### Google AI Plan OAuth configuration
+
+Google AI Plan authentication no longer embeds third-party OAuth application credentials.
+Configure an OAuth client that you are authorized to use before signing in:
+
+```sh
+export OPENCODE_GOOGLE_OAUTH_CLIENT_ID='your-google-oauth-client-id'
+# Only when your registered client requires a secret:
+export OPENCODE_GOOGLE_OAUTH_CLIENT_SECRET='your-google-oauth-client-secret'
+```
+
+The OAuth client must permit the loopback redirect URI used by this integration.
+For desktop/public clients, prefer an appropriate PKCE-enabled client without a
+confidential secret. Do not commit credentials, and revoke any credential that
+was exposed or is no longer authorized for use.

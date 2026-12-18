@@ -21,8 +21,22 @@ pub const INTEGRATION_ID: &str = "google-ai-plan";
 pub const METHOD_ID: &str = "google";
 const PLAN_NAME: &str = "Google AI Ultra plan";
 const LABEL: &str = "Sign in with Google (AI Ultra)";
-const CLIENT_ID: &str = "REDACTED_GOOGLE_OAUTH_0";
-const CLIENT_SECRET: &str = "REDACTED_GOOGLE_OAUTH_1";
+/// OAuth application credentials must be supplied by the operator, not embedded
+/// in the source tree or distributed binaries. Desktop OAuth clients should
+/// normally use PKCE without a confidential client secret.
+fn oauth_client_id() -> Result<String, FlowError> {
+    std::env::var("OPENCODE_GOOGLE_OAUTH_CLIENT_ID")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| FlowError::new("Google AI Plan login requires OPENCODE_GOOGLE_OAUTH_CLIENT_ID. Configure your own authorized Google OAuth client."))
+}
+
+fn oauth_client_secret() -> Option<String> {
+    std::env::var("OPENCODE_GOOGLE_OAUTH_CLIENT_SECRET")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+}
+
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 const QUOTA_SCOPE: &str = "https://www.googleapis.com/auth/generative-language.peruserquota";
@@ -194,8 +208,12 @@ impl GoogleAIPlan {
         let iat = iat.unwrap_or_else(|| (now_ms() / 1000) as i64);
         let proof = proof(key, TOKEN_URL, jti, iat, nonce).map_err(FlowError::new)?;
         let mut pairs: Vec<(&str, &str)> = form.to_vec();
-        pairs.push(("client_id", CLIENT_ID));
-        pairs.push(("client_secret", CLIENT_SECRET));
+        let client_id = oauth_client_id()?;
+        let client_secret = oauth_client_secret();
+        pairs.push(("client_id", client_id.as_str()));
+        if let Some(secret) = client_secret.as_deref() {
+            pairs.push(("client_secret", secret));
+        }
         let response = self
             .ctx
             .http
@@ -385,7 +403,7 @@ impl GoogleAIPlan {
         let now = now_ms();
         let valid = claims.as_ref().is_some_and(|claims| {
             ["https://accounts.google.com", "accounts.google.com"].contains(&claims.iss.as_str())
-                && claims.aud == CLIENT_ID
+                && oauth_client_id().is_ok_and(|client_id| claims.aud == client_id)
                 && claims.nonce.as_deref() == Some(nonce)
                 && claims.exp * 1000.0 >= (now - 60_000) as f64
         });

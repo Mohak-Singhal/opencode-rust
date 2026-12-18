@@ -106,7 +106,7 @@ impl OAuthMethod for GoogleAIPlan {
         bound.serve(handler, scope);
         let redirect = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
         let mut params = vec![
-            ("client_id", CLIENT_ID.to_string()),
+            ("client_id", oauth_client_id()?),
             ("redirect_uri", redirect.clone()),
             ("response_type", "code".to_string()),
             ("scope", format!("openid email profile {QUOTA_SCOPE}")),
