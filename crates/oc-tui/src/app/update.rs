@@ -36,6 +36,10 @@ impl UpdateNotice {
 #[derive(Clone, Debug, PartialEq)]
 pub enum UpdateCheck {
     Available(String),
+    AvailableWithNotes {
+        version: String,
+        notes: Option<String>,
+    },
     Installed(String),
     Unavailable(String),
 }
@@ -43,6 +47,7 @@ pub enum UpdateCheck {
 pub type CheckHook =
     Arc<dyn Fn() -> BoxFuture<'static, anyhow::Result<Option<UpdateCheck>>> + Send + Sync>;
 pub type ApplyHook = Arc<dyn Fn(String) -> BoxFuture<'static, anyhow::Result<()>> + Send + Sync>;
+pub type ProgressRx = tokio::sync::watch::Receiver<Option<(u64, Option<u64>)>>;
 
 /// `TuiInput.updater` (`UpdateSource`).
 #[derive(Clone)]
@@ -53,6 +58,10 @@ pub struct UpdaterHooks {
     pub check: CheckHook,
     /// Installs a version over the running executable.
     pub apply: ApplyHook,
+    /// Optional download progress (`(downloaded, total)`) published by `apply`.
+    pub progress: Option<ProgressRx>,
+    /// Optional cancellation flag checked by `apply` during download.
+    pub cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl std::fmt::Debug for UpdaterHooks {
@@ -82,6 +91,10 @@ pub struct UpdateUi {
     pub state: Option<UpdateState>,
     /// What the open dialog's own check shows (checking, check-failed, unavailable); `None` once it is done.
     pub check: Option<UpdateState>,
+    /// Release notes for the currently available version, when provided.
+    pub notes: Option<String>,
+    /// Latest download progress while installing.
+    pub progress: Option<(u64, Option<u64>)>,
     /// The version installed while the TUI ran (`epilogue.updatedVersion`).
     pub updated_version: Option<String>,
 }
@@ -229,7 +242,12 @@ impl App {
                     app.update.state = Some(UpdateState::Installed(v));
                 }
                 Ok(Some(UpdateCheck::Available(v))) => {
-                    app.update.state = Some(UpdateState::Available(v))
+                    app.update.notes = None;
+                    app.update.state = Some(UpdateState::Available(v));
+                }
+                Ok(Some(UpdateCheck::AvailableWithNotes { version, notes })) => {
+                    app.update.notes = notes;
+                    app.update.state = Some(UpdateState::Available(version));
                 }
                 Ok(None) => app.update.state = None,
             }
@@ -251,10 +269,21 @@ impl App {
         self.update.state.clone().unwrap_or(UpdateState::Current)
     }
 
-    /// The dialog's buttons: `Skip`, then `Update` or `Restart` (none while installing).
+    /// The dialog's buttons: `Cancel` while installing (if supported), else `Skip` + `Update`/`Restart`.
     pub fn update_buttons(&self) -> Vec<&'static str> {
         match self.update_display() {
-            UpdateState::Installing(_) => vec![],
+            UpdateState::Installing(_) => {
+                if self
+                    .opts
+                    .updater
+                    .as_ref()
+                    .is_some_and(|h| h.cancel.is_some())
+                {
+                    vec!["Cancel"]
+                } else {
+                    vec![]
+                }
+            }
             UpdateState::Available(_) => vec!["Skip", "Update"],
             UpdateState::Installed(_) => vec!["Skip", "Restart"],
             _ => vec!["Skip"],
@@ -272,12 +301,40 @@ impl App {
         };
         let (text, color) = match &state {
             UpdateState::Checking => ("Checking for updates…".to_string(), t.text.base),
-            UpdateState::Available(_) => (
-                "An update is available. After installing, you'll be prompted to restart opencode-rs."
-                    .to_string(),
-                t.text.muted,
-            ),
-            UpdateState::Installing(v) => (format!("Installing opencode-rs {v}…"), t.text.base),
+            UpdateState::Available(v) => {
+                let mut msg = if self.update.notes.is_some() {
+                    format!(
+                        "opencode-rs {v} is available. After installing, you'll be prompted to restart opencode-rs."
+                    )
+                } else {
+                    "An update is available. After installing, you'll be prompted to restart opencode-rs."
+                        .to_string()
+                };
+                if let Some(notes) = &self.update.notes {
+                    let preview: String = notes.lines().take(6).collect::<Vec<_>>().join("\n");
+                    if !preview.is_empty() {
+                        msg.push_str("\n\n");
+                        msg.push_str(&preview);
+                    }
+                }
+                (msg, t.text.muted)
+            }
+            UpdateState::Installing(v) => {
+                let progress = match self.update.progress {
+                    Some((done, Some(total))) if total > 0 => {
+                        let pct = ((done.saturating_mul(100)) / total).min(100);
+                        format!(" ({pct}%)")
+                    }
+                    Some((done, None)) if done > 0 => {
+                        format!(" ({:.1} MiB)", done as f64 / (1024.0 * 1024.0))
+                    }
+                    _ => String::new(),
+                };
+                (
+                    format!("Installing opencode-rs {v}…{progress}"),
+                    t.text.base,
+                )
+            }
             UpdateState::Installed(_) => (
                 "Update successful! Restart closes opencode-rs, then run opencode-rs to use the new version."
                     .to_string(),
@@ -334,6 +391,11 @@ impl App {
     pub fn update_button(&mut self, index: usize) {
         match self.update_buttons().get(index).copied() {
             Some("Update") => self.update_install(),
+            Some("Cancel") => {
+                if let Some(cancel) = self.opts.updater.as_ref().and_then(|h| h.cancel.as_ref()) {
+                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
             Some("Restart") => {
                 if matches!(self.update.state, Some(UpdateState::Installed(_))) {
                     self.quit = true;
@@ -361,10 +423,36 @@ impl App {
         let Some(UpdateState::Available(version)) = self.update.state.clone() else {
             return;
         };
+        if let Some(cancel) = &hooks.cancel {
+            cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.update.progress = None;
         self.update.state = Some(UpdateState::Installing(version.clone()));
         self.refresh_update_dialog();
+        if let Some(mut rx) = hooks.progress.clone()
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            let tx = self.tx.clone();
+            handle.spawn(async move {
+                while rx.changed().await.is_ok() {
+                    let p = *rx.borrow_and_update();
+                    if tx
+                        .send(super::AppMsg::Apply(Box::new(move |app: &mut App| {
+                            if matches!(app.update.state, Some(UpdateState::Installing(_))) {
+                                app.update.progress = p;
+                                app.refresh_update_dialog();
+                            }
+                        })))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
         let v = version.clone();
         self.spawn(async move { (hooks.apply)(v).await }, move |app, result| {
+            app.update.progress = None;
             app.update.state = Some(match result {
                 Ok(()) => {
                     app.update.updated_version = Some(version.clone());

@@ -62,6 +62,29 @@ pub fn root() -> Cmd {
             .alias("m")
             .desc(METHOD_DESCRIPTION)
             .p(),
+            boolean("check", "check")
+                .desc("Check for updates without installing anything")
+                .p(),
+            boolean("yes", "yes")
+                .alias("y")
+                .desc("Confirm replacement or explicit version change without prompting")
+                .p(),
+            flag(
+                "channel",
+                "channel",
+                Prim::Choice(&["stable", "prerelease"]),
+                Arity::Optional,
+            )
+            .desc("Release channel: stable (default) or prerelease")
+            .p(),
+            flag(
+                "targetVersion",
+                "target-version",
+                Prim::Str,
+                Arity::Optional,
+            )
+            .desc("Specific application version to install (e.g. 2.6.3-rs.1)")
+            .p(),
         ],
     );
     upgrade.alias = Some("update");

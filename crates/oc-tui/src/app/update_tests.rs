@@ -32,6 +32,8 @@ fn hooks(check: anyhow::Result<Option<UpdateCheck>>, apply_ok: bool) -> (Updater
                 }
             })
         }),
+        progress: None,
+        cancel: None,
     };
     (hooks, Fake { tx, applied })
 }

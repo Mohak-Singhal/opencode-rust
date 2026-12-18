@@ -197,45 +197,129 @@ pub async fn upgrade(global: &Global, input: &Input) -> anyhow::Result<i32> {
     Ok(handle_prompt_errors(
         async {
             ui::intro("Upgrade");
-            // Upstream resolves an install method here; opencode-rs installs only
-            // from its GitHub releases, so --method is accepted (wizard
-            // parity) and has no effect.
             release::cleanup_old();
             let platform = release::PLATFORM.ok_or_else(release::unsupported_platform)?;
             let source = release::Source::from_env();
             let exe = source.executable()?;
-            let target = input.str("target");
+            let check_only = input.flag("check");
+            let yes = input.flag("yes");
+            let channel_str = input.str("channel");
+            let channel = match channel_str.as_deref() {
+                None => release::Channel::Stable,
+                Some(s) => release::Channel::parse(s).ok_or_else(|| {
+                    Flow::Error(anyhow::anyhow!(
+                        "Invalid channel: {s} (expected stable or prerelease)"
+                    ))
+                })?,
+            };
+            let target = input.str("targetVersion").or_else(|| input.str("target"));
             if let Some(t) = &target
-                && release::Version::parse(t).is_none()
+                && release::AppVersion::parse(t).is_none()
             {
                 return Err(Flow::Error(anyhow::anyhow!("Invalid version: {t}")));
             }
+            // Refuse to overwrite package-manager-managed installations.
+            if !check_only
+                && let Some(method) = detect_method()
+                && method != "curl"
+            {
+                let hint = match method.as_str() {
+                    "brew" => "brew upgrade opencode",
+                    "npm" => "npm update -g @opencode-ai/cli",
+                    "pnpm" => "pnpm update -g @opencode-ai/cli",
+                    "bun" => "bun update -g @opencode-ai/cli",
+                    "yarn" => "yarn global upgrade @opencode-ai/cli",
+                    "winget" => "winget upgrade --id Anomaly.OpenCode --exact",
+                    _ => "your package manager",
+                };
+                return Err(Flow::Error(anyhow::anyhow!(
+                    "This installation is managed by {method}. Refusing to overwrite it directly; upgrade with: {hint}"
+                )));
+            }
             let installed = source.installed.clone();
-            let found = release::fetch(&source, target.as_deref(), std::time::Duration::from_secs(10)).await?;
+            let found = match target.as_deref() {
+                Some(t) => release::fetch(&source, Some(t), std::time::Duration::from_secs(10)).await?,
+                None => release::fetch_latest(&source, channel, std::time::Duration::from_secs(10)).await?,
+            };
             let version = &found.version;
+            let current_display = installed.build().unwrap_or("a local build");
+            if check_only {
+                let status = match &installed {
+                    release::Installed::Release { version: current, .. } if current == version => {
+                        "up to date"
+                    }
+                    release::Installed::Release { version: current, .. } if current > version => {
+                        "newer than target"
+                    }
+                    _ => "update available",
+                };
+                ui::log::info(&format!(
+                    "Current: {current_display} (compat {})",
+                    oc_util::version::VERSION
+                ));
+                ui::log::info(&format!(
+                    "Target:  {version} (tag {}, channel {}, {status})",
+                    found.tag,
+                    if found.prerelease { "prerelease" } else { "stable" }
+                ));
+                let sig_present = found.asset("SHA256SUMS.sig").is_some();
+                let key_ok = release::trusted_release_key().is_ok();
+                ui::log::info(&format!(
+                    "Verification: signature asset {}, pinned release key {}",
+                    if sig_present { "present" } else { "missing" },
+                    if key_ok { "configured" } else { "not configured in this build" }
+                ));
+                if let Some(body) = &found.body {
+                    let preview: String = body.lines().take(10).collect::<Vec<_>>().join("\n");
+                    if !preview.is_empty() {
+                        ui::log::message(&preview);
+                    }
+                }
+                ui::outro("Done");
+                return Ok::<(), Flow>(());
+            }
             match &installed {
                 release::Installed::Release { version: current, .. } => {
                     if current == version {
-                        ui::log::warn(&format!("opencode-rs upgrade skipped: {version} is already installed"));
+                        ui::log::warn(&format!(
+                            "opencode-rs upgrade skipped: {version} is already installed"
+                        ));
                         ui::outro("Done");
                         return Ok(());
                     }
                     if current > version && target.is_none() {
                         ui::log::warn(&format!(
-                            "opencode-rs upgrade skipped: {current} is already installed, newer than the latest release ({version})"
+                            "opencode-rs upgrade skipped: {current} is already installed, newer than the latest {} release ({version})",
+                            channel.as_str()
                         ));
                         ui::outro("Done");
                         return Ok(());
+                    }
+                    if current > version && target.is_some() {
+                        ui::log::warn(&format!(
+                            "Requested downgrade: {current} → {version}."
+                        ));
+                        if !yes {
+                            if !ui::interactive() {
+                                return Err(Flow::Error(anyhow::anyhow!(
+                                    "Refusing to downgrade from {current} to {version} without --yes."
+                                )));
+                            }
+                            if !ui::confirm(
+                                &format!("Downgrade opencode-rs from {current} to {version}?"),
+                                false,
+                            )? {
+                                ui::outro("Cancelled");
+                                return Ok(());
+                            }
+                        }
                     }
                 }
                 release::Installed::Local { build } => {
                     let build = build.as_deref().map(|b| format!(" ({b})")).unwrap_or_default();
                     ui::log::warn(&format!("This opencode-rs is a local build{build}, not a release."));
-                    // No --yes flag (upstream has none): the wizard's
-                    // Run-this-command submit is the consent on that path;
-                    // interactive CLI use confirms here, non-interactive
-                    // proceeds (scripted upgrades replace the local build).
-                    if ui::interactive()
+                    if !yes
+                        && ui::interactive()
                         && !ui::confirm(&format!("Replace it with opencode-rs {version}?"), false)?
                     {
                         ui::outro("Cancelled");
@@ -243,15 +327,31 @@ pub async fn upgrade(global: &Global, input: &Input) -> anyhow::Result<i32> {
                     }
                 }
             }
-            ui::log::info(&format!("From {} → {version}", installed.build().unwrap_or("a local build")));
+            ui::log::info(&format!(
+                "From {current_display} → {version} ({})",
+                found.tag
+            ));
             // Before downloading anything.
             release::check_writable(&exe, &found.page)?;
-            let progress = ui::Spinner::start("Upgrading...");
-            if let Err(e) = release::install(global, &found, platform, &exe).await {
+            let trusted_key = release::trusted_release_key()?;
+            let progress = ui::Spinner::start("Downloading, verifying signature, and installing...");
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            if let Err(e) = release::install_with_options(
+                global,
+                &found,
+                platform,
+                &exe,
+                &trusted_key,
+                source.token.as_deref(),
+                &|_| {},
+                &cancel,
+            )
+            .await
+            {
                 progress.stop("Upgrade failed", 1);
                 return Err(Flow::Error(e.into()));
             }
-            progress.stop("Upgrade complete", 0);
+            progress.stop("Upgrade complete (signature verified, CLI and workers updated)", 0);
             restart_running_service(global, &exe).await;
             ui::outro("Done");
             Ok::<(), Flow>(())

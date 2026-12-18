@@ -274,6 +274,30 @@ fn run_settings(
 
 /// `Command.runWith(...)(args)`, up to (not including) running the handler.
 pub fn resolve(root: &Cmd, args: &[String]) -> Outcome {
+    // Allow `opencode-rs upgrade --version <ver>` (and `update --version <ver>`)
+    // to treat `--version` as the subcommand's target version flag instead of the
+    // global `--version` action flag.
+    let sub_version_flag = matches!(args.first().map(String::as_str), Some("upgrade" | "update"))
+        && args
+            .iter()
+            .position(|a| a == "--version")
+            .is_some_and(|i| args.get(i + 1).is_some_and(|v| !v.starts_with('-')));
+    let rewritten: Vec<String>;
+    let args = if sub_version_flag {
+        rewritten = args
+            .iter()
+            .map(|a| {
+                if a == "--version" {
+                    "--target-version".to_string()
+                } else {
+                    a.clone()
+                }
+            })
+            .collect();
+        &rewritten
+    } else {
+        args
+    };
     let globals = tree_globals(root);
     let (tokens, trailing) = parse::lex(args);
     let scan = parse::consume_global_flags(&tokens, root, &globals);

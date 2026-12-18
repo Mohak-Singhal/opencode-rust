@@ -165,8 +165,11 @@ fn updater_hooks(global: &Global) -> oc_tui::UpdaterHooks {
     let error = |e: release::UpgradeError| {
         anyhow::anyhow!("{}. {}", e.title.trim_end_matches('.'), e.detail)
     };
+    let (progress_tx, progress_rx) = tokio::sync::watch::channel(None);
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (check_source, check_turn) = (source.clone(), turn.clone());
     let (apply_global, apply_turn) = (global.clone(), turn);
+    let apply_cancel = cancel.clone();
     oc_tui::UpdaterHooks {
         notices,
         check: std::sync::Arc::new(move || {
@@ -175,6 +178,9 @@ fn updater_hooks(global: &Global) -> oc_tui::UpdaterHooks {
                 let _turn = turn.lock().await;
                 Ok(match release::check(&source).await.map_err(error)? {
                     Some(Outcome::Available(v)) => Some(oc_tui::UpdateCheck::Available(v)),
+                    Some(Outcome::AvailableWithNotes { version, notes }) => {
+                        Some(oc_tui::UpdateCheck::AvailableWithNotes { version, notes })
+                    }
                     Some(Outcome::Installed(v)) => Some(oc_tui::UpdateCheck::Installed(v)),
                     Some(Outcome::Unavailable(m)) => Some(oc_tui::UpdateCheck::Unavailable(m)),
                     None => None,
@@ -183,13 +189,28 @@ fn updater_hooks(global: &Global) -> oc_tui::UpdaterHooks {
         }),
         apply: std::sync::Arc::new(move |version| {
             let (global, source, turn) = (apply_global.clone(), source.clone(), apply_turn.clone());
+            let progress_tx = progress_tx.clone();
+            let cancel = apply_cancel.clone();
             Box::pin(async move {
                 let _turn = turn.lock().await;
-                release::apply(&global, &source, &version)
-                    .await
-                    .map_err(error)
+                let _ = progress_tx.send(None);
+                let result = release::apply_with_progress(
+                    &global,
+                    &source,
+                    &version,
+                    &|p| {
+                        let _ = progress_tx.send(Some((p.downloaded, p.total)));
+                    },
+                    &cancel,
+                )
+                .await
+                .map_err(error);
+                let _ = progress_tx.send(None);
+                result
             })
         }),
+        progress: Some(progress_rx),
+        cancel: Some(cancel),
     }
 }
 
