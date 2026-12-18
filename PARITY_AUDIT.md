@@ -82,6 +82,21 @@ All 216 `oc_server::generated::Backend` engine methods have concrete backend imp
 - **Perplexity Provider**: Parity confirmed. Upstream `v2.6.3` has no native Perplexity LLM adapter in `packages/ai/src/` and uses the `@ai-sdk/perplexity` bridge—matching `oc-port` (`crates/oc-ai/src/aisdk/tests.rs`) plus Perplexity websearch in `oc-tools`.
 - **Windows Native Build Verification**: Not executed on a Windows host.
 
+### Final Pre-Push Audit (2026-12-18/19, Fedora isolated copy)
+
+- Exact-tree verification on Fedora (`/home/fefora/oc-prepush-263`, sha256 manifest 2653/2653):
+  `cargo fmt --check` ✅, `cargo check --locked --workspace --all-targets` ✅,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings` ✅,
+  parity inventory / codegen `--check` / differential `--selftest` ✅.
+- Tests: **2478 passed, 0 failed, 7 ignored** (composite of full-suite run + targeted
+  `shell_shutdown`/doc-test completion; two external environment incidents on the shared
+  Fedora box — target-dir deletion by another process and `earlyoom` SIGTERM of `rustc` —
+  prevented one uninterrupted run; see `FINAL_PRE_PUSH_REPORT.md` §5).
+- Fixed 2 stale `oc-tools` test expectations left behind by `f731ca0`
+  (`opencode_session_create` ordering/codemode count 12); `oc-tui` perf-ratio test is
+  load-flaky in full-suite runs (3/3 isolated passes).
+- macOS builds NOT TESTED in this audit per user instruction (Fedora only).
+
 ### Out of Scope (Desktop / Web UI)
 
 - Official Rune Desktop / Web UI (Electron/SolidJS/Wasm browser UI, Psychoscript GUI plugins, built-in browser engine, desktop window chrome, Hex dictation) is explicitly out of scope for this Rust CLI/TUI/server port.

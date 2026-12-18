@@ -51,6 +51,30 @@ jobs:
       - name: Workspace tests
         run: cargo test --locked --workspace
 
+  gitleaks:
+    name: Gitleaks history scan (baseline policy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Baseline policy: .gitleaks-baseline.json suppresses ONLY the eight
+    # reviewed historical findings documented in PRE_PUSH_AUDIT.md (test
+    # websocket keys, PEM parser test vectors, and the public differential
+    # MITM fixture key). No rule is globally disabled and no path is broadly
+    # exempted. Any NEW finding fails this job; a new reviewed finding must
+    # be added to the baseline with a documented justification, never by
+    # widening the policy. Full history requires fetch-depth: 0.
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install Gitleaks 8.30.1 (checksum-verified)
+        run: |
+          curl -sL -o /tmp/gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks version
+      - name: Scan full Git history against reviewed baseline
+        run: /tmp/gitleaks git --baseline-path .gitleaks-baseline.json --redact .
+
   release:
     name: Release build + Bun workers (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

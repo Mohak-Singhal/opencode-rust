@@ -26,7 +26,10 @@ jobs:
       - name: Fetch pinned upstream reference (v2.6.3)
         run: |
           git clone --depth 1 --branch v2.6.3 https://github.com/anomalyco/opencode.git "$HOME/oc-ref-263"
-          cd "$HOME/oc-ref-263" && bun install --frozen-lockfile
+          # Tag is mutable upstream; require the exact audited commit.
+          cd "$HOME/oc-ref-263"
+          test "$(git rev-parse HEAD)" = "af61279cc079a90a911258eea4d20790a4ad2ac7"
+          bun install --frozen-lockfile
       - name: Build pinned upstream CLI dist
         run: cd "$HOME/oc-ref-263/packages/cli" && bun run build
       - name: Build port (debug)

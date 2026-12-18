@@ -4,7 +4,11 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/.." && pwd)"
 default_cache="$repo_root/target"
-[[ -d "/Volumes/WD-SN770" ]] && default_cache="/Volumes/WD-SN770/codex-cache/opencode-rust"
+# Match run.sh: only use the external cache when WD-SN770 is actually mounted,
+# not when a stale mountpoint directory merely exists on the internal disk.
+if mount | awk -v target="/Volumes/WD-SN770" '$2 == "on" && $3 == target { found = 1 } END { exit !found }'; then
+  default_cache="/Volumes/WD-SN770/codex-cache/opencode-rust"
+fi
 cache="${OPENCODE_RUST_CACHE_DIR:-$default_cache}"
 output="${1:-$cache/build-target/opencode-rs-bun-fetch-worker}"
 

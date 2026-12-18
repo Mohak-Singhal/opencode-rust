@@ -1,6 +1,12 @@
 # OpenCode-compatible Rust CLI
 
-This workspace implements the OpenCode 2.5.1-compatible CLI and HTTP API in Rust. The executable is `opencode-rs`; the API contract is maintained in `assets/openapi.json`.
+This workspace is an **independent Rust port** implementing an OpenCode 2.6.3-compatible CLI and HTTP API. It is not affiliated with, endorsed by, or produced by the upstream OpenCode project (`anomalyco/opencode`). The executable is `opencode-rs`; the API contract is maintained in `assets/openapi.json`.
+
+## Licensing and attribution
+
+- Rust code in this repository is licensed under the MIT License in [`LICENSE`](LICENSE) (Copyright (c) 2026 sphinxid).
+- Portions derived from upstream OpenCode v2.6.3 (including bundled prompt/skill assets under `assets/` and the `@opencode/codemode` Bun worker dependency) remain under upstream's MIT License in [`LICENSE-opencode`](LICENSE-opencode) (Copyright (c) 2025 opencode).
+- Both license texts are retained in this repository as required. No official OpenCode affiliation is claimed.
 
 ## Requirements
 
