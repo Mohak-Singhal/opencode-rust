@@ -1,0 +1,238 @@
+name: Release production
+
+# Approval-gated production release workflow.
+# Builds Linux x86_64 and macOS ARM64 CLI + Bun workers, generates SHA256SUMS
+# and release-manifest.json, signs SHA256SUMS with Ed25519 from the protected
+# release environment, verifies signatures against the pinned public key, and
+# creates a draft GitHub Release for manual review/approval before publishing.
+#
+# Signing and draft creation remain intentionally disabled (`if: ${{ false }}`)
+# until all acceptance tests pass and a release is explicitly authorized.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and verify (e.g. v2.6.3-rs.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-production-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify-tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate tag format and APP_VERSION consistency
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="$INPUT_TAG"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rs\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag format: $tag (expected vMAJOR.MINOR.PATCH-rs.N[-prerelease])" >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          base_version="${version%%-*}"
+          echo "tag=$tag"
+          echo "version=$version"
+          echo "compatibility_version=$base_version"
+          # For stable tags (v2.6.3-rs.1), require exact APP_VERSION match.
+          # For prerelease tags (v2.6.3-rs.3-beta.1), require the same base rs version or exact match.
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rs\.[0-9]+$ ]]; then
+            grep -q "pub const APP_VERSION: &str = \"${version}\";" crates/opencode-rs/src/release/version.rs || {
+              echo "APP_VERSION in crates/opencode-rs/src/release/version.rs does not match tag $tag" >&2
+              exit 1
+            }
+          else
+            grep -q "pub const APP_VERSION: &str = \"${version}\";" crates/opencode-rs/src/release/version.rs || \
+              echo "Note: prerelease tag $tag differs from APP_VERSION (acceptable for prerelease channels)."
+          fi
+
+  package:
+    needs: verify-tag
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+          - os: macos-14
+            platform: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Build and smoke-test CLI and workers
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          OPENCODE_RS_RELEASE_PUBKEY: ${{ vars.OPENCODE_RS_RELEASE_PUBKEY }}
+        run: |
+          set -euo pipefail
+          short_sha="$(git rev-parse --short HEAD)"
+          export OPENCODE_RS_BUILD_VERSION="${INPUT_TAG#v}+${short_sha}"
+          ./run.sh --version
+          test -x target/build-target/release/opencode-rs
+          test -x target/build-target/release/opencode-rs-codemode-bun-worker
+          test -x target/build-target/release/opencode-rs-bun-fetch-worker
+      - name: Package platform archive
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          tag="$INPUT_TAG"
+          version="${tag#v}"
+          name="opencode-rs-${tag}-${PLATFORM}"
+          mkdir -p "dist/${name}"
+          cp target/build-target/release/opencode-rs \
+             target/build-target/release/opencode-rs-codemode-bun-worker \
+             target/build-target/release/opencode-rs-bun-fetch-worker \
+             "dist/${name}/"
+          cp LICENSE LICENSE-opencode "dist/${name}/"
+          printf '%s\n' "$version" > "dist/${name}/VERSION"
+          tar -czf "dist/${name}.tar.gz" -C dist "${name}"
+          bash scripts/verify-release-candidate.sh "dist/${name}.tar.gz" "$PLATFORM"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-package-${{ matrix.platform }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  sign-and-draft:
+    if: ${{ false }} # Intentionally disabled until all acceptance tests pass and user authorizes publication.
+    needs: [verify-tag, package]
+    runs-on: ubuntu-latest
+    environment: production-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Set up Python cryptography
+        run: python3 -m pip install --quiet cryptography
+      - name: Generate SHA256SUMS, manifest, sign, and verify Ed25519 signature
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          RELEASE_SIGNING_KEY_B64: ${{ secrets.RELEASE_SIGNING_KEY_B64 }}
+          OPENCODE_RS_RELEASE_PUBKEY: ${{ vars.OPENCODE_RS_RELEASE_PUBKEY }}
+        run: |
+          set -euo pipefail
+          test -n "${RELEASE_SIGNING_KEY_B64}" || { echo "Missing RELEASE_SIGNING_KEY_B64 secret" >&2; exit 1; }
+          test -n "${OPENCODE_RS_RELEASE_PUBKEY}" || { echo "Missing OPENCODE_RS_RELEASE_PUBKEY variable" >&2; exit 1; }
+          mkdir -p release-assets
+          cp artifacts/*.tar.gz release-assets/
+          (
+            cd release-assets
+            sha256sum *.tar.gz > SHA256SUMS
+          )
+          python3 - <<'PY'
+          import base64, hashlib, json, os, pathlib
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+          from cryptography.hazmat.primitives import serialization
+
+          tag = os.environ["INPUT_TAG"]
+          app_version = tag.removeprefix("v")
+          compat_version = app_version.split("-")[0]
+
+          assets_dir = pathlib.Path("release-assets")
+          sums_bytes = (assets_dir / "SHA256SUMS").read_bytes()
+
+          raw_key = base64.b64decode(os.environ["RELEASE_SIGNING_KEY_B64"], validate=True)
+          if len(raw_key) == 64:
+              seed = raw_key[:32]
+          elif len(raw_key) == 32:
+              seed = raw_key
+          else:
+              raise SystemExit(f"RELEASE_SIGNING_KEY_B64 decoded to {len(raw_key)} bytes; expected 32 or 64")
+
+          private_key = Ed25519PrivateKey.from_private_bytes(seed)
+          public_key = private_key.public_key()
+          pub_bytes = public_key.public_bytes(
+              encoding=serialization.Encoding.Raw,
+              format=serialization.PublicFormat.Raw,
+          )
+          expected_pub_hex = os.environ["OPENCODE_RS_RELEASE_PUBKEY"].strip().lower()
+          expected_pub = bytes.fromhex(expected_pub_hex)
+          if len(expected_pub) != 32 or pub_bytes != expected_pub:
+              raise SystemExit("Signing key public component does not match OPENCODE_RS_RELEASE_PUBKEY")
+
+          key_id = hashlib.sha256(pub_bytes).digest()[:8]
+          signature = private_key.sign(sums_bytes)
+          sig_payload = key_id + signature
+          assert len(sig_payload) == 72
+          sig_b64 = base64.b64encode(sig_payload).decode("ascii")
+          (assets_dir / "SHA256SUMS.sig").write_text(sig_b64 + "\n")
+
+          # Immediately verify the written signature using the pinned public key.
+          verify_pub = Ed25519PublicKey.from_public_bytes(expected_pub)
+          decoded_sig = base64.b64decode((assets_dir / "SHA256SUMS.sig").read_text().strip(), validate=True)
+          assert len(decoded_sig) == 72
+          assert decoded_sig[:8] == key_id
+          verify_pub.verify(decoded_sig[8:], sums_bytes)
+
+          entries = []
+          for line in sums_bytes.decode("utf-8").splitlines():
+              digest, name = line.strip().split()
+              size = (assets_dir / name).stat().st_size
+              entries.append({"name": name, "sha256": digest, "size": size})
+          manifest = {
+              "tag": tag,
+              "app_version": app_version,
+              "compatibility_version": compat_version,
+              "key_id": key_id.hex(),
+              "artifacts": entries,
+          }
+          (assets_dir / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print(f"Signed and verified SHA256SUMS for {tag} (key_id={key_id.hex()}, {len(entries)} artifacts)")
+          PY
+          (
+            cd release-assets
+            sha256sum -c SHA256SUMS
+          )
+      - name: Upload signed release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-signed
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Create draft GitHub Release
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$INPUT_TAG"
+          prerelease_flag=""
+          if [[ "$tag" =~ -rs\.[0-9]+- ]]; then
+            prerelease_flag="--prerelease"
+          fi
+          gh release create "$tag" release-assets/* \
+            --draft \
+            $prerelease_flag \
+            --title "OpenCode Rust ${tag}" \
+            --notes "Draft release for ${tag}. Review artifacts, SHA256SUMS, release-manifest.json, and SHA256SUMS.sig before publishing."

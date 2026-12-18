@@ -203,3 +203,17 @@ stricter gate (§11).
   security/CI/docs). Exact hashes: `git log --oneline bfd01dc..HEAD`.
 - Working tree clean after commits (`git status` verified; `.unlazy/` state is gitignored).
 - **No push, repository creation, or publication was performed.**
+
+## Addendum — Signed GitHub Self-Update System (2026-12-19)
+
+Completed local implementation and verification of the GitHub-based signed self-update system (see [UPDATE_SYSTEM.md](UPDATE_SYSTEM.md) and [UPDATE_SYSTEM_ACCEPTANCE.md](UPDATE_SYSTEM_ACCEPTANCE.md)):
+
+- Hardened build-time `trusted_release_key()` / `parse_release_key()` / `release_key_id()` (Ed25519, no runtime override, no unsigned fallback).
+- Completed `AppVersion` ordering and prerelease parsing (`2.6.3-rs.1 < 2.6.3-rs.2 < 2.6.3-rs.3-beta.1 < 2.6.3-rs.3 < 2.6.4-rs.1`).
+- Added full ZIP central-directory scanning (`oc_plugin::zip::list_entries`) and strict tar/zip security checks.
+- Implemented transactional 3-executable install (`opencode-rs` + both Bun workers) with staging, backup, journal, rollback, and crash recovery.
+- Completed CLI `upgrade`/`update` (`--check`, `--yes`, `--channel`, `--version`, package-manager refusal, downgrade guard) and TUI `/update` (release notes, progress, cancel, restart).
+- Added private GitHub auth support (`api_url`, `Accept: application/octet-stream`, 401/403/404 handling without token leaks).
+- Completed `.github/workflows/release-production.yml` signing/verification step while keeping `sign-and-draft` disabled (`if: ${{ false }}`).
+- Fedora verification passed: `cargo fmt --all -- --check`, `release::security_tests` (`6/6`), `oc-tui` `update_tests` (`5/5`), and `cargo clippy --locked -p opencode-rs --all-targets -- -D warnings`.
+- No push, remote modification, signing-key generation, or release publication occurred.

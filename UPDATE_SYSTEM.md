@@ -1,28 +1,93 @@
-# GitHub-based updates and release candidates
+# GitHub-based Signed Self-Update System
 
-## Current state
+## Overview
 
-The CLI already exposes `opencode-rs upgrade` (alias `update`) and the TUI registers `/update`. The Rust updater resides under `crates/opencode-rs/src/release/` and the TUI integration under `crates/oc-tui/src/app/update.rs`. Existing updater implementation files may be under active development; this document does not certify them as production-ready.
+`opencode-rs` implements a signed GitHub self-update system under `crates/opencode-rs/src/release/` with CLI integration (`opencode-rs upgrade` / `opencode-rs update`) and TUI integration (`/update` under `crates/oc-tui/src/app/update.rs`).
 
-The new `package-release.yml` is an intentionally **manual, non-publishing** GitHub Actions workflow. It packages the CLI and two Bun workers for Linux x86_64 and macOS Apple Silicon into release-candidate archives. It uploads short-lived CI artifacts, not GitHub Releases. The private GitHub repository has not been configured and this workflow has not run on GitHub.
+## Trust Model & Signing Key Integration
 
-## Release process after first private push
-
-1. Run GitHub CI, security scan, differential parity checks, and package-release workflow on a reviewed commit.
-2. Confirm archive contents, platform names, worker executable startup, checksums, and runtime tests on the actual runners.
-3. Establish a dedicated Ed25519 release signing key and pin its public key into the distributed updater. Keep the private key in a protected release environment; do not commit it or pass it to untrusted PR workflows.
-4. Implement a separate approval-gated publishing workflow to combine all platform artifacts into a single manifest, compute `SHA256SUMS`, sign its exact bytes as expected by `release/archive.rs`, and publish a draft GitHub Release. Verify it end to end before publication.
-5. Test `opencode-rs upgrade --check` and `/update` against a controlled signed test release, including rollback and malicious-archive cases.
-6. For private repositories, require authenticated access to release metadata and downloads. Never embed a GitHub personal access token in an application binary. For public distribution, use publicly accessible signed releases.
+- Builds read the trusted Ed25519 verifying key from **build-time configuration only**: `option_env!("OPENCODE_RS_RELEASE_PUBKEY")` (64 hexadecimal characters representing a valid 32-byte Ed25519 public key).
+- `parse_release_key()` rejects missing, empty, malformed, wrong-length, whitespace-padded, and invalid curve-point keys.
+- Runtime environment variables **cannot** override or replace the pinned production key.
+- `download_verified()` **requires** a non-optional `trusted_key: &[u8; 32]`; there is no unsigned production fallback.
+- `SHA256SUMS.sig` carries base64-encoded `key_id(8 bytes) || Ed25519 signature(64 bytes)` where `key_id = SHA-256(pubkey)[0..8]`. The signature is verified over the exact `SHA256SUMS` bytes before any checksum or manifest is trusted.
+- When `release-manifest.json` is present, its `tag`, per-artifact `sha256`, and `size` are cross-checked against `SHA256SUMS` and the actual downloaded byte count.
+- GitHub's per-asset `digest` (`sha256:<hex>`) is checked as defense in depth when present.
+- Synthetic test keys can be injected explicitly via `download_verified()` / `install_with_key()` / `install_with_options()`.
 
 ## Versioning
 
-Use a port-specific application version such as `2.6.3-rs.1`, separate from upstream OpenCode compatibility `2.6.3`. `git push` updates source; only a reviewed, signed GitHub Release should become eligible for installation through `/update`.
+- Application release version (`AppVersion`, e.g. `2.6.3-rs.1`) is distinct from upstream OpenCode compatibility version (`2.6.3`).
+- Ordering: compatibility `(major, minor, patch)`, then `rs` counter (`0 < 1 < 2 < 3`), then prerelease identifiers (empty/stable sorts after prereleases):
+  `2.6.3-rs.1 < 2.6.3-rs.2 < 2.6.3-rs.3-beta.1 < 2.6.3-rs.3 < 2.6.4-rs.1`.
+- Stable tags follow `v2.6.3-rs.1`; prerelease tags follow `v2.6.3-rs.3-beta.1`.
+- `check.rs` compares full `AppVersion` values (not just compatibility `Version`).
 
-## Safety and current limitations
+## Transactional Installation & Rollback
 
-- No Git remote, GitHub Release, release-signing key, or live updater acceptance test has been verified yet.
-- The release-candidate workflow supports Linux x64 and macOS ARM64 only. Do not advertise Windows or Linux ARM64 artifacts until tested.
-- `SHA256SUMS` alone does not authenticate a release; the updater must require a pinned, trusted signing key for production installs.
-- Never silently replace Homebrew-managed or other package-manager-owned binaries.
-- No automatic update installation should happen without the user's consent.
+All three executables update together as one transaction in `crates/opencode-rs/src/release/replace.rs`:
+
+- `opencode-rs` (or `opencode-rs.exe`)
+- `opencode-rs-codemode-bun-worker` (or `.exe`)
+- `opencode-rs-bun-fetch-worker` (or `.exe`)
+
+Transaction flow:
+1. Acquire exclusive `cli-upgrade` file lock (`oc_util::flock`).
+2. Check target directory writability before downloading.
+3. Run `recover_interrupted()` to roll back any interrupted `.opencode-rs-upgrade-txn.json` journal from a previous crash (`backedup` / `swapping` phases restore backup files; `staging` / `committed` clean up leftover artifacts).
+4. Download, signature-verify, manifest-verify, checksum-verify (capped at 2 GiB, cancellable).
+5. Extract and validate archive structure (`tar.gz` and `zip`): reject path traversal, absolute paths, backslashes, null bytes, symlinks, hardlinks, special tar entries, duplicate entries, unexpected files, and missing required executables.
+6. Stage all three executables in a unique `.opencode-rs-stage-<txn>` directory on the same filesystem with executable permissions preserved.
+7. Sanity-check staged `opencode-rs --version` in empty isolated directories and verify both workers are non-empty regular files.
+8. Back up existing executables into `.opencode-rs-backup-<txn>` and write journal (`backedup` → `swapping`).
+9. Swap all three executables. On any failure, restore every backed-up executable automatically and report rollback status; if rollback itself fails, preserve the backup directory and journal for recovery.
+10. Mark journal `committed`, remove staging/backup/journal, and sync directory.
+
+User configuration, data, sessions, and state are never modified.
+
+## CLI Upgrade
+
+```sh
+opencode-rs upgrade
+opencode-rs update
+opencode-rs upgrade --check
+opencode-rs upgrade --yes
+opencode-rs upgrade --channel stable
+opencode-rs upgrade --channel prerelease
+opencode-rs upgrade --version 2.6.3-rs.1
+```
+
+- `--check` prints current/target version, channel, signature/key status, and release notes preview without modifying anything.
+- Package-manager-managed installs (`brew`, `npm`, `pnpm`, `bun`, `yarn`, `vp`, `winget`) are detected and refused with upgrade guidance.
+- Downgrades are refused unless explicitly confirmed interactively or via `--yes`.
+- `opencode-rs upgrade --version <ver>` is rewritten internally to `--target-version` so it does not trigger the global `--version` action flag.
+
+## TUI `/update`
+
+- Shares `crate::release` (`check`, `apply_with_progress`).
+- Displays available version and release notes preview when provided.
+- Requests user confirmation (`Skip` / `Update`).
+- Downloads asynchronously with live progress percentage / MiB readout.
+- Supports cancellation via `Cancel` button during download.
+- Reports failure/rollback errors clearly and offers `Restart` on success.
+
+## Private GitHub Authentication
+
+- Reads `GITHUB_TOKEN` / `GH_TOKEN` only for the real GitHub API (`OPENCODE_RS_TEST_RELEASES_API` overrides never receive real env tokens).
+- Authenticated asset downloads use `asset.api_url` with `Accept: application/octet-stream` and `Authorization: Bearer <token>`.
+- Public unauthenticated releases remain supported without any token.
+- Tokens are never embedded or logged.
+- HTTP `401` (invalid/expired token), `403` (insufficient permissions vs rate limit), and `404` (private repo / missing release) return clear, token-free error messages.
+
+## Release Automation
+
+- `.github/workflows/ci.yml`: formatting, clippy, audit, codegen freshness, parity, tests, and gitleaks history scan.
+- `.github/workflows/package-release.yml`: manual, non-publishing release-candidate packaging for `linux-x64` and `darwin-arm64`.
+- `.github/workflows/release-production.yml`: manual `workflow_dispatch` workflow with tag validation, `APP_VERSION` consistency check, `linux-x64` and `darwin-arm64` packaging + `verify-release-candidate.sh`, and a complete Ed25519 signing/verification + `release-manifest.json` + draft-release job (`sign-and-draft`) using the protected `production-release` environment. **Intentionally disabled via `if: ${{ false }}`** until all acceptance gates pass and publication is explicitly authorized.
+- `scripts/verify-release-candidate.sh`: rejects unsafe tar paths, symlinks, hardlinks, wrong platforms, missing workers/licenses, and smoke-tests CLI execution.
+
+## Current Limitations
+
+- Production signing key (`OPENCODE_RS_RELEASE_PUBKEY` / `RELEASE_SIGNING_KEY_B64`) has not been generated or configured yet.
+- Release-candidate and production workflows target `linux-x64` and `darwin-arm64` only.
+- No remote push, GitHub Release, or live hosted GitHub Actions run has occurred yet.
