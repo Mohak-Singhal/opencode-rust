@@ -344,9 +344,9 @@ impl Tool for OpenCodeTool {
                             Some((b, v)) => (b, Some(v.to_string())),
                             None => (raw.as_str(), None),
                         };
-                        let (provider_id, model_id) = base
-                            .split_once('/')
-                            .ok_or_else(|| ToolError::new(format!("Invalid model reference: {raw}")))?;
+                        let (provider_id, model_id) = base.split_once('/').ok_or_else(|| {
+                            ToolError::new(format!("Invalid model reference: {raw}"))
+                        })?;
                         Some(oc_schema::types::ModelRef {
                             provider_id: provider_id.into(),
                             id: model_id.into(),

@@ -41,7 +41,10 @@ fn unindent_top_level_entry(line: &str) -> String {
     for (i, part) in line.split('\n').enumerate() {
         if i > 0 {
             out.push('\n');
-            if let Some(rest) = part.strip_prefix("  ").filter(|_| part.starts_with("    //")) {
+            if let Some(rest) = part
+                .strip_prefix("  ")
+                .filter(|_| part.starts_with("    //"))
+            {
                 out.push_str(rest);
             } else {
                 out.push_str(part);

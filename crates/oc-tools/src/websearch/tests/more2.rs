@@ -543,7 +543,10 @@ async fn service_registers_builtins_in_plugin_order() {
         names_without_key,
         vec!["Exa", "Firecrawl", "Parallel", "Tavily", "TinyFish"]
     );
-    store.keys.lock().insert("perplexity".into(), "pplx-test-key".into());
+    store
+        .keys
+        .lock()
+        .insert("perplexity".into(), "pplx-test-key".into());
     let names: Vec<_> = service
         .providers()
         .await

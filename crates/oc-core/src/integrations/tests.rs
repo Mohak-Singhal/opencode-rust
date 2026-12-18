@@ -268,7 +268,8 @@ fn bifrost_and_portkey_registration_shapes() {
             "PORTKEY_BASE_URL" => Some("https://gw.example.com/v1".into()),
             _ => None,
         }),
-        home: std::env::temp_dir().join(format!("oc-integrations-gw-preset-{}", std::process::id())),
+        home: std::env::temp_dir()
+            .join(format!("oc-integrations-gw-preset-{}", std::process::id())),
         settings: HashMap::new(),
         azure_cli: false,
         flow_ctx: FlowContext::new("opencode/latest/test/opencode"),

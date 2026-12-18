@@ -152,7 +152,10 @@ async fn registry_snapshot_and_execute() {
             "write"
         ]
     );
-    assert_eq!(snapshot.codemode.len(), 11);
+    // 12 since v2.6.3 alignment (f731ca0) added opencode_session_create
+    // as a codemode tool.
+    assert_eq!(snapshot.codemode.len(), 12);
+    assert!(snapshot.codemode_tool("opencode_session_create").is_some());
     assert!(snapshot.codemode_tool("cd").is_some());
     assert!(snapshot.codemode_tool("generate_image").is_some());
     assert!(snapshot.direct_tool("generate_image").is_none());

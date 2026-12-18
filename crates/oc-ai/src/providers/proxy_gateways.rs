@@ -104,15 +104,23 @@ pub fn parse_gateway_models(
 /// Build the OpenAI-compatible `LanguageModel` for Bifrost (`x-bf-vk` auth header).
 pub(super) fn bifrost(model_id: &str, s: &mut Settings) -> Result<LanguageModel> {
     let api_key = s.string("apiKey");
-    let raw_base = s
-        .string("baseURL")
-        .or_else(|| std::env::var(BIFROST_BASE_URL_ENV).ok().filter(|v| !v.is_empty()));
+    let raw_base = s.string("baseURL").or_else(|| {
+        std::env::var(BIFROST_BASE_URL_ENV)
+            .ok()
+            .filter(|v| !v.is_empty())
+    });
     let base_url = raw_base.map(|b| normalize_versioned_base_url(&b));
     let mut d = Defaults::from(s);
     d.provider_options = std::mem::take(&mut s.rest);
     let credential = auth::key_credential(api_key, BIFROST_API_KEY_ENV);
     let route = d
-        .apply(chat_route("bifrost", "bifrost", "bifrost", None, oc::protocol()))
+        .apply(chat_route(
+            "bifrost",
+            "bifrost",
+            "bifrost",
+            None,
+            oc::protocol(),
+        ))
         .base_url(base_url)
         .auth(auth::header(BIFROST_KEY_HEADER, credential));
     model(route, model_id)
@@ -121,9 +129,11 @@ pub(super) fn bifrost(model_id: &str, s: &mut Settings) -> Result<LanguageModel>
 /// Build the OpenAI-compatible `LanguageModel` for Kong AI Gateway (`apikey` auth header).
 pub(super) fn kong(model_id: &str, s: &mut Settings) -> Result<LanguageModel> {
     let api_key = s.string("apiKey");
-    let raw_base = s
-        .string("baseURL")
-        .or_else(|| std::env::var(KONG_BASE_URL_ENV).ok().filter(|v| !v.is_empty()));
+    let raw_base = s.string("baseURL").or_else(|| {
+        std::env::var(KONG_BASE_URL_ENV)
+            .ok()
+            .filter(|v| !v.is_empty())
+    });
     let base_url = raw_base.map(|b| normalize_kong_base_url(&b));
     let mut d = Defaults::from(s);
     d.provider_options = std::mem::take(&mut s.rest);
@@ -140,14 +150,24 @@ pub(super) fn portkey(model_id: &str, s: &mut Settings) -> Result<LanguageModel>
     let api_key = s.string("apiKey");
     let raw_base = s
         .string("baseURL")
-        .or_else(|| std::env::var(PORTKEY_BASE_URL_ENV).ok().filter(|v| !v.is_empty()))
+        .or_else(|| {
+            std::env::var(PORTKEY_BASE_URL_ENV)
+                .ok()
+                .filter(|v| !v.is_empty())
+        })
         .unwrap_or_else(|| PORTKEY_CLOUD_URL.to_string());
     let base_url = normalize_versioned_base_url(&raw_base);
     let mut d = Defaults::from(s);
     d.provider_options = std::mem::take(&mut s.rest);
     let credential = auth::key_credential(api_key, PORTKEY_API_KEY_ENV);
     let route = d
-        .apply(chat_route("portkey", "portkey", "portkey", None, oc::protocol()))
+        .apply(chat_route(
+            "portkey",
+            "portkey",
+            "portkey",
+            None,
+            oc::protocol(),
+        ))
         .base_url(Some(base_url))
         .auth(auth::header(PORTKEY_KEY_HEADER, credential));
     model(route, model_id)
@@ -205,8 +225,12 @@ mod tests {
         let mut bifrost_settings = Object::new();
         bifrost_settings.insert("apiKey".into(), json!("bf-vk-123"));
         bifrost_settings.insert("baseURL".into(), json!("http://localhost:8080"));
-        let b = language_model("@opencode/ai/providers/bifrost", "openai/gpt-5", &bifrost_settings)
-            .expect("bifrost model");
+        let b = language_model(
+            "@opencode/ai/providers/bifrost",
+            "openai/gpt-5",
+            &bifrost_settings,
+        )
+        .expect("bifrost model");
         assert_eq!(b.provider, "bifrost");
         assert_eq!(b.id, "openai/gpt-5");
 
@@ -220,8 +244,12 @@ mod tests {
 
         let mut portkey_settings = Object::new();
         portkey_settings.insert("apiKey".into(), json!("pk-789"));
-        let p = language_model("@opencode/ai/providers/portkey", "@openai/gpt-5", &portkey_settings)
-            .expect("portkey model");
+        let p = language_model(
+            "@opencode/ai/providers/portkey",
+            "@openai/gpt-5",
+            &portkey_settings,
+        )
+        .expect("portkey model");
         assert_eq!(p.provider, "portkey");
         assert_eq!(p.id, "@openai/gpt-5");
     }

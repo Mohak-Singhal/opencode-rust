@@ -21,10 +21,13 @@ fn definitions_and_names() {
         .iter()
         .map(|t| t.definition(&DefinitionContext::default()).name)
         .collect();
-    assert_eq!(names[0], "opencode_session_rename");
-    assert_eq!(tools[4].options().permission.as_deref(), Some("edit"));
-    assert!(tools[1].options().pinned);
-    assert!(!tools[5].options().pinned);
+    // v2.6.3 alignment (f731ca0): SessionCreate was inserted at the front.
+    // Order: create, rename, move, worktree_create, worktree_list,
+    // worktree_remove (the only "edit"-permission tool), models (unpinned).
+    assert_eq!(names[0], "opencode_session_create");
+    assert_eq!(tools[5].options().permission.as_deref(), Some("edit"));
+    assert!(tools[2].options().pinned);
+    assert!(!tools[6].options().pinned);
 }
 
 #[test]
