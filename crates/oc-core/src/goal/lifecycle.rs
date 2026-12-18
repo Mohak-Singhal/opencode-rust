@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 
 use super::{
     Admit, Background, Goal, KICKOFF, MAX_OBJECTIVE, MAX_ROUNDS, PLUGIN_ID, USAGE, WAIT_LIMIT,
-    WATCHED, goal_metadata, key, now, number, pause_active, read, settle, write,
+    WATCHED, goal_metadata, key, next_updated_at, now, number, pause_active, pending, read,
+    replace, settle, write,
 };
 use crate::goal::text::{
     continuation, describe, escape, js_trim, render, truncate, unquote, utf16_len,
@@ -82,7 +83,7 @@ impl Engine {
                 let next = goal.with(vec![
                     ("status", json!("paused")),
                     ("reason", json!("Paused by the user")),
-                    ("updatedAt", number(now())),
+                    ("updatedAt", number(next_updated_at(&goal))),
                 ]);
                 write(db, bus, session_id, Some(&next)).map_err(fail)?;
                 return Ok(Admit::None);
@@ -99,7 +100,7 @@ impl Engine {
                     ("rounds", json!(1)),
                     ("maxRounds", number(goal.max_rounds())),
                     ("boot", json!(boot)),
-                    ("updatedAt", number(now())),
+                    ("updatedAt", number(next_updated_at(&goal))),
                 ]);
                 write(db, bus, session_id, Some(&resumed)).map_err(fail)?;
                 return Ok(Admit::Synthetic {
@@ -228,6 +229,18 @@ impl Engine {
                 }
             }
             "session.execution.started" => self.goals.remove_timer(session_id),
+            "session.inbox.cancelled" | "session.revert.committed" => {
+                if let Ok(Some(goal)) = read(db, session_id)
+                    && !pending(bus, session_id, goal.id())
+                    && !self
+                        .goal_round(session_id, goal.id())
+                        .map(|r| r.found)
+                        .unwrap_or(true)
+                    && replace(db, bus, session_id, &goal, None).unwrap_or(false)
+                {
+                    self.goals.remove_timer(session_id);
+                }
+            }
             "session.execution.succeeded" => {
                 if let Err(error) = self.goal_watch(session_id) {
                     tracing::warn!(sessionID = session_id, %error, "failed to watch a waiting goal");

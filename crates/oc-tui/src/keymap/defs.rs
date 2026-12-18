@@ -15,7 +15,7 @@ pub const DEFINITIONS: &[(&str, &str, &str)] = &[
     ("app.toggle.file_context", "none", "Toggle file context"),
     ("app.toggle.diffwrap", "none", "Toggle diff wrapping"),
     ("app.toggle.paste_summary", "none", "Toggle paste summary"),
-    ("command.palette.show", "ctrl+p", "List available commands"),
+    ("command.palette.show", "ctrl+p,ctrl+shift+p,super+k", "List available commands"),
     ("help.show", "none", "Open help dialog"),
     ("docs.open", "none", "Open documentation"),
     ("opencode.settings", "none", "Open settings"),
@@ -401,12 +401,12 @@ pub const DEFINITIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "session.message.user.next",
-        "none",
+        "super+alt+]",
         "Navigate to next user message",
     ),
     (
         "session.message.user.previous",
-        "none",
+        "super+alt+[",
         "Navigate to previous user message",
     ),
     (

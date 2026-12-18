@@ -92,3 +92,22 @@ fn reminder_goes_before_the_last_user_message() {
     messages.insert(at, LlmMessage::user_text(text));
     assert_eq!(messages.len(), 4);
 }
+
+#[test]
+fn same_revision_and_monotonic_updated_at() {
+    let g = Goal::new(vec![
+        ("id", json!("g1")),
+        ("objective", json!("obj")),
+        ("status", json!("active")),
+        ("rounds", json!(1)),
+        ("maxRounds", json!(50)),
+        ("boot", json!("b1")),
+        ("updatedAt", json!(9_999_999_999_999i64)),
+    ]);
+    assert!(same_revision(Some(&g), &g));
+    let bumped = next_updated_at(&g);
+    assert!(bumped > g.updated_at());
+    let g2 = g.with(vec![("updatedAt", number(bumped))]);
+    assert!(!same_revision(Some(&g2), &g));
+    assert!(!same_revision(None, &g));
+}

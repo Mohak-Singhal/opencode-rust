@@ -41,6 +41,12 @@ fn format() {
     assert_eq!(kb.shortcut("session.page.up"), "pgup");
     assert_eq!(kb.shortcut("agent.cycle"), "shift+tab");
     assert_eq!(kb.shortcut("command.palette.show"), "ctrl+p");
+    assert_eq!(
+        kb.shortcut_all("command.palette.show"),
+        "ctrl+p, ctrl+shift+p, super+k"
+    );
+    assert_eq!(kb.shortcut("session.message.user.next"), "alt+super+]");
+    assert_eq!(kb.shortcut("session.message.user.previous"), "alt+super+[");
     assert_eq!(kb.shortcut("session.tab.next_unread"), "shift+alt+↓");
     assert_eq!(kb.shortcut("theme.switch"), "");
     assert_eq!(kb.shortcut("diff.first"), "g g");

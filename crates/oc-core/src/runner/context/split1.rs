@@ -226,6 +226,7 @@ impl Engine {
                 &g.tmp.display().to_string(),
                 cwd.as_ref(),
             ),
+            instructions::temp_dir_source(&g.tmp.display().to_string(), cwd.as_ref()),
             instructions::env_secrets_source({
                 let mut effective: std::collections::BTreeMap<String, String> =
                     std::collections::BTreeMap::new();

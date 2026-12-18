@@ -139,7 +139,7 @@ fn help_lists_the_name_and_all_four_flags() {
 fn name_and_all_are_mutually_exclusive_and_one_is_required() {
     let (server, _) = stub(|path, _| {
         if health(path) {
-            reply(200, r#"{"version":"2.6.0"}"#)
+            reply(200, r#"{"version":"2.6.3"}"#)
         } else {
             reply(500, "{}")
         }
@@ -162,7 +162,7 @@ fn name_and_all_are_mutually_exclusive_and_one_is_required() {
 fn a_named_update_sends_drain_and_prints_the_answer() {
     let (server, requests) = stub(|path, _| {
         if health(path) {
-            reply(200, r#"{"version":"2.6.0"}"#)
+            reply(200, r#"{"version":"2.6.3"}"#)
         } else {
             reply(
                 200,
@@ -180,7 +180,7 @@ fn a_named_update_sends_drain_and_prints_the_answer() {
 fn to_and_force_are_sent_together() {
     let (server, requests) = stub(|path, _| {
         if health(path) {
-            reply(200, r#"{"version":"2.6.0"}"#)
+            reply(200, r#"{"version":"2.6.3"}"#)
         } else {
             reply(
                 200,
@@ -201,7 +201,7 @@ fn to_and_force_are_sent_together() {
 fn all_skips_every_non_online_machine_and_updates_the_online_ones() {
     let (server, requests) = stub(|path, _| {
         if health(path) {
-            reply(200, r#"{"version":"2.6.0"}"#)
+            reply(200, r#"{"version":"2.6.3"}"#)
         } else if path == "/api/experimental/machine" {
             reply(
                 200,
@@ -243,7 +243,7 @@ fn all_skips_every_non_online_machine_and_updates_the_online_ones() {
 fn all_with_no_online_machine_succeeds_without_an_update() {
     let (server, requests) = stub(|path, _| {
         if health(path) {
-            reply(200, r#"{"version":"2.6.0"}"#)
+            reply(200, r#"{"version":"2.6.3"}"#)
         } else {
             reply(
                 200,
@@ -271,7 +271,7 @@ fn all_with_no_online_machine_succeeds_without_an_update() {
 fn server_refusals_keep_their_own_message_and_exit_one() {
     let (server, _) = stub(|path, _| {
         if health(path) {
-            reply(200, r#"{"version":"2.6.0"}"#)
+            reply(200, r#"{"version":"2.6.3"}"#)
         } else {
             reply(
                 409,
@@ -288,7 +288,7 @@ fn server_refusals_keep_their_own_message_and_exit_one() {
 fn an_invalid_version_keeps_the_server_message() {
     let (server, _) = stub(|path, _| {
         if health(path) {
-            reply(200, r#"{"version":"2.6.0"}"#)
+            reply(200, r#"{"version":"2.6.3"}"#)
         } else {
             reply(
                 400,
@@ -305,7 +305,7 @@ fn an_invalid_version_keeps_the_server_message() {
 fn an_unknown_machine_uses_the_machine_not_found_format() {
     let (server, _) = stub(|path, _| {
         if health(path) {
-            reply(200, r#"{"version":"2.6.0"}"#)
+            reply(200, r#"{"version":"2.6.3"}"#)
         } else {
             reply(
                 404,
@@ -322,7 +322,7 @@ fn an_unknown_machine_uses_the_machine_not_found_format() {
 fn a_malformed_update_response_is_an_error_not_a_success() {
     let (server, _) = stub(|path, _| {
         if health(path) {
-            reply(200, r#"{"version":"2.6.0"}"#)
+            reply(200, r#"{"version":"2.6.3"}"#)
         } else {
             reply(200, r#"{"data":"#)
         }
@@ -353,7 +353,7 @@ fn an_unreachable_server_exits_one() {
 fn wait_reports_the_machine_online_on_the_new_version() {
     let (server, _) = stub(|path, _| {
         if health(path) {
-            reply(200, r#"{"version":"2.6.0"}"#)
+            reply(200, r#"{"version":"2.6.3"}"#)
         } else if path == "/api/experimental/machine" {
             reply(
                 200,

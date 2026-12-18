@@ -203,3 +203,83 @@ fn aws_profiles_from_files() {
     );
     let _ = std::fs::remove_dir_all(home);
 }
+
+#[test]
+fn bifrost_and_portkey_registration_shapes() {
+    let integrations = Integrations::new(Arc::new(MemoryCredentialStore::default()));
+    let environment = Environment {
+        env: Arc::new(|_: &str| None),
+        home: std::env::temp_dir().join(format!("oc-integrations-gw-{}", std::process::id())),
+        settings: HashMap::new(),
+        azure_cli: false,
+        flow_ctx: FlowContext::new("opencode/latest/test/opencode"),
+        litellm_enabled: false,
+    };
+    register_bifrost(&integrations, &environment);
+    register_portkey(&integrations, &environment);
+    assert_eq!(
+        methods(&integrations, "bifrost"),
+        json!([
+            {
+                "type": "key",
+                "label": "Bifrost virtual key",
+                "form": [{
+                    "type": "string",
+                    "key": "baseURL",
+                    "title": "Bifrost gateway URL",
+                    "placeholder": "e.g. http://localhost:8080",
+                    "pattern": "^https?://\\S+$",
+                    "required": true
+                }]
+            },
+            {"type": "env", "names": ["BIFROST_API_KEY"]}
+        ])
+    );
+    assert_eq!(
+        methods(&integrations, "portkey"),
+        json!([
+            {
+                "type": "key",
+                "label": "Portkey API key",
+                "form": [{
+                    "type": "string",
+                    "key": "baseURL",
+                    "title": "Gateway URL, for a self-hosted Portkey gateway",
+                    "placeholder": "https://api.portkey.ai/v1",
+                    "pattern": "^https?://\\S+$"
+                }]
+            },
+            {"type": "env", "names": ["PORTKEY_API_KEY"]}
+        ])
+    );
+
+    let preset_integrations = Integrations::new(Arc::new(MemoryCredentialStore::default()));
+    let preset_env = Environment {
+        env: Arc::new(|k: &str| match k {
+            "BIFROST_BASE_URL" => Some("http://localhost:8080".into()),
+            "PORTKEY_BASE_URL" => Some("https://gw.example.com/v1".into()),
+            _ => None,
+        }),
+        home: std::env::temp_dir().join(format!("oc-integrations-gw-preset-{}", std::process::id())),
+        settings: HashMap::new(),
+        azure_cli: false,
+        flow_ctx: FlowContext::new("opencode/latest/test/opencode"),
+        litellm_enabled: false,
+    };
+    register_bifrost(&preset_integrations, &preset_env);
+    register_portkey(&preset_integrations, &preset_env);
+    assert_eq!(
+        methods(&preset_integrations, "bifrost"),
+        json!([
+            {"type": "key", "label": "Bifrost virtual key"},
+            {"type": "env", "names": ["BIFROST_API_KEY"]}
+        ])
+    );
+    assert_eq!(
+        methods(&preset_integrations, "portkey"),
+        json!([
+            {"type": "key", "label": "Portkey API key"},
+            {"type": "env", "names": ["PORTKEY_API_KEY"]}
+        ])
+    );
+}

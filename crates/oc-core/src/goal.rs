@@ -51,13 +51,15 @@ const JUDGE: &str = include_str!("../../../assets/prompt/goal/judge.txt");
 const REMINDER: &str = include_str!("../../../assets/prompt/goal/reminder.txt");
 
 /// The events the goal plugin follows (`ctx.event.subscribe({types})`).
-const WATCHED: [&str; 7] = [
+const WATCHED: [&str; 9] = [
     "session.execution.started",
     "session.execution.succeeded",
     "session.execution.interrupted",
     "session.execution.failed",
     "session.step.started",
     "session.step.ended",
+    "session.inbox.cancelled",
+    "session.revert.committed",
     "session.deleted",
 ];
 
@@ -241,25 +243,51 @@ pub fn write(
     Ok(())
 }
 
-/// `replace(sessionID, expected, next)`: writes only when the stored goal is still the one the decision was
-/// made on (same id, update time and status).
+/// Whether `current` is the exact goal revision (`id`, `status`, `updatedAt`) a decision was made on.
+pub(crate) fn same_revision(current: Option<&Goal>, expected: &Goal) -> bool {
+    current.is_some_and(|c| {
+        c.id() == expected.id()
+            && c.updated_at() == expected.updated_at()
+            && c.status() == expected.status()
+    })
+}
+
+/// Monotonic `updatedAt` so consecutive writes in the same millisecond still advance the revision.
+pub(crate) fn next_updated_at(goal: &Goal) -> f64 {
+    now().max(goal.updated_at() + 1.0)
+}
+
+/// Whether the session's inbox still holds a queued kickoff/continuation for `goal_id`.
+pub(crate) fn pending(bus: &Bus, session_id: &str, goal_id: &str) -> bool {
+    crate::inbox::list(bus, session_id)
+        .map(|rows| {
+            rows.iter().any(|row| {
+                matches!(row.kind.as_str(), "user" | "synthetic")
+                    && row
+                        .payload
+                        .get("metadata")
+                        .and_then(|m| m.get("goalID"))
+                        .and_then(Value::as_str)
+                        == Some(goal_id)
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// `replace(sessionID, expected, next)`: writes (or removes when `next` is `None`) only when the stored goal
+/// is still the exact revision the decision was made on.
 pub fn replace(
     db: &Database,
     bus: &Bus,
     session_id: &str,
     expected: &Goal,
-    next: &Goal,
+    next: Option<&Goal>,
 ) -> anyhow::Result<bool> {
-    let Some(current) = read(db, session_id)? else {
-        return Ok(false);
-    };
-    if current.id() != expected.id()
-        || current.updated_at() != expected.updated_at()
-        || current.status() != expected.status()
-    {
+    let current = read(db, session_id)?;
+    if !same_revision(current.as_ref(), expected) {
         return Ok(false);
     }
-    write(db, bus, session_id, Some(next))?;
+    write(db, bus, session_id, next)?;
     Ok(true)
 }
 
@@ -275,9 +303,9 @@ pub fn settle(
     let next = goal.with(vec![
         ("status", json!(status)),
         ("reason", json!(reason)),
-        ("updatedAt", number(now())),
+        ("updatedAt", number(next_updated_at(goal))),
     ]);
-    replace(db, bus, session_id, goal, &next)?;
+    replace(db, bus, session_id, goal, Some(&next))?;
     Ok(())
 }
 

@@ -226,7 +226,6 @@ fn cwd_environment_matches_upstream_local_and_machine_shapes() {
             "<env>",
             "  Working directory: /elsewhere",
             &format!("  Platform: {}", js_platform()),
-            "  Prefer /tmp/oc over generic system temporary directories such as /tmp; it is pre-created and approved for external access.",
             "</env>",
         ]
         .join("\n")

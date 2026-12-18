@@ -6,11 +6,17 @@ use oc_schema::Message;
 use serde_json::{Value, json};
 
 use super::{
-    Background, Goal, JUDGE, Judged, MAX_STALLS, goal_metadata, js_number, now, number,
-    parse_verdict, read, replace, settle,
+    Background, Goal, JUDGE, Judged, MAX_STALLS, goal_metadata, js_number, next_updated_at, number,
+    parse_verdict, pending, read, replace, same_revision, settle,
 };
 use crate::goal::text::{continuation, escape, render, same_reason};
 use crate::runner::Engine;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct GoalRound {
+    pub found: bool,
+    pub progress: bool,
+}
 
 impl Engine {
     pub(super) async fn goal_idle_inner(
@@ -22,6 +28,12 @@ impl Engine {
         let Some(goal) = read(db, session_id)?.filter(|g| g.status() == "active") else {
             return Ok(());
         };
+        if pending(bus, session_id, goal.id()) {
+            return Ok(());
+        }
+        if !self.goal_round(session_id, goal.id())?.found {
+            return Ok(());
+        }
         if goal.boot() != self.goals.boot {
             return settle(
                 db,
@@ -63,15 +75,18 @@ impl Engine {
         if verdict != Judged::Overflow {
             self.goals.compacted.lock().remove(session_id);
         }
-        // `/goal pause`, `clear` or a new goal may have landed while the reviewer ran.
-        let Some(latest) =
-            read(db, session_id)?.filter(|g| g.id() == goal.id() && g.status() == "active")
-        else {
+        // A queued input or any revision change (`/goal pause`, `clear`, new goal, etc.) supersedes this verdict.
+        if crate::inbox::has(bus, session_id, None).unwrap_or(false) {
             return Ok(());
-        };
+        }
+        let current = read(db, session_id)?;
+        if !same_revision(current.as_ref(), &goal) {
+            return Ok(());
+        }
+        let latest = goal;
         let verdict = match verdict {
             Judged::Overflow => {
-                let marker = format!("{}:{}", latest.id(), js_number(latest.rounds()));
+                let marker = format!("{}:{}", latest.id(), js_number(latest.updated_at()));
                 let repeated = self.goals.compacted.lock().get(session_id) == Some(&marker);
                 if repeated {
                     self.goals.compacted.lock().remove(session_id);
@@ -110,8 +125,11 @@ impl Engine {
             "continue" => {}
             _ => return settle(db, bus, session_id, &latest, "paused", &verdict.reason),
         }
-        let stalled = same_reason(latest.reason(), &verdict.reason)
-            || !self.goal_used_tools(session_id, latest.id())?;
+        let round = self.goal_round(session_id, latest.id())?;
+        if !round.found {
+            return Ok(());
+        }
+        let stalled = same_reason(latest.reason(), &verdict.reason) || !round.progress;
         let stalls = if stalled {
             latest.stalls().unwrap_or(0.0) + 1.0
         } else {
@@ -131,9 +149,9 @@ impl Engine {
             ("rounds", number(latest.rounds() + 1.0)),
             ("stalls", number(stalls)),
             ("reason", json!(verdict.reason)),
-            ("updatedAt", number(now())),
+            ("updatedAt", number(next_updated_at(&latest))),
         ]);
-        if !replace(db, bus, session_id, &latest, &next)? {
+        if !replace(db, bus, session_id, &latest, Some(&next))? {
             return Ok(());
         }
         // No description: timelines hide the continuation, and the pinned goal shows that the loop is still running.
@@ -156,9 +174,9 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether the model called any tool since the goal's last kickoff or continuation. Without that message in
-    /// view, for example after a compaction, the round counts as progress.
-    pub(super) fn goal_used_tools(&self, session_id: &str, goal_id: &str) -> anyhow::Result<bool> {
+    /// Inspects the goal's latest kickoff/continuation round in the active history window, ignoring durable
+    /// `reminder: true` entries. Returns `{ found: false, progress: false }` when no kickoff/continuation is present.
+    pub(super) fn goal_round(&self, session_id: &str, goal_id: &str) -> anyhow::Result<GoalRound> {
         let messages = crate::session::history::load(
             &self.app.db,
             session_id,
@@ -166,20 +184,29 @@ impl Engine {
         )?;
         let of_goal = |m: &Message| match m {
             Message::Synthetic { metadata, .. } | Message::User { metadata, .. } => {
-                metadata
-                    .as_ref()
-                    .and_then(|m| m.get("goalID"))
-                    .and_then(Value::as_str)
-                    == Some(goal_id)
+                let Some(meta) = metadata.as_ref() else {
+                    return false;
+                };
+                if meta.get("reminder").and_then(Value::as_bool) == Some(true) {
+                    return false;
+                }
+                meta.get("goalID").and_then(Value::as_str) == Some(goal_id)
             }
             _ => false,
         };
         let Some(start) = messages.iter().rposition(of_goal) else {
-            return Ok(true);
+            return Ok(GoalRound {
+                found: false,
+                progress: false,
+            });
         };
-        Ok(messages[start + 1..].iter().any(|m| {
+        let progress = messages[start + 1..].iter().any(|m| {
             matches!(m, Message::Assistant(a) if a.content.iter().any(|c| matches!(c, oc_schema::message::AssistantContent::Tool { .. })))
-        }))
+        });
+        Ok(GoalRound {
+            found: true,
+            progress,
+        })
     }
 
     /// `judge(sessionID, goal, shells)`: asks the reviewer twice at most.

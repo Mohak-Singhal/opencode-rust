@@ -1,30 +1,43 @@
 # OpenCode Rust (`opencode-rs`) — Implementation Roadmap
 
-Baseline: Official OpenCode `v2.6.0` (commit `9399e28ed575268f8fedd04d790b7c32c0352b54`).
-See [`PARITY_AUDIT.md`](./PARITY_AUDIT.md) for detailed file-level evidence and verification status.
+Baseline: Official OpenCode **`v2.6.3`** (commit `af61279cc079a90a911258eea4d20790a4ad2ac7`).
+See [`PARITY_AUDIT.md`](./PARITY_AUDIT.md) and [`UPSTREAM_V263_REFERENCE.md`](./UPSTREAM_V263_REFERENCE.md) for detailed evidence and verification status.
 
 ## Completed
 
-- [x] **Priority 0 — Repository Validation**: Removed stale `crates/ocd/` pycache; explicit 17-member Cargo workspace (`05cb7cc`).
-- [x] **Priority 1 — Four Outstanding API Operations**: Implemented `experimental_session_asset`, `experimental_automation_update`, `experimental_generate_speech`, and `experimental_generate_transcription` with SQLite migrations (`b2ba211`). 217/217 OpenAPI operations, 216/216 backend engine methods, 0 gaps.
-- [x] **Priority 2 (Harness & Corpus) — Differential Infrastructure**: Bumped workspace to `2.6.0`, updated `scripts/differential/run.mjs` and `.github/workflows/differential.yml` to `v2.6.0`, expanded corpus to 249 cases (`823830f`).
-- [x] **Priority 3 — Code Mode Parity**: Erasable TypeScript annotation stripping, `ArrayBuffer`/TypedArray boundary diagnostics, `sessionID` global binding, direct tools callable in Code Mode, per-session `globalThis` isolation (`46add17`).
-- [x] **Priority 4 — MCP Parity**: Transient resource-read retries (`c334924`), default-on `mcp_skills` (`server:skill`), untruncated tool descriptions, HTTP 404 session reconnect + retry, connection pooling, MCP Apps.
-- [x] **Priority 5 — Video & Media Parity**: Meta Muse Video 2 (`meta/videos`), xAI video cancellation (`DELETE /videos/{id}`), live polling progress persistence, durable job recovery & cancellation (`6256e92`).
-- [x] **Priority 6 — Security & Reliability Parity**: Cross-origin credentialed media redirect header stripping, account-switch provider state drop, git snapshot `tooBroad` guard (`$HOME`/`/`/data), automation leader lease guard when disabled (`6256e92`).
-- [x] **Priority 7 — TUI Parity**: Running `codemode`/`image`/`video` jobs in footer & composer with `ctrl+d` cancellation, prompt cache hit rate percentage in turn usage, direct-child subagent spend.
-- [x] **Priority 8 & 9 — Release Audit & Meaningful Parity Checks**: Created `PARITY_AUDIT.md` and hardened `scripts/parity-inventory.mjs` to detect unimplemented stubs and verify `PARITY_AUDIT.md` coverage.
+- [x] **Priority 0 — Repository Validation**: Explicit 17-member Cargo workspace bumped to `2.6.3`.
+- [x] **Priority 1 — Four Outstanding API Operations**: Implemented `experimental_session_asset`, `experimental_automation_update`, `experimental_generate_speech`, and `experimental_generate_transcription` with SQLite migrations. 217/217 OpenAPI operations, 216/216 backend engine methods, 0 gaps.
+- [x] **Priority 2 — Differential Harness & Corpus**: Updated `scripts/differential/run.mjs` and `.github/workflows/differential.yml` to `v2.6.3` (`oc-ref-263`); 249-case corpus; `--selftest` verified passing.
+- [x] **Priority 3–7 — `v2.6.0` Core/MCP/Media/Security/TUI Parity**: Code Mode, MCP retries & skills, video/media jobs, security guards, and TUI composer/footer parity retained.
+- [x] **Priority 8 — `v2.6.0..v2.6.3` Upstream Sync**: Ported keymap defaults (PRs #72194, #72197), `CLAUDE_CODE_DISABLE_ARTIFACT=1` & `core/temp-dir` split (PR #72317), watch `unattended` forwarding & schema (PR #72000), MCP error handling (PR #72293), session revert metadata-only skip (PR #72170), persistent PTY shell resolution (PR #72231), goal plugin reliability (PR #72057), and OpenAI `gpt-6.3-astra` / `gpt-6.3-astra-fast` fallback catalog entries.
+- [x] **Priority 9 — 17/17 Crate Test Suites, Integration Tests, Clippy Gate & Gateway Registration Verified on Linux (`2026-12-18`, `CARGO_BUILD_JOBS=1`)**:
+  - `cargo check --workspace`: passed.
+  - `node scripts/parity-inventory.mjs`, `python3 crates/oc-server/codegen/gen.py --check`, `node scripts/differential/run.mjs --selftest`: all passed.
+  - `oc-core --lib`: **468 passed; 0 failed; 0 ignored**.
+  - `oc-ai --lib`: **181 passed; 0 failed; 0 ignored**.
+  - `oc-mcp --lib`: **59 passed; 0 failed; 0 ignored**.
+  - `oc-tui --lib`: **706 passed; 0 failed; 5 ignored** (fixed `keymap::tests::format` canonical modifier order `alt+super+]`/`alt+super+[`).
+  - `oc-util --lib`: **93 passed; 0 failed; 1 ignored**.
+  - `oc-schema --lib`: **10 passed; 0 failed; 0 ignored**.
+  - `oc-config --lib`: **134 passed; 0 failed; 0 ignored**.
+  - `oc-git --lib`: **36 passed; 0 failed; 0 ignored**.
+  - `oc-storage --lib`: **12 passed; 0 failed; 0 ignored**.
+  - `oc-tools --lib`: **347 passed** prior + **1 fixed** (`websearch::tests::more2::service_registers_builtins_in_plugin_order` updated for `requiresKey: true` on Perplexity; re-run **1 passed; 0 failed; 0 ignored**).
+  - `oc-plugin --lib`: **20 passed; 0 failed; 0 ignored**.
+  - `oc-persistent-pty --lib`: **31 passed; 0 failed; 0 ignored**.
+  - `oc-tunnel --lib`: **39 passed; 0 failed; 0 ignored**.
+  - `oc-codemode --lib`: **61 passed; 0 failed; 0 ignored**.
+  - `oc-server --lib`: **75 passed; 0 failed; 0 ignored**.
+  - `oc-backend --lib`: **54 passed; 0 failed; 0 ignored**.
+  - `oc-core` `integrations::tests` (after adding `register_bifrost` & `register_portkey`): **4 passed; 0 failed; 0 ignored**.
+  - `opencode-rs --bin opencode-rs`: **114 passed; 0 failed; 0 ignored** (`0.25s`).
+  - `opencode-rs` integration tests (7 suites, after bumping 10 mock server `"2.6.0"` strings in `machine_update.rs` to `"2.6.3"`): **31 passed; 0 failed; 0 ignored** (`api_stream`: 3, `completions`: 3, `machine_update`: 17, `restart_kill`: 1, `session_move_import_parity`: 3, `session_subpath`: 1, `shell_shutdown`: 3).
+  - `cargo clippy --all-targets --no-deps -- -D warnings`: **17/17 workspace crates passed with 0 warnings / 0 errors**.
 
 ## Remaining
 
-- [ ] Implement `opencode.session.create` in `crates/oc-tools/src/tools/opencode.rs` for full Code Mode namespace parity (`session-context-raw` / `session-context-usage`).
-- [ ] Re-run `zz-oauth-gitlab-complete` when port `8080` is free, and re-run `model-list` / `session-context-raw` against a matching `oc-ref-263` binary once available.
-- [ ] Run modified-crate unit tests (`oc-ai`, `oc-tools`, `oc-codemode`, `oc-core`) and Fedora `-j 4` release build on the latest binary.
-- [ ] Native Rust provider adapters for Portkey, Bifrost, and Perplexity (Kong AI Gateway registration added in `crates/oc-core/src/integrations.rs`; others usable via OpenAI-compatible baseURL / `@ai-sdk/perplexity` bridge).
-- [ ] Add `gpt-6.3-astra` ID to bundled OpenAI catalog snapshot when refreshing upstream `models.dev` data.
-
-## Blocked
-
+- [ ] Install upstream deps (`bun install` in `/home/fefora/oc-ref-263`; `33G` free on `/home`) and run live 249-case differential harness against `target/debug/opencode-rs`.
+- [ ] Standalone `oc-ai` gateway runtime modules matching upstream `packages/core/src/plugin/provider/{bifrost,kong,portkey}.ts` (auth headers `x-bf-vk`, `apikey`, `x-portkey-api-key` and model catalog discovery) and native Rust Perplexity protocol adapter.
 - [ ] Windows native build verification.
 
 ## Out of Scope

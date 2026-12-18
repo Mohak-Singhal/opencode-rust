@@ -123,6 +123,10 @@ pub(super) async fn handshake(
             return;
         }
         let described = error.describe();
+        if described.starts_with("Received a response for an unknown message ID:") {
+            tracing::debug!(server = %name, "unmatched MCP response");
+            return;
+        }
         *last_error.lock() = Some(described.clone());
         tracing::warn!(server = %name, error = %described, "mcp transport error");
     });

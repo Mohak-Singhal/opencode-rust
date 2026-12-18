@@ -15,7 +15,7 @@ mod skills;
 
 pub use environment::{
     CwdDescription, cwd_instructions_source, date_source, environment_source,
-    environment_source_with_cwd, js_date_string, js_platform,
+    environment_source_with_cwd, js_date_string, js_platform, temp_dir_source,
 };
 pub use files::{File, discovery_source, unified_hunks};
 pub use integrations::{

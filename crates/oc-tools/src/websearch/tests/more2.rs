@@ -512,7 +512,8 @@ async fn console_provider_request_and_mismatch() {
 
 #[tokio::test]
 async fn service_registers_builtins_in_plugin_order() {
-    let service = WebSearch::new(Arc::new(FakeStore::default()), reqwest::Client::new());
+    let store = Arc::new(FakeStore::default());
+    let service = WebSearch::new(store.clone(), reqwest::Client::new());
     let ids: Vec<_> = service
         .data
         .read()
@@ -531,6 +532,18 @@ async fn service_registers_builtins_in_plugin_order() {
             "tinyfish"
         ]
     );
+    // Perplexity requires an API key (`requiresKey: true`), so it is hidden when no key is set.
+    let names_without_key: Vec<_> = service
+        .providers()
+        .await
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(
+        names_without_key,
+        vec!["Exa", "Firecrawl", "Parallel", "Tavily", "TinyFish"]
+    );
+    store.keys.lock().insert("perplexity".into(), "pplx-test-key".into());
     let names: Vec<_> = service
         .providers()
         .await

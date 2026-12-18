@@ -129,7 +129,14 @@ pub fn register(integrations: &Integrations, environment: &Environment) {
     // opencode.provider.google.vertex (google-vertex.ts:116-160)
     register_vertex(integrations, environment);
 
+    // opencode.provider.bifrost (bifrost.ts:153-168)
+    register_bifrost(integrations, environment);
+
+    // opencode.provider.kong (kong.ts)
     register_kong(integrations, environment);
+
+    // opencode.provider.portkey (portkey.ts:111-126)
+    register_portkey(integrations, environment);
 
     // opencode.provider.litellm (litellm.ts): browser SSO + API key + env
     // methods, registered per build because the preset base URL (which
@@ -286,7 +293,35 @@ fn register_cloudflare_workers(integrations: &Integrations, environment: &Enviro
     );
     integrations.register_method(workers, key(Some("API key"), workers_form));
 }
-/// opencode.provider.google.vertex (google-vertex.ts:116-160)
+/// opencode.provider.bifrost (bifrost.ts:153-168)
+fn register_bifrost(integrations: &Integrations, environment: &Environment) {
+    let preset = environment
+        .setting_str("bifrost", "baseURL")
+        .filter(|s| !s.trim().is_empty())
+        .is_some()
+        || environment
+            .var("BIFROST_BASE_URL")
+            .is_some_and(|s| !s.trim().is_empty());
+    integrations.update("bifrost", |r| r.name = "Bifrost".into());
+    integrations.register_method(
+        "bifrost",
+        key(
+            Some("Bifrost virtual key"),
+            (!preset).then(|| {
+                vec![json!({
+                    "type": "string",
+                    "key": "baseURL",
+                    "title": "Bifrost gateway URL",
+                    "placeholder": "e.g. http://localhost:8080",
+                    "pattern": "^https?://\\S+$",
+                    "required": true,
+                })]
+            }),
+        ),
+    );
+    integrations.register_method("bifrost", env(&["BIFROST_API_KEY"]));
+}
+/// opencode.provider.kong (kong.ts)
 fn register_kong(integrations: &Integrations, environment: &Environment) {
     let preset = environment
         .setting_str("kong", "baseURL")
@@ -314,6 +349,33 @@ fn register_kong(integrations: &Integrations, environment: &Environment) {
         ),
     );
     integrations.register_method("kong", env(&["KONG_API_KEY"]));
+}
+/// opencode.provider.portkey (portkey.ts:111-126)
+fn register_portkey(integrations: &Integrations, environment: &Environment) {
+    let preset = environment
+        .setting_str("portkey", "baseURL")
+        .filter(|s| !s.trim().is_empty())
+        .is_some()
+        || environment
+            .var("PORTKEY_BASE_URL")
+            .is_some_and(|s| !s.trim().is_empty());
+    integrations.update("portkey", |r| r.name = "Portkey".into());
+    integrations.register_method(
+        "portkey",
+        key(
+            Some("Portkey API key"),
+            (!preset).then(|| {
+                vec![json!({
+                    "type": "string",
+                    "key": "baseURL",
+                    "title": "Gateway URL, for a self-hosted Portkey gateway",
+                    "placeholder": "https://api.portkey.ai/v1",
+                    "pattern": "^https?://\\S+$",
+                })]
+            }),
+        ),
+    );
+    integrations.register_method("portkey", env(&["PORTKEY_API_KEY"]));
 }
 /// `opencode.provider.litellm`: OAuth impl first (so slot order is
 /// oauth, key, env), then the key and env methods. The baseURL form is

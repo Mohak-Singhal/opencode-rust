@@ -50,14 +50,9 @@ pub fn environment_source_with_cwd(
     directory: &str,
     project_directory: &str,
     is_git: bool,
-    tmp: &str,
+    _tmp: &str,
     cwd: Option<&CwdDescription>,
 ) -> Source {
-    let prefer_tmp = || {
-        format!(
-            "  Prefer {tmp} over generic system temporary directories such as /tmp; it is pre-created and approved for external access."
-        )
-    };
     let mut lines = vec!["<env>".to_string()];
     match cwd {
         None => {
@@ -69,7 +64,6 @@ pub fn environment_source_with_cwd(
                     if is_git { "yes" } else { "no" }
                 ),
                 format!("  Platform: {}", js_platform()),
-                prefer_tmp(),
             ]);
         }
         Some(cwd) if cwd.machine.is_none() && cwd.path == directory => {
@@ -81,7 +75,6 @@ pub fn environment_source_with_cwd(
                     if is_git { "yes" } else { "no" }
                 ),
                 format!("  Platform: {}", js_platform()),
-                prefer_tmp(),
             ]);
         }
         Some(cwd) if cwd.machine.is_some() => {
@@ -99,7 +92,6 @@ pub fn environment_source_with_cwd(
             lines.extend([
                 format!("  Working directory: {}", cwd.path),
                 format!("  Platform: {}", js_platform()),
-                prefer_tmp(),
             ]);
         }
     }
@@ -122,6 +114,33 @@ pub fn environment_source_with_cwd(
         },
         None,
     )
+}
+
+fn prefer_temporary(path: &str) -> String {
+    format!(
+        "Prefer {path} over generic system temporary directories such as /tmp; it is pre-created and approved for external access."
+    )
+}
+
+/// Separate `core/temp-dir` instruction source (v2.6.3 #72317).
+pub fn temp_dir_source(tmp: &str, cwd: Option<&CwdDescription>) -> Source {
+    let read = if cwd.is_some_and(|c| c.machine.is_some()) {
+        Read::Removed
+    } else {
+        Read::Value(Value::String(tmp.to_string()))
+    };
+    Source {
+        key: "core/temp-dir".into(),
+        read,
+        initial: Box::new(|v| Some(prefer_temporary(v.as_str()?))),
+        changed: Box::new(|_, v| Some(prefer_temporary(v.as_str()?))),
+        removed: Box::new(|v| {
+            Some(format!(
+                "The server temporary directory {} no longer applies while running on another machine.",
+                v.as_str()?
+            ))
+        }),
+    }
 }
 
 const CWD_INSTRUCTIONS_MAX_BYTES: u64 = 512 * 1024;

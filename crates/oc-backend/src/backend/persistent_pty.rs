@@ -45,11 +45,20 @@ impl Engine {
 
     pub(super) async fn experimental_persistent_pty_create_inherent(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         req: ExperimentalPersistentPtyCreateRequest,
     ) -> Result<PersistentPtyInfo, ApiError> {
         let pty = self.persistent().await;
-        let input: oc_persistent_pty::types::CreateInput = conv(req.body)?;
+        let mut input: oc_persistent_pty::types::CreateInput = conv(req.body)?;
+        if input.command.is_none() {
+            let dir = self
+                .session(&req.session_id)
+                .map(|s| s.location.directory)
+                .unwrap_or_else(|_| ctx.location.directory.clone());
+            if let Ok(loc) = self.locations.get(&dir).await {
+                input.command = oc_config::fold::shell(&loc.location.entries).map(str::to_string);
+            }
+        }
         conv(
             pty.create(&req.session_id, input)
                 .await

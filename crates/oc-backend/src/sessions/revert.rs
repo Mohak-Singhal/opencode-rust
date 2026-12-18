@@ -29,11 +29,8 @@ impl Engine {
             ?files,
             "session.revert.stage"
         );
+        let revert_files = files != Some(false);
         let snapshots = &loc.snapshots;
-        let original = match session.revert.as_ref().and_then(|r| r.snapshot.clone()) {
-            Some(s) => Some(oc_git::git::TreeId(s)),
-            None => snapshots.capture().await,
-        };
         // plan: files touched by assistant steps after the boundary, first start snapshot wins.
         let boundary = store::message_seq(&self.app.db, id, message_id).map_err(defect)?;
         let Some(boundary) = boundary else {
@@ -47,24 +44,38 @@ impl Engine {
             }
             repl.forget(id);
         }
-        let mut next: IndexMap<String, String> = IndexMap::new();
-        for row in store::rows_of_types(&self.app.db, id, &["assistant"]).map_err(defect)? {
-            if row.seq <= boundary {
-                continue;
+        let original = if revert_files {
+            match session.revert.as_ref().and_then(|r| r.snapshot.clone()) {
+                Some(s) => Some(oc_git::git::TreeId(s)),
+                None => snapshots.capture().await,
             }
-            let data = row.data();
-            let Some(start) = data.pointer("/snapshot/start").and_then(Value::as_str) else {
-                continue;
-            };
-            for file in data
-                .pointer("/snapshot/files")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                if let Some(f) = file.as_str() {
-                    next.entry(f.to_string())
-                        .or_insert_with(|| start.to_string());
+        } else {
+            session
+                .revert
+                .as_ref()
+                .and_then(|r| r.snapshot.clone())
+                .map(oc_git::git::TreeId)
+        };
+        let mut next: IndexMap<String, String> = IndexMap::new();
+        if revert_files {
+            for row in store::rows_of_types(&self.app.db, id, &["assistant"]).map_err(defect)? {
+                if row.seq <= boundary {
+                    continue;
+                }
+                let data = row.data();
+                let Some(start) = data.pointer("/snapshot/start").and_then(Value::as_str) else {
+                    continue;
+                };
+                for file in data
+                    .pointer("/snapshot/files")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(f) = file.as_str() {
+                        next.entry(f.to_string())
+                            .or_insert_with(|| start.to_string());
+                    }
                 }
             }
         }
@@ -80,7 +91,7 @@ impl Engine {
                 restore.insert(f.file.clone(), o.0.clone());
             }
         }
-        if files != Some(false) {
+        if revert_files {
             for (f, t) in &next {
                 restore.insert(f.clone(), t.clone());
             }
@@ -95,25 +106,29 @@ impl Engine {
                 .collect();
             snapshots.restore(&plan).await.map_err(snapshot_err)?;
         }
-        let paths: Vec<String> = if files == Some(false) {
-            vec![]
-        } else {
-            next.keys().cloned().collect()
-        };
-        let diffs = match &original {
-            Some(o) => {
-                let to = snapshots.capture().await.unwrap_or_else(|| o.clone());
-                snapshots
-                    .diff(o, &to, None, Some(paths))
-                    .await
-                    .map_err(snapshot_err)?
+        let diffs = if revert_files {
+            match &original {
+                Some(o) => {
+                    let paths: Vec<String> = next.keys().cloned().collect();
+                    let to = snapshots.capture().await.unwrap_or_else(|| o.clone());
+                    snapshots
+                        .diff(o, &to, None, Some(paths))
+                        .await
+                        .map_err(snapshot_err)?
+                }
+                None => vec![],
             }
-            None => vec![],
+        } else {
+            vec![]
         };
         let revert = Revert {
             message_id: message_id.to_string(),
             part_id: None,
-            snapshot: original.map(|o| o.0),
+            snapshot: if revert_files {
+                original.map(|o| o.0)
+            } else {
+                None
+            },
             files: Some(diffs),
         };
         self.app

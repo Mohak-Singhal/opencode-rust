@@ -133,6 +133,7 @@ impl WebSearch {
         self.data.write().selection = selection;
     }
 
+    /// Providers sorted by display name (`localeCompare`).
     pub async fn providers(&self) -> Vec<ProviderInfo> {
         let candidates: Vec<(ProviderInfo, bool)> = self
             .data

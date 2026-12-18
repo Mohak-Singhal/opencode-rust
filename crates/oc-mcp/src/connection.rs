@@ -256,6 +256,9 @@ impl Connection {
             *closed = true;
         }
         self.client.clear_on_error();
+        // On disconnect the transport clears before rejecting pending requests, which still need the cause.
+        // We initiate shutdown here, so clear any stale transport error before terminating.
+        *self.last_error.lock() = None;
         let transport = self.client.transport().clone();
         let reported = self.session.lock().reported;
         if transport.session_id().is_some() && !reported {
