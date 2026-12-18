@@ -4064,6 +4064,7 @@ dependencies = [
  "brotli 8.0.4",
  "bytes",
  "chrono",
+ "ed25519-dalek",
  "flate2",
  "futures",
  "hex",

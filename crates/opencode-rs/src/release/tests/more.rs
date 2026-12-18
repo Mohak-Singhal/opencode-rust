@@ -46,8 +46,8 @@ async fn the_check_runs_once_a_day() {
     let dir = tempfile::tempdir().unwrap();
     let g = global(dir.path());
     let src = source(&gh.api, Some("0.1.0+abc"));
-    assert_eq!(latest_cached(&g, &src).await, Some(v("0.2.0")));
-    assert_eq!(latest_cached(&g, &src).await, Some(v("0.2.0")));
+    assert_eq!(latest_cached(&g, &src).await, Some(av("0.2.0")));
+    assert_eq!(latest_cached(&g, &src).await, Some(av("0.2.0")));
     assert_eq!(gh.hits(&gh.latest_path()), 1);
     let cache = CheckCache::read(&cache_file(&g)).unwrap();
     assert_eq!(
@@ -69,7 +69,7 @@ async fn the_check_runs_once_a_day() {
             ..Default::default()
         },
     );
-    assert_eq!(latest_cached(&g, &src).await, Some(v("0.3.0")));
+    assert_eq!(latest_cached(&g, &src).await, Some(av("0.3.0")));
     assert_eq!(gh.hits(&gh.latest_path()), 2);
 
     // A failed lookup keeps the last answer and tries again an hour later, not on every start.
@@ -80,8 +80,8 @@ async fn the_check_runs_once_a_day() {
     }
     .write(&cache_file(&g));
     gh.set(&gh.latest_path(), Reply::status(500));
-    assert_eq!(latest_cached(&g, &src).await, Some(v("0.3.0")));
-    assert_eq!(latest_cached(&g, &src).await, Some(v("0.3.0")));
+    assert_eq!(latest_cached(&g, &src).await, Some(av("0.3.0")));
+    assert_eq!(latest_cached(&g, &src).await, Some(av("0.3.0")));
     assert_eq!(gh.hits(&gh.latest_path()), 3);
     assert!(CheckCache::read(&cache_file(&g)).unwrap().failed);
 }
@@ -118,7 +118,7 @@ async fn notify_or_install_by_policy() {
         inspect(&g, &src).await,
         Some(Notice {
             policy: UpdatePolicy::Notify,
-            version: v("0.2.0")
+            version: av("0.2.0")
         })
     );
     assert_eq!(
@@ -202,7 +202,10 @@ async fn check_for_the_update_dialog() {
     );
     assert_eq!(
         check(&source(&gh.api, Some("0.1.0+abc"))).await.unwrap(),
-        Some(Outcome::Available("0.2.0".into()))
+        Some(Outcome::AvailableWithNotes {
+            version: "0.2.0".into(),
+            notes: None,
+        })
     );
     assert_eq!(
         check(&source(&gh.api, Some("0.2.0+abc"))).await.unwrap(),

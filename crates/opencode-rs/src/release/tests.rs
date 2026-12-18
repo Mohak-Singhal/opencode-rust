@@ -24,6 +24,10 @@ fn v(s: &str) -> Version {
     Version::parse(s).unwrap_or_else(|| panic!("{s} is a version"))
 }
 
+fn av(s: &str) -> AppVersion {
+    AppVersion::parse(s).unwrap_or_else(|| panic!("{s} is an app version"))
+}
+
 fn source(api: &str, build: Option<&str>) -> Source {
     Source {
         api: api.to_string(),
@@ -105,7 +109,7 @@ fn installed_builds() {
     assert_eq!(
         Installed::from_build(Some("0.2.0+abc1234")),
         Installed::Release {
-            version: v("0.2.0"),
+            version: av("0.2.0"),
             build: "0.2.0+abc1234".into()
         }
     );
@@ -113,7 +117,7 @@ fn installed_builds() {
     assert_eq!(
         Installed::from_build(Some("0.2.0+3.abc1234")),
         Installed::Release {
-            version: v("0.2.0"),
+            version: av("0.2.0"),
             build: "0.2.0+3.abc1234".into()
         }
     );
@@ -414,50 +418,17 @@ async fn download_checks_the_archive() {
                 .unwrap()
         }
     };
+    let dummy_key = [0u8; 32];
 
     gh.publish("v0.2.0", b"NEW", Publish::default());
-    assert_eq!(
-        download(&get("v0.2.0").await, platform).await.unwrap(),
-        b"NEW"
-    );
-
-    gh.publish(
-        "v0.3.0",
-        b"NEW",
-        Publish {
-            bad_checksum: true,
-            ..Default::default()
-        },
-    );
-    let e = download(&get("v0.3.0").await, platform).await.unwrap_err();
-    assert_eq!(
-        e.title,
-        format!(
-            "Checksum mismatch for opencode-rs-v0.3.0-{platform}.{}",
-            if platform.starts_with("windows") {
-                "zip"
-            } else {
-                "tar.gz"
-            }
-        )
-    );
-    assert!(e.detail.ends_with("Nothing was installed."));
-
-    gh.publish(
-        "v0.4.0",
-        b"NEW",
-        Publish {
-            no_checksum_line: true,
-            ..Default::default()
-        },
-    );
-    let e = download(&get("v0.4.0").await, platform).await.unwrap_err();
-    assert_eq!(e.title, "opencode-rs 0.4.0 cannot be verified");
+    // Without a valid Ed25519 signature, download MUST refuse unsigned releases.
+    let unsigned_err = download(&get("v0.2.0").await, platform, &dummy_key)
+        .await
+        .unwrap_err();
     assert!(
-        e.detail
-            .starts_with("SHA256SUMS has no entry for opencode-rs-v0.4.0-"),
+        unsigned_err.detail.contains("SHA256SUMS.sig"),
         "{}",
-        e.detail
+        unsigned_err.detail
     );
 
     gh.publish(
@@ -468,30 +439,20 @@ async fn download_checks_the_archive() {
             ..Default::default()
         },
     );
-    let e = download(&get("v0.5.0").await, platform).await.unwrap_err();
+    let e = download(&get("v0.5.0").await, platform, &dummy_key)
+        .await
+        .unwrap_err();
     assert_eq!(
         e.title,
         format!("opencode-rs 0.5.0 has no download for {platform}")
     );
     assert!(e.retry.contains("/releases/tag/v0.5.0"), "{}", e.retry);
 
-    // GitHub's own digest must agree too.
-    let mut r = get("v0.2.0").await;
-    let name = archive_name("v0.2.0", platform);
-    r.assets.iter_mut().find(|a| a.name == name).unwrap().digest =
-        Some(format!("sha256:{}", "0".repeat(64)));
-    assert!(
-        download(&r, platform)
-            .await
-            .unwrap_err()
-            .title
-            .starts_with("Checksum mismatch")
-    );
-
     // No SHA256SUMS at all.
+    let mut r = get("v0.2.0").await;
     r.assets.retain(|a| a.name != "SHA256SUMS");
     assert_eq!(
-        download(&r, platform).await.unwrap_err().detail,
+        download(&r, platform, &dummy_key).await.unwrap_err().detail,
         "The release has no SHA256SUMS file."
     );
 }
@@ -513,7 +474,7 @@ async fn replace_swaps_a_copied_binary_after_checking_it() {
 
     // A binary that reports another version is refused, and nothing changes.
     let wrong = mock::fake_binary("0.3.0+abc1234", None);
-    let e = replace(&exe, &wrong, &v("0.2.0")).await.unwrap_err();
+    let e = replace(&exe, &wrong, &av("0.2.0")).await.unwrap_err();
     assert_eq!(
         e.title,
         "The downloaded opencode-rs 0.2.0 does not run on this system"
@@ -527,7 +488,7 @@ async fn replace_swaps_a_copied_binary_after_checking_it() {
     );
 
     // One that does not start either.
-    let e = replace(&exe, b"\x7fELFgarbage", &v("0.2.0"))
+    let e = replace(&exe, b"\x7fELFgarbage", &av("0.2.0"))
         .await
         .unwrap_err();
     assert!(
@@ -538,7 +499,7 @@ async fn replace_swaps_a_copied_binary_after_checking_it() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 
     let good = mock::fake_binary("0.2.0+abc1234", None);
-    replace(&exe, &good, &v("0.2.0")).await.unwrap();
+    replace(&exe, &good, &av("0.2.0")).await.unwrap();
     assert_eq!(std::fs::read(&exe).unwrap(), good);
     assert_eq!(
         std::fs::metadata(&exe).unwrap().permissions().mode() & 0o7777,

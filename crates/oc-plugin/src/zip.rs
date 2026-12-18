@@ -15,6 +15,61 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
         .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
+/// Information about one ZIP central-directory entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryInfo {
+    pub name: String,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    pub size: u32,
+}
+
+/// Lists every entry in a ZIP archive's central directory (without decompressing payloads).
+/// Used by security-sensitive callers to reject unexpected files, duplicates, path traversal,
+/// and symlinks before extracting allowlisted entries.
+pub fn list_entries(archive: &[u8]) -> Result<Vec<EntryInfo>, String> {
+    let start = archive.len().saturating_sub(22 + 65_535);
+    let eocd = (start..archive.len().saturating_sub(21))
+        .rev()
+        .find(|&i| u32_at(archive, i) == Some(0x0605_4b50))
+        .ok_or("invalid zip archive: end of central directory not found")?;
+    let total_entries = u16_at(archive, eocd + 10).ok_or("invalid zip archive")? as usize;
+    let mut cursor = u32_at(archive, eocd + 16).ok_or("invalid zip archive")? as usize;
+    let mut out = Vec::with_capacity(total_entries.min(1024));
+    for _ in 0..total_entries {
+        if u32_at(archive, cursor) != Some(0x0201_4b50) {
+            return Err("invalid zip archive: bad central directory entry".into());
+        }
+        let version_made_by = u16_at(archive, cursor + 4).ok_or("invalid zip archive")?;
+        let size = u32_at(archive, cursor + 24).ok_or("invalid zip archive")?;
+        let name_len = u16_at(archive, cursor + 28).ok_or("invalid zip archive")? as usize;
+        let extra_len = u16_at(archive, cursor + 30).ok_or("invalid zip archive")? as usize;
+        let comment_len = u16_at(archive, cursor + 32).ok_or("invalid zip archive")? as usize;
+        let external_attrs = u32_at(archive, cursor + 38).ok_or("invalid zip archive")?;
+        let raw_name = archive
+            .get(cursor + 46..cursor + 46 + name_len)
+            .ok_or("invalid zip archive")?;
+        let name = std::str::from_utf8(raw_name)
+            .map_err(|_| "invalid zip archive: non-UTF-8 entry name".to_string())?
+            .to_string();
+        // Unix symlink mode (0o120000) in upper 16 bits of external attributes when made by Unix (3).
+        let unix_mode = external_attrs >> 16;
+        let is_symlink = (version_made_by >> 8) == 3 && (unix_mode & 0o170000) == 0o120000;
+        let is_dir = name.ends_with('/')
+            || ((version_made_by >> 8) == 3 && (unix_mode & 0o170000) == 0o040000);
+        out.push(EntryInfo {
+            name,
+            is_dir,
+            is_symlink,
+            size,
+        });
+        cursor = cursor
+            .checked_add(46 + name_len + extra_len + comment_len)
+            .ok_or("invalid zip archive: central directory overflow")?;
+    }
+    Ok(out)
+}
+
 /// Returns the bytes of the entry named `name`, `Ok(None)` when absent.
 pub fn extract(archive: &[u8], name: &str) -> Result<Option<Vec<u8>>, String> {
     // End of central directory: signature 0x06054b50 within the last 64 KiB + 22 bytes.

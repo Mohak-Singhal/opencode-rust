@@ -8,11 +8,11 @@ use oc_config::schema::UpdatePolicy;
 use oc_util::Global;
 use serde::{Deserialize, Serialize};
 
-use super::archive::{PLATFORM, unsupported_platform};
+use super::archive::{PLATFORM, Progress, unsupported_platform};
 use super::error::UpgradeError;
-use super::github::fetch;
-use super::replace::install;
-use super::version::{Installed, Version};
+use super::github::{Channel, fetch, fetch_latest};
+use super::replace::install_with_options;
+use super::version::{AppVersion, Installed};
 use super::{CHECK_INTERVAL, RETRY_INTERVAL, Source};
 
 /// `OPENCODE_DISABLE_AUTOUPDATE` is `1` or `true`.
@@ -70,12 +70,12 @@ impl CheckCache {
 }
 
 /// The latest release version, looked up at most once a day.
-pub async fn latest_cached(global: &Global, source: &Source) -> Option<Version> {
+pub async fn latest_cached(global: &Global, source: &Source) -> Option<AppVersion> {
     let file = cache_file(global);
     let cached = CheckCache::read(&file);
     let now = now_ms();
     if let Some(c) = cached.as_ref().filter(|c| c.fresh(now)) {
-        return c.latest.as_deref().and_then(Version::parse);
+        return c.latest.as_deref().and_then(AppVersion::parse);
     }
     match fetch(source, None, Duration::from_secs(10)).await {
         Ok(release) => {
@@ -96,7 +96,7 @@ pub async fn latest_cached(global: &Global, source: &Source) -> Option<Version> 
                 failed: true,
             }
             .write(&file);
-            latest.as_deref().and_then(Version::parse)
+            latest.as_deref().and_then(AppVersion::parse)
         }
     }
 }
@@ -105,7 +105,7 @@ pub async fn latest_cached(global: &Global, source: &Source) -> Option<Version> 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
     pub policy: UpdatePolicy,
-    pub version: Version,
+    pub version: AppVersion,
 }
 
 /// `inspect()`: is a newer release out, and what does the policy say to do with it?
@@ -142,6 +142,10 @@ pub async fn inspect(global: &Global, source: &Source) -> Option<Notice> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Available(String),
+    AvailableWithNotes {
+        version: String,
+        notes: Option<String>,
+    },
     Installed(String),
     Unavailable(String),
 }
@@ -170,8 +174,16 @@ pub async fn run(
 
 pub const LOCAL_BUILD: &str = "This opencode-rs is a local build, not a release. Run opencode-rs upgrade to replace it with the latest release.";
 
-/// `updater.check()` (the TUI's `/update`): looks the latest release up now.
+/// `updater.check()` (the TUI's `/update`): looks the latest release up now on the stable channel.
 pub async fn check(source: &Source) -> Result<Option<Outcome>, UpgradeError> {
+    check_channel(source, Channel::Stable).await
+}
+
+/// Looks the latest release up on `channel`, returning release notes when available.
+pub async fn check_channel(
+    source: &Source,
+    channel: Channel,
+) -> Result<Option<Outcome>, UpgradeError> {
     let Installed::Release {
         version: current, ..
     } = &source.installed
@@ -181,17 +193,51 @@ pub async fn check(source: &Source) -> Result<Option<Outcome>, UpgradeError> {
     if PLATFORM.is_none() {
         return Ok(Some(Outcome::Unavailable(unsupported_platform().detail)));
     }
-    let release = fetch(source, None, Duration::from_secs(10)).await?;
-    Ok((release.version > *current).then(|| Outcome::Available(release.version.to_string())))
+    let release = fetch_latest(source, channel, Duration::from_secs(10)).await?;
+    Ok(
+        (release.version > *current).then(|| Outcome::AvailableWithNotes {
+            version: release.version.to_string(),
+            notes: release.body,
+        }),
+    )
 }
 
-/// `updater.apply(version)`: installs `version` over this executable. The background service is left alone (it
-/// may be running this client's session); it uses the new version once restarted.
+/// `updater.apply(version)`: installs `version` over this executable and its workers.
+/// The background service is left alone (it may be running this client's session); it uses the new version once restarted.
 pub async fn apply(global: &Global, source: &Source, version: &str) -> Result<(), UpgradeError> {
+    apply_with_progress(
+        global,
+        source,
+        version,
+        &|_| {},
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .await
+}
+
+/// `updater.apply(version)` with download progress and cancellation hooks for the TUI.
+pub async fn apply_with_progress(
+    global: &Global,
+    source: &Source,
+    version: &str,
+    progress: &(dyn Fn(Progress) + Send + Sync),
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), UpgradeError> {
     let platform = PLATFORM.ok_or_else(unsupported_platform)?;
     let exe = source.executable()?;
     let release = fetch(source, Some(version), Duration::from_secs(10)).await?;
-    install(global, &release, platform, &exe).await?;
+    let trusted_key = super::trusted_release_key()?;
+    install_with_options(
+        global,
+        &release,
+        platform,
+        &exe,
+        &trusted_key,
+        source.token.as_deref(),
+        progress,
+        cancel,
+    )
+    .await?;
     tracing::info!(to = %release.version, "updated opencode-rs");
     Ok(())
 }

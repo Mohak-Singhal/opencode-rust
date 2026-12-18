@@ -29,11 +29,86 @@ mod replace;
 mod version;
 
 pub use archive::{PLATFORM, unsupported_platform};
-pub use check::{Outcome, apply, check, disabled_by_env, run};
+#[cfg(all(test, feature = "upstream-fixtures"))]
+pub use check::apply;
+pub use check::{Outcome, apply_with_progress, check, disabled_by_env, run};
 pub use error::UpgradeError;
-pub use github::fetch;
-pub use replace::{check_writable, cleanup_old, executable, install};
-pub use version::{Installed, Version};
+pub use github::{Channel, fetch, fetch_latest};
+#[cfg(all(test, feature = "upstream-fixtures"))]
+pub use replace::install;
+pub use replace::{check_writable, cleanup_old, executable, install_with_options};
+#[cfg(all(test, feature = "upstream-fixtures"))]
+pub use version::Version;
+pub use version::{AppVersion, Installed};
+
+/// Compute the 8-byte key identifier (`SHA-256(pubkey)[0..8]`) carried at the
+/// start of `SHA256SUMS.sig`.
+pub fn release_key_id(pubkey: &[u8; 32]) -> [u8; 8] {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(pubkey);
+    digest[..8].try_into().expect("8-byte slice from SHA-256")
+}
+
+/// Parse and validate a hex-encoded 32-byte Ed25519 release public key.
+/// Rejects empty, malformed, wrong-length, or invalid curve-point keys.
+pub fn parse_release_key(encoded: &str) -> Result<[u8; 32], UpgradeError> {
+    if encoded.is_empty() {
+        return Err(UpgradeError::new(
+            "Updates are unavailable for this build",
+            "OPENCODE_RS_RELEASE_PUBKEY is empty.",
+            "Install an official signed build, or rebuild with a valid 64-character hex Ed25519 public key.",
+        ));
+    }
+    if encoded.len() != 64 || !encoded.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(UpgradeError::new(
+            "Updates are unavailable for this build",
+            format!(
+                "OPENCODE_RS_RELEASE_PUBKEY must be exactly 64 hexadecimal characters (got {}).",
+                encoded.len()
+            ),
+            "Rebuild with a valid Ed25519 public key.",
+        ));
+    }
+    let bytes = hex::decode(encoded).map_err(|e| {
+        UpgradeError::new(
+            "Updates are unavailable for this build",
+            format!("OPENCODE_RS_RELEASE_PUBKEY must be 64 hexadecimal characters: {e}"),
+            "Rebuild with a valid Ed25519 public key.",
+        )
+    })?;
+    let arr: [u8; 32] = bytes.try_into().map_err(|v: Vec<u8>| {
+        UpgradeError::new(
+            "Updates are unavailable for this build",
+            format!(
+                "OPENCODE_RS_RELEASE_PUBKEY decoded to {} bytes; expected 32.",
+                v.len()
+            ),
+            "Rebuild with a valid 32-byte Ed25519 public key.",
+        )
+    })?;
+    ed25519_dalek::VerifyingKey::from_bytes(&arr).map_err(|e| {
+        UpgradeError::new(
+            "Updates are unavailable for this build",
+            format!("OPENCODE_RS_RELEASE_PUBKEY is not a valid Ed25519 verifying key: {e}"),
+            "Rebuild with a valid Ed25519 public key.",
+        )
+    })?;
+    Ok(arr)
+}
+
+/// Read the trusted Ed25519 release verification key from **build-time**
+/// configuration only (`option_env!("OPENCODE_RS_RELEASE_PUBKEY")`). Runtime
+/// environment variables cannot override or replace the pinned production key.
+pub fn trusted_release_key() -> Result<[u8; 32], UpgradeError> {
+    let encoded = option_env!("OPENCODE_RS_RELEASE_PUBKEY").ok_or_else(|| {
+        UpgradeError::new(
+            "Updates are unavailable for this build",
+            "No trusted release signing key was configured at build time.",
+            "Install an official signed build, or build with OPENCODE_RS_RELEASE_PUBKEY set.",
+        )
+    })?;
+    parse_release_key(encoded)
+}
 
 /// The GitHub API base of opencode-rs's repository.
 pub const API: &str = "https://api.github.com/repos/sphinxid/opencode-rs";
@@ -101,5 +176,7 @@ impl Source {
     }
 }
 
+#[cfg(test)]
+mod security_tests;
 #[cfg(all(test, feature = "upstream-fixtures"))]
 mod tests;

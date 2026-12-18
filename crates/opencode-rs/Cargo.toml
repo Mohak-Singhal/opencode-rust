@@ -51,6 +51,8 @@ mime_guess.workspace = true
 hex.workspace = true
 bytes.workspace = true
 sha2.workspace = true
+# Ed25519 verification of the signed SHA256SUMS release asset (release upgrades).
+ed25519-dalek = "3"
 sha1 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 libc = "0.2"
