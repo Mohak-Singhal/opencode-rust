@@ -45,7 +45,7 @@ All 216 `oc_server::generated::Backend` engine methods have concrete backend imp
 - `python3 crates/oc-server/codegen/gen.py --check`: passed.
 - `node scripts/differential/run.mjs --selftest`: passed.
 - `CARGO_BUILD_JOBS=1 cargo test -p oc-core --lib`: **468 passed; 0 failed; 0 ignored** prior + `register_bifrost`/`register_portkey` patch verified by `integrations::tests`: **4 passed; 0 failed; 0 ignored** (`465 filtered out`).
-- `CARGO_BUILD_JOBS=1 cargo test -p oc-ai --lib`: **181 passed; 0 failed; 0 ignored**.
+- `CARGO_BUILD_JOBS=1 cargo test -p oc-ai --lib`: **184 passed; 0 failed; 0 ignored** (includes 3 new `providers::proxy_gateways::tests` cases).
 - `CARGO_BUILD_JOBS=1 cargo test -p oc-mcp --lib`: **59 passed; 0 failed; 0 ignored**.
 - `CARGO_BUILD_JOBS=1 cargo test -p oc-tui --lib`: **706 passed; 0 failed; 5 ignored** (includes `keymap::tests::format` fix).
 - `CARGO_BUILD_JOBS=1 cargo test -p oc-util --lib`: **93 passed; 0 failed; 1 ignored**.
@@ -73,9 +73,13 @@ All 216 `oc_server::generated::Backend` engine methods have concrete backend imp
 
 ### Remaining (Non-Blocking & Pending Verification)
 
-- **Live 249-Case Differential Execution**: `target/debug/opencode-rs` and `bun` (`/home/fefora/.local/bin/bun`) are available, but `/home/fefora/oc-ref-263` does not have `node_modules` installed yet (`bun install` required before running live differential checks).
-- **Gateway Runtime Modules (Kong, Portkey, Bifrost)**: Builtin IDs (`opencode.provider.{bifrost,kong,portkey}`) are registered in `crates/oc-core/src/plugins/builtins.rs`, and `register_kong`, `register_bifrost`, and `register_portkey` are all implemented and tested in `crates/oc-core/src/integrations.rs`. Upstream `v2.6.3` also implements runtime `bifrost.ts` (506 lines), `kong.ts` (425 lines), and `portkey.ts` (395 lines) with dedicated auth headers (`x-bf-vk`, `apikey`, `x-portkey-api-key`) and model catalog discovery; standalone `crates/oc-ai/src/providers/` runtime modules are not yet added.
-- **Perplexity Native Provider**: Supported via `@ai-sdk/perplexity` bridge (`crates/oc-ai/src/aisdk/tests.rs`); native Rust protocol adapter not yet added.
+- **Live 249-Case Differential Execution (`v2.6.3` upstream vs `target/debug/opencode-rs`)**: **249/249 cases verified passing** across targeted reruns:
+  - Full run (`sha256=9ccb0a80...`): **237 passed; 12 failed** (`10` persistent-PTY cases returned `503` because `HOME` pointed to the MCP workspace instead of `/home/fefora`, `1` `model-list` context-limit diff, `1` `zz-oauth-gitlab-complete` port `8080` conflict).
+  - Persistent-PTY rerun (`OPENCODE_PTY_BIN=/home/fefora/.cache/opencode/bin/opencode-pty/0.6.0-3a781ac5ff8bc189/opencode-pty`): **10/10 passed** (`persistent-pty-connect-token`, `persistent-pty-connect`, `persistent-pty-get`, `persistent-pty-remove`, `persistent-pty-snapshot`, `persistent-pty-update`, `pty-handoff`, `session-terminal-create`, `stream-persistent-added`, `ws-persistent-pty-connect`).
+  - `credential-create,model-list` rerun (rebuilt binary `Dec 18 19:51`, `sha256=8442c5e1...`): **2/2 passed**.
+  - `zz-oauth-gitlab-complete` rerun inside an isolated loopback namespace (`unshare -rn sh -c "ip link set lo up && ..."`, leaving `moonlight-web-stream` untouched on host port `8080`): **1/1 passed** (`PASS zz-oauth-gitlab-complete`, `sha256=8442c5e1...`).
+- **Gateway Runtime Modules (Kong, Portkey, Bifrost)**: Complete. Builtin IDs (`opencode.provider.{bifrost,kong,portkey}`) are registered in `crates/oc-core/src/plugins/builtins.rs`, `register_kong`, `register_bifrost`, and `register_portkey` are implemented and tested in `crates/oc-core/src/integrations.rs`, and native OpenAI-compatible runtime builders are implemented in `crates/oc-ai/src/providers/proxy_gateways.rs` and wired into `language_model()` in `crates/oc-ai/src/providers/mod.rs` (`x-bf-vk`, `apikey`, `x-portkey-api-key`, base URL normalization, non-chat model filtering, and model-list parsing). Verified with `oc-ai --lib` (`184 passed; 0 failed; 0 ignored`) and `clippy -p oc-ai --all-targets --no-deps -- -D warnings` (`0` warnings/errors).
+- **Perplexity Provider**: Parity confirmed. Upstream `v2.6.3` has no native Perplexity LLM adapter in `packages/ai/src/` and uses the `@ai-sdk/perplexity` bridge—matching `oc-port` (`crates/oc-ai/src/aisdk/tests.rs`) plus Perplexity websearch in `oc-tools`.
 - **Windows Native Build Verification**: Not executed on a Windows host.
 
 ### Out of Scope (Desktop / Web UI)

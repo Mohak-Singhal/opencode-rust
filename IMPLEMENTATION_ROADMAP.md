@@ -14,7 +14,7 @@ See [`PARITY_AUDIT.md`](./PARITY_AUDIT.md) and [`UPSTREAM_V263_REFERENCE.md`](./
   - `cargo check --workspace`: passed.
   - `node scripts/parity-inventory.mjs`, `python3 crates/oc-server/codegen/gen.py --check`, `node scripts/differential/run.mjs --selftest`: all passed.
   - `oc-core --lib`: **468 passed; 0 failed; 0 ignored**.
-  - `oc-ai --lib`: **181 passed; 0 failed; 0 ignored**.
+  - `oc-ai --lib`: **184 passed; 0 failed; 0 ignored** (including `providers::proxy_gateways::tests`).
   - `oc-mcp --lib`: **59 passed; 0 failed; 0 ignored**.
   - `oc-tui --lib`: **706 passed; 0 failed; 5 ignored** (fixed `keymap::tests::format` canonical modifier order `alt+super+]`/`alt+super+[`).
   - `oc-util --lib`: **93 passed; 0 failed; 1 ignored**.
@@ -36,8 +36,8 @@ See [`PARITY_AUDIT.md`](./PARITY_AUDIT.md) and [`UPSTREAM_V263_REFERENCE.md`](./
 
 ## Remaining
 
-- [ ] Install upstream deps (`bun install` in `/home/fefora/oc-ref-263`; `33G` free on `/home`) and run live 249-case differential harness against `target/debug/opencode-rs`.
-- [ ] Standalone `oc-ai` gateway runtime modules matching upstream `packages/core/src/plugin/provider/{bifrost,kong,portkey}.ts` (auth headers `x-bf-vk`, `apikey`, `x-portkey-api-key` and model catalog discovery) and native Rust Perplexity protocol adapter.
+- [x] **Priority 10 — Live 249-Case Differential Verification (`2026-12-18`)**: `/home/fefora/oc-ref-263/node_modules` installed; **249/249 cases verified passing** (full run `237/249`, persistent-PTY rerun `10/10` with `OPENCODE_PTY_BIN=/home/fefora/.cache/opencode/bin/opencode-pty/0.6.0-3a781ac5ff8bc189/opencode-pty`, `credential-create,model-list` rerun `2/2` on rebuilt `19:51` binary, `zz-oauth-gitlab-complete` rerun `1/1` via `unshare -rn` isolated loopback without touching `moonlight-web-stream`).
+- [x] Native `oc-ai` gateway runtime module (`crates/oc-ai/src/providers/proxy_gateways.rs`, wired into `language_model()` in `providers/mod.rs`) for Bifrost (`x-bf-vk`), Kong (`apikey`), and Portkey (`x-portkey-api-key`) with URL normalization, non-chat filtering, and model-list parsing — verified `184/184` `oc-ai --lib` tests and `0`-warning clippy. Perplexity confirmed to use `@ai-sdk/perplexity` bridge in upstream `v2.6.3` as well (no native LLM adapter gap).
 - [ ] Windows native build verification.
 
 ## Out of Scope

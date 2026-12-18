@@ -29,7 +29,7 @@
 - `python3 crates/oc-server/codegen/gen.py --check`: passed (`generated.rs` up to date).
 - `node scripts/differential/run.mjs --selftest`: passed.
 - `CARGO_BUILD_JOBS=1 cargo test -p oc-core --lib`: **468 passed; 0 failed; 0 ignored**.
-- `CARGO_BUILD_JOBS=1 cargo test -p oc-ai --lib`: **181 passed; 0 failed; 0 ignored**.
+- `CARGO_BUILD_JOBS=1 cargo test -p oc-ai --lib`: **184 passed; 0 failed; 0 ignored** (includes `providers::proxy_gateways::tests` for Bifrost, Kong, and Portkey; Perplexity confirmed `@ai-sdk/perplexity`-only in upstream `packages/ai/src/`).
 - `CARGO_BUILD_JOBS=1 cargo test -p oc-mcp --lib`: **59 passed; 0 failed; 0 ignored**.
 - `CARGO_BUILD_JOBS=1 cargo test -p oc-tui --lib`: **706 passed; 0 failed; 5 ignored** (fixed `keymap::tests::format` canonical modifier ordering `alt+super+]` / `alt+super+[`).
 - `CARGO_BUILD_JOBS=1 cargo test -p oc-util --lib`: **93 passed; 0 failed; 1 ignored**.
@@ -48,6 +48,7 @@
 - `opencode-rs --bin opencode-rs` unit tests: **114 passed; 0 failed; 0 ignored** (`0.25s`).
 - `opencode-rs` integration tests (7 suites, `machine_update.rs` mock version bumped to `2.6.3`): **31 passed; 0 failed; 0 ignored**.
 - `CARGO_BUILD_JOBS=1 cargo clippy -p <crate> --all-targets --no-deps -- -D warnings`: **17/17 workspace crates passed with 0 warnings / 0 errors**.
+- Live differential suite (`node scripts/differential/run.mjs` against `/home/fefora/oc-ref-263`): **249/249 verified passing** (initial full run `237/249`; persistent-PTY rerun `10/10` with `OPENCODE_PTY_BIN`; `credential-create,model-list` rerun `2/2` on rebuilt `19:51` binary; `zz-oauth-gitlab-complete` rerun `1/1` in isolated loopback via `unshare -rn` without touching `moonlight-web-stream`).
 
 ## Out of Scope
 
