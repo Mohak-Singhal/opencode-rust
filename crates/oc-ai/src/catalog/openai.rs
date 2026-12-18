@@ -381,30 +381,120 @@ pub struct OpenAiContextCaps {
     pub sign_in: SignIn,
 }
 
-/// The capped limit of a model under a ChatGPT sign-in (`None`: unchanged).
-pub fn capped_limit(api_id: &str, limit: &Limit) -> Option<Limit> {
-    let input = input_cap(api_id);
-    let current = limit.input.filter(|i| *i != 0).unwrap_or(limit.context);
-    if current <= input {
+fn input_window(limit: &Limit) -> i64 {
+    match limit.input {
+        Some(i) if i != 0 && limit.context != 0 => i.min(limit.context),
+        Some(i) if i != 0 => i,
+        _ => limit.context,
+    }
+    .max(0)
+}
+
+fn is_gpt_id(s: &str) -> bool {
+    let mut prev = None;
+    for (idx, ch) in s.char_indices() {
+        if (prev.is_none() || prev == Some('/') || prev == Some('.'))
+            && s[idx..].starts_with("gpt-")
+        {
+            return true;
+        }
+        prev = Some(ch);
+    }
+    false
+}
+
+fn is_codex_direct_api_tier(api_id: &str) -> bool {
+    let Some(rest) = api_id.strip_prefix("gpt-") else {
+        return false;
+    };
+    let digits_end = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits_end == 0 {
+        return false;
+    }
+    let mut rest = &rest[digits_end..];
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        let frac_end = after_dot.bytes().take_while(u8::is_ascii_digit).count();
+        if frac_end == 0 {
+            return false;
+        }
+        rest = &after_dot[frac_end..];
+    }
+    let suffix = rest
+        .strip_prefix("-sol")
+        .or_else(|| rest.strip_prefix("-terra"));
+    suffix.is_some_and(|tail| {
+        tail.is_empty()
+            || !tail
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    })
+}
+
+fn standard_input(model: &ModelInfo) -> Option<i64> {
+    let is_gpt_family = model
+        .family
+        .as_deref()
+        .is_some_and(|f| f == "gpt" || f.starts_with("gpt-"));
+    if !is_gpt_family && !is_gpt_id(&model.id) && !is_gpt_id(&model.model_id) {
         return None;
     }
+    let base = model.cost.iter().find(|c| c.tier.is_none())?;
+    model
+        .cost
+        .iter()
+        .filter_map(|c| {
+            let tier = c.tier.as_ref()?;
+            if tier.size <= 0 {
+                return None;
+            }
+            if c.input <= base.input
+                && c.output <= base.output
+                && c.cache.read <= base.cache.read
+                && c.cache.write <= base.cache.write
+            {
+                return None;
+            }
+            Some(tier.size)
+        })
+        .min()
+}
+
+fn cap_limit_with_input(limit: &Limit, input: i64) -> Option<Limit> {
+    if input_window(limit) <= input {
+        return None;
+    }
+    let next_context = if limit.context != 0 {
+        limit.context.min(input + limit.output)
+    } else {
+        input + limit.output
+    };
     Some(Limit {
         input: Some(input),
-        context: input + limit.output,
+        context: next_context,
         output: limit.output,
     })
 }
 
+pub fn capped_limit(api_id: &str, limit: &Limit) -> Option<Limit> {
+    cap_limit_with_input(limit, input_cap(api_id))
+}
+
 impl CatalogPlugin for OpenAiContextCaps {
     fn models(&mut self, editor: &mut ModelEditor<'_>) {
-        if !self.sign_in.chatgpt() {
-            return;
-        }
-        for (pid, mid) in editor.list(Some(PROVIDER_ID)) {
-            let Some(limit) = editor
-                .get(&pid, &mid)
-                .and_then(|m| capped_limit(&m.model_id, &m.limit))
-            else {
+        let signed_in = self.sign_in.chatgpt();
+        for (pid, mid) in editor.list(None) {
+            let openai = pid == PROVIDER_ID;
+            let Some(limit) = editor.get(&pid, &mid).and_then(|model| {
+                let id = &model.model_id;
+                let codex = openai && (signed_in || is_codex_direct_api_tier(id));
+                let input = if codex {
+                    Some(input_cap(id))
+                } else {
+                    standard_input(model)
+                }?;
+                cap_limit_with_input(&model.limit, input)
+            }) else {
                 continue;
             };
             editor.update(&pid, &mid, |model| model.limit = limit);
