@@ -66,7 +66,8 @@ with tarfile.open(archive,'r:gz') as t:
    if output.name in {'opencode-rs','opencode-rs-codemode-bun-worker','opencode-rs-bun-fetch-worker'}: output.chmod(0o755)
 PY
 prefix="${OPENCODE_RUST_INSTALL_DIR:-$HOME/.local/share/opencode-rust}"
-mkdir -p "$prefix" "$HOME/.local/bin"
+mkdir -p "$prefix"
+if [[ "${OPENCODE_RS_SKIP_BIN_LINK:-0}" != "1" ]]; then mkdir -p "$HOME/.local/bin"; fi
 # Do not overwrite an unrelated executable or symlink in the user bin directory.
 launcher="$HOME/.local/bin/opencode-rs"
 if [[ "${OPENCODE_RS_SKIP_BIN_LINK:-0}" != "1" && ( -e "$launcher" || -L "$launcher" ) ]]; then
