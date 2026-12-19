@@ -13,8 +13,9 @@ test('npm launcher runs verified bundle and propagates manager marker', () => {
   const binary = path.join(nativeDir, 'current/opencode-rs');
   fs.mkdirSync(path.dirname(binary), {recursive:true});
   fs.writeFileSync(binary, '#!/bin/sh\nprintf "%s\\n" "$OPENCODE_RS_PACKAGE_MANAGER"\n', {mode:0o755});
-  for (const [exec, expected] of [['/usr/bin/npm','npm'],['/usr/bin/bun','bun']]) {
-   const result = spawnSync(process.execPath, [launcher], {env:{...process.env,HOME:home,npm_execpath:exec},encoding:'utf8'});
+  for (const expected of ['npm','bun']) {
+   fs.writeFileSync(path.join(nativeDir, 'package-manager.json'), JSON.stringify({manager:expected}));
+   const result = spawnSync(process.execPath, [launcher], {env:{...process.env,HOME:home},encoding:'utf8'});
    assert.equal(result.status,0,result.stderr);
    assert.equal(result.stdout.trim(),expected);
   }
