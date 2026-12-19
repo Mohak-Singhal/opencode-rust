@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Local binary launcher. Package publishing requires a signed-archive installer.
+// Launch the verified native bundle installed by the package lifecycle script.
 const { spawnSync } = require('node:child_process');
 const { homedir } = require('node:os');
 const { join } = require('node:path');

@@ -69,7 +69,7 @@ prefix="${OPENCODE_RUST_INSTALL_DIR:-$HOME/.local/share/opencode-rust}"
 mkdir -p "$prefix" "$HOME/.local/bin"
 # Do not overwrite an unrelated executable or symlink in the user bin directory.
 launcher="$HOME/.local/bin/opencode-rs"
-if [[ -e "$launcher" || -L "$launcher" ]]; then
+if [[ "${OPENCODE_RS_SKIP_BIN_LINK:-0}" != "1" && ( -e "$launcher" || -L "$launcher" ) ]]; then
   if [[ ! -L "$launcher" || "$(readlink "$launcher")" != "$prefix/current/opencode-rs" ]]; then
     echo "Refusing to replace existing executable: $launcher" >&2
     exit 1
@@ -81,5 +81,7 @@ version_dir="$prefix/$tag"
 mv "$work/extracted/opencode-rs-$tag-$platform" "$version_dir"
 ln -sfn "$version_dir" "$prefix/current.new"
 mv -f "$prefix/current.new" "$prefix/current"
-ln -sfn "$prefix/current/opencode-rs" "$launcher"
-echo "Installed $tag. Add $HOME/.local/bin to PATH if necessary."
+if [[ "${OPENCODE_RS_SKIP_BIN_LINK:-0}" != "1" ]]; then
+  ln -sfn "$prefix/current/opencode-rs" "$launcher"
+fi
+echo "Installed $tag."

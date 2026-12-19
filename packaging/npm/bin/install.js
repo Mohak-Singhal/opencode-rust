@@ -12,6 +12,6 @@ if (process.platform !== 'darwin' && process.platform !== 'linux') {
   console.error('OpenCode Rust supports macOS ARM64 and Linux x64 only.');
   process.exit(1);
 }
-const result = spawnSync('bash', [installer], { stdio: 'inherit', env: process.env });
+const result = spawnSync('bash', [installer], { stdio: 'inherit', env: { ...process.env, OPENCODE_RS_SKIP_BIN_LINK: '1' } });
 if (result.error) console.error(`Could not launch verified installer: ${result.error.message}`);
 process.exit(result.status ?? 1);
