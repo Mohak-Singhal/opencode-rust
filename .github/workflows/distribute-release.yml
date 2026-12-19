@@ -1,0 +1,113 @@
+name: Distribute verified release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Published stable version, e.g. 2.6.3-rs.2'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distribute-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify signed release and generate formula
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 scripts/release-distribution.py --version "$VERSION" --output dist/distribution
+      - id: version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-distribution
+          path: dist/distribution
+
+  npm:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.verify.outputs.version }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - name: Validate npm version and tests
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          test "$(node -p 'require("./packaging/npm/package.json").version')" = "$VERSION"
+          npm test --prefix packaging/npm
+      - name: Publish npm via trusted publishing
+        working-directory: packaging/npm
+        run: npm publish --access public --tag latest --provenance
+
+  tap:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: distribution-release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-distribution
+          path: dist/distribution
+      - name: Update Homebrew tap
+        env:
+          GH_TOKEN: ${{ secrets.DISTRIBUTION_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo 'Missing distribution repository token' >&2; exit 1; }
+          gh repo clone Mohak-Singhal/homebrew-tap tap -- --depth=1
+          mkdir -p tap/Formula
+          cp dist/distribution/opencode-rs.rb tap/Formula/opencode-rs.rb
+          cd tap
+          git config user.name 'opencode-rs-release-bot'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Formula/opencode-rs.rb
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Update opencode-rs formula to ${{ needs.verify.outputs.version }}"
+          git push origin HEAD:main
+
+  website:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: distribution-release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-distribution
+          path: dist/distribution
+      - name: Update website release metadata
+        env:
+          GH_TOKEN: ${{ secrets.DISTRIBUTION_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo 'Missing distribution repository token' >&2; exit 1; }
+          gh repo clone opencode-rs/opencode-rs.github.io website -- --depth=1
+          mkdir -p website/releases
+          cp dist/distribution/distribution.json website/releases/latest.json
+          cd website
+          git config user.name 'opencode-rs-release-bot'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add releases/latest.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Update release metadata to ${{ needs.verify.outputs.version }}"
+          git push origin HEAD:main
