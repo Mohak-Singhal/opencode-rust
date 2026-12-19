@@ -9,3 +9,5 @@ Independent Rust port of OpenCode; not affiliated with or endorsed by upstream.
 Source: https://github.com/Mohak-Singhal/opencode-rust
 
 Licenses: MIT (`LICENSE`) and upstream MIT (`LICENSE-opencode`).
+
+Project website: https://opencode-rs.github.io/
