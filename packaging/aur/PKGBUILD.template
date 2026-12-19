@@ -1,0 +1,18 @@
+# DRAFT only: do not submit to AUR until signed release and checksums are verified.
+pkgname=opencode-rust-bin
+pkgver=2.6.3_rs.1
+pkgrel=1
+pkgdesc='Independent Rust port of OpenCode'
+arch=('x86_64')
+url='https://github.com/PROJECT_OWNER/opencode-rust'
+license=('MIT')
+source=("opencode-rs-v2.6.3-rs.1-linux-x64.tar.gz::https://github.com/PROJECT_OWNER/opencode-rust/releases/download/v2.6.3-rs.1/opencode-rs-v2.6.3-rs.1-linux-x64.tar.gz")
+sha256sums=('REPLACE_WITH_VERIFIED_ARCHIVE_SHA256')
+package() {
+  local root="$srcdir/opencode-rs-v2.6.3-rs.1-linux-x64"
+  install -Dm755 "$root/opencode-rs" "$pkgdir/usr/bin/opencode-rs"
+  install -Dm755 "$root/opencode-rs-codemode-bun-worker" "$pkgdir/usr/bin/opencode-rs-codemode-bun-worker"
+  install -Dm755 "$root/opencode-rs-bun-fetch-worker" "$pkgdir/usr/bin/opencode-rs-bun-fetch-worker"
+  install -Dm644 "$root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$root/LICENSE-opencode" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-opencode"
+}
