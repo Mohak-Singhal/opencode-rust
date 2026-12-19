@@ -1,10 +1,9 @@
 {
-  "name": "opencode-rust",
-  "version": "2.6.3-rs.1",
-  "private": true,
-  "description": "Independent Rust port of OpenCode (unofficial)",
+  "name": "opencode-rs",
+  "version": "0.0.1",
+  "description": "Reserved package name for the independent OpenCode Rust project; native installer coming soon",
   "license": "MIT",
-  "bin": { "opencode-rs": "bin/opencode-rs.js" },
-  "files": ["bin", "README.md", "LICENSE", "LICENSE-opencode"],
-  "engines": { "node": ">=18" }
+  "files": ["README.md", "LICENSE", "LICENSE-opencode"],
+  "repository": { "type": "git", "url": "git+https://github.com/Mohak-Singhal/opencode-rust.git", "directory": "packaging/npm" },
+  "publishConfig": { "access": "public" }
 }
