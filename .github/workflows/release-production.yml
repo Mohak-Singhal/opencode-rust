@@ -78,6 +78,16 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
+      - name: Require trusted public key for release binaries
+        shell: bash
+        env:
+          RELEASE_PUBKEY: ${{ vars.OPENCODE_RS_RELEASE_PUBKEY }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_PUBKEY" =~ ^[[:xdigit:]]{64}$ ]] || {
+            echo "Configure OPENCODE_RS_RELEASE_PUBKEY as a 64-character hex repository variable before building release candidates." >&2
+            exit 1
+          }
       - name: Build and smoke-test CLI and workers
         shell: bash
         env:

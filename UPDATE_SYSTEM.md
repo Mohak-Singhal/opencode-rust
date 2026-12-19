@@ -91,3 +91,11 @@ opencode-rs upgrade --version 2.6.3-rs.1
 - Production signing key (`OPENCODE_RS_RELEASE_PUBKEY` / `RELEASE_SIGNING_KEY_B64`) has not been generated or configured yet.
 - Release-candidate and production workflows target `linux-x64` and `darwin-arm64` only.
 - No remote push, GitHub Release, or live hosted GitHub Actions run has occurred yet.
+
+## GitHub production-release environment (configured 2026-12-19)
+
+The `production-release` GitHub environment has been created with a required review by the repository owner. The publishing job remains disabled in source, and no release or tag has been created. The workflow now rejects release builds without a valid 64-hex-character `OPENCODE_RS_RELEASE_PUBKEY` repository variable.
+
+**Signing-key provisioning remains pending.** Generate the production Ed25519 keypair only with an explicit secure recovery/backup plan. Configure the public key as the repository variable `OPENCODE_RS_RELEASE_PUBKEY`, and the private seed as the `RELEASE_SIGNING_KEY_B64` secret in the protected `production-release` environment. Never commit either the seed or an unencrypted backup. Because the release binary embeds the public key, configure the key before compiling production artifacts. A signed release cannot be installed by a binary built without the matching trusted public key.
+
+After a signed test-release installation succeeds on Linux and macOS, enable the `sign-and-draft` job in a reviewed change, push that change with authorization, and manually approve a draft release. Publishing a draft to users remains a separate explicit decision.
