@@ -8,7 +8,7 @@ The source repository remains in the existing personal GitHub account. The organ
 
 1. Complete and verify GitHub-hosted CI for the exact release commit.
 2. Publish a signed, stable source release/tag. Never insert placeholder hashes into a pull request.
-3. Resolve the pinned Bun 1.4.4 worker build requirement with Homebrew's actual Bun formula; do not silently relax version checks.
+3. Bun 1.4.5 worker compile/smoke checks passed on macOS ARM64; revalidate against the installed Homebrew Bun version and Linux before submission. Future Bun versions remain unverified.
 4. Verify source-build compatibility with Homebrew's supported macOS/Linux environments. A binary-only formula is not a Homebrew Core substitute.
 5. Generate a real source archive SHA-256 and validate the archive contents.
 6. Install from the formula in a clean Homebrew environment, run `brew test` and `brew audit --new --formula`.

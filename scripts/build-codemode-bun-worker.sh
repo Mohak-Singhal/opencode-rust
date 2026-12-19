@@ -27,12 +27,12 @@ case "$os/$arch" in
 esac
 
 if ! command -v bun >/dev/null 2>&1; then
-  echo "Bun 1.4.4 is required to build the Code Mode worker." >&2
+  echo "Bun 1.4.4 or 1.4.5 is required to build the Code Mode worker." >&2
   exit 1
 fi
 version="$(bun --version)"
-if [[ "$version" != "1.4.4" ]]; then
-  echo "Expected Bun 1.4.4, found $version." >&2
+if [[ "$version" != "1.4.4" && "$version" != "1.4.5" ]]; then
+  echo "Expected validated Bun 1.4.4 or 1.4.5, found $version." >&2
   exit 1
 fi
 

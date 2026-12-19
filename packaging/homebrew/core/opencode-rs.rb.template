@@ -10,9 +10,8 @@ class OpencodeRs < Formula
   depends_on "bun" => :build
 
   def install
-    # The worker scripts currently require exactly Bun 1.4.4. The Homebrew
-    # formula must be audited against the actual available Bun version before
-    # submission. Do not publish until that compatibility is resolved.
+    # Bun 1.4.4 and 1.4.5 have passed worker compile/smoke checks.
+    # Revalidate against Homebrew Bun before submission or version bumps.
     ENV["CARGO_TARGET_DIR"] = buildpath/"target"
     system "bash", "scripts/build-codemode-bun-worker.sh", "#{buildpath}/target/release/opencode-rs-codemode-bun-worker"
     system "bash", "scripts/build-bun-fetch-worker.sh", "#{buildpath}/target/release/opencode-rs-bun-fetch-worker"
