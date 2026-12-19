@@ -63,6 +63,15 @@ esac
             (p/'home').mkdir()
             def run():
                 return subprocess.run(['bash',str(installer)],env=env,capture_output=True,text=True)
+            # Existing unrelated launchers must never be replaced.
+            userbin = p/'home/.local/bin'
+            userbin.mkdir(parents=True)
+            foreign = userbin/'opencode-rs'
+            foreign.write_text('foreign executable')
+            refused = run()
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertEqual(foreign.read_text(), 'foreign executable')
+            foreign.unlink()
             result = run()
             self.assertEqual(result.returncode,0,result.stderr)
             binary = p/'home/.local/share/opencode-rust/current/opencode-rs'
