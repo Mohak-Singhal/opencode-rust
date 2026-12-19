@@ -67,11 +67,19 @@ with tarfile.open(archive,'r:gz') as t:
 PY
 prefix="${OPENCODE_RUST_INSTALL_DIR:-$HOME/.local/share/opencode-rust}"
 mkdir -p "$prefix" "$HOME/.local/bin"
+# Do not overwrite an unrelated executable or symlink in the user bin directory.
+launcher="$HOME/.local/bin/opencode-rs"
+if [[ -e "$launcher" || -L "$launcher" ]]; then
+  if [[ ! -L "$launcher" || "$(readlink "$launcher")" != "$prefix/current/opencode-rs" ]]; then
+    echo "Refusing to replace existing executable: $launcher" >&2
+    exit 1
+  fi
+fi
 # Never overwrite a package-manager-managed installation. Keep versioned bundles.
 version_dir="$prefix/$tag"
 [[ ! -e "$version_dir" ]] || { echo "Already installed: $tag"; exit 0; }
 mv "$work/extracted/opencode-rs-$tag-$platform" "$version_dir"
 ln -sfn "$version_dir" "$prefix/current.new"
 mv -f "$prefix/current.new" "$prefix/current"
-ln -sfn "$prefix/current/opencode-rs" "$HOME/.local/bin/opencode-rs"
+ln -sfn "$prefix/current/opencode-rs" "$launcher"
 echo "Installed $tag. Add $HOME/.local/bin to PATH if necessary."
