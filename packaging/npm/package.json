@@ -1,9 +1,34 @@
 {
   "name": "opencode-rs",
-  "version": "0.0.1",
-  "description": "Reserved package name for the independent OpenCode Rust project; native installer coming soon",
+  "version": "2.6.3-rs.1",
+  "description": "Independent Rust port of OpenCode, signed native CLI installer",
   "license": "MIT",
-  "files": ["README.md", "LICENSE", "LICENSE-opencode"],
-  "repository": { "type": "git", "url": "git+https://github.com/Mohak-Singhal/opencode-rust.git", "directory": "packaging/npm" },
-  "publishConfig": { "access": "public" }
+  "files": [
+    "bin",
+    "install.sh",
+    "README.md",
+    "LICENSE",
+    "LICENSE-opencode"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Mohak-Singhal/opencode-rust.git",
+    "directory": "packaging/npm"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "opencode-rs": "bin/opencode-rs.js"
+  },
+  "scripts": {
+    "postinstall": "node bin/install.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ]
 }

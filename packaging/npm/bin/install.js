@@ -1,0 +1,17 @@
+#!/usr/bin/env node
+'use strict';
+const { spawnSync } = require('node:child_process');
+const { join } = require('node:path');
+const { existsSync } = require('node:fs');
+const installer = join(__dirname, '..', 'install.sh');
+if (!existsSync(installer)) {
+  console.error('OpenCode Rust installer is missing from the package.');
+  process.exit(1);
+}
+if (process.platform !== 'darwin' && process.platform !== 'linux') {
+  console.error('OpenCode Rust supports macOS ARM64 and Linux x64 only.');
+  process.exit(1);
+}
+const result = spawnSync('bash', [installer], { stdio: 'inherit', env: process.env });
+if (result.error) console.error(`Could not launch verified installer: ${result.error.message}`);
+process.exit(result.status ?? 1);

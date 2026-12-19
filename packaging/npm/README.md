@@ -1,10 +1,10 @@
 # OpenCode Rust (`opencode-rs`)
 
-**Package-name reservation only. This npm version does not install or run the OpenCode Rust executable.**
+Independent Rust port of OpenCode; not affiliated with or endorsed by upstream.
 
-This is the independent Rust port of OpenCode. It is not affiliated with, endorsed by, or produced by the upstream OpenCode project.
+`npm install -g opencode-rs` and `bun install -g opencode-rs` use the signed GitHub release installer. The package supports macOS ARM64 and Linux x64. npm runs `postinstall` by default; Bun may require explicit script trust (`bun pm trust opencode-rs`). Do not use `--ignore-scripts` for installation.
 
-The signed native installation workflow is being verified. Do not rely on this npm package for a working CLI yet. A future release will provide a verified native installer for npm and Bun.
+**Do not publish this version until the corresponding signed GitHub Release exists and both package managers have passed fresh-machine installation tests.**
 
 Source: https://github.com/Mohak-Singhal/opencode-rust
 
