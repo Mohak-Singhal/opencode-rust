@@ -3,15 +3,17 @@ class OpencodeRs < Formula
   desc "Independent Rust port of the OpenCode terminal coding agent"
   homepage "https://opencode-rs.github.io/"
   url "https://github.com/Mohak-Singhal/opencode-rust/archive/refs/tags/v2.6.3-rs.1.tar.gz"
-  sha256 "REPLACE_WITH_VERIFIED_SOURCE_TARBALL_SHA256"
+  sha256 "e627356a17ad0560b57b72599c7df277799834bcb2a778e0244e4cb7489f6caa"
   license "MIT"
 
   depends_on "rust" => :build
   depends_on "bun" => :build
 
   def install
-    # Bun 1.4.4 and 1.4.5 have passed worker compile/smoke checks.
-    # Revalidate against Homebrew Bun before submission or version bumps.
+    # The tagged release scripts pin Bun 1.4.4; patch the validated 1.4.5
+    # compatibility for Homebrew until a new source release includes it.
+    inreplace "scripts/build-codemode-bun-worker.sh", '[[ "$version" != "1.4.4" ]]', '[[ "$version" != "1.4.4" && "$version" != "1.4.5" ]]'
+    inreplace "scripts/build-bun-fetch-worker.sh", '[[ "$version" != "1.4.4" ]]', '[[ "$version" != "1.4.4" && "$version" != "1.4.5" ]]'
     ENV["CARGO_TARGET_DIR"] = buildpath/"target"
     system "bash", "scripts/build-codemode-bun-worker.sh", "#{buildpath}/target/release/opencode-rs-codemode-bun-worker"
     system "bash", "scripts/build-bun-fetch-worker.sh", "#{buildpath}/target/release/opencode-rs-bun-fetch-worker"
