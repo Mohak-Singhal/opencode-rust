@@ -15,6 +15,10 @@ on:
         description: 'Release tag to build and verify (e.g. v2.6.3-rs.1)'
         required: true
         type: string
+      publish_and_distribute:
+        description: 'Publish verified stable release and run distribution after approval'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -133,6 +137,8 @@ jobs:
           retention-days: 14
 
   sign-and-draft:
+    outputs:
+      version: ${{ steps.release-version.outputs.version }}
     needs: [verify-tag, package]
     runs-on: ubuntu-latest
     environment: production-release
@@ -252,3 +258,28 @@ jobs:
             $prerelease_flag \
             --title "OpenCode Rust ${tag}" \
             --notes "Draft release for ${tag}. Review artifacts, SHA256SUMS, release-manifest.json, and SHA256SUMS.sig before publishing."
+
+      - id: release-version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: echo "version=${INPUT_TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Publish verified stable release
+        if: inputs.publish_and_distribute
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rs\.[0-9]+$ ]]
+          gh release edit "$INPUT_TAG" --draft=false --latest --notes "Signed OpenCode Rust release $INPUT_TAG. Checksums and signature verified by production workflow."
+
+  distribute:
+    if: inputs.publish_and_distribute
+    needs: sign-and-draft
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/distribute-release.yml
+    with:
+      version: ${{ needs.sign-and-draft.outputs.version }}
+    secrets: inherit

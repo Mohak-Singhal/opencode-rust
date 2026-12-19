@@ -1,6 +1,14 @@
 name: Distribute verified release
 
 on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+    secrets:
+      DISTRIBUTION_REPO_TOKEN:
+        required: false
   workflow_dispatch:
     inputs:
       version:
