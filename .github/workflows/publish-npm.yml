@@ -51,4 +51,4 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$NODE_AUTH_TOKEN" || { echo 'Configure NPM_TOKEN in protected npm-release environment' >&2; exit 1; }
-          npm publish --access public
+          npm publish --access public --tag latest
