@@ -10,7 +10,7 @@ Prepared, not yet activated. The new `distribute-release.yml` workflow takes one
 4. Set release workflow permissions to read-only except for specific publishing jobs. Signing remains separately protected by `production-release`.
 
 ## Runbook
-After the signed GitHub Release is verified and published, trigger `Distribute verified release` with its exact version. The workflow verifies the public release signature and manifest before any downstream job. Publishing jobs are idempotent only for unchanged tap/website metadata; npm refuses an already-published version. On rerun, npm may fail with a duplicate-version error, so check registry status first and skip npm when the exact version already exists.
+After the signed GitHub Release is verified and published, trigger `Distribute verified release` with its exact version. The workflow verifies the public release signature and manifest before any downstream job. Publishing jobs are idempotent only for unchanged tap/website metadata; npm refuses an already-published version. On rerun, npm checks the registry and skips an already-published immutable version. A transient registry error can still make publication fail; review errors before retrying.
 
 The website workflow writes machine-readable release metadata; updating the homepage's visible installation status and links requires a separate website UI integration. Homebrew Core is independent and must be submitted/reviewed separately. Bun users may need to trust the package's postinstall script before the signed native bundle can be installed.
 
@@ -19,3 +19,7 @@ The website workflow writes machine-readable release metadata; updating the home
 - Live Homebrew tap upgrade and source formula validation.
 - Automatic post-publication smoke tests, alerting, and resumable partial failures.
 - A single top-level release trigger that performs version bump, CI, tag creation, protected signing and distribution. Current workflow starts after a signed public release.
+
+## Current activation findings
+
+The GitHub repository currently has `production-release` but not the two protected distribution environments. npm currently serves `2.6.3-rs.1`. The downstream workflow is not activated and no trusted publisher or scoped cross-repository credential has been verified. Creating the environments and connecting the npm trusted publisher are one-time administrative steps, not evidence of a successful release.

@@ -56,9 +56,18 @@ jobs:
         run: |
           test "$(node -p 'require("./packaging/npm/package.json").version')" = "$VERSION"
           npm test --prefix packaging/npm
-      - name: Publish npm via trusted publishing
+      - name: Publish npm via trusted publishing (skip existing version)
         working-directory: packaging/npm
-        run: npm publish --access public --tag latest --provenance
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          if npm view "opencode-rs@$VERSION" version --json > /tmp/existing-npm-version.json 2>/dev/null; then
+            test "$(node -p 'JSON.parse(require("fs").readFileSync("/tmp/existing-npm-version.json", "utf8"))')" = "$VERSION"
+            echo "Already published opencode-rs@$VERSION; skipping immutable npm publication"
+          else
+            npm publish --access public --tag latest --provenance
+          fi
 
   tap:
     needs: verify
