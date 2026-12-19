@@ -51,11 +51,27 @@ jobs:
       - name: Workspace tests
         run: cargo test --locked --workspace
 
+  installer-tests:
+    name: Signed installer and package manifests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Offline signed installer test
+        run: python3 scripts/test_signed_installer.py -v
+      - name: Homebrew manifest generation tests
+        run: python3 -m unittest discover -s scripts -p 'test_generate_package_manifests.py' -v
+      - name: Validate installer and npm launcher syntax
+        run: |
+          bash -n install.sh packaging/npm/install.sh
+          node --check packaging/npm/bin/install.js
+          node --check packaging/npm/bin/opencode-rs.js
+
   gitleaks:
     name: Gitleaks history scan (baseline policy)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Baseline policy: .gitleaks-baseline.json suppresses ONLY the eight
+    # Baseline policy: .gitleaks-baseline.json suppresses ONLY the ten
     # reviewed historical findings documented in PRE_PUSH_AUDIT.md (test
     # websocket keys, PEM parser test vectors, and the public differential
     # MITM fixture key). No rule is globally disabled and no path is broadly
