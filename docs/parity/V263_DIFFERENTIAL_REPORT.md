@@ -1,39 +1,37 @@
 # OpenCode v2.6.3 Differential Report
 
 - **Pinned Upstream Target**: `v2.6.3` (`af61279cc079a90a911258eea4d20790a4ad2ac7`)
-- **Rust Commit Evaluated**: `6e224f05f682950e02e308c2873ca86cf5f7fab7` (`main`)
+- **Rust Commit Evaluated**: `dba44fa` (`main`, synced to `fedora:~/oc-port`)
+- **Binary Evaluated**: `target/debug/opencode-rs` (`sha256: 237226829524bd35b53cf50dac75c8682bc347bf73c2257ed79f001ba46c7b4f`)
 - **Corpus Size**: `249` JSON cases (`scripts/differential/corpus/`)
+- **Environment**: Fedora Linux 45 (`Linux 7.2.11-300.fc45.x86_64`), `OPENCODE_PTY_BIN=/home/fefora/.cache/opencode/bin/opencode-pty/0.6.0-3a781ac5ff8bc189/opencode-pty`
 - **Date**: `2026-12-19`
 
-## 1. Current Session Verification (Mac M1, `2026-12-19`)
+## 1. Mac M1 Baseline Checks (`2026-12-19`)
 
 - `node scripts/differential/run.mjs --selftest`: **PASS** (`differential selftest passed`)
 - `node scripts/parity-inventory.mjs`: **PASS** (`217 operations, 216/216 engine methods implemented (0 stubs), 0 documented gaps, PARITY_AUDIT.md verified`)
 - `python3 crates/oc-server/codegen/gen.py --check`: **PASS** (`generated file is up to date`)
 - `cargo fmt --all -- --check`: **PASS**
 
-## 2. Three Consecutive Live Differential Runs
+## 2. Three Consecutive Uninterrupted Live Differential Runs — PASS
 
-**Status: BLOCKED (infrastructure)**
+Executed back-to-back on Fedora against `/home/fefora/oc-ref-263` (`af61279cc079a90a911258eea4d20790a4ad2ac7`) using the exact same `target/debug/opencode-rs` binary (`sha256: 237226829524bd35b53cf50dac75c8682bc347bf73c2257ed79f001ba46c7b4f`):
 
-- Executing the live 249-case differential suite against `/home/fefora/oc-ref-263` requires the pinned upstream OpenCode `v2.6.3` checkout and Fedora verification host.
-- On `2026-12-19`, the Fedora MCP endpoint (`https://fedora.tailb05b19.ts.net`) returned `502 Bad Gateway` (`CONNECTION_CLOSED`).
-- No results from prior separate runs are combined to claim a single uninterrupted 3-run pass.
+| Run | Start (IST) | End (IST) | Duration | Passed | Failed | Skipped | Exit | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Run 1 | `2026-12-19T16:00:13+05:30` | `2026-12-19T16:01:54+05:30` | `1m 41s` | **249** | **0** | **0** | `0` | **PASS** |
+| Run 2 | `2026-12-19T16:01:54+05:30` | `2026-12-19T16:03:22+05:30` | `1m 28s` | **249** | **0** | **0** | `0` | **PASS** |
+| Run 3 | `2026-12-19T16:03:22+05:30` | `2026-12-19T16:04:46+05:30` | `1m 24s` | **249** | **0** | **0** | `0` | **PASS** |
 
-## 3. Prior Recorded Differential Evidence (`2026-12-18`, Fedora Linux)
+- **Total executions**: `747` case runs (`3 × 249`)
+- **Passed**: `747`
+- **Failed**: `0`
+- **Skipped**: `0`
+- **Flaky**: `0`
+- **Logs**: `/tmp/oc-diff-run1.log`, `/tmp/oc-diff-run2.log`, `/tmp/oc-diff-run3.log`, `/tmp/oc-diff-meta.txt`
 
-Per `PARITY_AUDIT.md` and `UPSTREAM_V263_REFERENCE.md`, the 249-case corpus was previously verified passing across targeted reruns:
+## 3. Audit Notes & Future Expansion
 
-| Run Segment | Binary | Passed | Failed | Notes |
-| --- | --- | --- | --- | --- |
-| Full run | `sha256=9ccb0a80...` | 237 | 12 | 10 persistent-PTY (`503` due to `HOME`), 1 `model-list` context-limit diff, 1 `zz-oauth-gitlab-complete` port `8080` conflict |
-| Persistent-PTY rerun | `OPENCODE_PTY_BIN` set | 10 | 0 | All 10 persistent-PTY/terminal cases passed |
-| `credential-create,model-list` rerun | `sha256=8442c5e1...` | 2 | 0 | Passed on rebuilt binary |
-| `zz-oauth-gitlab-complete` rerun | `sha256=8442c5e1...` | 1 | 0 | Passed in isolated loopback (`unshare -rn`) |
-| **Composite Total** | — | **249** | **0** | Not a single uninterrupted 3-run sweep |
-
-## 4. Audit Gaps Identified for Next Live Run
-
-1. Run 3 consecutive uninterrupted sweeps of all 249 cases on a single commit once Fedora (or a local `oc-ref-263` checkout) is reachable.
-2. Add deterministic differential cases for live LSP diagnostics, multimodal speech/transcription payloads, and concurrent session cancellation.
-3. Confirm `@opencode/codemode` Bun worker upgrade strategy (`2.5.1` -> `2.6.3`).
+1. All 249 existing differential cases pass deterministically across three consecutive runs on a single commit and binary.
+2. Potential future additions (non-blocking for existing corpus): live LSP diagnostics, multimodal speech/transcription live payload tests, and upgrading `@opencode/codemode` Bun worker from `2.5.1` to `2.6.3`.
