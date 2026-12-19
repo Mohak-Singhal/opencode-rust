@@ -1,0 +1,29 @@
+# Homebrew Core candidate. Replace URL and SHA256 only after a verified source release.
+class OpencodeRs < Formula
+  desc "Independent Rust port of the OpenCode terminal coding agent"
+  homepage "https://opencode-rs.github.io/"
+  url "https://github.com/Mohak-Singhal/opencode-rust/archive/refs/tags/v2.6.3-rs.1.tar.gz"
+  sha256 "REPLACE_WITH_VERIFIED_SOURCE_TARBALL_SHA256"
+  license "MIT"
+
+  depends_on "rust" => :build
+  depends_on "bun" => :build
+
+  def install
+    # The worker scripts currently require exactly Bun 1.4.4. The Homebrew
+    # formula must be audited against the actual available Bun version before
+    # submission. Do not publish until that compatibility is resolved.
+    ENV["CARGO_TARGET_DIR"] = buildpath/"target"
+    system "bash", "scripts/build-codemode-bun-worker.sh", "#{buildpath}/target/release/opencode-rs-codemode-bun-worker"
+    system "bash", "scripts/build-bun-fetch-worker.sh", "#{buildpath}/target/release/opencode-rs-bun-fetch-worker"
+    system "cargo", "build", "--release", "--locked", "-p", "opencode-rs", "--features", "opencode-rs/bun-prototype"
+    bin.install buildpath/"target/release/opencode-rs"
+    bin.install buildpath/"target/release/opencode-rs-codemode-bun-worker"
+    bin.install buildpath/"target/release/opencode-rs-bun-fetch-worker"
+    pkgshare.install "LICENSE", "LICENSE-opencode"
+  end
+
+  test do
+    assert_match "opencode", shell_output("#{bin}/opencode-rs --version")
+  end
+end
