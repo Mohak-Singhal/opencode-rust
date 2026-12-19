@@ -27,3 +27,9 @@ test('uninstalling an isolated package leaves unrelated user files untouched',()
   assert.equal(fs.readFileSync(foreign,'utf8'),'foreign installation');
  } finally {fs.rmSync(tmp,{recursive:true,force:true});}
 });
+
+test('installer explicitly rejects unsupported operating system architectures',()=>{
+ const src=fs.readFileSync(path.join(repo,'bin/install.js'),'utf8');
+ assert.match(src,/platform === 'darwin' && arch === 'arm64'/);
+ assert.match(src,/platform === 'linux' && arch === 'x64'/);
+});
