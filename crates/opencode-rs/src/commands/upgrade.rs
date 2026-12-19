@@ -92,7 +92,7 @@ fn installed_package() -> Option<String> {
 
 fn brew_formula() -> Option<String> {
     let real = oc_util::fs::canonicalize(exe()).ok()?.display().to_string();
-    ["opencode", "opencode-beta", "opencode-v2"]
+    ["opencode-rs", "opencode", "opencode-beta", "opencode-v2"]
         .iter()
         .find(|f| real.contains(&format!("/Cellar/{f}/")))
         .map(|f| f.to_string())
@@ -101,6 +101,17 @@ fn brew_formula() -> Option<String> {
 /// `updater.method()`
 pub fn detect_method() -> Option<String> {
     let executable = executable();
+    // npm/Bun launcher executes the shared native bundle; its path alone does
+    // not reveal the owning package manager. The launcher sets this marker.
+    if let Ok(manager) = std::env::var("OPENCODE_RS_PACKAGE_MANAGER")
+        && matches!(manager.as_str(), "npm" | "bun")
+    {
+        return Some(manager);
+    }
+    let own_install = home().join(".local/share/opencode-rust");
+    if executable.starts_with(&own_install) {
+        return Some("curl".into());
+    }
     let curl_path = home().join(".opencode").join("bin").join(if cfg!(windows) {
         "opencode.exe"
     } else {
@@ -224,11 +235,11 @@ pub async fn upgrade(global: &Global, input: &Input) -> anyhow::Result<i32> {
                 && method != "curl"
             {
                 let hint = match method.as_str() {
-                    "brew" => "brew upgrade opencode",
-                    "npm" => "npm update -g @opencode-ai/cli",
-                    "pnpm" => "pnpm update -g @opencode-ai/cli",
-                    "bun" => "bun update -g @opencode-ai/cli",
-                    "yarn" => "yarn global upgrade @opencode-ai/cli",
+                    "brew" => "brew upgrade opencode-rs",
+                    "npm" => "npm update -g opencode-rs",
+                    "pnpm" => "pnpm update -g opencode-rs",
+                    "bun" => "bun update -g opencode-rs",
+                    "yarn" => "yarn global upgrade opencode-rs",
                     "winget" => "winget upgrade --id Anomaly.OpenCode --exact",
                     _ => "your package manager",
                 };
