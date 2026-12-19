@@ -572,13 +572,13 @@ async fn signed_download_manifest_cancel_and_private_auth() {
                 }
             }
         }))
-        .route("/repos/sphinxid/opencode-rs/releases/latest", get(move |State(st): State<AuthState>, headers: HeaderMap| async move {
+        .route("/repos/Mohak-Singhal/opencode-rust/releases/latest", get(move |State(st): State<AuthState>, headers: HeaderMap| async move {
             match check_auth(&st, &headers).await {
                 Ok(()) => (StatusCode::OK, Bytes::from_static(br#"{"tag_name":"v2.6.3-rs.2","assets":[]}"#)),
                 Err(s) => (s, Bytes::new()),
             }
         }))
-        .route("/repos/sphinxid/opencode-rs/releases", get(move |State(st): State<AuthState>, headers: HeaderMap| async move {
+        .route("/repos/Mohak-Singhal/opencode-rust/releases", get(move |State(st): State<AuthState>, headers: HeaderMap| async move {
             match check_auth(&st, &headers).await {
                 Ok(()) => (StatusCode::OK, Bytes::from_static(br#"[{"tag_name":"v2.6.3-rs.3-beta.1","prerelease":true,"draft":false,"assets":[]}]"#)),
                 Err(s) => (s, Bytes::new()),
@@ -723,7 +723,7 @@ async fn signed_download_manifest_cancel_and_private_auth() {
     // 403 insufficient permissions on fetch.
     *st.force_status.lock().unwrap() = Some(403);
     let src = Source {
-        api: format!("{base}/repos/sphinxid/opencode-rs"),
+        api: format!("{base}/repos/Mohak-Singhal/opencode-rust"),
         token: Some("limited-tok".into()),
         installed: Installed::from_build(Some("2.6.3-rs.1+abc")),
         disabled: false,

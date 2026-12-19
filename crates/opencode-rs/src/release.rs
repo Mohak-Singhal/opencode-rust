@@ -111,9 +111,9 @@ pub fn trusted_release_key() -> Result<[u8; 32], UpgradeError> {
 }
 
 /// The GitHub API base of opencode-rs's repository.
-pub const API: &str = "https://api.github.com/repos/sphinxid/opencode-rs";
+pub const API: &str = "https://api.github.com/repos/Mohak-Singhal/opencode-rust";
 /// The releases page, for manual downloads.
-pub const RELEASES: &str = "https://github.com/sphinxid/opencode-rs/releases";
+pub const RELEASES: &str = "https://github.com/Mohak-Singhal/opencode-rust/releases";
 /// Test only: a GitHub API base (`…/repos/<owner>/<repo>`) to use instead of [`API`]. The GitHub token is never
 /// sent to it.
 pub const API_OVERRIDE: &str = "OPENCODE_RS_TEST_RELEASES_API";

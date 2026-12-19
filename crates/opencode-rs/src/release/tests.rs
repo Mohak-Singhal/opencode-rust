@@ -331,7 +331,7 @@ async fn fetch_latest_and_tags() {
     assert_eq!(missing.title, "opencode-rs v9.9.9 was not found");
     assert_eq!(
         missing.detail,
-        "There is no release tagged v9.9.9 in sphinxid/opencode-rs."
+        "There is no release tagged v9.9.9 in Mohak-Singhal/opencode-rust."
     );
 }
 
@@ -343,7 +343,7 @@ async fn fetch_errors() {
     assert_eq!(none.title, "No opencode-rs release found");
     assert_eq!(
         none.detail,
-        "sphinxid/opencode-rs has no published release yet."
+        "Mohak-Singhal/opencode-rust has no published release yet."
     );
 
     gh.set(
@@ -393,7 +393,7 @@ async fn fetch_errors() {
     let closed = {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         format!(
-            "http://{}/repos/sphinxid/opencode-rs",
+            "http://{}/repos/Mohak-Singhal/opencode-rust",
             l.local_addr().unwrap()
         )
     };

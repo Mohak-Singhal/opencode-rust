@@ -572,7 +572,7 @@ pub async fn download_verified(
                 format!(
                     "Expected sha256 {want}, but the download has {actual}. Nothing was installed."
                 ),
-                "Run opencode-rs upgrade again. If it keeps failing, report it at https://github.com/sphinxid/opencode-rs/issues.",
+                "Run opencode-rs upgrade again. If it keeps failing, report it at https://github.com/Mohak-Singhal/opencode-rust/issues.",
             ));
         }
     }

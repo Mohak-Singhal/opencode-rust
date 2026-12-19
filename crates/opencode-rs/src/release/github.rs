@@ -145,16 +145,16 @@ fn http_error(
             None => UpgradeError::new(
                 "No opencode-rs release found",
                 if authenticated {
-                    "sphinxid/opencode-rs has no published release yet (or the token lacks access)."
+                    "Mohak-Singhal/opencode-rust has no published release yet (or the token lacks access)."
                 } else {
-                    "sphinxid/opencode-rs has no published release yet."
+                    "Mohak-Singhal/opencode-rust has no published release yet."
                 },
                 format!("Check {RELEASES}, or build opencode-rs from source."),
             ),
             Some(t) => UpgradeError::new(
                 format!("opencode-rs {} was not found", tag_of(t)),
                 format!(
-                    "There is no release tagged {} in sphinxid/opencode-rs.",
+                    "There is no release tagged {} in Mohak-Singhal/opencode-rust.",
                     tag_of(t)
                 ),
                 format!("Check the versions at {RELEASES}, then run opencode-rs upgrade again."),
