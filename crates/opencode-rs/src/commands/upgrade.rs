@@ -1,10 +1,9 @@
 //! `upgrade` / `uninstall` (`handlers/upgrade.ts`, `uninstall.ts`, `services/updater.ts`).
 //!
-//! Native-binary adaptation: method detection recognises the curl install location
-//! (`~/.opencode/bin/opencode`), Homebrew cellars and an npm-style `package.json` next to the
-//! executable; anything else (e.g. a `cargo build` binary) is "unknown" and needs `--method`.
-//! `upgrade` itself installs opencode-rs's GitHub releases (`crate::release`); `uninstall` keeps upstream's package-manager
-//! commands and error formatting.
+//! Installation-aware updater: curl-owned installations use the signed native release
+//! updater; Homebrew/npm/Bun/pnpm/Yarn installations are upgraded through their owning
+//! package managers. Unknown managers are rejected rather than overwritten.
+//! `uninstall` retains upstream's package-manager commands and error formatting.
 
 use std::path::{Path, PathBuf};
 
