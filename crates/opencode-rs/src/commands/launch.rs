@@ -194,6 +194,20 @@ fn updater_hooks(global: &Global) -> oc_tui::UpdaterHooks {
             Box::pin(async move {
                 let _turn = turn.lock().await;
                 let _ = progress_tx.send(None);
+                // The TUI must obey the same package-manager ownership rule as
+                // the CLI; never replace a Homebrew/npm/Bun binary directly.
+                if let Some(method) = super::upgrade::detect_method()
+                    && method != "curl"
+                {
+                    let command = super::upgrade::package_upgrade_command(&method);
+                    let guidance = command
+                        .map(|c| c.join(" "))
+                        .unwrap_or_else(|| format!("your {method} package manager"));
+                    let _ = progress_tx.send(None);
+                    return Err(anyhow::anyhow!(
+                        "This installation is managed by {method}. Run `{guidance}` in a terminal, then restart OpenCode Rust. The TUI will not overwrite package-manager files."
+                    ));
+                }
                 let result = release::apply_with_progress(
                     &global,
                     &source,

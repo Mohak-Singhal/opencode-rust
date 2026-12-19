@@ -163,7 +163,7 @@ pub fn detect_method() -> Option<String> {
 
 /// Package managers retain ownership of their installed executable. Never run the
 /// native binary replacement path on package-managed installations.
-fn package_upgrade_command(method: &str) -> Option<Vec<&'static str>> {
+pub(super) fn package_upgrade_command(method: &str) -> Option<Vec<&'static str>> {
     match method {
         "brew" => Some(vec!["brew", "upgrade", "opencode-rs"]),
         "npm" => Some(vec!["npm", "update", "-g", "opencode-rs"]),
