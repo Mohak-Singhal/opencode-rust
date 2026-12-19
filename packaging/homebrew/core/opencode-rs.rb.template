@@ -15,6 +15,7 @@ class OpencodeRs < Formula
     inreplace "scripts/build-codemode-bun-worker.sh", '[[ "$version" != "1.4.4" ]]', '[[ "$version" != "1.4.4" && "$version" != "1.4.5" ]]'
     inreplace "scripts/build-bun-fetch-worker.sh", '[[ "$version" != "1.4.4" ]]', '[[ "$version" != "1.4.4" && "$version" != "1.4.5" ]]'
     ENV["CARGO_TARGET_DIR"] = buildpath/"target"
+    ENV["OPENCODE_RUST_CACHE_DIR"] = buildpath/"target"
     system "bash", "scripts/build-codemode-bun-worker.sh", "#{buildpath}/target/release/opencode-rs-codemode-bun-worker"
     system "bash", "scripts/build-bun-fetch-worker.sh", "#{buildpath}/target/release/opencode-rs-bun-fetch-worker"
     system "cargo", "build", "--release", "--locked", "-p", "opencode-rs", "--features", "opencode-rs/bun-prototype"
