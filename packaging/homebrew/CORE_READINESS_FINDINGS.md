@@ -8,3 +8,7 @@
 - Formula's worker build calls `bun install --frozen-lockfile`; ensure Homebrew policy permits build-time dependencies and network requirements. If offline builds are required, vendor or resource-declare dependencies properly.
 - Core does not accept binary-only formulas as a general substitute for a source build. The custom tap is an optional fallback, not a way to claim Homebrew Core acceptance.
 - Package-manager-owned binaries must use `brew upgrade opencode-rs`, not the native self-updater.
+
+## Additional release readiness findings
+
+The signed `v2.6.3-rs.1` binary was verified to check an incorrect GitHub release repository (`sphinxid/opencode-rs`); the corrected source is in the pending `2.6.3-rs.2` candidate. Do not claim `/update` is functional in the first release. The current Homebrew custom tap install/test passes on macOS ARM64, but a Homebrew Core source build and audit have not passed.
