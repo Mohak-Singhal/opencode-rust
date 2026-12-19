@@ -88,3 +88,64 @@ fn builds_known_packages() {
         assert!(result.is_ok(), "{package}: {:?}", result.err());
     }
 }
+
+/// Phase 6 (v2.6.3 parity): `deepinfra/images` and `openai/decisions` are generated upstream
+/// entrypoints the Rust dispatch previously returned `None` for, and neither was in
+/// `CATALOG_PACKAGES`, so models.dev models naming them were filtered out of the catalog.
+#[test]
+fn deepinfra_images_and_openai_decisions_dispatch() {
+    assert!(
+        crate::catalog::types::CATALOG_PACKAGES
+            .contains(&"@opencode/ai/providers/deepinfra/images")
+    );
+    assert!(
+        crate::catalog::types::CATALOG_PACKAGES
+            .contains(&"@opencode/ai/providers/openai/decisions")
+    );
+
+    let m = crate::providers::media::image_model(
+        "@opencode/ai/providers/deepinfra/images",
+        "PrunaAI/p-image-Edit",
+        &settings(json!({"apiKey": "k"})),
+    )
+    .expect("deepinfra/images is an image package")
+    .unwrap();
+    assert_eq!(m.provider, "deepinfra");
+    assert_eq!(
+        m.route.endpoint.base_url.as_deref(),
+        Some("https://api.deepinfra.com/v1/openai")
+    );
+    // A custom baseURL without the suffix gains `/openai`, mirroring upstream `Endpoint.trimBaseUrl`.
+    let m = crate::providers::media::image_model(
+        "@opencode/ai/providers/deepinfra/images",
+        "PrunaAI/p-image-Edit",
+        &settings(json!({"apiKey": "k", "baseURL": "https://proxy.example/v1/"})),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        m.route.endpoint.base_url.as_deref(),
+        Some("https://proxy.example/v1/openai")
+    );
+
+    let d = crate::providers::media::decision_model(
+        "@opencode/ai/providers/openai/decisions",
+        "gpt-6-luna",
+        &settings(json!({"apiKey": "k", "organization": "org-1", "queryParams": {"a": "b"}})),
+    )
+    .expect("openai/decisions is a decision package")
+    .unwrap();
+    assert_eq!(d.provider, "openai");
+    assert_eq!(
+        d.route.endpoint.base_url.as_deref(),
+        Some("https://api.openai.com/v1")
+    );
+    assert_eq!(
+        d.route.headers.as_ref().unwrap()["OpenAI-Organization"],
+        "org-1"
+    );
+    assert_eq!(
+        d.route.http.as_ref().unwrap().query.as_ref().unwrap()["a"],
+        "b"
+    );
+}

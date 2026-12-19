@@ -46,9 +46,57 @@ pub fn decision_model(
         "baseten/decisions" => baseten_decision(model_id, &mut s),
         "cloudflare-workers-ai/decisions" => cloudflare_workers_decision(model_id, &mut s),
         "cloudflare-ai-gateway/decisions" => cloudflare_gateway_decision(model_id, &mut s),
+        "openai/decisions" => openai_decision(model_id, &mut s),
         "openai-compatible/decisions" => openai_compatible_decision(model_id, &mut s),
         _ => return None,
     })
+}
+
+/// `openai` decisions (`OpenAIDecisions.api.with({query: queryParams})`): `organization`/`project`
+/// become OpenAI's headers, ahead of caller headers, and `queryParams` rides on every request.
+fn openai_decision(model_id: &str, s: &mut Settings) -> Result<DecisionModel> {
+    let api_key = s.string("apiKey");
+    let base = s
+        .string("baseURL")
+        .unwrap_or_else(|| "https://api.openai.com/v1".into());
+    let organization = s.string("organization");
+    let project = s.string("project");
+    let given = s.headers();
+    let body = s.body();
+    let query = s.take("queryParams").and_then(|q| {
+        q.as_object().map(|o| {
+            o.iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                .collect::<IndexMap<String, String>>()
+        })
+    });
+    let mut headers = IndexMap::new();
+    if let Some(o) = organization {
+        headers.insert("OpenAI-Organization".to_string(), o);
+    }
+    if let Some(p) = project {
+        headers.insert("OpenAI-Project".to_string(), p);
+    }
+    for (k, v) in given.unwrap_or_default() {
+        headers.insert(k, v);
+    }
+    let headers = if headers.is_empty() {
+        None
+    } else {
+        Some(headers)
+    };
+    let http = crate::types::HttpOptions {
+        body,
+        query,
+        ..Default::default()
+    };
+    let route = openai_decisions::route()
+        .with_provider("openai", None)
+        .with_base_url(Some(base))
+        .with_auth(bearer(api_key, &["OPENAI_API_KEY"]))
+        .with_headers(headers)
+        .with_http(Some(http));
+    Ok(route.model(model_id, None, Some(take_rest(s))))
 }
 
 fn vercel_decision(model_id: &str, s: &mut Settings) -> Result<DecisionModel> {

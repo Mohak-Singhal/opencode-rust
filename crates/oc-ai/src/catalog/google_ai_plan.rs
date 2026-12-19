@@ -18,9 +18,10 @@ const BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 
 /// The release models with Google's official names, in preference order
 /// (Hydrogen first, Google's recommended default).
-const MODELS: [(&str, &str); 4] = [
+const MODELS: [(&str, &str); 5] = [
     ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
     ("gemini-4-neon", "Gemini 4 Neon"),
+    ("gemini-4-carbon", "Gemini 4 Carbon"),
     ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
     ("gemini-flash-lite-latest", "Gemini Flash-Lite Latest"),
 ];
@@ -242,7 +243,8 @@ mod tests {
         google.name = "Google".into();
         let flash = google_model("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (old name)");
         let hydrogen = google_model("gemini-4-hydrogen", "Gemini 4 Hydrogen (old name)");
-        editor.add(google, vec![flash, hydrogen], None);
+        let carbon = google_model("gemini-4-carbon", "Gemini 4 Carbon (old name)");
+        editor.add(google, vec![flash, hydrogen, carbon], None);
         GoogleAIPlan.providers(&mut editor);
         let record = editor.get(PROVIDER_ID).expect("plan provider added");
         assert_eq!(record.provider.name, NAME);
@@ -256,9 +258,17 @@ mod tests {
                 .and_then(|v| v.as_str()),
             Some(BASE_URL)
         );
-        // Hydrogen first (preference order), then Flash-Lite.
+        // Hydrogen first (preference order), then Neon/Carbon when present, then Flash-Lite.
         let ids: Vec<&str> = record.models.keys().map(String::as_str).collect();
-        assert_eq!(ids, vec!["gemini-4-hydrogen", "gemini-3.5-flash-lite"]);
+        assert_eq!(
+            ids,
+            vec![
+                "gemini-4-hydrogen",
+                "gemini-4-carbon",
+                "gemini-3.5-flash-lite"
+            ]
+        );
+        assert_eq!(record.models["gemini-4-carbon"].name, "Gemini 4 Carbon");
         let hydrogen = &record.models["gemini-4-hydrogen"];
         assert_eq!(hydrogen.name, "Gemini 4 Hydrogen");
         assert_eq!(hydrogen.provider_id, PROVIDER_ID);

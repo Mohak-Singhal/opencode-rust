@@ -164,10 +164,16 @@ fn reference(asset: &MediaAsset, provider: &str) -> Result<Value, AIError> {
     )
 }
 
+/// The multipart field each uploaded edit image goes in: OpenAI's `image[]`, or `image` for hosts
+/// that take only that (DeepInfra, upstream `OpenAIImages.variant({imageField: "image"})`).
+pub const IMAGE_FIELD_LIST: &str = "image[]";
+pub const IMAGE_FIELD_SINGLE: &str = "image";
+
 /// The OpenAI Images protocol with a host's sizing and image input.
 pub struct OpenAIImages {
     pub sizing: Sizing,
     pub image_input: ImageInput,
+    pub image_field: &'static str,
 }
 
 impl OpenAIImages {
@@ -175,7 +181,13 @@ impl OpenAIImages {
         Self {
             sizing,
             image_input,
+            image_field: IMAGE_FIELD_LIST,
         }
+    }
+
+    pub const fn with_image_field(mut self, image_field: &'static str) -> Self {
+        self.image_field = image_field;
+        self
     }
 }
 
@@ -196,6 +208,16 @@ impl ImageProtocol for OpenAIImages {
         if mask.is_some() && images.is_empty() {
             return Err(invalid_request(
                 "An OpenAI image mask requires at least one input image",
+            ));
+        }
+        // A single upload field keeps only one of several images, so the rest would be dropped.
+        if self.image_field == IMAGE_FIELD_SINGLE && images.len() > 1 {
+            return Err(IDENTITY.unsupported(
+                "media.images",
+                format!(
+                    "{} image edits take one input image",
+                    request.model.provider
+                ),
             ));
         }
         if request.option("size").is_some() && sizing::is_requested(shape(request)) {
@@ -256,7 +278,7 @@ impl ImageProtocol for OpenAIImages {
             for (index, image) in images.iter().enumerate() {
                 let data = input::inline_bytes(&IDENTITY.id, image)?;
                 form.append_file(
-                    "image[]",
+                    self.image_field,
                     data,
                     image.media_type(),
                     format!("image-{index}"),
@@ -420,9 +442,32 @@ pub fn model(
     sizing: Option<Sizing>,
     image_input: Option<ImageInput>,
 ) -> super::ImageModel {
+    model_with_image_field(
+        id,
+        deployment,
+        provider,
+        provider_options,
+        sizing,
+        image_input,
+        IMAGE_FIELD_LIST,
+    )
+}
+
+/// [`model`] with an explicit multipart edit field (`OpenAIImages.variant({imageField})`, DeepInfra).
+#[allow(clippy::too_many_arguments)]
+pub fn model_with_image_field(
+    id: &str,
+    deployment: &Deployment,
+    provider: Option<&str>,
+    provider_options: Option<Object>,
+    sizing: Option<Sizing>,
+    image_input: Option<ImageInput>,
+    image_field: &'static str,
+) -> super::ImageModel {
     let image_input = image_input.unwrap_or(ImageInput::Edits);
-    let protocol: Arc<dyn ImageProtocol> =
-        Arc::new(OpenAIImages::new(sizing.unwrap_or(pixel_size), image_input));
+    let protocol: Arc<dyn ImageProtocol> = Arc::new(
+        OpenAIImages::new(sizing.unwrap_or(pixel_size), image_input).with_image_field(image_field),
+    );
     let path = MediaPath::Dynamic(Arc::new(move |request: &ImageRequest| {
         if image_input != ImageInput::References && !request.images.is_empty() {
             EDIT_PATH.to_string()

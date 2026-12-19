@@ -36,6 +36,7 @@ pub fn image_model(package: &str, model_id: &str, settings: &Object) -> Option<R
             &["MINIMAX_API_KEY"],
             image::minimax::model,
         ),
+        "deepinfra/images" => deepinfra(model_id, &mut s),
         "meta/images" => meta(model_id, &mut s),
         "alibaba/images" => alibaba(model_id, &mut s),
         "cloudflare-workers-ai/images" => cloudflare_workers(model_id, &mut s),
@@ -222,6 +223,36 @@ fn openai_compatible(model_id: &str, s: &mut Settings) -> Result<ImageModel> {
         po,
         None,
         None,
+    ))
+}
+
+/// `deepinfra` image API: OpenAI Images at `<base>/openai` (custom base URLs gain the suffix, as the
+/// language route does), with DeepInfra's single `image` multipart field instead of `image[]`.
+fn deepinfra(model_id: &str, s: &mut Settings) -> Result<ImageModel> {
+    let api_key = s.string("apiKey");
+    let given = s.string("baseURL");
+    let base = Some(match given {
+        Some(raw) => {
+            let root = raw.trim_end_matches('/').to_string();
+            if root.ends_with("/openai") {
+                root
+            } else {
+                format!("{root}/openai")
+            }
+        }
+        None => "https://api.deepinfra.com/v1/openai".into(),
+    });
+    let headers = s.headers();
+    let body = s.body();
+    let deployment = Deployment::new(bearer(api_key, &["DEEPINFRA_API_KEY"]), base, headers, body);
+    Ok(image::openai::model_with_image_field(
+        model_id,
+        &deployment,
+        Some("deepinfra"),
+        Some(take_rest(s)),
+        None,
+        None,
+        image::openai::IMAGE_FIELD_SINGLE,
     ))
 }
 

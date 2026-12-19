@@ -87,6 +87,58 @@ fn bundled_snapshot_has_muse_ember_free() {
     );
 }
 
+/// Phase 6 (v2.6.3 parity): the upstream bundled snapshot carries a `respan`
+/// provider (24 chat models, `RESPAN_API_KEY`, openai-compatible) and a
+/// `gpt-6.3-astra` chat model under `opencode`, `openai`, `openai-chatgpt` and
+/// `openai-codex`; the Rust snapshot previously had neither, so model
+/// discovery/selection for them failed until a background fetch.
+#[test]
+fn bundled_snapshot_has_respan_and_gpt_6_3_astra() {
+    let snapshots = filter_snapshots(&bundled());
+    // A model whose API package matches its provider default carries `package: None`
+    // (the provider's package applies instead), so loadability uses the effective package.
+    let loadable = |s: &Snapshot, m: &ModelInfo| {
+        let effective = m.package.as_deref().unwrap_or(s.info.package.as_str());
+        crate::catalog::types::CATALOG_PACKAGES.contains(&effective)
+    };
+    let has = |pid: &str, mid: &str| {
+        let s = snapshots
+            .iter()
+            .find(|s| s.info.id == pid)
+            .unwrap_or_else(|| panic!("{pid} in bundled snapshot"));
+        s.models.iter().any(|m| m.id == mid && loadable(s, m))
+    };
+    assert!(
+        has("respan", "gpt-6.1-terra"),
+        "respan/gpt-6.1-terra loadable"
+    );
+    assert_eq!(
+        snapshots.iter().find(|s| s.info.id == "respan").map(|s| s
+            .models
+            .iter()
+            .filter(|m| loadable(s, m))
+            .count()),
+        Some(24)
+    );
+    for pid in ["opencode", "openai"] {
+        assert!(has(pid, "gpt-6.3-astra"), "{pid}/gpt-6.3-astra loadable");
+    }
+    // `openai-chatgpt`/`openai-codex` are subscription-only providers: normalization folds
+    // their model lists into the `openai` snapshot's subscriptions instead of standing alone.
+    for pid in ["openai-chatgpt", "openai-codex"] {
+        let ids = Snapshot::subscription(&snapshots, pid)
+            .unwrap_or_else(|| panic!("{pid} subscription list"));
+        assert!(
+            ids.iter().any(|id| id == "gpt-6.3-astra"),
+            "{pid} subscription includes gpt-6.3-astra"
+        );
+    }
+    // The DeepInfra image edit and OpenAI decision models name the entrypoints
+    // added in Phase 6; both packages must now be loadable from the catalog.
+    assert!(has("deepinfra", "PrunaAI/p-image-Edit"));
+    assert!(has("openai", "gpt-6-luna"));
+}
+
 /// Streaming normalization must produce exactly the DOM path's snapshots on
 /// the full bundled catalog (providers, model ids, packages, statuses, and
 /// the openai subscription list), for both recommended settings.
