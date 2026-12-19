@@ -161,6 +161,19 @@ pub fn detect_method() -> Option<String> {
     None
 }
 
+/// Package managers retain ownership of their installed executable. Never run the
+/// native binary replacement path on package-managed installations.
+fn package_upgrade_command(method: &str) -> Option<Vec<&'static str>> {
+    match method {
+        "brew" => Some(vec!["brew", "upgrade", "opencode-rs"]),
+        "npm" => Some(vec!["npm", "update", "-g", "opencode-rs"]),
+        "pnpm" => Some(vec!["pnpm", "update", "-g", "opencode-rs"]),
+        "bun" => Some(vec!["bun", "update", "-g", "opencode-rs"]),
+        "yarn" => Some(vec!["yarn", "global", "upgrade", "opencode-rs"]),
+        _ => None,
+    }
+}
+
 /// `conciseDetail`: the last 12 non-empty lines (at most 2,000 chars) of a command's output.
 fn concise(text: &str) -> String {
     let stripped = crate::cli::help::strip_ansi(text);
@@ -229,23 +242,49 @@ pub async fn upgrade(global: &Global, input: &Input) -> anyhow::Result<i32> {
             {
                 return Err(Flow::Error(anyhow::anyhow!("Invalid version: {t}")));
             }
-            // Refuse to overwrite package-manager-managed installations.
+            // A managed install is updated only by its own package manager.
             if !check_only
                 && let Some(method) = detect_method()
                 && method != "curl"
             {
-                let hint = match method.as_str() {
-                    "brew" => "brew upgrade opencode-rs",
-                    "npm" => "npm update -g opencode-rs",
-                    "pnpm" => "pnpm update -g opencode-rs",
-                    "bun" => "bun update -g opencode-rs",
-                    "yarn" => "yarn global upgrade opencode-rs",
-                    "winget" => "winget upgrade --id Anomaly.OpenCode --exact",
-                    _ => "your package manager",
-                };
-                return Err(Flow::Error(anyhow::anyhow!(
-                    "This installation is managed by {method}. Refusing to overwrite it directly; upgrade with: {hint}"
-                )));
+                let command = package_upgrade_command(&method).ok_or_else(|| {
+                    Flow::Error(anyhow::anyhow!(
+                        "Unsupported installation manager: {method}. Upgrade it using its own package manager."
+                    ))
+                })?;
+                let display = command.join(" ");
+                if target.is_some() || channel != release::Channel::Stable {
+                    return Err(Flow::Error(anyhow::anyhow!(
+                        "Version targets and prerelease channels are not supported for {method}-managed upgrades. Run: {display}"
+                    )));
+                }
+                if !yes {
+                    if !ui::interactive() {
+                        return Err(Flow::Error(anyhow::anyhow!(
+                            "Package-manager upgrade requires confirmation. Run with --yes, or manually: {display}"
+                        )));
+                    }
+                    if !ui::confirm(&format!("Run {display} and restart OpenCode Rust afterward?"), false)? {
+                        ui::outro("Cancelled");
+                        return Ok::<(), Flow>(());
+                    }
+                }
+                ui::log::info(&format!("Running {display}"));
+                let output = tokio::process::Command::new(command[0])
+                    .args(&command[1..])
+                    .kill_on_drop(true)
+                    .output()
+                    .await
+                    .map_err(|e| Flow::Error(anyhow::anyhow!("Cannot launch {display}: {e}")))?;
+                if !output.status.success() {
+                    return Err(Flow::Error(anyhow::anyhow!(
+                        "{display} failed: {}",
+                        detail_of(&output)
+                    )));
+                }
+                ui::log::info(&format!("{display} completed. Restart OpenCode Rust to use the updated version."));
+                ui::outro("Done");
+                return Ok::<(), Flow>(());
             }
             let installed = source.installed.clone();
             let found = match target.as_deref() {
@@ -605,6 +644,24 @@ pub async fn uninstall(global: &Global, input: &Input) -> anyhow::Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_upgrade_commands_are_owned_by_managers() {
+        assert_eq!(
+            package_upgrade_command("npm"),
+            Some(vec!["npm", "update", "-g", "opencode-rs"])
+        );
+        assert_eq!(
+            package_upgrade_command("bun"),
+            Some(vec!["bun", "update", "-g", "opencode-rs"])
+        );
+        assert_eq!(
+            package_upgrade_command("brew"),
+            Some(vec!["brew", "upgrade", "opencode-rs"])
+        );
+        assert!(package_upgrade_command("curl").is_none());
+        assert!(package_upgrade_command("winget").is_none());
+    }
 
     #[test]
     fn winget_installs() {
