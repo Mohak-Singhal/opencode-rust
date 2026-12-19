@@ -10,6 +10,7 @@ test('npm package uses an isolated native bundle and never creates a global syml
  const src=fs.readFileSync(path.join(repo,'bin/install.js'),'utf8');
  const script=fs.readFileSync(path.join(repo,'install.sh'),'utf8');
  assert.match(src,/OPENCODE_RUST_INSTALL_DIR: installDir/);
+ assert.match(src,/OPENCODE_RUST_VERSION: pkg.version/);
  assert.match(src,/OPENCODE_RS_SKIP_BIN_LINK: '1'/);
  assert.match(script,/OPENCODE_RS_SKIP_BIN_LINK/);
 });

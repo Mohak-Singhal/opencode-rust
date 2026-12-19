@@ -2,7 +2,7 @@
 'use strict';
 const { spawnSync } = require('node:child_process');
 const { join } = require('node:path');
-const { existsSync, mkdirSync } = require('node:fs');
+const { existsSync, mkdirSync, readFileSync } = require('node:fs');
 const installer = join(__dirname, '..', 'install.sh');
 if (!existsSync(installer)) {
   console.error('OpenCode Rust installer is missing from the package.');
@@ -12,8 +12,9 @@ if (process.platform !== 'darwin' && process.platform !== 'linux') {
   console.error('OpenCode Rust supports macOS ARM64 and Linux x64 only.');
   process.exit(1);
 }
+const pkg = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8'));
 const installDir = join(__dirname, '..', 'native');
 mkdirSync(installDir, { recursive: true });
-const result = spawnSync('bash', [installer], { stdio: 'inherit', env: { ...process.env, OPENCODE_RS_SKIP_BIN_LINK: '1', OPENCODE_RUST_INSTALL_DIR: installDir } });
+const result = spawnSync('bash', [installer], { stdio: 'inherit', env: { ...process.env, OPENCODE_RS_SKIP_BIN_LINK: '1', OPENCODE_RUST_INSTALL_DIR: installDir, OPENCODE_RUST_VERSION: pkg.version } });
 if (result.error) console.error(`Could not launch verified installer: ${result.error.message}`);
 process.exit(result.status ?? 1);
