@@ -6,8 +6,8 @@ name: Release production
 # release environment, verifies signatures against the pinned public key, and
 # creates a draft GitHub Release for manual review/approval before publishing.
 #
-# Signing and draft creation remain intentionally disabled (`if: ${{ false }}`)
-# until all acceptance tests pass and a release is explicitly authorized.
+# Signing and draft creation require the protected production-release environment
+# and explicit manual workflow dispatch. Drafts are reviewed before publication.
 on:
   workflow_dispatch:
     inputs:
@@ -133,7 +133,6 @@ jobs:
           retention-days: 14
 
   sign-and-draft:
-    if: ${{ false }} # Intentionally disabled until all acceptance tests pass and user authorizes publication.
     needs: [verify-tag, package]
     runs-on: ubuntu-latest
     environment: production-release
