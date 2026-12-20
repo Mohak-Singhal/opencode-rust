@@ -16,6 +16,10 @@ on:
     secrets:
       DISTRIBUTION_REPO_TOKEN:
         required: false
+      TAP_REPO_TOKEN:
+        required: false
+      WEBSITE_REPO_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -151,11 +155,13 @@ jobs:
           name: verified-distribution
           path: dist/distribution
       - name: Update Homebrew tap
+        # Separate credential preferred (tap is personal-account owned);
+        # falls back to the shared distribution token.
         env:
-          GH_TOKEN: ${{ secrets.DISTRIBUTION_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.TAP_REPO_TOKEN || secrets.DISTRIBUTION_REPO_TOKEN }}
         run: |
           set -euo pipefail
-          test -n "$GH_TOKEN" || { echo 'Missing distribution repository token' >&2; exit 1; }
+          test -n "$GH_TOKEN" || { echo 'Missing tap repository token (TAP_REPO_TOKEN or DISTRIBUTION_REPO_TOKEN)' >&2; exit 1; }
           gh repo clone Mohak-Singhal/homebrew-tap tap -- --depth=1
           mkdir -p tap/Formula
           cp dist/distribution/opencode-rs.rb tap/Formula/opencode-rs.rb
@@ -177,11 +183,13 @@ jobs:
           name: verified-distribution
           path: dist/distribution
       - name: Update website release metadata (all channels smoke-verified)
+        # Separate credential preferred (website is organization-owned and
+        # may not accept a personal fine-grained PAT); falls back to shared.
         env:
-          GH_TOKEN: ${{ secrets.DISTRIBUTION_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.WEBSITE_REPO_TOKEN || secrets.DISTRIBUTION_REPO_TOKEN }}
         run: |
           set -euo pipefail
-          test -n "$GH_TOKEN" || { echo 'Missing distribution repository token' >&2; exit 1; }
+          test -n "$GH_TOKEN" || { echo 'Missing tap repository token (TAP_REPO_TOKEN or DISTRIBUTION_REPO_TOKEN)' >&2; exit 1; }
           python3 - <<'PY'
           import json, pathlib
           p = pathlib.Path('dist/distribution/distribution.json')

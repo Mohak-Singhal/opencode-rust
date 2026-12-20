@@ -286,11 +286,21 @@ async fn shutdown_kills_every_running_command_and_their_descendants() {
     assert_eq!(service.shutdown().await, 2);
     assert_eq!(service.get(&first.id).unwrap().status, ShellStatus::Killed);
     assert_eq!(service.get(&second.id).unwrap().status, ShellStatus::Killed);
-    assert!(!pid_alive(first_pid), "direct command {first_pid} survived");
-    assert!(
-        !pid_alive(nested_pid),
-        "nested command {nested_pid} survived"
-    );
+    // shutdown() returns once the direct children exit; a descendant that
+    // received the group SIGTERM may not have been scheduled to act on it
+    // yet under load. Poll briefly (bounded) instead of asserting instantly.
+    let assert_dead = |pid: i32, what: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while pid_alive(pid) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{what} {pid} survived shutdown"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    assert_dead(first_pid, "direct command");
+    assert_dead(nested_pid, "nested command");
     // Safe to call more than once, and nothing is left to stop.
     assert_eq!(service.shutdown().await, 0);
 }

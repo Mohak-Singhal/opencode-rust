@@ -49,20 +49,30 @@ through the production-approved chain.
    `Mohak-Singhal`, repository `opencode-rust`, workflow filename
    `distribute-release.yml`, environment `npm-release`. No long-lived npm
    token is used; provenance is enabled in the workflow.
-2. **Distribution token** — create a fine-grained PAT at
-   https://github.com/settings/personal-access-tokens/new with Contents:
-   read/write on exactly `Mohak-Singhal/homebrew-tap` and
-   `opencode-rs/opencode-rs.github.io`, then store it as the
-   `DISTRIBUTION_REPO_TOKEN` secret in the `distribution-release`
-   environment (https://github.com/Mohak-Singhal/opencode-rust/settings/environments).
-   (A GitHub App installation token scoped to those two repositories is an
-   acceptable substitute.)
-3. Environments `production-release` (signing key + required reviewer),
-   `npm-release`, and `distribution-release` (branch policy: main only)
-   already exist. The latter two intentionally have **no required
-   reviewers**: the single approval happens at `production-release`
-   signing, upstream of all distribution, and distribution cannot be
-   triggered independently. Secret isolation per environment is unchanged.
+2. **Distribution credentials** — the tap (`Mohak-Singhal/homebrew-tap`,
+   personal account) and the website (`opencode-rs/opencode-rs.github.io`,
+   organization) sit in different ownership boundaries, so two scoped
+   credentials may be required:
+   - `TAP_REPO_TOKEN`: fine-grained PAT (https://github.com/settings/personal-access-tokens/new),
+     Contents read/write on `Mohak-Singhal/homebrew-tap` only.
+   - `WEBSITE_REPO_TOKEN`: token/App installation with Contents
+     read/write on `opencode-rs/opencode-rs.github.io` only (organization
+     policy may require an org GitHub App instead of a personal PAT).
+   Store both in the `distribution-release` environment
+   (https://github.com/Mohak-Singhal/opencode-rust/settings/environments).
+   A single `DISTRIBUTION_REPO_TOKEN` covering both repositories also
+   works if GitHub permits it; the workflow falls back to it.
+3. Environments `production-release`, `npm-release`, and
+   `distribution-release` (branch policy: main only) already exist.
+   **Current state: all three still require reviewers** (removing them is
+   a UI-only change; the REST API cannot edit protection rules). Target
+   state is a single approval at `production-release`: distribution is
+   `workflow_call`-only, reachable solely through the production-approved
+   chain, so downstream reviewers are redundant once removed in
+   Settings → Environments → `npm-release` / `distribution-release` →
+   remove *Required reviewers*. Until then a release needs up to three
+   approvals (production, npm, distribution) — safe, just slower.
+   Signing-key isolation and per-environment secrets are unaffected.
 
 ## Verification evidence (2026-12-20, local)
 
