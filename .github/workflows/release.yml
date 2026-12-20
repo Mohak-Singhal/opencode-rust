@@ -10,9 +10,11 @@ name: Release
 #   gh workflow run release.yml -f bump=patch
 #
 # Idempotency/resume: re-running with bump=patch after a partial failure is
-# safe. If APP_VERSION is already ahead of the latest tag, the bump commit
-# is reused; if the tag already exists it must point at that commit and is
-# never moved; npm/tap/website stages skip already-published artifacts.
+# safe. If APP_VERSION is ahead of the latest tag, the bump commit is
+# reused; if the current version is tagged but unpublished, that tag is
+# resumed; if it was published but distribution failed, re-run with
+# -f resume_version=<version> to redo only idempotent downstream stages.
+# Existing tags are never moved; npm/tap/website skip published artifacts.
 # dry_run=true performs bump+CI on a scratch branch only (no main push, no
 # tag, no publish) to certify the pipeline.
 on:
@@ -32,6 +34,11 @@ on:
         required: false
         type: boolean
         default: false
+      resume_version:
+        description: 'Resume an already-tagged version (e.g. 2.6.3-rs.3) instead of bumping; use after publish/distribution failure'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -59,6 +66,8 @@ jobs:
         env:
           BUMP_MODE: ${{ inputs.bump }}
           DRY_RUN: ${{ inputs.dry_run }}
+          RESUME_VERSION: ${{ inputs.resume_version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -83,8 +92,29 @@ jobs:
                   f.write(f"tag=v{version}\n")
                   f.write(f"sha={sha}\n")
                   f.write(f"bumped={bumped_}\n")
+          def tag_sha(tag):
+              r = sh("git", "rev-list", "-n", "1", tag, check=False)
+              return r.stdout.strip() if r.returncode == 0 else ""
+          def release_published(version):
+              r = sh("gh", "release", "view", f"v{version}", "--json", "isDraft,isPrerelease", check=False)
+              return r.returncode == 0 and '"isDraft":false' in r.stdout.replace(" ", "")
+          resume = os.environ.get("RESUME_VERSION", "").strip()
+          if resume:
+              if not key(resume):
+                  sys.exit(f"invalid resume_version: {resume!r}")
+              sha = tag_sha(f"v{resume}")
+              if not sha:
+                  sys.exit(f"resume_version {resume} has no tag v{resume}; nothing to resume")
+              print(f"resume(explicit): version {resume} at tagged commit {sha}")
+              out(resume, sha, "false")
+              raise SystemExit(0)
           if latest and key(current) is not None and key(current) < key(latest):
               sys.exit(f"APP_VERSION {current} is behind latest tag {latest_tag}; refusing to release an older version")
+          if f"v{current}" in tags and not release_published(current):
+              sha = tag_sha(f"v{current}")
+              print(f"resume(tag): version {current} tagged at {sha} but unpublished")
+              out(current, sha, "false")
+              raise SystemExit(0)
           if latest and current == latest:
               args = ["python3", "scripts/bump-version.py", "--mode", mode, "--prev-tag", latest_tag]
               r = sh(*args)
@@ -198,6 +228,6 @@ jobs:
             echo "- Website: https://opencode-rs.github.io/"
           } >> "$GITHUB_STEP_SUMMARY"
           if [[ "$RELEASE_RESULT" == "failure" || "$CI_RESULT" == "failure" ]]; then
-            echo "Release pipeline failed; see failed job above. Re-run this workflow with bump=patch to resume safely."
+            echo "Release pipeline failed; see failed job above. Re-run with bump=patch (pre-tag) or -f resume_version=$VERSION (post-tag/post-publish) to resume safely."
             exit 1
           fi
