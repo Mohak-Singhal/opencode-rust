@@ -4,10 +4,10 @@ All package names are project-based; none uses a personal name. The project is a
 
 | Channel | Status | Required activation |
 | --- | --- | --- |
-| `install.sh` (curl) | Implemented, **not end-to-end verified** | Publish first signed release and run fresh install tests on Linux x64 and macOS arm64. Installer pins the repository public signing key and verifies signed SHA256SUMS before extracting the exact expected files. |
-| npm `opencode-rs` | **Prepared, not published as functional version** | Package name is owned; `postinstall` invokes the pinned-key signed native installer. Requires live signed release and npm installation test before publishing 2.6.3-rs.1. |
-| Bun `opencode-rs` | **Prepared, not published as functional version** | Shares npm package; Bun may block lifecycle scripts until `bun pm trust opencode-rs`. Verify Bun installation on a fresh machine. |
-| Homebrew `opencode-rust/tap` | **Template only** | A custom tap can live under the existing GitHub account; replace placeholders and SHA256 hashes after signed release; run `brew audit` and installation tests. Short unqualified `brew install opencode-rust` requires Homebrew Core acceptance or a previously tapped repository. |
+| `install.sh` (curl) | **Verified** on macOS ARM64 | Signed release `v2.6.3-rs.2` published 2026-12-19; installer pins the repository public signing key and verifies signed SHA256SUMS before extracting. Linux live install still pending CI smoke. |
+| npm `opencode-rs` | `2.6.3-rs.1` published; functional pin ships next release | `postinstall` invokes the pinned-key signed native installer. The rs.1 package predates the version-pin fix in HEAD (it downloads `latest`); HEAD pins the bundle to the package version. Next publish uses npm trusted publishing (OIDC) via `distribute-release.yml`. |
+| Bun `opencode-rs` | **Verified locally** (macOS) | Shares npm package. Bun blocks the postinstall by default; run `bun pm -g trust opencode-rs` after install (verified 2026-12-20: CLI runs, workers present). |
+| Homebrew `Mohak-Singhal/tap/opencode-rs` | **Verified** on macOS ARM64 | Generated from signed releases by `scripts/release-distribution.py`; `brew upgrade` rs.1→rs.2 and `brew test` passed 2026-12-20. Unqualified `brew install opencode-rs` requires Homebrew Core acceptance. |
 
 The example `https://opencode-rust.org/install` is **not active** and must not be advertised until the domain is owned, HTTPS is configured, and the installer is deployed. The source repository currently lives under an individual GitHub namespace, but package-facing names and descriptions do not use that name. Moving to a project-owned GitHub organization can remove the personal name from release URLs as well.
 

@@ -146,7 +146,16 @@ fn updater_hooks(global: &Global) -> oc_tui::UpdaterHooks {
         let (global, source, turn) = (global.clone(), source.clone(), turn.clone());
         tokio::spawn(async move {
             loop {
-                let result = {
+                // Background auto-update must never bypass package-manager
+                // ownership (or overwrite a source build): only a native
+                // standalone/curl installation may be auto-updated in place.
+                let blocked = !matches!(
+                    super::upgrade::ownership(&source.installed),
+                    super::upgrade::Ownership::Native
+                );
+                let result = if blocked {
+                    None
+                } else {
                     let _turn = turn.lock().await;
                     release::run(&global, &source, |_| {}).await
                 };
@@ -195,18 +204,26 @@ fn updater_hooks(global: &Global) -> oc_tui::UpdaterHooks {
                 let _turn = turn.lock().await;
                 let _ = progress_tx.send(None);
                 // The TUI must obey the same package-manager ownership rule as
-                // the CLI; never replace a Homebrew/npm/Bun binary directly.
-                if let Some(method) = super::upgrade::detect_method()
-                    && method != "curl"
-                {
-                    let command = super::upgrade::package_upgrade_command(&method);
-                    let guidance = command
-                        .map(|c| c.join(" "))
-                        .unwrap_or_else(|| format!("your {method} package manager"));
-                    let _ = progress_tx.send(None);
-                    return Err(anyhow::anyhow!(
-                        "This installation is managed by {method}. Run `{guidance}` in a terminal, then restart OpenCode Rust. The TUI will not overwrite package-manager files."
-                    ));
+                // the CLI; never replace a Homebrew/npm/Bun binary directly,
+                // and never overwrite a local/source build.
+                match super::upgrade::ownership(&source.installed) {
+                    super::upgrade::Ownership::Managed(method) => {
+                        let command = super::upgrade::package_upgrade_command(&method);
+                        let guidance = command
+                            .map(|c| c.join(" "))
+                            .unwrap_or_else(|| format!("your {method} package manager"));
+                        let _ = progress_tx.send(None);
+                        return Err(anyhow::anyhow!(
+                            "This installation is managed by {method}. Run `{guidance}` in a terminal, then restart OpenCode Rust. The TUI will not overwrite package-manager files."
+                        ));
+                    }
+                    super::upgrade::Ownership::SourceBuild => {
+                        let _ = progress_tx.send(None);
+                        return Err(anyhow::anyhow!(
+                            "This is a local/source build, not a managed release installation. Rebuild from source with ./run.sh, or install a signed release with install.sh from https://opencode-rs.github.io/."
+                        ));
+                    }
+                    super::upgrade::Ownership::Native => {}
                 }
                 let result = release::apply_with_progress(
                     &global,

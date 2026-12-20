@@ -15,7 +15,11 @@ for cmd in curl openssl python3 tar; do command -v "$cmd" >/dev/null || { echo "
 trusted_key='d2e2d391f5c3a9acb6dbd7505512ce20431d6e86564d1417fc8906bddcd9849c'
 [[ "$trusted_key" =~ ^[0-9a-fA-F]{64}$ ]] || { echo 'Installer has no trusted signing key configured' >&2; exit 1; }
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+prefix="${OPENCODE_RUST_INSTALL_DIR:-$HOME/.local/share/opencode-rust}"
+mkdir -p "$prefix"
+# Stage on the same filesystem as the target so the final rename is atomic.
+stage="$(mktemp -d "$prefix/.staging.XXXXXX")"
+trap 'rm -rf "$work" "$stage"' EXIT
 if [[ -n "${OPENCODE_RUST_VERSION:-}" ]]; then
   tag="v${OPENCODE_RUST_VERSION#v}"
 else
@@ -40,7 +44,7 @@ for line in sums.decode().splitlines():
 if name not in entries or hashlib.sha256((p/name).read_bytes()).hexdigest()!=entries[name]: raise SystemExit('Archive SHA-256 mismatch')
 PY
 openssl pkeyutl -verify -pubin -inkey "$work/public.der" -keyform DER -rawin -in "$work/SHA256SUMS" -sigfile "$work/signature.bin" >/dev/null || { echo 'Release signature verification failed' >&2; exit 1; }
-python3 - "$work/$archive" "$tag" "$platform" "$work/extracted" <<'PY'
+python3 - "$work/$archive" "$tag" "$platform" "$stage" <<'PY'
 import pathlib,sys,tarfile
 archive,tag,platform,dest=sys.argv[1:];root=f'opencode-rs-{tag}-{platform}'
 required={'opencode-rs','opencode-rs-codemode-bun-worker','opencode-rs-bun-fetch-worker','LICENSE','LICENSE-opencode','VERSION'}
@@ -65,7 +69,6 @@ with tarfile.open(archive,'r:gz') as t:
     shutil.copyfileobj(source,sink)
    if output.name in {'opencode-rs','opencode-rs-codemode-bun-worker','opencode-rs-bun-fetch-worker'}: output.chmod(0o755)
 PY
-prefix="${OPENCODE_RUST_INSTALL_DIR:-$HOME/.local/share/opencode-rust}"
 mkdir -p "$prefix" "$HOME/.local/bin"
 # Do not overwrite an unrelated executable or symlink in the user bin directory.
 launcher="$HOME/.local/bin/opencode-rs"
@@ -77,8 +80,10 @@ if [[ -e "$launcher" || -L "$launcher" ]]; then
 fi
 # Never overwrite a package-manager-managed installation. Keep versioned bundles.
 version_dir="$prefix/$tag"
-[[ ! -e "$version_dir" ]] || { echo "Already installed: $tag"; exit 0; }
-mv "$work/extracted/opencode-rs-$tag-$platform" "$version_dir"
+if [[ ! -e "$version_dir" ]]; then
+  mv "$stage/opencode-rs-$tag-$platform" "$version_dir"
+fi
+[[ -x "$version_dir/opencode-rs" ]] || { echo "Installed bundle is incomplete: $version_dir" >&2; exit 1; }
 ln -sfn "$version_dir" "$prefix/current.new"
 mv -f "$prefix/current.new" "$prefix/current"
 ln -sfn "$prefix/current/opencode-rs" "$launcher"

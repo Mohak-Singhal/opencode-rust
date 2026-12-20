@@ -97,14 +97,56 @@ fn brew_formula() -> Option<String> {
         .map(|f| f.to_string())
 }
 
+/// The npm/Bun lifecycle installer persists `{manager}` next to the native
+/// bundle; read it even when the binary is invoked directly (no launcher env).
+fn marker_manager(executable: &Path) -> Option<String> {
+    for anc in executable.ancestors() {
+        for cand in [
+            anc.join("package-manager.json"),
+            anc.join("native").join("package-manager.json"),
+        ] {
+            let Ok(text) = std::fs::read_to_string(&cand) else {
+                continue;
+            };
+            if let Ok(v) = serde_json::from_str::<Value>(&text)
+                && let Some(m) = v.get("manager").and_then(Value::as_str)
+                && matches!(m, "npm" | "bun" | "pnpm" | "yarn")
+            {
+                return Some(m.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// This fork's npm package (`opencode-rs`) stores the native binary under
+/// `<pkg>/native/...`; an ancestor `package.json` with that name owns it.
+fn fork_package(executable: &Path) -> Option<String> {
+    for anc in executable.ancestors() {
+        let pkg = anc.join("package.json");
+        let Ok(text) = std::fs::read_to_string(&pkg) else {
+            continue;
+        };
+        if let Ok(v) = serde_json::from_str::<Value>(&text)
+            && v.get("name").and_then(Value::as_str) == Some("opencode-rs")
+        {
+            return Some("opencode-rs".to_string());
+        }
+    }
+    None
+}
+
 /// `updater.method()`
 pub fn detect_method() -> Option<String> {
     let executable = executable();
     // npm/Bun launcher executes the shared native bundle; its path alone does
     // not reveal the owning package manager. The launcher sets this marker.
     if let Ok(manager) = std::env::var("OPENCODE_RS_PACKAGE_MANAGER")
-        && matches!(manager.as_str(), "npm" | "bun")
+        && matches!(manager.as_str(), "npm" | "bun" | "pnpm" | "yarn")
     {
+        return Some(manager);
+    }
+    if let Some(manager) = marker_manager(&executable) {
         return Some(manager);
     }
     let own_install = home().join(".local/share/opencode-rust");
@@ -126,7 +168,7 @@ pub fn detect_method() -> Option<String> {
     if installed_winget(&executable) {
         return Some("winget".into());
     }
-    let pkg = installed_package()?;
+    let pkg = installed_package().or_else(|| fork_package(&executable))?;
     let check = |cmd: &str, args: &[&str]| -> Option<String> {
         let out = std::process::Command::new(cmd)
             .args(args)
@@ -162,14 +204,42 @@ pub fn detect_method() -> Option<String> {
 
 /// Package managers retain ownership of their installed executable. Never run the
 /// native binary replacement path on package-managed installations.
-pub(super) fn package_upgrade_command(method: &str) -> Option<Vec<&'static str>> {
+pub(super) fn package_upgrade_command(method: &str) -> Option<Vec<String>> {
+    let owned = |parts: &[&str]| -> Vec<String> { parts.iter().map(|s| s.to_string()).collect() };
     match method {
-        "brew" => Some(vec!["brew", "upgrade", "opencode-rs"]),
-        "npm" => Some(vec!["npm", "update", "-g", "opencode-rs"]),
-        "pnpm" => Some(vec!["pnpm", "update", "-g", "opencode-rs"]),
-        "bun" => Some(vec!["bun", "update", "-g", "opencode-rs"]),
-        "yarn" => Some(vec!["yarn", "global", "upgrade", "opencode-rs"]),
+        "brew" => {
+            let formula = brew_formula().unwrap_or_else(|| "opencode-rs".to_string());
+            Some(vec!["brew".into(), "upgrade".into(), formula])
+        }
+        "npm" => Some(owned(&["npm", "update", "-g", "opencode-rs"])),
+        "pnpm" => Some(owned(&["pnpm", "update", "-g", "opencode-rs"])),
+        "bun" => Some(owned(&["bun", "update", "-g", "opencode-rs"])),
+        "yarn" => Some(owned(&["yarn", "global", "upgrade", "opencode-rs"])),
         _ => None,
+    }
+}
+
+/// Who owns this installation, and therefore who may replace the binary.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Ownership {
+    /// Standalone/curl release binary: the signed native updater may replace it.
+    Native,
+    /// A package manager owns it: only that manager may upgrade it.
+    Managed(String),
+    /// A local/source build: never overwrite; print manual rebuild guidance.
+    SourceBuild,
+}
+
+/// The shared ownership decision used by the CLI and the TUI (including the
+/// background auto-updater, which must never bypass a package manager).
+pub(super) fn ownership(installed: &release::Installed) -> Ownership {
+    match detect_method() {
+        Some(m) if m == "curl" => Ownership::Native,
+        Some(m) => Ownership::Managed(m),
+        None => match installed {
+            release::Installed::Release { .. } => Ownership::Native,
+            release::Installed::Local { .. } => Ownership::SourceBuild,
+        },
     }
 }
 
@@ -241,12 +311,17 @@ pub async fn upgrade(global: &Global, input: &Input) -> anyhow::Result<i32> {
             {
                 return Err(Flow::Error(anyhow::anyhow!("Invalid version: {t}")));
             }
-            // A managed install is updated only by its own package manager.
-            if !check_only
-                && let Some(method) = detect_method()
-                && method != "curl"
-            {
-                let command = package_upgrade_command(&method).ok_or_else(|| {
+            let ownership = ownership(&source.installed);
+            // A managed install is updated only by its own package manager; a
+            // source build is never overwritten by the signed updater.
+            if !check_only {
+                if matches!(ownership, Ownership::SourceBuild) {
+                    return Err(Flow::Error(anyhow::anyhow!(
+                        "This is a local/source build, not a managed release installation. The signed updater will not replace it. Rebuild from source with ./run.sh, or install a signed release with install.sh from https://opencode-rs.github.io/."
+                    )));
+                }
+                if let Ownership::Managed(method) = &ownership {
+                let command = package_upgrade_command(method).ok_or_else(|| {
                     Flow::Error(anyhow::anyhow!(
                         "Unsupported installation manager: {method}. Upgrade it using its own package manager."
                     ))
@@ -269,7 +344,7 @@ pub async fn upgrade(global: &Global, input: &Input) -> anyhow::Result<i32> {
                     }
                 }
                 ui::log::info(&format!("Running {display}"));
-                let output = tokio::process::Command::new(command[0])
+                let output = tokio::process::Command::new(&command[0])
                     .args(&command[1..])
                     .kill_on_drop(true)
                     .output()
@@ -284,6 +359,7 @@ pub async fn upgrade(global: &Global, input: &Input) -> anyhow::Result<i32> {
                 ui::log::info(&format!("{display} completed. Restart OpenCode Rust to use the updated version."));
                 ui::outro("Done");
                 return Ok::<(), Flow>(());
+                }
             }
             let installed = source.installed.clone();
             let found = match target.as_deref() {
@@ -318,6 +394,14 @@ pub async fn upgrade(global: &Global, input: &Input) -> anyhow::Result<i32> {
                     if sig_present { "present" } else { "missing" },
                     if key_ok { "configured" } else { "not configured in this build" }
                 ));
+                let ownership_line = match &ownership {
+                    Ownership::Native => "standalone/curl release (signed updater)".to_string(),
+                    Ownership::Managed(m) => {
+                        format!("managed by {m} (upgraded via its own package manager)")
+                    }
+                    Ownership::SourceBuild => "local/source build (not auto-updatable)".to_string(),
+                };
+                ui::log::info(&format!("Installation: {ownership_line}"));
                 if let Some(body) = &found.body {
                     let preview: String = body.lines().take(10).collect::<Vec<_>>().join("\n");
                     if !preview.is_empty() {
@@ -367,12 +451,16 @@ pub async fn upgrade(global: &Global, input: &Input) -> anyhow::Result<i32> {
                 release::Installed::Local { build } => {
                     let build = build.as_deref().map(|b| format!(" ({b})")).unwrap_or_default();
                     ui::log::warn(&format!("This opencode-rs is a local build{build}, not a release."));
-                    if !yes
-                        && ui::interactive()
-                        && !ui::confirm(&format!("Replace it with opencode-rs {version}?"), false)?
-                    {
-                        ui::outro("Cancelled");
-                        return Ok(());
+                    if !yes {
+                        if !ui::interactive() {
+                            return Err(Flow::Error(anyhow::anyhow!(
+                                "Refusing to replace a local build with {version} without --yes (non-interactive)."
+                            )));
+                        }
+                        if !ui::confirm(&format!("Replace it with opencode-rs {version}?"), false)? {
+                            ui::outro("Cancelled");
+                            return Ok(());
+                        }
                     }
                 }
             }
@@ -443,7 +531,9 @@ fn removal(method: Option<&str>) -> Option<Vec<String>> {
                 .collect(),
         );
     }
-    let pkg = installed_package()?;
+    let pkg = installed_package()
+        .or_else(|| fork_package(&executable()))
+        .unwrap_or_else(|| "opencode-rs".to_string());
     let c: Vec<&str> = match method? {
         "npm" => vec!["npm", "uninstall", "--global"],
         "pnpm" => vec!["pnpm", "remove", "--global"],
@@ -614,7 +704,7 @@ pub async fn uninstall(global: &Global, input: &Input) -> anyhow::Result<i32> {
             if let Some(c) = &remove_cmd {
                 let display = c.join(" ");
                 let sp = ui::Spinner::start(&format!("Running {display}..."));
-                match tokio::process::Command::new(&c[0]).args(&c[1..]).output().await {
+                match tokio::process::Command::new(&c[0]).args(&c[1..]).kill_on_drop(true).output().await {
                     Ok(o) if o.status.success() => sp.stop("Package removed", 0),
                     other => {
                         sp.stop("Package manager uninstall failed", 1);
@@ -646,20 +736,40 @@ mod tests {
 
     #[test]
     fn package_upgrade_commands_are_owned_by_managers() {
+        let join = |m: &str| package_upgrade_command(m).map(|c| c.join(" "));
+        assert_eq!(join("npm").as_deref(), Some("npm update -g opencode-rs"));
+        assert_eq!(join("bun").as_deref(), Some("bun update -g opencode-rs"));
+        assert_eq!(join("pnpm").as_deref(), Some("pnpm update -g opencode-rs"));
         assert_eq!(
-            package_upgrade_command("npm"),
-            Some(vec!["npm", "update", "-g", "opencode-rs"])
+            join("yarn").as_deref(),
+            Some("yarn global upgrade opencode-rs")
         );
-        assert_eq!(
-            package_upgrade_command("bun"),
-            Some(vec!["bun", "update", "-g", "opencode-rs"])
-        );
-        assert_eq!(
-            package_upgrade_command("brew"),
-            Some(vec!["brew", "upgrade", "opencode-rs"])
-        );
+        // Outside a Cellar path the brew command falls back to our formula name.
+        let brew = join("brew").expect("brew command");
+        assert!(brew == "brew upgrade opencode-rs" || brew.starts_with("brew upgrade opencode"));
         assert!(package_upgrade_command("curl").is_none());
         assert!(package_upgrade_command("winget").is_none());
+    }
+
+    #[test]
+    fn marker_manager_reads_persisted_bundle_marker() {
+        let dir = std::env::temp_dir().join(format!("oc-marker-test-{}", std::process::id()));
+        let native = dir.join("native").join("v2.6.3-rs.2");
+        std::fs::create_dir_all(&native).unwrap();
+        std::fs::write(
+            dir.join("native").join("package-manager.json"),
+            "{\"manager\":\"bun\"}\n",
+        )
+        .unwrap();
+        let exe = native.join("opencode-rs");
+        assert_eq!(marker_manager(&exe).as_deref(), Some("bun"));
+        std::fs::write(
+            dir.join("native").join("package-manager.json"),
+            "{\"manager\":\"evil\"}\n",
+        )
+        .unwrap();
+        assert_eq!(marker_manager(&exe), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

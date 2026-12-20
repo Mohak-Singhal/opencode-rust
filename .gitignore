@@ -38,6 +38,9 @@ __pycache__/
 # Unlazy orchestration state (local only)
 /.unlazy/
 
+# Goal checkpoints (local only)
+/.goal/
+
 # Benchmark runs and results (local only)
 /benchmarks/
 

@@ -278,6 +278,29 @@ pub fn recover_interrupted(install_dir: &Path) -> Result<bool, UpgradeError> {
             "Inspect the installation directory and remove the journal once verified.",
         )
     })?;
+    // A hostile/corrupt journal must never point recovery deletions outside
+    // the installation directory: every recorded path must be a plain
+    // relative descendant (no absolute paths, no `..`).
+    let rel_safe = |rel: &str| -> bool {
+        let p = Path::new(rel);
+        !rel.is_empty()
+            && !p.is_absolute()
+            && p.components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+    };
+    if !rel_safe(&journal.stage_dir)
+        || !rel_safe(&journal.backup_dir)
+        || journal.files.iter().any(|f| !rel_safe(&f.name))
+    {
+        return Err(UpgradeError::new(
+            "Unsafe upgrade recovery journal",
+            format!(
+                "{} records paths outside the installation directory; refusing to act on it.",
+                journal_path.display()
+            ),
+            "Inspect the installation directory and remove the journal once verified.",
+        ));
+    }
     match journal.phase {
         TxnPhase::BackedUp | TxnPhase::Swapping => {
             tracing::warn!(
@@ -680,6 +703,36 @@ pub async fn install_bundle(
                     format!("Could not install opencode-rs {version} (rollback incomplete)"),
                     format!(
                         "{err}. Rollback encountered errors: {}. Backup preserved at {}.",
+                        rollback_errs.join("; "),
+                        backup_dir.display()
+                    ),
+                    "Restore the backup files manually or run opencode-rs upgrade to retry recovery.",
+                ));
+            }
+        }
+    }
+
+    // 4b. Verify the swapped-in CLI runs and reports the target version
+    // before committing; roll back if it does not.
+    if let Err(e) = sanity_check(&dir.join(&main_exe_name), version).await {
+        match restore_from_backup(dir, &journal) {
+            Ok(()) => {
+                let _ = std::fs::remove_dir_all(&stage_dir);
+                let _ = std::fs::remove_dir_all(&backup_dir);
+                let _ = std::fs::remove_file(dir.join(JOURNAL_FILE));
+                return Err(UpgradeError::new(
+                    format!("Could not install opencode-rs {version}"),
+                    format!(
+                        "Post-install verification failed: {e}. The previous installation was rolled back cleanly."
+                    ),
+                    retry,
+                ));
+            }
+            Err(rollback_errs) => {
+                return Err(UpgradeError::new(
+                    format!("Could not install opencode-rs {version} (rollback incomplete)"),
+                    format!(
+                        "Post-install verification failed: {e}. Rollback encountered errors: {}. Backup preserved at {}.",
                         rollback_errs.join("; "),
                         backup_dir.display()
                     ),
