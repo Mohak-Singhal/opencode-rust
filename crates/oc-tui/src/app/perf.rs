@@ -233,14 +233,16 @@ fn perf_frame_cost_independent_of_transcript_length() {
     );
     assert!(!app.tcache.is_complete());
     let _ = sid;
-    // Best-of-3: a single sample on a loaded CI runner measures scheduling
-    // noise, not frame cost. The invariant under test is growth with
-    // transcript length, so compare each size at its steady-state cost.
-    let small = (0..3)
-        .map(|_| frame_after_delta_ms(16, 20))
+    // Best-of-5 over 60-frame averages: a single short sample on a loaded
+    // shared CI runner measures scheduling noise, not frame cost (observed
+    // flake: ratio assert tripped at 3.9ms -> 13.9ms while the budget and
+    // the dry-run passed). Larger samples converge to steady-state cost
+    // per transcript size; the ratio/budget bounds themselves are unchanged.
+    let small = (0..5)
+        .map(|_| frame_after_delta_ms(16, 60))
         .fold(f64::INFINITY, f64::min);
-    let large = (0..3)
-        .map(|_| frame_after_delta_ms(1500, 20))
+    let large = (0..5)
+        .map(|_| frame_after_delta_ms(1500, 60))
         .fold(f64::INFINITY, f64::min);
     let budget = if cfg!(debug_assertions) { 40.0 } else { 4.0 };
     eprintln!(
