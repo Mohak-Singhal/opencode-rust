@@ -1,6 +1,6 @@
 {
   "name": "opencode-rs",
-  "version": "2.6.3-rs.2",
+  "version": "2.6.3-rs.3",
   "description": "Independent Rust port of OpenCode, signed native CLI installer",
   "license": "MIT",
   "files": [

@@ -2,18 +2,18 @@
 class OpencodeRs < Formula
   desc "Independent Rust port of OpenCode"
   homepage "https://opencode-rs.github.io/"
-  version "2.6.3-rs.2"
+  version "2.6.3-rs.3"
   license "MIT"
   on_macos do
     on_arm do
-      url "https://github.com/Mohak-Singhal/opencode-rust/releases/download/v2.6.3-rs.2/opencode-rs-v2.6.3-rs.2-darwin-arm64.tar.gz"
+      url "https://github.com/Mohak-Singhal/opencode-rust/releases/download/v2.6.3-rs.3/opencode-rs-v2.6.3-rs.3-darwin-arm64.tar.gz"
       sha256 "REPLACE_WITH_VERIFIED_ARCHIVE_SHA256"
     end
   end
   # A Homebrew tap formula; requires a published GitHub release.
   on_linux do
     on_intel do
-      url "https://github.com/Mohak-Singhal/opencode-rust/releases/download/v2.6.3-rs.2/opencode-rs-v2.6.3-rs.2-linux-x64.tar.gz"
+      url "https://github.com/Mohak-Singhal/opencode-rust/releases/download/v2.6.3-rs.3/opencode-rs-v2.6.3-rs.3-linux-x64.tar.gz"
       sha256 "REPLACE_WITH_VERIFIED_ARCHIVE_SHA256"
     end
   end

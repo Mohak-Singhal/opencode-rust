@@ -2,7 +2,7 @@
 class OpencodeRs < Formula
   desc "Independent Rust port of the OpenCode terminal coding agent"
   homepage "https://opencode-rs.github.io/"
-  url "https://github.com/Mohak-Singhal/opencode-rust/archive/refs/tags/v2.6.3-rs.2.tar.gz"
+  url "https://github.com/Mohak-Singhal/opencode-rust/archive/refs/tags/v2.6.3-rs.3.tar.gz"
   sha256 "REPLACE_WITH_VERIFIED_SOURCE_SHA256"
   license "MIT"
 

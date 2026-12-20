@@ -126,7 +126,7 @@ impl Ord for Version {
 /// Stable-channel tags look like `v2.6.3-rs.1`; prereleases append further
 /// identifiers (`v2.6.3-rs.1-beta.1`).
 #[allow(dead_code)]
-pub const APP_VERSION: &str = "2.6.3-rs.2";
+pub const APP_VERSION: &str = "2.6.3-rs.3";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppVersion {
