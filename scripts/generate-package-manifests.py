@@ -39,14 +39,14 @@ def generate(repo, version, linux, mac, output):
         raise ValueError("Expected version N.N.N-rs.N")
     linux_sha = verified_sha(linux, "linux-x64", version)
     mac_sha = verified_sha(mac, "darwin-arm64", version)
-    brew = (repo / "packaging/homebrew/opencode-rust.rb.template").read_text().replace("2.6.3-rs.1", version)
+    brew = re.sub(r"[0-9]+\.[0-9]+\.[0-9]+-rs\.[0-9]+", version, (repo / "packaging/homebrew/opencode-rust.rb.template").read_text())
     brew = brew.replace("REPLACE_WITH_VERIFIED_ARCHIVE_SHA256", mac_sha, 1)
     brew = brew.replace("REPLACE_WITH_VERIFIED_ARCHIVE_SHA256", linux_sha, 1)
     if "REPLACE_WITH_" in brew or "PROJECT_OWNER" in brew:
         raise ValueError("Unresolved package placeholders")
     target = output / "homebrew" / "Formula"
     target.mkdir(parents=True, exist_ok=True)
-    (target / "opencode-rust.rb").write_text(brew)
+    (target / "opencode-rs.rb").write_text(brew)
     print(f"Generated Homebrew formula in {target}")
 
 def main():

@@ -19,6 +19,16 @@ on:
         description: 'Publish verified stable release and run distribution after approval'
         type: boolean
         default: false
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag to build and verify (e.g. v2.6.3-rs.1)'
+        required: true
+        type: string
+      publish_and_distribute:
+        description: 'Publish verified stable release and run distribution after approval'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -87,6 +97,16 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-release-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-release-
       - name: Require trusted public key for release binaries
         shell: bash
         env:
@@ -253,11 +273,26 @@ jobs:
           if [[ "$tag" =~ -rs\.[0-9]+- ]]; then
             prerelease_flag="--prerelease"
           fi
-          gh release create "$tag" release-assets/* \
-            --draft \
-            $prerelease_flag \
-            --title "OpenCode Rust ${tag}" \
-            --notes "Draft release for ${tag}. Review artifacts, SHA256SUMS, release-manifest.json, and SHA256SUMS.sig before publishing."
+          notes=()
+          if [[ -f "docs/releases/${tag}.md" ]]; then
+            notes=(--notes-file "docs/releases/${tag}.md")
+          else
+            notes=(--notes "Release ${tag}. Review artifacts, SHA256SUMS, release-manifest.json, and SHA256SUMS.sig.")
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == "true" ]]; then
+              echo "Draft $tag exists; refreshing its assets (idempotent rerun)"
+              gh release upload "$tag" release-assets/* --clobber
+            else
+              echo "Release $tag is already published; keeping immutable assets"
+            fi
+          else
+            gh release create "$tag" release-assets/* \
+              --draft \
+              $prerelease_flag \
+              --title "OpenCode Rust ${tag}" \
+              "${notes[@]}"
+          fi
 
       - id: release-version
         env:
@@ -271,7 +306,15 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$INPUT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rs\.[0-9]+$ ]]
-          gh release edit "$INPUT_TAG" --draft=false --latest --notes "Signed OpenCode Rust release $INPUT_TAG. Checksums and signature verified by production workflow."
+          if [[ "$(gh release view "$INPUT_TAG" --json isDraft --jq .isDraft)" == "false" ]]; then
+            echo "Release $INPUT_TAG already published; skipping publish (idempotent rerun)"
+            exit 0
+          fi
+          if [[ -f "docs/releases/${INPUT_TAG}.md" ]]; then
+            gh release edit "$INPUT_TAG" --draft=false --latest --notes-file "docs/releases/${INPUT_TAG}.md"
+          else
+            gh release edit "$INPUT_TAG" --draft=false --latest --notes "Signed OpenCode Rust release $INPUT_TAG. Checksums and signature verified by production workflow."
+          fi
 
   distribute:
     if: inputs.publish_and_distribute

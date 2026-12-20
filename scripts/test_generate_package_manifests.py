@@ -27,7 +27,7 @@ class PackagingTests(unittest.TestCase):
             mac = self.make_archive(folder, "darwin-arm64")
             repo = Path(__file__).resolve().parents[1]
             mod.generate(repo, "2.6.3-rs.1", linux, mac, folder / "out")
-            brew = (folder / "out/homebrew/Formula/opencode-rust.rb").read_text()
+            brew = (folder / "out/homebrew/Formula/opencode-rs.rb").read_text()
             self.assertIn("sha256", brew)
             self.assertNotIn("REPLACE_WITH_", brew)
     def test_rejects_missing_files(self):

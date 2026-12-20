@@ -1,5 +1,12 @@
 name: Distribute verified release
 
+# Callable only from the protected production release chain (single approval
+# at production-release). There is deliberately no workflow_dispatch here:
+# downstream publishing must never bypass the signed-release approval gate.
+# Order: verify signed release -> npm -> install smoke (npm/Bun/Homebrew on
+# macOS, npm/Bun on Linux) -> Homebrew tap + website metadata. A smoke
+# failure leaves tap/website untouched and the run can be retried: every
+# stage is idempotent for an already-published immutable version.
 on:
   workflow_call:
     inputs:
@@ -9,12 +16,6 @@ on:
     secrets:
       DISTRIBUTION_REPO_TOKEN:
         required: false
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'Published stable version, e.g. 2.6.3-rs.2'
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -30,6 +31,8 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: v${{ inputs.version }}
       - name: Verify signed release and generate formula
         env:
           VERSION: ${{ inputs.version }}
@@ -42,6 +45,7 @@ jobs:
         with:
           name: verified-distribution
           path: dist/distribution
+          retention-days: 7
 
   npm:
     needs: verify
@@ -77,8 +81,68 @@ jobs:
             npm publish --access public --tag latest --provenance
           fi
 
+  smoke:
+    needs: [verify, npm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-distribution
+          path: dist/distribution
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Isolated npm install test
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/npm-prefix"
+          npm install -g --prefix "$prefix" "opencode-rs@$VERSION"
+          "$prefix/bin/opencode-rs" --version | tee /tmp/npm-version.txt
+          grep -F "v$VERSION" /tmp/npm-version.txt
+          test -x "$prefix/lib/node_modules/opencode-rs/native/current/opencode-rs-codemode-bun-worker" || \
+          test -x "$prefix/lib/node_modules/opencode-rs/native/current/opencode-rs-bun-fetch-worker"
+      - name: Isolated Bun install test (trust postinstall if blocked)
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          export BUN_INSTALL="$RUNNER_TEMP/bun-install"
+          export PATH="$BUN_INSTALL/bin:$PATH"
+          bun install -g "opencode-rs@$VERSION" || true
+          if ! opencode-rs --version >/dev/null 2>&1; then
+            echo "Bun blocked the postinstall; trusting opencode-rs and retrying"
+            bun pm -g trust opencode-rs || true
+            bun install -g --force "opencode-rs@$VERSION"
+          fi
+          opencode-rs --version | tee /tmp/bun-version.txt
+          grep -F "v$VERSION" /tmp/bun-version.txt
+      - name: Homebrew tap formula install test (macOS)
+        if: runner.os == 'macOS'
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          tapdir="$(brew --repository)/Library/Taps/opencode-rs/homebrew-smoketap/Formula"
+          mkdir -p "$tapdir"
+          cp dist/distribution/opencode-rs.rb "$tapdir/opencode-rs.rb"
+          brew install opencode-rs/smoketap/opencode-rs
+          brew test opencode-rs/smoketap/opencode-rs
+          opencode-rs --version | tee /tmp/brew-version.txt
+          grep -F "v$VERSION" /tmp/brew-version.txt
+          brew uninstall opencode-rs/smoketap/opencode-rs
+
   tap:
-    needs: verify
+    needs: [verify, smoke]
     runs-on: ubuntu-latest
     environment: distribution-release
     steps:
@@ -104,7 +168,7 @@ jobs:
           git push origin HEAD:main
 
   website:
-    needs: verify
+    needs: [verify, smoke]
     runs-on: ubuntu-latest
     environment: distribution-release
     steps:
@@ -112,12 +176,24 @@ jobs:
         with:
           name: verified-distribution
           path: dist/distribution
-      - name: Update website release metadata
+      - name: Update website release metadata (all channels smoke-verified)
         env:
           GH_TOKEN: ${{ secrets.DISTRIBUTION_REPO_TOKEN }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo 'Missing distribution repository token' >&2; exit 1; }
+          python3 - <<'PY'
+          import json, pathlib
+          p = pathlib.Path('dist/distribution/distribution.json')
+          data = json.loads(p.read_text())
+          data['channels_verified'] = {
+              'github_release': True,
+              'npm': True,
+              'bun': True,
+              'homebrew_tap': True,
+          }
+          p.write_text(json.dumps(data, indent=2) + '\n')
+          PY
           gh repo clone opencode-rs/opencode-rs.github.io website -- --depth=1
           mkdir -p website/releases
           cp dist/distribution/distribution.json website/releases/latest.json

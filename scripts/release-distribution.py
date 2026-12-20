@@ -29,6 +29,19 @@ def main():
     if not re.fullmatch(r'\d+\.\d+\.\d+-rs\.\d+',version):
         parser.error('invalid stable version')
     tag=f'v{version}'
+    def version_key(v):
+        m=re.fullmatch(r'(\d+)\.(\d+)\.(\d+)-rs\.(\d+)',v or '')
+        return tuple(int(x) for x in m.groups()) if m else None
+    # Anti-regression: never move a distribution channel backward.
+    latest=json.loads(fetch(f'https://api.github.com/repos/{REPO}/releases/latest'))
+    if version_key(version) is None or version_key(version) < version_key(latest.get('tag_name','').removeprefix('v')):
+        raise SystemExit(f'Refusing to distribute {version}: older than latest GitHub release {latest.get("tag_name")}')
+    try:
+        npm_latest=json.loads(fetch('https://registry.npmjs.org/opencode-rs/latest')).get('version')
+    except Exception as e:
+        raise SystemExit(f'Could not read npm latest version; refusing to distribute: {e}')
+    if version_key(version) < version_key(npm_latest):
+        raise SystemExit(f'Refusing to distribute {version}: older than npm latest {npm_latest}')
     release=json.loads(fetch(f'https://api.github.com/repos/{REPO}/releases/tags/{tag}'))
     if release.get('draft') or release.get('prerelease') or release.get('tag_name')!=tag:
         raise SystemExit('Release is not public stable')
@@ -80,16 +93,21 @@ def main():
     end
   end
   def install
-    bin.install "opencode-rs", "opencode-rs-codemode-bun-worker", "opencode-rs-bun-fetch-worker"
-    pkgshare.install "LICENSE", "LICENSE-opencode"
+    # Homebrew strips a single top-level archive directory; tolerate both
+    # layouts (files at buildpath root, or still inside the named folder).
+    root = Dir["opencode-rs-v*-*"].find {{ |path| File.directory?(path) }}
+    cd(root || ".") do
+      bin.install "opencode-rs", "opencode-rs-codemode-bun-worker", "opencode-rs-bun-fetch-worker"
+      pkgshare.install "LICENSE", "LICENSE-opencode"
+    end
   end
   test do
-    assert_match "opencode-rs", shell_output("#{{bin}}/opencode-rs --version")
+    assert_match "opencode-rs v{version}", shell_output("#{{bin}}/opencode-rs --version")
   end
 end
 '''
     (args.output/'opencode-rs.rb').write_text(formula)
-    (args.output/'distribution.json').write_text(json.dumps({'version':version,'tag':tag,'release_url':release['html_url'],'sha256':expected,'signature_verified':True},indent=2)+'\n')
+    (args.output/'distribution.json').write_text(json.dumps({'version':version,'tag':tag,'release_url':release['html_url'],'sha256':expected,'signature_verified':True,'channels_verified':{'github_release':True,'npm':False,'bun':False,'homebrew_tap':False}},indent=2)+'\n')
     print(f'Verified {tag}; generated formula and metadata')
 
 if __name__=='__main__': main()
