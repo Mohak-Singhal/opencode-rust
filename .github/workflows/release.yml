@@ -152,8 +152,10 @@ jobs:
   release:
     needs: [bump, tag]
     if: ${{ !inputs.dry_run }}
+    # Caller permissions must cover the called workflow (signing needs
+    # contents: write to create the release; distribution needs id-token).
     permissions:
-      contents: read
+      contents: write
       id-token: write
     uses: ./.github/workflows/release-production.yml
     with:
