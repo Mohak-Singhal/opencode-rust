@@ -200,5 +200,25 @@
     "Message": "Prepare signed installer and project-branded package distribution templates",
     "Tags": [],
     "Fingerprint": "83fb8acc863ec937dc0f2afc49c9da5241536c53:install.sh:generic-api-key:15"
+  },
+  {
+    "RuleID": "generic-api-key",
+    "Description": "Detected a Generic API Key, potentially exposing access to various services and sensitive operations.",
+    "StartLine": 16,
+    "EndLine": 16,
+    "StartColumn": 2,
+    "EndColumn": 73,
+    "Match": "KEY = 'REDACTED'",
+    "Secret": "REDACTED",
+    "File": "scripts/release-distribution.py",
+    "SymlinkFile": "",
+    "Commit": "412888da8814acdc0d56c3a419fcc1198db66d08",
+    "Entropy": 3.8710608,
+    "Author": "mohaksinghal",
+    "Email": "mohaksinghal516@gmail.com",
+    "Date": "2026-12-19T20:09:47Z",
+    "Message": "Prepare signed-release distribution workflow for npm tap and website",
+    "Tags": [],
+    "Fingerprint": "412888da8814acdc0d56c3a419fcc1198db66d08:scripts/release-distribution.py:generic-api-key:16"
   }
 ]
