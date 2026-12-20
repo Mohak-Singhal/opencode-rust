@@ -15,10 +15,12 @@ on:
 permissions:
   contents: read
 
-# One CI run per ref; superseded PR/non-main runs cancel, main keeps history.
+# Concurrency groups are repository-wide, so include the workflow name:
+# a reusable call from Release must not queue/cancel against push CI.
+# Only PR runs cancel superseded work; main and release gates never do.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
