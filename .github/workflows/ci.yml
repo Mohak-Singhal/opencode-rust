@@ -65,7 +65,9 @@ jobs:
         working-directory: crates/oc-codemode/bun-worker
         run: bun install --frozen-lockfile
       - name: Workspace tests
-        run: cargo test --locked --workspace
+        run: |
+          cargo test --locked --workspace -- --skip app::perf::perf_frame_cost_independent_of_transcript_length
+          cargo test --locked -p oc-tui --lib app::perf::perf_frame_cost_independent_of_transcript_length -- --exact --test-threads=1 --nocapture
 
   installer-tests:
     name: Signed installer and package manifests
@@ -153,7 +155,9 @@ jobs:
           file target/build-target/release/opencode-rs
       - name: macOS workspace tests
         if: runner.os == 'macOS'
-        run: cargo test --locked --workspace
+        run: |
+          cargo test --locked --workspace -- --skip app::perf::perf_frame_cost_independent_of_transcript_length
+          cargo test --locked -p oc-tui --lib app::perf::perf_frame_cost_independent_of_transcript_length -- --exact --test-threads=1 --nocapture
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
