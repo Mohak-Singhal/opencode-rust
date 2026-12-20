@@ -14,12 +14,8 @@ on:
         required: true
         type: string
     secrets:
-      DISTRIBUTION_REPO_TOKEN:
-        required: false
-      TAP_REPO_TOKEN:
-        required: false
-      WEBSITE_REPO_TOKEN:
-        required: false
+      OPENCODE_RS_APP_PRIVATE_KEY:
+        required: true
 
 permissions:
   contents: read
@@ -154,14 +150,20 @@ jobs:
         with:
           name: verified-distribution
           path: dist/distribution
+      - uses: actions/create-github-app-token@v2
+        id: app-token
+        with:
+          app-id: ${{ vars.OPENCODE_RS_APP_ID }}
+          private-key: ${{ secrets.OPENCODE_RS_APP_PRIVATE_KEY }}
+          owner: Mohak-Singhal
+          repositories: homebrew-tap
+          permission-contents: write
       - name: Update Homebrew tap
-        # Separate credential preferred (tap is personal-account owned);
-        # falls back to the shared distribution token.
         env:
-          GH_TOKEN: ${{ secrets.TAP_REPO_TOKEN || secrets.DISTRIBUTION_REPO_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
-          test -n "$GH_TOKEN" || { echo 'Missing tap repository token (TAP_REPO_TOKEN or DISTRIBUTION_REPO_TOKEN)' >&2; exit 1; }
+          gh auth setup-git
           gh repo clone Mohak-Singhal/homebrew-tap tap -- --depth=1
           mkdir -p tap/Formula
           cp dist/distribution/opencode-rs.rb tap/Formula/opencode-rs.rb
@@ -182,14 +184,20 @@ jobs:
         with:
           name: verified-distribution
           path: dist/distribution
+      - uses: actions/create-github-app-token@v2
+        id: app-token
+        with:
+          app-id: ${{ vars.OPENCODE_RS_APP_ID }}
+          private-key: ${{ secrets.OPENCODE_RS_APP_PRIVATE_KEY }}
+          owner: opencode-rs
+          repositories: opencode-rs.github.io
+          permission-contents: write
       - name: Update website release metadata (all channels smoke-verified)
-        # Separate credential preferred (website is organization-owned and
-        # may not accept a personal fine-grained PAT); falls back to shared.
         env:
-          GH_TOKEN: ${{ secrets.WEBSITE_REPO_TOKEN || secrets.DISTRIBUTION_REPO_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
-          test -n "$GH_TOKEN" || { echo 'Missing tap repository token (TAP_REPO_TOKEN or DISTRIBUTION_REPO_TOKEN)' >&2; exit 1; }
+          gh auth setup-git
           python3 - <<'PY'
           import json, pathlib
           p = pathlib.Path('dist/distribution/distribution.json')
