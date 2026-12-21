@@ -46,8 +46,9 @@ jobs:
         run: cargo test --locked --workspace
       - name: npm packaging unit tests on Windows
         shell: pwsh
+        working-directory: packaging/npm
         run: |
-          node --test packaging/npm/test
+          node --test
       - name: Windows CLI smoke test
         shell: pwsh
         run: |
