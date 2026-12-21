@@ -98,7 +98,14 @@ fn config_directories_expand_home_and_keep_rotation_order() {
             Some(home),
             Some(cwd)
         ),
-        vec!["/users/test/.claude-one", "/work/claude-two"]
+        vec![
+            Path::new("/users/test/.claude-one")
+                .to_string_lossy()
+                .replace('/', &std::path::MAIN_SEPARATOR.to_string()),
+            Path::new("/work/claude-two")
+                .to_string_lossy()
+                .replace('/', &std::path::MAIN_SEPARATOR.to_string()),
+        ]
     );
 }
 
