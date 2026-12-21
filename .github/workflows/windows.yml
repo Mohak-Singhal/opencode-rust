@@ -68,11 +68,14 @@ jobs:
           $root = 'dist/opencode-rs-windows-x64'
           New-Item -ItemType Directory -Force $root | Out-Null
           Copy-Item target/release/opencode-rs.exe,target/release/opencode-rs-codemode-bun-worker.exe,target/release/opencode-rs-bun-fetch-worker.exe,LICENSE,LICENSE-opencode $root
+          $version = (Get-Content crates/opencode-rs/src/release/version.rs | Select-String 'APP_VERSION: &str = "([^"]+)"').Matches.Groups[1].Value
+          if (!$version) { throw 'Could not determine APP_VERSION' }
+          Set-Content -Path "$root/VERSION" -Value $version -NoNewline
           Compress-Archive -Path $root -DestinationPath dist/opencode-rs-windows-x64.zip
           $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path dist/opencode-rs-windows-x64.zip))
           try {
             $names = @($archive.Entries | ForEach-Object FullName)
-            foreach ($required in @('opencode-rs.exe','opencode-rs-codemode-bun-worker.exe','opencode-rs-bun-fetch-worker.exe','LICENSE','LICENSE-opencode')) {
+            foreach ($required in @('opencode-rs.exe','opencode-rs-codemode-bun-worker.exe','opencode-rs-bun-fetch-worker.exe','LICENSE','LICENSE-opencode','VERSION')) {
               if (!($names -contains "opencode-rs-windows-x64/$required")) { throw "Missing $required" }
             }
           } finally { $archive.Dispose() }
