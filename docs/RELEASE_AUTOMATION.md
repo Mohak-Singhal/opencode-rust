@@ -48,8 +48,12 @@ through the production-approved chain.
 1. **npm trusted publishing** — https://www.npmjs.com/package/opencode-rs/access
    → *Trusted Publisher*: GitHub Actions, organization/user
    `Mohak-Singhal`, repository `opencode-rust`, workflow filename
-   `distribute-release.yml`, environment `npm-release`. No long-lived npm
-   token is used; provenance is enabled in the workflow.
+   `release.yml`, environment `npm-release`, with direct `npm publish`
+   allowed. The npm job runs in reusable workflows called by `release.yml`,
+   and npm validates the caller workflow identity. New trusted publishers may
+   default to stage-only; that does not authorize this workflow's direct
+   `npm publish`. No long-lived npm token is used; provenance is enabled in
+   the workflow.
 2. **Cross-repository GitHub App access** — the release workflow uses short-
    lived installation tokens. Configure `OPENCODE_RS_APP_ID` as a repository
    variable and `OPENCODE_RS_APP_PRIVATE_KEY` as a repository secret on
