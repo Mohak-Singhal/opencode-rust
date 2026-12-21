@@ -36,7 +36,7 @@ fn enable_ctrl_c() -> Result<(), String> {
                 }
                 Ok(())
             })
-            .clone();
+            .clone()
     }
     #[cfg(not(windows))]
     Ok(())
