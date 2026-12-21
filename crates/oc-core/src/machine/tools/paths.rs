@@ -68,11 +68,7 @@ pub(super) fn resolve_machine_file(
             .is_some_and(|cwd| path.starts_with(&cwd.absolute));
         let external = (!in_current).then(|| {
             let parent = path.parent().unwrap_or(Path::new("/"));
-            format!(
-                "local:{}{}*",
-                parent.display(),
-                if parent == Path::new("/") { "" } else { "/" }
-            )
+            format!("local:{}", parent.join("*").display())
         });
         return Ok(Some(MachineFile {
             machine: "local".into(),

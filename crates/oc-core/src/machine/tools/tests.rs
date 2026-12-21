@@ -258,7 +258,7 @@ fn local_machine_paths_resolve_against_home_and_session_cwd() {
         explicit.resource,
         format!("local:{}", explicit_path.display())
     );
-    let external = format!("local:{}", home.parent().unwrap().join("*").display());
+    let external = format!("local:{}", home.join("*").display());
     assert_eq!(explicit.external.as_deref(), Some(external.as_str()));
 
     let cwd_path = worktree.join("subdir");

@@ -71,7 +71,7 @@ fn last_model_follows_the_newest_assistant_message() {
 #[test]
 fn physical_directory_resolves_roots_and_nested_directories() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = oc_util::fs::canonicalize(dir.path()).unwrap();
     let nested = root.join("sub");
     std::fs::create_dir(&nested).unwrap();
     let expected_root = crate::location::canonical_directory(&root.display().to_string());
