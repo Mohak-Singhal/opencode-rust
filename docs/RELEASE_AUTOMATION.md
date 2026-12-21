@@ -78,9 +78,21 @@ through the production-approved chain.
 - The first complete production run, [GitHub Actions run 50819427103](https://github.com/Mohak-Singhal/opencode-rust/actions/runs/50819427103),
   passed end to end. CI, release build, signed manifest verification, npm
   publish, Linux/macOS npm and Bun smoke tests, Homebrew smoke, tap update,
-  website update, and the final report all succeeded. The `bump` job also
-  confirmed GitHub App authentication after setting `OPENCODE_RS_APP_ID` to
-  the configured App ID `6312202`.
+  website update, and the final report all succeeded. The `bump` job confirmed
+  GitHub App authentication with `OPENCODE_RS_APP_ID=6312202`.
+- The original [run 50670781552](https://github.com/Mohak-Singhal/opencode-rust/actions/runs/50670781552)
+  did not fail at GitHub App token creation: its bump and tag jobs succeeded.
+  The actual failure was npm `E404` on `PUT /opencode-rs`; provenance was
+  created, but npm denied publication. The trusted-publisher record had to
+  identify the caller workflow `release.yml` (not the reusable
+  `distribute-release.yml` workflow). The later successful OIDC publish
+  verified the corrected identity.
+- [Run 50805029358](https://github.com/Mohak-Singhal/opencode-rust/actions/runs/50805029358)
+  then published the npm package with provenance, but both install smoke jobs
+  hit npm registry propagation delay. PR #4 added a five-minute visibility
+  wait. Run 50819427103 resumed the existing tag and immutable npm version,
+  skipped duplicate publication, and completed the remaining distribution
+  jobs successfully.
 - The published, non-draft GitHub release is `v2.6.3-rs.3`, targeting commit
   `520c80880b9a771baa399435e7122bf920febd5b`. It contains the darwin-arm64
   and linux-x64 archives, `release-manifest.json`, `SHA256SUMS`, and
@@ -95,12 +107,17 @@ through the production-approved chain.
 - The Homebrew tap formula is at `2.6.3-rs.3` and references both release
   archives. The website's `releases/latest.json` matches the release and
   archive hashes, with `signature_verified` and all four distribution channel
-  flags true.
+  flags true. Running `scripts/release-distribution.py --version
+  2.6.3-rs.3` independently fetched the public release, verified its Ed25519
+  signature against the pinned public key, checked the manifest and archive
+  checksums, and generated matching distribution metadata.
 - To resume this exact immutable release after a partial failure, dispatch
   `release.yml` on `main` with `resume_version=2.6.3-rs.3`. The workflow
   reuses the existing commit/tag and skips already-published npm versions;
   approve the existing `production-release`, `npm-release`, and
-  `distribution-release` environment gates when prompted.
+  `distribution-release` environment gates when prompted. Each job creates a
+  fresh short-lived GitHub App token, so rerunning after a token expires
+  obtains a new token; no PAT or persistent installation token is needed.
 
 ## Remaining work beyond this release
 
