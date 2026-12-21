@@ -53,3 +53,31 @@ jobs:
         run: |
           cargo build --locked --release -p opencode-rs
           .\target\release\opencode-rs.exe --version
+      - name: Build and smoke-test native Bun workers
+        shell: pwsh
+        run: |
+          bun install --frozen-lockfile --cwd crates/oc-codemode/bun-worker
+          bun build crates/oc-codemode/bun-worker/worker.ts --compile --target=bun-windows-x64 --outfile target/release/opencode-rs-codemode-bun-worker.exe
+          bun build crates/oc-ai/src/route/bun_fetch_worker.ts --compile --target=bun-windows-x64 --outfile target/release/opencode-rs-bun-fetch-worker.exe
+          if (!(Test-Path target/release/opencode-rs-codemode-bun-worker.exe)) { throw 'Code Mode worker missing' }
+          if (!(Test-Path target/release/opencode-rs-bun-fetch-worker.exe)) { throw 'Fetch worker missing' }
+      - name: Package Windows candidate ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = 'dist/opencode-rs-windows-x64'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          Copy-Item target/release/opencode-rs.exe,target/release/opencode-rs-codemode-bun-worker.exe,target/release/opencode-rs-bun-fetch-worker.exe,LICENSE,LICENSE-opencode $root
+          Compress-Archive -Path $root -DestinationPath dist/opencode-rs-windows-x64.zip
+          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path dist/opencode-rs-windows-x64.zip))
+          try {
+            $names = @($archive.Entries | ForEach-Object FullName)
+            foreach ($required in @('opencode-rs.exe','opencode-rs-codemode-bun-worker.exe','opencode-rs-bun-fetch-worker.exe','LICENSE','LICENSE-opencode')) {
+              if (!($names -contains "opencode-rs-windows-x64/$required")) { throw "Missing $required" }
+            }
+          } finally { $archive.Dispose() }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-release-candidate-unpublished
+          path: dist/opencode-rs-windows-x64.zip
+          if-no-files-found: error
