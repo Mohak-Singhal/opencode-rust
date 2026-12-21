@@ -19,6 +19,7 @@ oc-tools = { path = "../oc-tools" }
 oc-persistent-pty = { path = "../oc-persistent-pty" }
 oc-plugin = { path = "../oc-plugin" }
 tower = { workspace = true, features = ["util"] }
+axum.workspace = true
 tokio.workspace = true
 futures.workspace = true
 serde.workspace = true
@@ -41,7 +42,6 @@ chrono-tz = { version = "0.10", features = ["case-insensitive"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-axum.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
