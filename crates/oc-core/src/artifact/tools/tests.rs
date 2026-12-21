@@ -129,6 +129,7 @@ async fn artifact_tool_directory_refuses_symlink_and_denied_read() {
         dir.path().join("site/link.txt"),
     )
     .unwrap();
+    #[cfg(unix)]
     let ctx = ctx_for(dir.path(), host() as Arc<dyn oc_tools::ToolHost>);
     #[cfg(unix)]
     let _error = source(&json!({ "directory": "site" }), &ctx)

@@ -101,10 +101,10 @@ fn config_directories_expand_home_and_keep_rotation_order() {
         vec![
             Path::new("/users/test/.claude-one")
                 .to_string_lossy()
-                .replace('/', &std::path::MAIN_SEPARATOR.to_string()),
+                .replace('/', std::path::MAIN_SEPARATOR_STR),
             Path::new("/work/claude-two")
                 .to_string_lossy()
-                .replace('/', &std::path::MAIN_SEPARATOR.to_string()),
+                .replace('/', std::path::MAIN_SEPARATOR_STR),
         ]
     );
 }
