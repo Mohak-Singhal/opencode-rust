@@ -89,7 +89,7 @@ fn completion_scripts_parse_in_their_shells() {
                 })
         {
             let root = git_bash.parent().and_then(std::path::Path::parent).unwrap();
-            shell_command = git_bash.into_os_string();
+            shell_command = git_bash.clone().into_os_string();
             cygpath_command = Some(root.join("usr").join("bin").join("cygpath.exe"));
         }
         let version = Command::new(&shell_command).arg("--version").output();
