@@ -1,7 +1,8 @@
 //! Static completion assets: every `machine update` flag from the CLI help is offered by all four shells, the
 //! subcommand appears once, root/prompt `-p` is offered, and each script parses in its own shell when available.
 
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 fn completions(shell: &str) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_opencode-rs"))
@@ -78,13 +79,22 @@ fn completion_scripts_parse_in_their_shells() {
             eprintln!("{shell} is not installed; syntax check skipped");
             continue;
         }
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join(format!("opencode-rs.{shell}"));
-        std::fs::write(&file, completions(shell)).unwrap();
-        let output = Command::new(shell)
-            .args([flag, file.to_str().unwrap()])
-            .output()
+        let mut child = Command::new(shell)
+            .arg(flag)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
             .expect("run shell syntax check");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(completions(shell).as_bytes())
+            .unwrap();
+        let output = child
+            .wait_with_output()
+            .expect("wait for shell syntax check");
         assert!(
             output.status.success(),
             "{shell} rejected its completion script: {}",
