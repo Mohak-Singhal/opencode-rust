@@ -22,7 +22,7 @@ fn enable_ctrl_c() -> Result<(), String> {
     #[cfg(windows)]
     {
         static ENABLED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
-        return ENABLED
+        ENABLED
             .get_or_init(|| {
                 use windows_sys::Win32::Foundation::GetLastError;
                 use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;

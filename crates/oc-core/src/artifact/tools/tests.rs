@@ -130,11 +130,11 @@ async fn artifact_tool_directory_refuses_symlink_and_denied_read() {
     )
     .unwrap();
     let ctx = ctx_for(dir.path(), host() as Arc<dyn oc_tools::ToolHost>);
-    let error = source(&json!({ "directory": "site" }), &ctx)
+    let _error = source(&json!({ "directory": "site" }), &ctx)
         .await
         .unwrap_err();
     #[cfg(unix)]
-    assert!(error.message.contains("symlinks"), "got: {}", error.message);
+    assert!(_error.message.contains("symlinks"), "got: {}", _error.message);
     // Denied per-file read refuses the whole publish.
     let recording = Arc::new(Recording {
         requests: StdMutex::new(Vec::new()),

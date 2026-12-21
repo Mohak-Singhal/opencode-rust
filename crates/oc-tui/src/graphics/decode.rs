@@ -175,7 +175,7 @@ fn file_url_path(uri: &str) -> Option<std::path::PathBuf> {
             .strip_prefix('/')
             .filter(|d| d.len() >= 2 && d.as_bytes()[1] == b':')
             .unwrap_or(&decoded);
-        return Some(std::path::PathBuf::from(d.replace('/', "\\")));
+        Some(std::path::PathBuf::from(d.replace('/', "\\")))
     }
     #[cfg(not(windows))]
     Some(std::path::PathBuf::from(decoded))
