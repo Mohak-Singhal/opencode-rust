@@ -75,6 +75,22 @@ through the production-approved chain.
 
 ## Verification evidence (2026-12-21)
 
+### Windows CI scope
+
+- The [Windows x86_64 workflow run 50896388571](https://github.com/Mohak-Singhal/opencode-rust/actions/runs/50896388571)
+  passed formatting, workspace Clippy with warnings denied, `cargo check`, the
+  full workspace tests, npm packaging unit tests, the release CLI `--version`
+  smoke check, both native Bun worker builds, candidate ZIP contents
+  verification, and artifact upload. It ran on `windows-latest`, which was
+  Windows Server 2025 for this run.
+- The uploaded artifact is named
+  `windows-x64-release-candidate-unpublished`. This verifies packaging and
+  artifact transport; the workflow does not publish a Windows release.
+- The workflow runs for pull requests to `main` and supports manual
+  `workflow_dispatch` reruns. It is not configured as a required branch
+  protection check. Windows ARM64, Windows Server versions other than the
+  runner image, and end-user installation on Windows are not covered.
+
 - The first complete production run, [GitHub Actions run 50819427103](https://github.com/Mohak-Singhal/opencode-rust/actions/runs/50819427103),
   passed end to end. CI, release build, signed manifest verification, npm
   publish, Linux/macOS npm and Bun smoke tests, Homebrew smoke, tap update,
