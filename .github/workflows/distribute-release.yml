@@ -105,6 +105,19 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
+          # npm accepts a publish before every registry edge can resolve the
+          # new immutable version. Wait for the exact version before installing.
+          for attempt in $(seq 1 30); do
+            if npm view "opencode-rs@$VERSION" version --json >/tmp/npm-version.json 2>/dev/null && \
+              test "$(node -p 'JSON.parse(require("fs").readFileSync("/tmp/npm-version.json", "utf8"))')" = "$VERSION"; then
+              break
+            fi
+            if [[ "$attempt" == 30 ]]; then
+              echo "opencode-rs@$VERSION did not become visible in npm within 5 minutes" >&2
+              exit 1
+            fi
+            sleep 10
+          done
           prefix="$RUNNER_TEMP/npm-prefix"
           npm install -g --prefix "$prefix" "opencode-rs@$VERSION"
           "$prefix/bin/opencode-rs" --version | tee /tmp/npm-version.txt
