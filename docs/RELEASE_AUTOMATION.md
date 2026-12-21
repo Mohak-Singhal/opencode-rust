@@ -73,24 +73,37 @@ through the production-approved chain.
    change in Settings → Environments; it is not part of routine release
    recovery. Signing-key isolation and environment secrets remain scoped.
 
-## Verification evidence (2026-12-20, local)
+## Verification evidence (2026-12-21)
 
-- `scripts/bump-version.py` tests 3/3; `release-distribution.py` verified
-  signed `v2.6.3-rs.2` and generated the tap formula (Ruby syntax OK).
-- Homebrew: `brew upgrade` rs.1 → rs.2 from the generated formula and
-  `brew test` passed on macOS ARM64 (before the tap push).
-- Bun: `bun install -g opencode-rs` blocks the postinstall by design;
-  `bun pm -g trust opencode-rs` runs it and the CLI works. Note the
-  published `2.6.3-rs.1` npm package predates the postinstall version pin
-  (HEAD fixes it: the bundle downloaded is pinned to the package version);
-  this ships with the first trusted-publishing release.
+- The first complete production run, [GitHub Actions run 50819427103](https://github.com/Mohak-Singhal/opencode-rust/actions/runs/50819427103),
+  passed end to end. CI, release build, signed manifest verification, npm
+  publish, Linux/macOS npm and Bun smoke tests, Homebrew smoke, tap update,
+  website update, and the final report all succeeded. The `bump` job also
+  confirmed GitHub App authentication after setting `OPENCODE_RS_APP_ID` to
+  the configured App ID `6312202`.
+- The published, non-draft GitHub release is `v2.6.3-rs.3`, targeting commit
+  `520c80880b9a771baa399435e7122bf920febd5b`. It contains the darwin-arm64
+  and linux-x64 archives, `release-manifest.json`, `SHA256SUMS`, and
+  `SHA256SUMS.sig`.
+- npm `opencode-rs@2.6.3-rs.3` published through GitHub Actions OIDC with
+  SLSA provenance. The package's registry shasum is
+  `4659b7c93591f88709229577a2f0c2ab46bf833e`. npm visibility can lag a
+  successful publish, so the workflow waits five minutes before smoke tests.
+  A local npm install and the GitHub Linux/macOS install smoke jobs passed.
+- Local Bun 1.4.4 install, lifecycle trust, CLI version, and worker executable
+  checks passed; the GitHub Linux/macOS Bun smoke jobs also passed.
+- The Homebrew tap formula is at `2.6.3-rs.3` and references both release
+  archives. The website's `releases/latest.json` matches the release and
+  archive hashes, with `signature_verified` and all four distribution channel
+  flags true.
+- To resume this exact immutable release after a partial failure, dispatch
+  `release.yml` on `main` with `resume_version=2.6.3-rs.3`. The workflow
+  reuses the existing commit/tag and skips already-published npm versions;
+  approve the existing `production-release`, `npm-release`, and
+  `distribution-release` environment gates when prompted.
 
-## Remaining gates
+## Remaining work beyond this release
 
-- First real run of `release.yml` (dry-run certified locally; a full
-  `dry_run=true` run on GitHub is the pre-release check).
-- Linux Homebrew install test (CI smoke is macOS for Homebrew; the Linux
-  archive SHA is verified against the signed manifest).
 - Homebrew Core: source formula in `packaging/homebrew/core/` requires a
   completed source build + `brew audit --new` and maintainer acceptance.
   Until then the supported command is
