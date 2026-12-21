@@ -74,13 +74,15 @@ fn physical_directory_resolves_roots_and_nested_directories() {
     let root = dir.path().canonicalize().unwrap();
     let nested = root.join("sub");
     std::fs::create_dir(&nested).unwrap();
+    let expected_root = crate::location::canonical_directory(&root.display().to_string());
+    let expected_nested = crate::location::canonical_directory(&nested.display().to_string());
     assert_eq!(
         physical_directory(&root.join("sub/..").display().to_string()),
-        root.display().to_string()
+        expected_root
     );
     assert_eq!(
         physical_directory(&format!("{}/sub/", root.display())),
-        nested.display().to_string()
+        expected_nested
     );
     assert_eq!(relative(&root, &root), "");
     assert_eq!(relative(&root, &nested), "sub");
