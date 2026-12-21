@@ -78,9 +78,25 @@ fn completion_scripts_parse_in_their_shells() {
             eprintln!("{shell} is not installed; syntax check skipped");
             continue;
         }
-        let script = completions(shell);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(format!("opencode-rs.{shell}"));
+        std::fs::write(&file, completions(shell)).unwrap();
+        let file_arg = if cfg!(windows) && shell == "bash" {
+            let output = Command::new("cygpath")
+                .args(["-u", file.to_str().unwrap()])
+                .output()
+                .expect("convert completion path for Git Bash");
+            assert!(
+                output.status.success(),
+                "cygpath could not convert completion path: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        } else {
+            file.to_str().unwrap().to_owned()
+        };
         let output = Command::new(shell)
-            .args([flag, "-c", &script])
+            .args([flag, &file_arg])
             .output()
             .expect("run shell syntax check");
         assert!(
