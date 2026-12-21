@@ -10,11 +10,12 @@ gh workflow run release.yml -f bump=patch
 
 Pipeline: version bump (`scripts/bump-version.py`) → full CI at the exact
 bump commit (reusable `ci.yml`) → immutable tag → protected production
-build/sign/publish (`release-production.yml`, **the single approval**) →
-distribution (`distribute-release.yml`): npm trusted publishing → isolated
-install smoke tests (npm + Bun on Linux/macOS, Homebrew on macOS) →
-Homebrew tap formula + website `releases/latest.json` (only after smoke
-passes). The website homepage fetches `releases/latest.json` and only
+build/sign/publish (`release-production.yml`, protected by
+`production-release`) → distribution (`distribute-release.yml`): npm trusted
+publishing (`npm-release`) → isolated install smoke tests (npm + Bun on
+Linux/macOS, Homebrew on macOS) → Homebrew tap formula + website
+`releases/latest.json` (both use `distribution-release`, and only update after
+smoke passes). The website homepage fetches `releases/latest.json` and only
 advertises channels whose `channels_verified` flag is true.
 
 Routine `bump=patch` increments only the port revision (`2.6.3-rs.2` →
@@ -49,30 +50,24 @@ through the production-approved chain.
    `Mohak-Singhal`, repository `opencode-rust`, workflow filename
    `distribute-release.yml`, environment `npm-release`. No long-lived npm
    token is used; provenance is enabled in the workflow.
-2. **Distribution credentials** — the tap (`Mohak-Singhal/homebrew-tap`,
-   personal account) and the website (`opencode-rs/opencode-rs.github.io`,
-   organization) sit in different ownership boundaries, so two scoped
-   credentials may be required:
-   - `TAP_REPO_TOKEN`: fine-grained PAT (https://github.com/settings/personal-access-tokens/new),
-     Contents read/write on `Mohak-Singhal/homebrew-tap` only.
-   - `WEBSITE_REPO_TOKEN`: token/App installation with Contents
-     read/write on `opencode-rs/opencode-rs.github.io` only (organization
-     policy may require an org GitHub App instead of a personal PAT).
-   Store both in the `distribution-release` environment
-   (https://github.com/Mohak-Singhal/opencode-rust/settings/environments).
-   A single `DISTRIBUTION_REPO_TOKEN` covering both repositories also
-   works if GitHub permits it; the workflow falls back to it.
+2. **Cross-repository GitHub App access** — the release workflow uses short-
+   lived installation tokens. Configure `OPENCODE_RS_APP_ID` as a repository
+   variable and `OPENCODE_RS_APP_PRIVATE_KEY` as a repository secret on
+   `Mohak-Singhal/opencode-rust`. Install the app separately on
+   `Mohak-Singhal/opencode-rust`, `Mohak-Singhal/homebrew-tap`, and
+   `opencode-rs/opencode-rs.github.io`, granting only the Contents access
+   needed to commit the source version bump, formula, and website metadata.
+   The tap and website jobs request separate repository-scoped tokens for
+   their respective owners. No personal access token or long-lived
+   distribution token is used.
 3. Environments `production-release`, `npm-release`, and
-   `distribution-release` (branch policy: main only) already exist.
-   **Current state: all three still require reviewers** (removing them is
-   a UI-only change; the REST API cannot edit protection rules). Target
-   state is a single approval at `production-release`: distribution is
-   `workflow_call`-only, reachable solely through the production-approved
-   chain, so downstream reviewers are redundant once removed in
-   Settings → Environments → `npm-release` / `distribution-release` →
-   remove *Required reviewers*. Until then a release needs up to three
-   approvals (production, npm, distribution) — safe, just slower.
-   Signing-key isolation and per-environment secrets are unaffected.
+   `distribution-release` (branch policy: main only) already exist. Each
+   currently requires its configured reviewer. Preserve these approval gates:
+   signing/publication waits at `production-release`, npm publication waits
+   at `npm-release`, and tap/website writes wait at `distribution-release`.
+   Removing or changing a reviewer is an owner-controlled security-policy
+   change in Settings → Environments; it is not part of routine release
+   recovery. Signing-key isolation and environment secrets remain scoped.
 
 ## Verification evidence (2026-12-20, local)
 
