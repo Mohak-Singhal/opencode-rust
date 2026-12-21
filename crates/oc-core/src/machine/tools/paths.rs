@@ -125,13 +125,17 @@ pub(super) fn resolve_machine_file(
                 || absolute.starts_with(&format!("{}/", cwd.absolute.trim_end_matches('/')))
         });
     let external = (!in_current).then(|| {
+        let parent = absolute
+            .rsplit_once('/')
+            .map(|(parent, _)| parent)
+            .unwrap_or("");
         format!(
-            "{machine}:{}",
-            Path::new(&absolute)
-                .parent()
-                .unwrap_or(Path::new("/"))
-                .join("*")
-                .display()
+            "{machine}:{}*",
+            if parent.is_empty() {
+                "/".to_string()
+            } else {
+                format!("{parent}/")
+            }
         )
     });
     Ok(Some(MachineFile {
