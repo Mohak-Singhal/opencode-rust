@@ -44,3 +44,12 @@ jobs:
         run: cargo check --locked -p opencode-rs
       - name: Workspace tests
         run: cargo test --locked --workspace
+      - name: npm packaging unit tests on Windows
+        shell: pwsh
+        run: |
+          node --test packaging/npm/test
+      - name: Windows CLI smoke test
+        shell: pwsh
+        run: |
+          cargo build --locked --release -p opencode-rs
+          .\target\release\opencode-rs.exe --version

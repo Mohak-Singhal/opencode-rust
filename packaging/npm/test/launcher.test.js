@@ -7,7 +7,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const launcher = path.join(__dirname, '..', 'bin', 'opencode-rs.js');
 const nativeDir = path.join(__dirname, '..', 'native');
-test('npm launcher runs verified bundle and propagates manager marker', () => {
+test('npm launcher runs verified bundle and propagates manager marker', {skip: process.platform === 'win32' ? 'Unix shell fixture is not a Windows executable' : false}, () => {
  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-rs-launcher-'));
  try {
   const binary = path.join(nativeDir, 'current/opencode-rs');
