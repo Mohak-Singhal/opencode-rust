@@ -109,7 +109,7 @@ fn opencode_rs(server: &str, args: &[&str]) -> Output {
 }
 
 fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
+    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
 }
 
 fn health(path: &str) -> bool {
