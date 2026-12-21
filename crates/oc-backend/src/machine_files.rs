@@ -79,7 +79,15 @@ pub async fn locate(
                 format!("Workspace {} not found", environment),
             ));
         }
-        (workspaces.driver_for(&environment), None, false)
+        // Workspace drivers can expose Windows paths even when the environment is a
+        // workspace ID rather than a registered machine. Select path syntax from
+        // the explicit drive prefix; do not accept UNC/device paths.
+        let bytes = written.as_bytes();
+        let windows_path = bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/');
+        (workspaces.driver_for(&environment), None, windows_path)
     } else {
         let machine = machines.get(&environment).map_err(|_| {
             machine_not_found(&environment, format!("Machine {} not found", environment))
