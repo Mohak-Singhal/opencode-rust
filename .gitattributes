@@ -1,6 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
-# Included prompt templates must have stable LF bytes across Windows/macOS/Linux.
-assets/prompt/**/*.txt text eol=lf
+# Embedded prompts and text fixtures must have stable LF bytes across platforms.
+*.txt text eol=lf
 # PDF fixtures are compared byte for byte (Pdf.needsPassword tests).
 crates/oc-util/testdata/pdf/*.pdf binary
