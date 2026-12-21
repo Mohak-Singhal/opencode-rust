@@ -375,7 +375,12 @@ fn locate_worker() -> Result<(PathBuf, OsString), ExecResult> {
             std::env::current_exe()
                 .ok()
                 .and_then(|executable| executable.parent().map(Path::to_path_buf))
-                .map(|parent| parent.join("opencode-rs-codemode-bun-worker"))
+                .map(|parent| {
+                    parent.join(format!(
+                        "opencode-rs-codemode-bun-worker{}",
+                        std::env::consts::EXE_SUFFIX
+                    ))
+                })
                 .filter(|path| path.is_file())
         })
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bun-worker/worker.ts"));
