@@ -30,7 +30,8 @@
   },
   "os": [
     "darwin",
-    "linux"
+    "linux",
+    "win32"
   ],
   "homepage": "https://opencode-rs.github.io/",
   "bugs": {
