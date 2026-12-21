@@ -322,14 +322,13 @@ fn record_exit(active: &Active, status: Option<std::process::ExitStatus>) -> She
             .unwrap_or((ShellStatus::Exited, crate::util::now_ms()));
         (info.status, info.time.completed) = (ended, Some(completed));
         if let Some(status) = status {
-            match status.code() {
-                Some(code) => info.exit = Some(code as i64),
-                None => {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::process::ExitStatusExt;
-                        info.signal = status.signal().map(signal_name);
-                    }
+            if let Some(code) = status.code() {
+                info.exit = Some(code as i64);
+            } else {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::ExitStatusExt;
+                    info.signal = status.signal().map(signal_name);
                 }
             }
         }
