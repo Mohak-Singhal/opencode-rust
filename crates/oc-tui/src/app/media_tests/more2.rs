@@ -12,7 +12,8 @@ async fn reply_named_video_resolves_to_gallery() {
     std::fs::create_dir_all(work.join("out")).unwrap();
     // Use the same ordinary path form that session locations expose on Windows.
     let work = oc_util::fs::canonicalize(work).unwrap();
-    std::fs::write(work.join("out/clip.mp4"), b"fake-video").unwrap();
+    let clip = work.join("out").join("clip.mp4");
+    std::fs::write(&clip, b"fake-video").unwrap();
     let sid = "ses_reply_media".to_string();
     a.store.remember(crate::api::types::SessionInfo {
         id: sid.clone(),
@@ -32,8 +33,8 @@ async fn reply_named_video_resolves_to_gallery() {
     a.store.messages.insert(sid.clone(), vec![reply]);
 
     a.ensure_reply_checks(&sid);
-    let clip = work.join("out/clip.mp4").display().to_string();
-    let missing = work.join("out/missing.mp4").display().to_string();
+    let clip = clip.display().to_string();
+    let missing = work.join("out").join("missing.mp4").display().to_string();
     drive_until(&mut a, &mut rx, 5000, |app| {
         app.reply_checks.contains_key(&clip)
     })
