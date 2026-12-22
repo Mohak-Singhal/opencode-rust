@@ -13,7 +13,7 @@ bump commit (reusable `ci.yml`) → immutable tag → protected production
 build/sign/publish (`release-production.yml`, protected by
 `production-release`) → distribution (`distribute-release.yml`): npm trusted
 publishing (`npm-release`) → isolated install smoke tests (npm + Bun on
-Linux/macOS, Homebrew on macOS) → Homebrew tap formula + website
+Windows x64, Linux x64 and macOS ARM64; Homebrew on macOS) → Homebrew tap formula + website
 `releases/latest.json` (both use `distribution-release`, and only update after
 smoke passes). The website homepage fetches `releases/latest.json` and only
 advertises channels whose `channels_verified` flag is true.
