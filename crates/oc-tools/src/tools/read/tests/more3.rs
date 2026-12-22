@@ -233,7 +233,7 @@ fn gifs_and_pdfs_are_media() {
     assert_eq!(
         to_model_content("document.pdf", None, &out)[0],
         ToolContent::Text {
-            text: "PDF read successfully".into()
+            text: "PDF read successfully: document.pdf [application/pdf]".into()
         }
     );
     // A directory page lists names only.

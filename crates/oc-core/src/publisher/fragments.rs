@@ -110,6 +110,8 @@ impl Publisher {
             spawn
         };
         if spawn {
+            // Publish the leading chunk immediately, then batch subsequent chunks (#72486).
+            self.publish_delta(k, id)?;
             let this = self.clone();
             let id = id.to_string();
             tokio::spawn(async move {

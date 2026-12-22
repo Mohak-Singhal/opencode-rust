@@ -202,7 +202,7 @@ pub fn to_model_content(path: &str, offset: Option<i64>, output: &ReadOutput) ->
     match output {
         ReadOutput::Media { mime, bytes, .. } => vec![
             ToolContent::Text {
-                text: format!("{} read successfully", media_kind(mime)),
+                text: format!("{} read successfully: {path} [{mime}]", media_kind(mime)),
             },
             ToolContent::File {
                 uri: format!(

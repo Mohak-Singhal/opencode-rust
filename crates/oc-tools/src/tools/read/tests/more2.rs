@@ -130,7 +130,7 @@ fn binary_and_media() {
     assert_eq!(
         content[0],
         ToolContent::Text {
-            text: "Image read successfully".into()
+            text: "Image read successfully: i.png [image/png]".into()
         }
     );
     assert!(

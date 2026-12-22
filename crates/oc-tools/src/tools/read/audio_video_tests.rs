@@ -20,7 +20,7 @@ fn reads_audio_and_video_as_media() {
         to_model_content("clip.m4a", None, &out),
         vec![
             ToolContent::Text {
-                text: "Audio read successfully".into()
+                text: "Audio read successfully: clip.m4a [audio/mp4]".into()
             },
             ToolContent::File {
                 uri: format!(
@@ -40,7 +40,7 @@ fn reads_audio_and_video_as_media() {
     assert_eq!(
         to_model_content("clip.webm", None, &out)[0],
         ToolContent::Text {
-            text: "Video read successfully".into()
+            text: "Video read successfully: clip.webm [video/webm]".into()
         }
     );
 }
