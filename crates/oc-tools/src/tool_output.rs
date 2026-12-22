@@ -61,16 +61,7 @@ pub fn truncate(result: ToolResult, max_lines: usize, max_bytes: usize, data: &P
         };
     }
 
-    // Cut once, at the line or byte limit, whichever comes first, so a line too long for the space left shows its
-    // start. The preview never ends on a line break.
-    let end = after_lines(&text, max_lines).min(byte_boundary(&text, max_bytes));
-    let shown_end = if text[..end].ends_with("\r\n") {
-        end - 2
-    } else if text[..end].ends_with('\n') {
-        end - 1
-    } else {
-        end
-    };
+    let bytes = text.as_bytes();
     let dir = directory(data);
     let file = dir.join(file_name());
     let failure = match std::fs::create_dir_all(&dir) {
@@ -82,65 +73,43 @@ pub fn truncate(result: ToolResult, max_lines: usize, max_bytes: usize, data: &P
     if let Some(failure) = &failure {
         tracing::warn!(file = %file.display(), cause = %failure, "failed to save full tool output");
     }
-    // Counted before the final line break is stripped, so a blank last line still counts.
-    let shown_lines = count_lines(&text[..end]);
-    let rest = &text[shown_end..];
-    let last_line_cut = shown_lines > 0
-        && shown_end < text.len()
-        && !rest.starts_with('\n')
-        && !rest.starts_with("\r\n");
-    let range = if shown_lines == 0 {
-        "0 lines".to_string()
-    } else {
-        format!("lines 1-{shown_lines}")
-    };
     let saved = match &failure {
         None => format!("full output saved to {}", file.to_string_lossy()),
         Some(failure) => format!("full output could not be saved: {failure}"),
     };
-    let marker = format!(
-        "[showing {range} of {total_lines}{}; {saved}]",
-        if last_line_cut {
-            " (last line cut)"
-        } else {
-            ""
+    let ends = keep_ends(bytes, bytes, 0, bytes.len(), max_bytes, Some(max_lines));
+    let note = cut_note(&ends, Some(total_lines), &saved);
+    let start_text = String::from_utf8_lossy(ends.start);
+    let end_text = String::from_utf8_lossy(ends.end);
+    let shown = [start_text.as_ref(), note.as_str(), end_text.as_ref()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .map(strip_trailing_eol)
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    // The text parts become one, where the first was; files keep their places.
+    let first = result
+        .content
+        .iter()
+        .position(|item| matches!(item, ToolContent::Text { .. }));
+    let bounded: Vec<ToolContent> = match first {
+        None => {
+            let mut content = result.content;
+            content.push(ToolContent::Text { text: shown });
+            content
         }
-    );
-
-    let mut bounded: Vec<ToolContent> = Vec::new();
-    let mut remaining = shown_end;
-    let mut separator = false;
-    let mut marked = false;
-    for item in &result.content {
-        let ToolContent::Text { text } = item else {
-            bounded.push(item.clone());
-            continue;
-        };
-        if separator && remaining > 0 {
-            remaining -= 1;
-        }
-        separator = !text.is_empty() && !text.ends_with('\n');
-        if !marked && remaining >= text.len() {
-            bounded.push(item.clone());
-            remaining -= text.len();
-            continue;
-        }
-        if remaining > 0 {
-            bounded.push(ToolContent::Text {
-                text: text[..remaining].to_string(),
-            });
-        }
-        if !marked {
-            bounded.push(ToolContent::Text {
-                text: marker.clone(),
-            });
-        }
-        remaining = 0;
-        marked = true;
-    }
-    if !marked {
-        bounded.push(ToolContent::Text { text: marker });
-    }
+        Some(first_idx) => result
+            .content
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, item)| match item {
+                ToolContent::Text { .. } => (index == first_idx).then(|| ToolContent::Text {
+                    text: shown.clone(),
+                }),
+                other => Some(other),
+            })
+            .collect(),
+    };
     let mut metadata = result.metadata.clone().unwrap_or_default();
     metadata.insert("truncated".into(), Value::Bool(true));
     if failure.is_none() {
@@ -156,6 +125,227 @@ pub fn truncate(result: ToolResult, max_lines: usize, max_bytes: usize, data: &P
     }
 }
 
+fn strip_trailing_eol(part: &str) -> &str {
+    part.strip_suffix("\r\n")
+        .or_else(|| part.strip_suffix('\n'))
+        .unwrap_or(part)
+}
+
+/// Kept start and end slices of an oversized output (`ToolOutput.keepEnds`).
+pub struct KeptEnds<'a> {
+    pub start: &'a [u8],
+    pub end: &'a [u8],
+    pub end_cuts_line: bool,
+    pub cut: usize,
+}
+
+/// Find a UTF-8 character crossing `cut`. A valid prefix at a live EOF has `end: None`.
+pub fn split_character(bytes: &[u8], cut: usize, running: bool) -> Option<(usize, Option<usize>)> {
+    let lower = cut.saturating_sub(3);
+    for start in (lower..cut).rev() {
+        let lead = bytes[start];
+        if (lead & 0xc0) == 0x80 {
+            continue;
+        }
+        if !(0xc2..=0xf4).contains(&lead) {
+            return None;
+        }
+        let width = if lead < 0xe0 {
+            2
+        } else if lead < 0xf0 {
+            3
+        } else {
+            4
+        };
+        let end = start + width;
+        if end <= cut {
+            return None;
+        }
+        if end <= bytes.len() {
+            return std::str::from_utf8(&bytes[start..end])
+                .is_ok()
+                .then_some((start, Some(end)));
+        }
+        if running {
+            // Incomplete prefix is valid if no invalid byte has been seen yet.
+            let prefix = &bytes[start..];
+            if let Err(err) = std::str::from_utf8(prefix)
+                && err.error_len().is_none()
+            {
+                return Some((start, None));
+            }
+        }
+        return None;
+    }
+    None
+}
+
+/// Human-readable byte size (`ToolOutput.formatSize`).
+pub fn format_size(bytes: usize) -> String {
+    let kb = bytes as f64 / 1024.0;
+    if kb < 1.0 {
+        return if bytes == 1 {
+            "1 byte".to_string()
+        } else {
+            format!("{bytes} bytes")
+        };
+    }
+    if kb > 1024.0 {
+        let mb = kb / 1024.0;
+        let tie = (mb * 4.0).fract() == 0.0 && (mb * 2.0).fract() != 0.0;
+        if tie {
+            format!("{:.1} MB", (mb * 10.0).ceil() / 10.0)
+        } else {
+            format!("{mb:.1} MB")
+        }
+    } else {
+        format!("{} KB", (kb + 0.5).floor())
+    }
+}
+
+/// The start and end of an output too long for the limits, each up to half of both.
+pub fn keep_ends<'a>(
+    head: &'a [u8],
+    tail: &'a [u8],
+    tail_from: usize,
+    size: usize,
+    max_bytes: usize,
+    max_lines: Option<usize>,
+) -> KeptEnds<'a> {
+    let head_size = size.min(max_bytes.div_ceil(2));
+    let tail_start = size.saturating_sub(max_bytes / 2);
+    let start_bound = start_end(
+        head,
+        head_size,
+        max_lines.map(|m| m.div_ceil(2)),
+        head_size == size,
+        tail_start,
+    );
+    let start = &head[..start_bound];
+    let from = end_start(
+        tail,
+        tail_start.saturating_sub(tail_from),
+        max_lines.map(|m| m / 2),
+    );
+    let end = &tail[from..];
+    let end_cuts_line = !end.is_empty() && tail_from + from > 0 && tail[from - 1] != b'\n';
+    KeptEnds {
+        start,
+        end,
+        end_cuts_line,
+        cut: size.saturating_sub(start.len() + end.len()),
+    }
+}
+
+/// `"[lines 1001-2000 of 3000 cut (10 KB); ...]"`, or `"part of ..."` when a cut falls inside a line.
+pub fn cut_note(ends: &KeptEnds<'_>, total: Option<usize>, saved: &str) -> String {
+    let size = format_size(ends.cut);
+    let Some(total) = total else {
+        return format!("[{size} cut; {saved}]");
+    };
+    let first = newlines_in(ends.start) + 1;
+    let end_lines =
+        newlines_in(ends.end) + usize::from(!ends.end.is_empty() && ends.end.last() != Some(&b'\n'));
+    let last = total.saturating_sub(end_lines) + usize::from(ends.end_cuts_line);
+    let partly = (!ends.start.is_empty() && ends.start.last() != Some(&b'\n')) || ends.end_cuts_line;
+    let range = if first == last {
+        format!("line {first}")
+    } else {
+        format!("lines {first}-{last}")
+    };
+    let prefix = if partly { "part of " } else { "" };
+    format!("[{prefix}{range} of {total} cut ({size}); {saved}]")
+}
+
+pub fn newlines_in(bytes: &[u8]) -> usize {
+    bytes.iter().filter(|&&b| b == b'\n').count()
+}
+
+fn start_end(
+    bytes: &[u8],
+    limit: usize,
+    count: Option<usize>,
+    whole: bool,
+    tail_start: usize,
+) -> usize {
+    let bound = limit.min(bytes.len());
+    if bound == 0 {
+        return 0;
+    }
+    if let Some(count) = count {
+        let mut end = 0;
+        for _ in 0..count {
+            match bytes[end..].iter().position(|&b| b == b'\n') {
+                Some(rel) if end + rel < bound => end += rel + 1,
+                _ => return snap_start(bytes, bound, whole, tail_start),
+            }
+        }
+        return end;
+    }
+    snap_start(bytes, bound, whole, tail_start)
+}
+
+fn snap_start(bytes: &[u8], bound: usize, whole: bool, tail_start: usize) -> usize {
+    if whole {
+        return bound;
+    }
+    if bytes.get(bound) == Some(&b'\n') && bound + 1 < tail_start {
+        return bound + 1;
+    }
+    let line_end = bytes[..bound]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |i| i + 1);
+    if line_end * 2 > bound {
+        return line_end;
+    }
+    if bound > 0 && bytes[bound - 1] == b'\r' && bytes.get(bound) == Some(&b'\n') {
+        return bound - 1;
+    }
+    split_character(bytes, bound, false)
+        .map(|(start, _)| start)
+        .unwrap_or(bound)
+}
+
+fn end_start(bytes: &[u8], from: usize, count: Option<usize>) -> usize {
+    let min_from = from.min(bytes.len());
+    if count == Some(0) || min_from >= bytes.len() {
+        return bytes.len();
+    }
+    if let Some(count) = count {
+        let mut start = bytes.len() - usize::from(bytes.last() == Some(&b'\n'));
+        for _ in 0..count {
+            let previous = if start > 0 {
+                bytes[..start].iter().rposition(|&b| b == b'\n')
+            } else {
+                None
+            };
+            match previous {
+                Some(pos) if pos + 1 >= min_from => start = pos,
+                None if min_from == 0 => return 0,
+                _ => return snap_end(bytes, min_from),
+            }
+        }
+        return start + 1;
+    }
+    snap_end(bytes, min_from)
+}
+
+fn snap_end(bytes: &[u8], min_from: usize) -> usize {
+    if min_from == 0 || bytes[min_from - 1] == b'\n' {
+        return min_from;
+    }
+    if let Some(rel) = bytes[min_from..].iter().position(|&b| b == b'\n') {
+        let line_start = min_from + rel + 1;
+        if line_start < bytes.len() && (line_start - min_from) * 2 < bytes.len() - min_from {
+            return line_start;
+        }
+    }
+    split_character(bytes, min_from, false)
+        .and_then(|(_, end)| end)
+        .unwrap_or(min_from)
+}
+
 /// How many lines `text` has, not counting an empty one after a final line break.
 fn count_lines(text: &str) -> usize {
     if text.is_empty() {
@@ -163,56 +353,6 @@ fn count_lines(text: &str) -> usize {
     }
     let breaks = text.matches('\n').count();
     1 + breaks - usize::from(text.ends_with('\n'))
-}
-
-/// Where the line after the first `count` lines starts, or the end of `text`.
-fn after_lines(text: &str, count: usize) -> usize {
-    let mut index = 0;
-    for _ in 0..count {
-        match text[index..].find('\n') {
-            None => return text.len(),
-            Some(next) => index += next + 1,
-        }
-    }
-    index
-}
-
-/// The longest start of `text` that fits in `budget` UTF-8 bytes without splitting a character, emoji included.
-fn byte_boundary(text: &str, budget: usize) -> usize {
-    if budget >= text.len() {
-        return text.len();
-    }
-    let mut index = budget;
-    while !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    if index == 0 {
-        return 0;
-    }
-    let bytes = text.as_bytes();
-    let (before, after) = (bytes[index - 1], bytes[index]);
-    // Two ASCII characters always have a boundary between them, except the two halves of \r\n.
-    if before < 0x80 && after < 0x80 {
-        return if before == b'\r' && after == b'\n' {
-            index - 1
-        } else {
-            index
-        };
-    }
-    // Otherwise back off to the start of the grapheme the cut is in. A line break always ends one, so segmenting from
-    // the start of the line keeps flag pairs and long emoji sequences exact; one code point past the cut gives the
-    // context.
-    use unicode_segmentation::UnicodeSegmentation;
-    let start = text[..index].rfind('\n').map_or(0, |i| i + 1);
-    let next = text[index..].chars().next().map_or(0, char::len_utf8);
-    let mut cluster = index;
-    for (offset, _) in text[start..index + next].grapheme_indices(true) {
-        if start + offset > index {
-            break;
-        }
-        cluster = start + offset;
-    }
-    cluster
 }
 
 /// Node's text for a failed `fs` call: `<CODE>: <description>, <syscall> '<path>'`.
@@ -304,14 +444,6 @@ mod tests {
         }
     }
 
-    fn texts(parts: &[&str]) -> ToolResult {
-        ToolResult {
-            output: None,
-            content: parts.iter().map(|t| text(t)).collect(),
-            metadata: None,
-        }
-    }
-
     fn marker(result: &ToolResult) -> String {
         match result.content.last() {
             Some(ToolContent::Text { text }) => text.clone(),
@@ -332,12 +464,12 @@ mod tests {
     }
 
     #[test]
-    fn writes_oversized_text_and_returns_a_bounded_preview() {
+    fn writes_oversized_text_and_keeps_both_ends() {
         let dir = tempfile::tempdir().unwrap();
         let output = serde_json::json!({ "items": [1, 2, 3] });
         let input = ToolResult {
             output: Some(output.clone()),
-            ..ToolResult::text("one\ntwo\nthree")
+            ..ToolResult::text("one\ntwo\nthree\nfour")
         };
         let result = truncate(input, 2, 1_000, dir.path());
         assert_eq!(result.output, Some(output));
@@ -346,22 +478,15 @@ mod tests {
             result.metadata.as_ref().unwrap().get("truncated"),
             Some(&Value::Bool(true))
         );
-        assert!(
-            Path::new(&path)
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("tool_")
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "one\ntwo\nthree\nfour"
         );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntwo\nthree");
         assert_eq!(
             result.content,
-            vec![
-                text("one\ntwo"),
-                text(&format!(
-                    "[showing lines 1-2 of 3; full output saved to {path}]"
-                ))
-            ]
+            vec![text(&format!(
+                "one\n\n[lines 2-3 of 4 cut (10 bytes); full output saved to {path}]\n\nfour"
+            ))]
         );
     }
 
@@ -374,143 +499,48 @@ mod tests {
             result.metadata,
             Some(meta(vec![("truncated", Value::Bool(true))]))
         );
-        assert_eq!(result.content[0], text("one\ntwo"));
-        let re = regex::Regex::new(
-            r"^\[showing lines 1-2 of 3; full output could not be saved: E[A-Z]+: [^\n]+\]$",
-        )
-        .unwrap();
-        assert!(re.is_match(&marker(&result)), "{}", marker(&result));
-        assert_eq!(
-            marker(&result),
-            format!(
-                "[showing lines 1-2 of 3; full output could not be saved: EEXIST: file already exists, mkdir '{}']",
-                dir.path().join(DIRECTORY).display()
-            )
+        let expected = format!(
+            "one\n\n[line 2 of 3 cut (4 bytes); full output could not be saved: EEXIST: file already exists, mkdir '{}']\n\nthree",
+            dir.path().join(DIRECTORY).display()
         );
+        assert_eq!(result.content, vec![text(&expected)]);
     }
 
     #[test]
-    fn cuts_at_the_byte_limit_inside_a_line_when_it_falls_there() {
-        let dir = tempfile::tempdir().unwrap();
-        let result = truncate(ToolResult::text("one\ntwo"), 100, 5, dir.path());
-        assert_eq!(result.content[0], text("one\nt"));
-        assert!(
-            marker(&result)
-                .starts_with("[showing lines 1-2 of 2 (last line cut); full output saved to ")
-        );
-    }
-
-    #[test]
-    fn shows_the_start_of_a_single_line_longer_than_the_byte_limit() {
+    fn cuts_inside_a_single_line_and_keeps_both_ends() {
         let dir = tempfile::tempdir().unwrap();
         let line = serde_json::json!({ "items": (0..50).collect::<Vec<_>>() }).to_string();
-        let result = truncate(ToolResult::text(line.clone()), 100, 20, dir.path());
-        assert_eq!(result.content.len(), 2);
-        assert_eq!(result.content[0], text(&line[..20]));
-        assert!(
-            marker(&result)
-                .starts_with("[showing lines 1-1 of 1 (last line cut); full output saved to ")
-        );
-    }
-
-    #[test]
-    fn never_splits_a_character_or_an_emoji_at_the_cut() {
-        let dir = tempfile::tempdir().unwrap();
-        let family = "👨‍👩‍👧‍👦";
-        let cases = [
-            ("ab✓✓✓".to_string(), "ab✓"),
-            (format!("ab{family}cd"), "ab"),
-            ("ab👍🏽cd".to_string(), "ab"),
-            ("ab🇯🇵cd".to_string(), "ab"),
-            ("ab𝒳𝒳".to_string(), "ab𝒳"),
-        ];
-        for (input, shown) in cases {
-            let result = truncate(ToolResult::text(input), 100, 7, dir.path());
-            assert_eq!(result.content[0], text(shown));
-        }
-    }
-
-    #[test]
-    fn keeps_flags_and_long_clusters_whole_however_long_the_text_before_them() {
-        let dir = tempfile::tempdir().unwrap();
-        let flags = truncate(
-            ToolResult::text(format!("a{}", "🇯🇵".repeat(40))),
-            100,
-            165,
-            dir.path(),
-        );
-        assert_eq!(flags.content[0], text(&format!("a{}", "🇯🇵".repeat(20))));
-        let cluster = format!("👍{}", "🏽\u{0301}".repeat(60));
-        let long = truncate(
-            ToolResult::text(format!("ab{cluster}z")),
-            100,
-            165,
-            dir.path(),
-        );
-        assert_eq!(long.content[0], text("ab"));
-    }
-
-    #[test]
-    fn cuts_inside_a_later_text_part_and_leaves_out_the_parts_after_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let inside = truncate(texts(&["", "abc", "defgh", ""]), 100, 6, dir.path());
-        assert_eq!(&inside.content[..3], &[text(""), text("abc"), text("de")]);
-        assert_eq!(inside.content.len(), 4);
-        assert!(marker(&inside).starts_with("[showing lines 1-2 of 2 (last line cut);"));
-        let between = truncate(texts(&["abcde", "fgh"]), 100, 6, dir.path());
-        assert_eq!(between.content[0], text("abcde"));
-        assert_eq!(between.content.len(), 2);
-        assert!(marker(&between).starts_with("[showing lines 1-1 of 2;"));
-    }
-
-    #[test]
-    fn ends_a_line_cut_before_its_line_break() {
-        let dir = tempfile::tempdir().unwrap();
-        let crlf = truncate(
-            ToolResult::text("one\r\ntwo\r\nthree"),
-            1,
-            1_000,
-            dir.path(),
-        );
-        assert_eq!(crlf.content[0], text("one"));
-        assert_eq!(crlf.content.len(), 2);
-        assert!(marker(&crlf).starts_with("[showing lines 1-1 of 3;"));
-        let blank = truncate(ToolResult::text("\nfoo\nbar"), 1, 1_000, dir.path());
-        assert_eq!(blank.content.len(), 1);
-        assert!(marker(&blank).starts_with("[showing lines 1-1 of 3;"));
-    }
-
-    #[test]
-    fn counts_a_blank_last_line_of_the_preview() {
-        let dir = tempfile::tempdir().unwrap();
-        let result = truncate(ToolResult::text("a\n\n\nb"), 2, 1_000, dir.path());
-        assert_eq!(result.content[0], text("a\n"));
-        assert!(marker(&result).starts_with("[showing lines 1-2 of 4;"));
-    }
-
-    #[test]
-    fn shows_nothing_under_a_zero_line_limit() {
-        let dir = tempfile::tempdir().unwrap();
-        let result = truncate(ToolResult::text("secret"), 0, 1_000, dir.path());
+        let result = truncate(ToolResult::text(line.clone()), 100, 40, dir.path());
         assert_eq!(result.content.len(), 1);
-        assert!(marker(&result).starts_with("[showing 0 lines of 1;"));
+        let body = marker(&result);
+        assert!(body.starts_with(&line[..20]), "body={body}");
+        assert!(body.ends_with(&line[line.len() - 20..]), "body={body}");
+        assert!(body.contains("[part of line 1 of 1 cut ("), "body={body}");
     }
 
     #[test]
-    fn joins_text_parts_with_a_line_break_only_where_one_is_missing() {
+    fn never_splits_a_multibyte_utf8_character() {
         let dir = tempfile::tempdir().unwrap();
-        let result = truncate(texts(&["one\n", "two", "three"]), 2, 1_000, dir.path());
-        assert_eq!(
-            std::fs::read_to_string(path_of(&result)).unwrap(),
-            "one\ntwo\nthree"
-        );
-        assert_eq!(&result.content[..2], &[text("one\n"), text("two")]);
-        assert_eq!(result.content.len(), 3);
-        assert!(marker(&result).starts_with("[showing lines 1-2 of 3;"));
+        let input = format!("a{}z", "✓".repeat(20));
+        let result = truncate(ToolResult::text(input), 100, 14, dir.path());
+        let body = marker(&result);
+        assert!(body.contains("cut ("), "body={body}");
+        let bytes = "ab✓".as_bytes();
+        assert_eq!(split_character(bytes, 3, false), Some((2, Some(5))));
+        assert_eq!(split_character(bytes, 2, false), None);
     }
 
     #[test]
-    fn preserves_mixed_content_ordering() {
+    fn formats_sizes_like_upstream() {
+        assert_eq!(format_size(1), "1 byte");
+        assert_eq!(format_size(42), "42 bytes");
+        assert_eq!(format_size(1024), "1 KB");
+        assert_eq!(format_size(50 * 1024), "50 KB");
+        assert_eq!(format_size(2 * 1024 * 1024), "2.0 MB");
+    }
+
+    #[test]
+    fn preserves_mixed_content_ordering_with_first_text_slot() {
         let dir = tempfile::tempdir().unwrap();
         let file = ToolContent::File {
             uri: "file:///image.png".into(),
@@ -519,12 +549,17 @@ mod tests {
         };
         let input = ToolResult {
             output: None,
-            content: vec![text("before"), file.clone(), text("after\nomitted")],
+            content: vec![text("before"), file.clone(), text("middle\nafter")],
             metadata: None,
         };
         let result = truncate(input, 2, 1_000, dir.path());
-        assert_eq!(&result.content[..3], &[text("before"), file, text("after")]);
-        assert!(marker(&result).starts_with("[showing lines 1-2 of 3; full output saved to "));
+        assert_eq!(result.content.len(), 2);
+        assert_eq!(result.content[1], file);
+        let ToolContent::Text { text: merged } = &result.content[0] else {
+            panic!("expected merged text");
+        };
+        assert!(merged.starts_with("before\n\n[line 2 of 3 cut (7 bytes); full output saved to "));
+        assert!(merged.ends_with("\n\nafter"));
     }
 
     #[test]
@@ -559,14 +594,6 @@ mod tests {
             Some(meta(vec![("truncated", Value::Bool(false))]))
         );
         assert_eq!(result.content, vec![text("one\ntwo\n")]);
-    }
-
-    #[test]
-    fn reports_a_trailing_newline_omitted_by_the_byte_limit() {
-        let dir = tempfile::tempdir().unwrap();
-        let result = truncate(ToolResult::text("one\n"), 2, 3, dir.path());
-        assert_eq!(result.content[0], text("one"));
-        assert!(marker(&result).starts_with("[showing lines 1-1 of 1; full output saved to "));
     }
 
     #[test]

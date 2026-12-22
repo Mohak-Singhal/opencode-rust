@@ -105,7 +105,13 @@ impl Engine {
         _ctx: &RequestContext,
         req: SessionPermissionListRequest,
     ) -> Result<Vec<PermissionRequest>, ApiError> {
-        self.session_scope(&req.session_id).await?;
+        let session = self.session(&req.session_id)?;
+        // Pending permissions live in memory, so a session without live capabilities has none.
+        // Listing must not boot its location: clients poll whole subagent trees, including
+        // deleted worktrees.
+        if !self.locations.is_live(&session.location.directory) {
+            return Ok(Vec::new());
+        }
         self.app
             .permissions
             .for_session(&req.session_id)
