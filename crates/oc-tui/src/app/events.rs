@@ -313,21 +313,18 @@ impl App {
             );
         } else if let (Some(id), true) = (self.opts.session.clone(), self.opts.fork) {
             let c = self.client.clone();
-            self.spawn(
-                async move { c.session_fork(&id, None).await },
-                |app, r| {
-                    app.resolving = false;
-                    app.dirty = true;
-                    match r {
-                        Ok(s) => {
-                            let id = s.id.clone();
-                            app.store.remember(s);
-                            app.navigate(Route::Session(id));
-                        }
-                        Err(e) => app.toast_error(&e),
+            self.spawn(async move { c.session_fork(&id, None).await }, |app, r| {
+                app.resolving = false;
+                app.dirty = true;
+                match r {
+                    Ok(s) => {
+                        let id = s.id.clone();
+                        app.store.remember(s);
+                        app.navigate(Route::Session(id));
                     }
-                },
-            );
+                    Err(e) => app.toast_error(&e),
+                }
+            });
         } else {
             self.resolving = false;
         }
