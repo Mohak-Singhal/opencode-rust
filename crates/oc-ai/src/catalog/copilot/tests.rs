@@ -398,3 +398,52 @@ fn derive_keeps_templates_with_remote_models_and_appends_the_rest() {
         .collect();
     assert_eq!(ids, vec![("alias", "b"), ("c", "c"), ("b", "b")]);
 }
+
+#[test]
+fn decodes_and_builds_image_models_and_excludes_from_auto_pool() {
+    let body = json!({"data": [
+        {
+            "model_picker_enabled": false,
+            "id": "gpt-image-1",
+            "name": "GPT Image 1",
+            "version": "2026-01-01",
+            "supported_endpoints": ["/v1/images/generations", "/v1/images/edits"],
+            "billing": {"auto_discount": 0.1},
+            "capabilities": {"type": "image", "family": "gpt-image", "supports": {}}
+        },
+        {
+            "model_picker_enabled": false,
+            "id": "img-no-gen",
+            "name": "No Gen",
+            "version": "2026-01-01",
+            "supported_endpoints": ["/v1/images/edits"],
+            "capabilities": {"type": "image", "family": "gpt-image", "supports": {}}
+        },
+        remote("chat", json!({})),
+    ]});
+    let snapshot = decode_snapshot(&body).unwrap();
+    assert_eq!(
+        snapshot.keys().collect::<Vec<_>>(),
+        vec!["gpt-image-1", "chat"]
+    );
+    assert!(!is_chat(&snapshot["gpt-image-1"]));
+    assert!(is_chat(&snapshot["chat"]));
+    // Image models never enter the Auto pool.
+    assert!(auto_model("http://x", &snapshot).is_none());
+
+    let built = build("gpt-image-1", &snapshot["gpt-image-1"], "http://x", None);
+    assert_eq!(built.kind.as_deref(), Some("image"));
+    assert_eq!(
+        built.package.as_deref(),
+        Some("@opencode/ai/providers/openai-compatible/images")
+    );
+    assert_eq!(
+        serde_json::to_value(&built.settings).unwrap(),
+        json!({"baseURL": "http://x/v1"})
+    );
+    assert!(!built.capabilities.tools);
+    assert_eq!(built.capabilities.input, vec!["text", "image"]);
+    assert_eq!(built.capabilities.output, vec!["image"]);
+    assert!(built.enabled);
+    assert!(built.variants.is_empty());
+}

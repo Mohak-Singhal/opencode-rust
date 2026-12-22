@@ -19,7 +19,7 @@ use crate::json::Object;
 mod decode;
 mod models;
 
-pub use decode::{decode_model, decode_snapshot, usable};
+pub use decode::{decode_model, decode_snapshot, is_chat, usable};
 pub use models::{Endpoint, Route, auto_model, build, derive, route_for};
 
 #[cfg(test)]
@@ -60,6 +60,8 @@ pub struct RemoteModel {
     pub version: String,
     pub supported_endpoints: Option<Vec<String>>,
     pub policy_state: Option<String>,
+    /// `capabilities.type` (e.g. `"image"` for image-generation models, #72762).
+    pub capability_type: Option<String>,
     /// `billing.auto_discount`: the model is in the account's Auto pool.
     pub auto_discount: Option<f64>,
     pub prices: Option<Prices>,

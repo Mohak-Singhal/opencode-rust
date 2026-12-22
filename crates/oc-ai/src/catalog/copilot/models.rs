@@ -55,6 +55,7 @@ pub enum Endpoint {
     Messages,
     Responses,
     Chat,
+    Images,
 }
 
 /// `routeFor`: the endpoint, native package and base URL for the Copilot API that serves a model.
@@ -65,16 +66,17 @@ pub struct Route {
     pub base_url: String,
 }
 
-/// `routeFor(modelID, advertised, root)`: Copilot serves Anthropic Messages under `/v1` and its OpenAI APIs at
-/// the root.
+/// `routeFor(modelID, advertised, root)`: Copilot serves Anthropic Messages and OpenAI Images under `/v1` and its
+/// other OpenAI APIs at the root.
 pub fn route_for(model_id: &str, advertised: Option<Endpoint>, root: &str) -> Route {
     let endpoint = advertised.unwrap_or_else(|| fallback_endpoint(model_id));
     let package = match endpoint {
         Endpoint::Messages => "@opencode/ai/providers/anthropic",
         Endpoint::Responses => "@opencode/ai/providers/openai-compatible-responses",
         Endpoint::Chat => "@opencode/ai/providers/openai-compatible",
+        Endpoint::Images => "@opencode/ai/providers/openai-compatible/images",
     };
-    let base_url = if endpoint == Endpoint::Messages {
+    let base_url = if matches!(endpoint, Endpoint::Messages | Endpoint::Images) {
         format!("{root}/v1")
     } else {
         root.to_string()
@@ -125,6 +127,7 @@ fn fallback_endpoint(model_id: &str) -> Endpoint {
 pub fn auto_model(base_url: &str, remote: &Snapshot) -> Option<ModelInfo> {
     let pool: Vec<&RemoteModel> = remote
         .values()
+        .filter(|m| super::is_chat(m))
         .filter(|m| m.auto_discount.is_some())
         .collect();
     if pool.is_empty() {
@@ -248,6 +251,46 @@ pub fn build(
         },
     }];
     model.status = ModelStatus::Active;
+    if !super::is_chat(remote) {
+        let route = route_for(&remote.id, Some(Endpoint::Images), base_url);
+        let prompt = remote.max_prompt_tokens;
+        let edits = remote
+            .supported_endpoints
+            .as_deref()
+            .is_some_and(|e| e.iter().any(|x| x == "/v1/images/edits"));
+        let mut overlay = Object::new();
+        overlay.insert("baseURL".into(), json!(route.base_url));
+        model.kind = Some("image".into());
+        model.package = Some(route.package.into());
+        model.settings = merge_overlay(previous.and_then(|p| p.settings.as_ref()), Some(&overlay));
+        model.capabilities = Capabilities {
+            tools: false,
+            freeform: None,
+            updates: None,
+            input: if edits {
+                vec!["text".into(), "image".into()]
+            } else {
+                vec!["text".into()]
+            },
+            output: vec!["image".into()],
+            temperature: None,
+            top_p: None,
+            top_k: None,
+        };
+        model.variants = vec![];
+        // Copilot sets model_picker_enabled: false on image models to keep them out of the chat picker;
+        // non-chat models are isolated by type/kind and filtered by enabled (#72762).
+        model.enabled = true;
+        model.limit = Limit {
+            context: remote
+                .max_context_window_tokens
+                .or(prompt)
+                .unwrap_or_default() as i64,
+            input: prompt.map(|p| p as i64),
+            output: remote.max_output_tokens.unwrap_or_default() as i64,
+        };
+        return model;
+    }
     model.enabled = remote.model_picker_enabled;
     let prompt = remote.max_prompt_tokens.unwrap_or_default();
     model.limit = Limit {

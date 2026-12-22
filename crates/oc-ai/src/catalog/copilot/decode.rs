@@ -68,6 +68,7 @@ pub fn decode_model(value: &Value) -> Option<RemoteModel> {
         None => (None, None),
     };
     let capabilities = object(raw.get("capabilities")?)?;
+    let capability_type = optional(capabilities, "type", string)?;
     let family = string(capabilities.get("family")?)?;
     let mut model = RemoteModel {
         model_picker_enabled: boolean(raw.get("model_picker_enabled")?)?,
@@ -77,6 +78,7 @@ pub fn decode_model(value: &Value) -> Option<RemoteModel> {
         version: string(raw.get("version")?)?,
         supported_endpoints: optional(raw, "supported_endpoints", strings)?,
         policy_state,
+        capability_type,
         auto_discount,
         prices,
         family,
@@ -112,12 +114,33 @@ pub fn decode_model(value: &Value) -> Option<RemoteModel> {
     Some(model)
 }
 
-/// `usable`: not disabled by policy, with output and prompt limits and a tool-call flag.
-pub fn usable(model: &RemoteModel) -> bool {
+/// `isChat`: any model whose `capabilities.type` is not `"image"` (#72762).
+pub fn is_chat(model: &RemoteModel) -> bool {
+    model.capability_type.as_deref() != Some("image")
+}
+
+/// `usableImage`: not disabled by policy, `capabilities.type === "image"`, and supports `/v1/images/generations`.
+pub fn usable_image(model: &RemoteModel) -> bool {
     model.policy_state.as_deref() != Some("disabled")
+        && model.capability_type.as_deref() == Some("image")
+        && model
+            .supported_endpoints
+            .as_deref()
+            .is_some_and(|e| e.iter().any(|x| x == "/v1/images/generations"))
+}
+
+/// `usableChat`: not disabled by policy, non-image, with output and prompt limits and a tool-call flag.
+pub fn usable_chat(model: &RemoteModel) -> bool {
+    model.policy_state.as_deref() != Some("disabled")
+        && is_chat(model)
         && model.max_output_tokens.is_some()
         && model.max_prompt_tokens.is_some()
         && model.tool_calls.is_some()
+}
+
+/// `usable`: either a usable image model or a usable chat model (#72762).
+pub fn usable(model: &RemoteModel) -> bool {
+    usable_image(model) || usable_chat(model)
 }
 
 /// `load`'s decoding of a `/models` answer: `{data: unknown[]}` (else an error), keeping usable entries.
