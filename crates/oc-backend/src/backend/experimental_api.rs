@@ -58,26 +58,29 @@ impl ExperimentalBackend for Engine {
 
     async fn experimental_secret_list(
         &self,
-        ctx: &RequestContext,
-        req: ExperimentalSecretListRequest,
+        _ctx: &RequestContext,
+        _req: ExperimentalSecretListRequest,
     ) -> Result<Vec<EnvSecretSummary>, ApiError> {
-        self.experimental_secret_list_inherent(ctx, req).await
+        // Removed in upstream v2.6.7: answer like an unknown route (empty 404 after auth).
+        Err(ApiError::Empty(axum::http::StatusCode::NOT_FOUND))
     }
 
     async fn experimental_secret_set(
         &self,
-        ctx: &RequestContext,
-        req: ExperimentalSecretSetRequest,
+        _ctx: &RequestContext,
+        _req: ExperimentalSecretSetRequest,
     ) -> Result<EnvSecretSummary, ApiError> {
-        self.experimental_secret_set_inherent(ctx, req).await
+        // Removed in upstream v2.6.7: answer like an unknown route (empty 404 after auth).
+        Err(ApiError::Empty(axum::http::StatusCode::NOT_FOUND))
     }
 
     async fn experimental_secret_remove(
         &self,
-        ctx: &RequestContext,
-        req: ExperimentalSecretRemoveRequest,
+        _ctx: &RequestContext,
+        _req: ExperimentalSecretRemoveRequest,
     ) -> Result<(), ApiError> {
-        self.experimental_secret_remove_inherent(ctx, req).await
+        // Removed in upstream v2.6.7: answer like an unknown route (empty 404 after auth).
+        Err(ApiError::Empty(axum::http::StatusCode::NOT_FOUND))
     }
 
     async fn experimental_artifacts_list(

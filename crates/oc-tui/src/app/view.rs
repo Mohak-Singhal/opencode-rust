@@ -65,10 +65,12 @@ impl App {
         let mut cursor: Option<(u16, u16)> = None;
         self.acknowledge_view();
         let main = self.draw_tabs_frame(buf, area, &t);
-        match self.route.clone() {
-            Route::Home => self.draw_home(buf, main, &t, &mut cursor),
-            Route::Session(id) => self.draw_session(buf, main, &t, &id, &mut cursor),
-            Route::Plugin(name) => self.draw_plugin(buf, area, &t, &name),
+        if !self.resolving {
+            match self.route.clone() {
+                Route::Home => self.draw_home(buf, main, &t, &mut cursor),
+                Route::Session(id) => self.draw_session(buf, main, &t, &id, &mut cursor),
+                Route::Plugin(name) => self.draw_plugin(buf, area, &t, &name),
+            }
         }
         self.draw_tab_menu(buf, area, &t);
         // 2.2.7 (#60249): the host terminal draws its cursor above every cell, so a toast covering the prompt's

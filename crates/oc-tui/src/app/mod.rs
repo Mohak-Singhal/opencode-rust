@@ -193,6 +193,8 @@ pub struct App {
     pub epilogue: Option<String>,
     pub default_model: Option<ModelRef>,
     pub prompt_sent: bool,
+    /// Upstream v2.6.7 #71459: true while `--continue` or `--session --fork` resolves on startup.
+    pub resolving: bool,
     pub theme_preview_initial: Option<String>,
     pub notified: HashSet<String>,
     pub focused: Option<bool>,
@@ -308,6 +310,11 @@ impl App {
             opts.channel.clone()
         };
         let autoaccept = opts.auto || config.permissions_mode() == "autoaccept";
+        let resolving = if opts.session.is_some() {
+            opts.fork
+        } else {
+            opts.continue_last
+        };
         let route = match &opts.session {
             Some(id) if !opts.fork => Route::Session(id.clone()),
             _ => Route::Home,
@@ -405,6 +412,7 @@ impl App {
             epilogue: None,
             default_model: None,
             prompt_sent: false,
+            resolving,
             theme_preview_initial: None,
             notified: HashSet::new(),
             focused: None,

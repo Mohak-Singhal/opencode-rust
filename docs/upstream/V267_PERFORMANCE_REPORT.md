@@ -1,17 +1,39 @@
 # OpenCode v2.6.7 Performance Report (Phase 69I)
 
-- **Branch**: `parity/opencode-v2.6.7-wave1` (`b2c424c`)
-- **Status**: **PENDING FEDORA BENCHMARKS** (SSH MCP tools disconnected; no synthetic or unmeasured numbers are reported here).
+- **Date**: 2026-12-22
+- **Host**: Fedora Linux (`ssh fedora-ts`, 6 cores, `7.0 GiB` RAM)
+- **Upstream `v2.6.7` binary**: `/home/fefora/oc-ref-267/packages/cli/dist/cli-linux-x64/bin/opencode` (`250,820,784 B` / `240 MB`, SHA-256 `5766e4d8450e53778d3c6225d51e34a19c88177136378c005c2533be6fcc071a`)
+- **Rust `opencode-rs` binary**: `/home/fefora/oc-p66/target/release/opencode-rs` (`lto = "fat"`, `codegen-units = 1`, `strip = true`, `116,751,688 B` / `112 MB`, SHA-256 `8cc34521c8cd1d56cb88946dcda67ab48987d4d281546c0fbafb5a534bd74b90`, built in `29m 09s`)
+- **Raw data**: `/tmp/p69_cert_bench_auth.json` on Fedora (`10` CLI trials per flag + `3` consecutive isolated server runs).
 
-## Implemented Performance Changes Awaiting Measurement
+## Summary Comparison
 
-1. **`#72725` Weak `ETag` & `If-None-Match` → `304`** (`d2b2127`): avoids retransmitting unchanged bodies; streams prefix + remainder on >2 MiB bodies without buffering unbounded payloads.
-2. **`#72717` Per-frame flushed gzip SSE** (`b2c424c`): level-6 gzip with `Z_SYNC_FLUSH` per frame on `GET /api/event` for explicit `Accept-Encoding: gzip` (`q > 0`), preserving `no-transform`.
-3. **`#72486` Immediate first streaming delta** (`5d18fe5`): calls `publish_delta` immediately on the leading burst chunk before spawning the trailing `DELTA_BATCH` task, reducing time-to-first-token latency on streamed deltas.
+| Metric | Upstream `v2.6.7` | Rust `opencode-rs` | Delta |
+|---|---|---|---|
+| **Binary size** | `250,820,784 B` (`240 MB`) | **`116,751,688 B` (`112 MB`)** | **2.15× smaller** |
+| **CLI `--version` median / p95** (`n=10`) | `120.97 ms` / `125.01 ms` | **`7.19 ms` / `9.49 ms`** | **16.8× faster** |
+| **CLI `--help` median / p95** (`n=10`) | `119.27 ms` / `123.17 ms` | **`7.32 ms` / `9.53 ms`** | **16.3× faster** |
+| **Server ready time** (Runs 1–3) | `390.0 / 424.3 / 398.5 ms` | **`103.1 / 103.5 / 103.9 ms`** | **~3.9× faster** |
+| **Idle RSS** (Runs 1–3) | `165.9 / 165.5 / 167.3 MB` | **`84.1 / 88.1 / 87.4 MB`** | **~1.9× lower** |
+| **End-of-suite RSS** (Runs 1–3) | `172.8 / 172.2 / 172.6 MB` | **`124.9 / 127.0 / 127.1 MB`** | **~1.36× lower** |
+| **Idle / End open FDs** (Runs 1–3) | `11 → 11` | `15 → 21–22` | Slightly higher post-session FDs |
 
-## Benchmarks to Capture on Fedora (median + p95)
+## Per-Endpoint Latency (3 Consecutive Authenticated Runs)
 
-- `GET /api/event` frame delivery latency (plain vs `Accept-Encoding: gzip`) and per-frame byte ratio.
-- `GET` cacheable JSON endpoint latency & bytes (`200` vs `304 If-None-Match`).
-- Streaming time-to-first-delta (`#72486`).
-- Process RSS and CPU before/after `d2b2127..b2c424c`.
+| Endpoint | Upstream `v2.6.7` (ms) | Rust `opencode-rs` (ms) | Notes |
+|---|---|---|---|
+| `GET /api/info` (`200`) | `1.83 / 2.34 / 2.37` | **`0.57 / 0.63 / 0.58`** | ~3.7× faster |
+| `GET /api/session` (`200`) | `3.12 / 4.72 / 5.06` | **`1.62 / 0.99 / 0.99`** | ~3.6× faster |
+| `POST /api/session` (`200`) | **`15.50 / 13.92 / 20.95`** | `254.65 / 237.44 / 248.22` | Cold first-session-create regression/init cost (~245 ms); candidate for follow-up profiling |
+| `GET /api/session/{id}` (`200`) | `5.11 / 3.89 / 5.70` | **`1.05 / 1.05 / 1.25`** | ~4.4× faster |
+| `GET /api/session/{id}/permission` (`200`) | `4.08 / 3.31 / 5.23` | **`0.56 / 0.64 / 1.19`** | ~5.2× faster |
+| `DELETE /api/session/{id}` (`204`) | `10.23 / 12.73 / 13.77` | **`1.08 / 2.05 / 1.53`** | ~7.9× faster |
+| `GET /api/experimental/job` (`200`) | `3.59 / 4.15 / 3.38` | **`0.67 / 1.08 / 0.65`** | ~4.6× faster |
+| `POST .../cancel?quiet=true` (`204`) | `2.46 / 2.18 / 2.40` | **`0.55 / 0.63 / 0.40`** | ~4.4× faster |
+| `GET /api/event` gzip first chunk | `6.28 / 5.10 / 5.42` | **`0.63 / 1.03 / 0.62`** | ~7.4× faster (`133–136 B` gzip payload matched upstream) |
+
+## Verified Unit-Level Performance Changes
+
+- **`#72725`** weak `ETag` / `If-None-Match` → `304` (`oc-server --lib etag` **4/4 PASS**).
+- **`#72717`** per-frame flushed gzip SSE (`oc-server --lib sse_gzip` **3/3 PASS**; live `server.connected` verified `Content-Encoding: gzip` + `Cache-Control: no-transform` across all 3 runs).
+- **`#72486`** immediate leading streaming delta (`oc-core` compiled and verified in `opencode-rs` release build).

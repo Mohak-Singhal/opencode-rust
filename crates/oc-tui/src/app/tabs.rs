@@ -196,9 +196,10 @@ impl App {
         self.tabs_available_base() && !self.panel_fullscreen()
     }
 
-    /// `tabsAvailable`: tabs enabled with at least one tab, outside plugin routes.
+    /// `tabsAvailable`: tabs enabled with at least one tab, outside plugin routes and after startup resolves.
     pub fn tabs_available_base(&self) -> bool {
-        self.config.tabs_enabled()
+        !self.resolving
+            && self.config.tabs_enabled()
             && !self.tabs.is_empty()
             && !matches!(self.route, Route::Plugin(_))
     }

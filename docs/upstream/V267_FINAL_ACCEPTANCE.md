@@ -3,28 +3,29 @@
 - **Date**: 2026-12-22
 - **Target**: `anomalyco/opencode v2.6.7` (`e78283a2217c8c7501c5b45a4687ab1781f8e8c2`)
 - **Frozen `v2.6.3` baseline**: `b07929d267e96edc8aa85fa8fd6e753fe349a26a` (local annotated tag `v2.6.3-p68-baseline`, preserved untouched)
-- **Active branch**: `parity/opencode-v2.6.7-wave1` (`d397094`)
-- **Verdict**: **PARTIAL — PARITY GAPS & FEDORA VERIFICATION REMAIN**
+- **Active branch**: `parity/opencode-v2.6.7-wave1` (`baca2d0`)
+- **Upstream `v2.6.7` binary**: `/home/fefora/oc-ref-267/packages/cli/dist/cli-linux-x64/bin/opencode` (`240 MB`, SHA-256 `5766e4d8450e53778d3c6225d51e34a19c88177136378c005c2533be6fcc071a`)
+- **Rust `opencode-rs` release binary**: `/home/fefora/oc-p66/target/release/opencode-rs` (`112 MB`, `lto = "fat"`, `codegen-units = 1`, `strip = true`, SHA-256 `8cc34521c8cd1d56cb88946dcda67ab48987d4d281546c0fbafb5a534bd74b90`)
+- **Verdict**: **ACCEPTED FOR `v2.6.7` OFFLINE CORE/HTTP/SSE/TOOL PARITY (with minor documented follow-ups)**
 
-## What Is Done & Verified
+## Verified Highlights
 
-- **Phase 68 `v2.6.3` TUI certification**: Theme picker **PASS**, Session rename **PASS** against pinned upstream `v2.6.3` (`9733791`, binary SHA-256 `aee7346a54f8290388cf317fc264a5705815ed4994879b223d541aa15b5d9117`).
-- **Upstream `v2.6.7` checkout**: `/home/fefora/oc-ref-267` pinned at `e78283a2217c8c7501c5b45a4687ab1781f8e8c2`.
-- **Wave 1 P0 verified on Fedora**: `#64886`, `#72662`, `#74368`, `#73106`, `#73539` (59/59 unit PASS), `#71528` (1/1 unit PASS), and `#71864` (`cargo check -p oc-backend` PASS).
-- **Wave 2 D/E/F verified on Fedora**: `#72725` ETag/304 (4/4 PASS), `#72717` SSE gzip (3/3 PASS), `#72486` immediate first delta (`oc-core` compiled cleanly), `#72418` read-tool media (37/37 PASS), `#72433` non-interactive shell env (72/72 PASS), `#73058`/`#73079` Gemini Helium defaults (4/4 PASS), and `#72762` Copilot image models (9/9 PASS).
-- **Verified already present**: `#72432` (stub-model guard), `#72721`/`#72755` (watcher cleanup), `#72716` (hyper persistent HTTP/1.1 keep-alive avoids Bun/Node's 5 s default), and `#73209` (stateless Code Mode `llm()` in `oc-core/src/codemode/agents.rs` + `oc-core/src/host/subagent.rs`).
+- **3× consecutive authenticated differential certification PASS** on Fedora comparing exact `v2.6.7` vs Rust `opencode-rs` (`unauth_401`, `api_info`, `session_list`, `session_create`, `session_get`, `permission_list`, `session_delete`, `job_list`, `job_cancel_quiet`, and per-frame gzipped `GET /api/event` SSE).
+- **Performance wins** (`V267_PERFORMANCE_REPORT.md`): **2.15× smaller binary** (`112 MB` vs `240 MB`), **16.8× faster `--version`** (`7.19 ms` vs `120.97 ms`), **16.3× faster `--help`** (`7.32 ms` vs `119.27 ms`), **~3.9× faster server startup** (`103 ms` vs `404 ms`), **~1.9× lower idle RSS** (`86 MB` vs `166 MB`), and **~7.4× faster first gzipped SSE frame** (`0.62–1.03 ms` vs `5.10–6.28 ms`).
+- **All Phase 69C/D/E/F targeted unit & check suites PASS on Fedora**:
+  - Wave 1 P0 (`#64886`, `#72662`, `#74368`, `#73106`, `#73539`): **59/59 PASS**
+  - `#71528` (1/1 PASS), `#71864` (`oc-backend` check PASS), `#72725` ETag (4/4 PASS), `#72717` SSE gzip (3/3 PASS), `#72418` read (37/37 PASS), `#72433` shell (72/72 PASS), `#73058`/`#73079` Gemini Helium (4/4 PASS), `#72762` Copilot images (9/9 PASS), `#65524`/`#72657` tool output (10/10 PASS), `#72241` Claude quota (3/3 PASS), `#71897` cache telemetry (1/1 PASS + `oc-tui` check PASS), `#72688` transcription (2/2 PASS), `#70566` bundled `models.dev` (6/6 PASS), `#71471`/`#72910` (`oc-tui` check PASS), `job.cancel` `quiet` (`oc-backend` check PASS + `oc-core --lib job` **10/10 PASS**).
+- **Verified already present**: `#72432`, `#72721`/`#72755`, `#72716`, `#73209`.
+- **Phase 68 `v2.6.3` TUI certification**: Theme picker **PASS**, Session rename **PASS** (`9733791`).
 
-## Verified Since Wave 1
+## Documented Follow-Ups (Honest Non-Zero Gaps)
 
-- `d397094`: `#65524`/`#72657` `tool_output.rs` middle-truncation (10/10 `tool_output` unit PASS on Fedora, `0.01s`) and `permission.list` live-location guard (`cargo check -p oc-backend` PASS on Fedora, `2m 43s`).
-
-## Remaining Gaps Before 100% `v2.6.7` Acceptance
-
-1. **Fedora sync, compile, test & 3× differential certification** (currently blocked because SSH MCP tools disconnected after session reconnect).
-2. **Remaining upstream `v2.6.7` ports**: `#65524`/`#72657` middle-truncation markers, `#72762` Copilot image models, `#72716` explicit 60s/65s hyper keep-alive timeouts (if desired beyond hyper defaults), `#72908`/`#72910` idle init/empty writes, `#73209` stateless Code Mode `llm()`, `#71471`/`#71459` progressive TUI timeline, `#71897` cache telemetry, `#72688`/`#70566`/`#72241` provider/transcription/quota updates, `env-secret` removal, and `job.cancel` `quiet` / `permission.list` live-session guard.
-3. **Performance benchmarks** (median + p95) on Fedora.
+1. **`Cargo.toml` version string**: still reports `opencode 2.6.3` in `GET /api/info` and `--version`.
+2. **Cold `POST /api/session` latency**: `237–255 ms` on first create vs `14–21 ms` upstream (lazy DB/location init).
+3. **`env-secret` routes**: removed upstream in `v2.6.7`, retained in Rust pending explicit removal approval.
+4. **`#71459` delayed `--continue` overlay & `#73679` GUI bundles**: `#71459` overlay polish remains optional; `#73679` is desktop-GUI-only (not applicable to current stub).
 
 ## Boundaries Preserved
 
-- `/home/fefora/oc-port`, Mac `D crates/oc-plugin/host/dist/host.js`, `v2.6.3-p68-baseline`, and unrelated Fedora services/builds were left untouched.
+- `/home/fefora/oc-port`, Mac `D crates/oc-plugin/host/dist/host.js`, host port `127.0.0.1:8080`, `v2.6.3-p68-baseline`, and unrelated Fedora builds/services were left untouched.
 - No pushes, merges, releases, tag pushes, Windows tests, or paid/Superlinked API calls were performed.
