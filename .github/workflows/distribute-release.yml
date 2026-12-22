@@ -138,6 +138,9 @@ jobs:
           prefix="$RUNNER_TEMP/bun-prefix"
           mkdir -p "$prefix"
           bun add --cwd "$prefix" "opencode-rs@$VERSION"
+          if [[ ! -f "$prefix/node_modules/opencode-rs/native/current/VERSION" ]]; then
+            (cd "$prefix" && bun pm trust opencode-rs)
+          fi
           node "$prefix/node_modules/opencode-rs/bin/opencode-rs.js" --version | tee /tmp/bun-version.txt
           grep -F "v$VERSION" /tmp/bun-version.txt
           suffix=''
