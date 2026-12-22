@@ -200,7 +200,7 @@ jobs:
           git push origin HEAD:main
 
   website:
-    needs: [verify, smoke]
+    needs: [verify, smoke, tap]
     runs-on: ubuntu-latest
     environment: distribution-release
     steps:
