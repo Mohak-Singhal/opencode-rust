@@ -65,12 +65,22 @@ impl Publisher {
                 id,
                 text,
                 provider_metadata,
-            } => self.frag_append(Kind::Text, id, text, self.native(provider_metadata))?,
+            } => {
+                if !text.trim().is_empty() {
+                    self.inner.lock().has_text = true;
+                }
+                self.frag_append(Kind::Text, id, text, self.native(provider_metadata))?
+            }
             LLMEvent::TextEnd {
                 id,
                 text,
                 provider_metadata,
-            } => self.frag_end(Kind::Text, id, self.native(provider_metadata), text.clone())?,
+            } => {
+                if text.as_deref().is_some_and(|t| !t.trim().is_empty()) {
+                    self.inner.lock().has_text = true;
+                }
+                self.frag_end(Kind::Text, id, self.native(provider_metadata), text.clone())?
+            }
             LLMEvent::ReasoningStart {
                 id,
                 provider_metadata,

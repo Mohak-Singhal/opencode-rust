@@ -114,6 +114,8 @@ pub enum Outcome {
     OutputLimit {
         needs_continuation: bool,
     },
+    /// The step finished with `stop` without emitting any visible text or tool calls.
+    EmptyResponse,
 }
 
 #[derive(Debug, thiserror::Error)]

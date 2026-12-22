@@ -382,6 +382,10 @@ fn prompt_edit_key(p: &mut PromptDialog, s: &Stroke) -> Outcome {
             p.cursor = 0;
             Outcome::Handled
         }
+        "k" if s.ctrl => {
+            p.value.truncate(p.cursor);
+            Outcome::Handled
+        }
         _ => {
             if let Some(c) = char_of(s) {
                 p.value.insert(p.cursor, c);
@@ -471,5 +475,26 @@ pub fn paste(d: &mut Dialog, text: &str) {
         }
         Body::Choice(c) => c.paste(&text),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_ctrl_k_truncates_from_cursor() {
+        let mut p = PromptDialog::new("Rename", "Name", "P68_TUI_OK");
+        p.cursor = 0;
+        let ctrl_k = Stroke::ctrl("k");
+        assert!(matches!(prompt_edit_key(&mut p, &ctrl_k), Outcome::Handled));
+        assert_eq!(p.value, "");
+        assert_eq!(p.cursor, 0);
+
+        p.value = "hello world".into();
+        p.cursor = 5;
+        assert!(matches!(prompt_edit_key(&mut p, &ctrl_k), Outcome::Handled));
+        assert_eq!(p.value, "hello");
+        assert_eq!(p.cursor, 5);
     }
 }

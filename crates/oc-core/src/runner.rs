@@ -30,6 +30,7 @@ mod registry;
 mod turn;
 
 pub const CONTINUE_AFTER_OUTPUT_LIMIT: &str = "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.";
+pub const CONTINUE_AFTER_EMPTY_RESPONSE: &str = "Your last response ended without any visible output or tool call. Continue the task and respond with your answer or next tool call.";
 
 pub struct Engine {
     pub app: Arc<App>,
@@ -283,6 +284,36 @@ impl Engine {
         }
         Ok(recent.len() == 3
             && recent.iter().all(|m| matches!(m, Message::Assistant(a) if a.finish == Some(oc_schema::types::FinishReason::Length))))
+    }
+
+    /// Whether the three newest user/assistant messages are all assistant responses that finished with
+    /// `stop` and emitted no visible text or tool calls.
+    fn empty_response_exhausted(&self, session_id: &str) -> anyhow::Result<bool> {
+        let rows: Vec<(String, String, String)> = self.app.db.with(|c| {
+            let mut s = c.prepare(
+                "SELECT id, type, data FROM session_message WHERE session_id = ? AND type IN ('user', 'assistant') ORDER BY seq DESC LIMIT 3",
+            )?;
+            let mut rows: Vec<(String, String, String)> =
+                s.query_map([session_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+            oc_storage::stored::restore(c, &mut rows)?;
+            Ok(rows)
+        })?;
+        let mut recent = Vec::with_capacity(rows.len());
+        for (id, kind, data) in rows {
+            recent.push(Message::from_row(&id, &kind, &data)?);
+        }
+        Ok(recent.len() == 3
+            && recent.iter().all(|m| {
+                matches!(m, Message::Assistant(a)
+                    if a.finish == Some(oc_schema::types::FinishReason::Stop)
+                        && !a.content.iter().any(|part| match part {
+                            oc_schema::message::AssistantContent::Text { text, .. } => {
+                                !text.trim().is_empty()
+                            }
+                            oc_schema::message::AssistantContent::Tool { .. } => true,
+                            _ => false,
+                        }))
+            }))
     }
 }
 

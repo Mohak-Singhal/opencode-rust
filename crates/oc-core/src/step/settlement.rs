@@ -131,5 +131,15 @@ pub(super) fn step_result(t: Tail<'_>) -> Result<Outcome, StepError> {
     {
         return Ok(Outcome::OutputLimit { needs_continuation });
     }
+    if !needs_continuation
+        && !t.terminal_tool_accepted
+        && !t.record.has_visible_output
+        && t.record
+            .finish
+            .as_ref()
+            .is_some_and(|f| f.finish == oc_schema::types::FinishReason::Stop)
+    {
+        return Ok(Outcome::EmptyResponse);
+    }
     Ok(Outcome::Completed { needs_continuation })
 }

@@ -8,7 +8,7 @@ use oc_schema::event::SessionEvent;
 use oc_schema::types::SessionError;
 use tokio_util::sync::CancellationToken;
 
-use super::super::{CONTINUE_AFTER_OUTPUT_LIMIT, Engine, Loaded};
+use super::super::{CONTINUE_AFTER_EMPTY_RESPONSE, CONTINUE_AFTER_OUTPUT_LIMIT, Engine, Loaded};
 use super::{Recover, StepState};
 use crate::coordinator::DrainError;
 use crate::step;
@@ -172,6 +172,28 @@ impl Engine {
                 self.app.bus.commit_one(SessionEvent::Synthetic {
                     session_id: session_id.to_string(),
                     text: CONTINUE_AFTER_OUTPUT_LIMIT.into(),
+                    description: None,
+                    metadata: None,
+                })?;
+                st.assistant = oc_schema::id::message();
+                st.retry_attempt = None;
+            }
+            Ok(Outcome::EmptyResponse) => {
+                if self
+                    .empty_response_exhausted(session_id)
+                    .map_err(DrainError::Failed)?
+                {
+                    return Err(DrainError::Failed(
+                        crate::errors::StepFailed(SessionError::new(
+                            "empty-response",
+                            "Response remained empty after two continuations",
+                        ))
+                        .into(),
+                    ));
+                }
+                self.app.bus.commit_one(SessionEvent::Synthetic {
+                    session_id: session_id.to_string(),
+                    text: CONTINUE_AFTER_EMPTY_RESPONSE.into(),
                     description: None,
                     metadata: None,
                 })?;

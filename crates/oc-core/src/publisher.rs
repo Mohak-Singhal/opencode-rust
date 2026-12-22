@@ -32,6 +32,7 @@ pub struct Settlement {
 #[derive(Debug, Clone)]
 pub struct StepRecord {
     pub output_started: bool,
+    pub has_visible_output: bool,
     pub provider_failed: bool,
     pub failure: Option<SessionError>,
     pub finish: Option<Settlement>,
@@ -140,6 +141,7 @@ struct Inner {
     first_token: bool,
     provider_failed: bool,
     output_started: bool,
+    has_text: bool,
     failure: Option<SessionError>,
     settlement: Option<Settlement>,
     text: Frags,

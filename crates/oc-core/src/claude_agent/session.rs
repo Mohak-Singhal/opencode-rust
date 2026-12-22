@@ -243,32 +243,44 @@ impl ClaudeSession {
                 notified.await;
                 continue;
             };
-            emit(&message)?;
+            let mut message = message;
             let kind = message
                 .get("type")
                 .and_then(Value::as_str)
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .to_string();
             let top = message.get("parent_tool_use_id").is_none_or(Value::is_null);
             if kind == "assistant" && top {
-                for part in message
-                    .get("message")
-                    .and_then(|m| m.get("content"))
-                    .and_then(Value::as_array)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[])
+                if let Some(parts) = message
+                    .get_mut("message")
+                    .and_then(|m| m.get_mut("content"))
+                    .and_then(Value::as_array_mut)
                 {
-                    // Calls to tools we did not offer get Claude Code's own error, and the turn continues without OpenCode.
-                    if part.get("type").and_then(Value::as_str) == Some("tool_use")
-                        && convert::original(
-                            part.get("name").and_then(Value::as_str).unwrap_or_default(),
-                            tools,
-                        )
-                        .is_some()
-                    {
-                        called_tools = true;
+                    for part in parts {
+                        // Calls to tools we did not offer get Claude Code's own error, and the turn continues without OpenCode.
+                        if part.get("type").and_then(Value::as_str) != Some("tool_use") {
+                            continue;
+                        }
+                        let name = part
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        if convert::original(&name, tools).is_some() {
+                            called_tools = true;
+                            continue;
+                        }
+                        let prefixed = format!("{}{name}", convert::PREFIX);
+                        if !name.starts_with(convert::PREFIX)
+                            && convert::original(&prefixed, tools).is_some()
+                        {
+                            part["name"] = Value::String(prefixed);
+                            called_tools = true;
+                        }
                     }
                 }
             }
+            emit(&message)?;
             let reply_ended = kind == "stream_event"
                 && top
                 && message

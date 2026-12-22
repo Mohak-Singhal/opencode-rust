@@ -166,6 +166,8 @@ pub struct Fetcher {
     pub server: String,
     pub directory: Option<String>,
     pub base_headers: Option<IndexMap<String, String>>,
+    /// When set, `base_headers` are merged only for requests whose origin matches this origin.
+    pub target_origin: Option<String>,
     /// Extra structured fields for logs (e.g. the OAuth attempt id).
     pub fields: Vec<(String, String)>,
     /// A POST answered 429 or 5xx fails with `HTTP <status>` (the refresh's token endpoint: a failing endpoint says
@@ -179,6 +181,7 @@ impl Fetcher {
             server: server.into(),
             directory: None,
             base_headers: None,
+            target_origin: None,
             fields: vec![],
             server_errors_fail: false,
         }
@@ -195,8 +198,27 @@ impl Fetcher {
         self
     }
 
+    /// Attach configured MCP server headers, restricting them to the same origin as `target_url`
+    /// so OAuth discovery/token requests to a different authorization server never leak credentials.
+    pub fn with_same_origin_base_headers(
+        mut self,
+        target_url: &str,
+        headers: Option<IndexMap<String, String>>,
+    ) -> Self {
+        self.target_origin = url::Url::parse(target_url)
+            .ok()
+            .map(|u| u.origin().ascii_serialization());
+        self.base_headers = headers;
+        self
+    }
+
     fn merge_base(&self, mut request: HttpRequest) -> HttpRequest {
         if let Some(base) = &self.base_headers {
+            if let Some(expected_origin) = &self.target_origin
+                && request.url.origin().ascii_serialization() != *expected_origin
+            {
+                return request;
+            }
             // `createFetchWithInit`: `{...baseInit.headers, ...init.headers}`.
             let mut headers: Vec<(String, String)> =
                 base.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -384,5 +406,28 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn same_origin_base_headers_do_not_leak_cross_origin() {
+        let mut headers = IndexMap::new();
+        headers.insert("Authorization".into(), "Bearer secret-token".into());
+        headers.insert("X-Custom".into(), "value".into());
+        let fetcher =
+            Fetcher::new("srv").with_same_origin_base_headers("https://mcp.test/v1", Some(headers));
+
+        let same = fetcher.merge_base(HttpRequest::get(
+            url::Url::parse("https://mcp.test/other").unwrap(),
+        ));
+        assert!(
+            same.headers
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == "Bearer secret-token")
+        );
+
+        let cross = fetcher.merge_base(HttpRequest::get(
+            url::Url::parse("https://auth.test/token").unwrap(),
+        ));
+        assert!(cross.headers.is_empty());
     }
 }

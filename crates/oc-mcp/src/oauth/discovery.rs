@@ -332,11 +332,52 @@ pub fn build_discovery_urls(authorization_server_url: &Url) -> Vec<(Url, &'stati
     ]
 }
 
-/// `issuersMatch`: tolerates a single trailing `/` difference.
+/// `isEntraTenantTemplate`: Microsoft Entra multi-tenant discovery returns an issuer containing
+/// a literal `{tenantid}` placeholder in path segment 2 (`/{tenant}/...` -> `/{tenantid}/...`).
+/// Require `http`/`https`, no userinfo/query/fragment, a non-empty tenant segment, and exact match
+/// of scheme/origin and all remaining path segments after replacing segment 1 with `{tenantid}`.
+fn is_entra_tenant_template(expected: &str, received: &str) -> bool {
+    let (Ok(exp), Ok(rec)) = (Url::parse(expected), Url::parse(received)) else {
+        return false;
+    };
+    if !matches!(exp.scheme(), "http" | "https") || exp.scheme() != rec.scheme() {
+        return false;
+    }
+    if exp.origin() != rec.origin() {
+        return false;
+    }
+    if !exp.username().is_empty()
+        || exp.password().is_some()
+        || !rec.username().is_empty()
+        || rec.password().is_some()
+        || exp.query().is_some()
+        || rec.query().is_some()
+        || exp.fragment().is_some()
+        || rec.fragment().is_some()
+    {
+        return false;
+    }
+    let exp_path = exp.path().trim_end_matches('/');
+    let rec_path = rec.path().trim_end_matches('/');
+    let exp_segs: Vec<&str> = exp_path.split('/').collect();
+    let rec_segs: Vec<&str> = rec_path.split('/').collect();
+    if exp_segs.len() < 2 || exp_segs.len() != rec_segs.len() {
+        return false;
+    }
+    if exp_segs[1].is_empty()
+        || !(rec_segs[1] == "{tenantid}" || rec_segs[1].eq_ignore_ascii_case("%7Btenantid%7D"))
+    {
+        return false;
+    }
+    exp_segs[0] == rec_segs[0] && exp_segs[2..] == rec_segs[2..]
+}
+
+/// `issuersMatch`: tolerates a single trailing `/` difference and Entra `{tenantid}` template.
 pub fn issuers_match(a: &str, b: &str) -> bool {
     a == b
         || (a.ends_with('/') && &a[..a.len() - 1] == b)
         || (b.ends_with('/') && &b[..b.len() - 1] == a)
+        || is_entra_tenant_template(a, b)
 }
 
 /// `discoverAuthorizationServerMetadata`. `authorization_server_url` is the string form the
@@ -380,9 +421,7 @@ pub async fn discover_authorization_server(
         };
         let expected = authorization_server_url;
         let issuer = metadata.issuer();
-        if !(issuer == expected
-            || (expected.ends_with('/') && issuer == &expected[..expected.len() - 1]))
-        {
+        if !issuers_match(expected, issuer) {
             return Err(McpError::other(format!(
                 "Issuer mismatch in authorization server metadata (RFC 8414 §3.3): expected {}, received {}",
                 serde_json::to_string(expected).expect("serializing a string cannot fail"),
@@ -496,6 +535,26 @@ mod tests {
         );
         assert!(issuers_match("https://a/", "https://a"));
         assert!(!issuers_match("https://a/x", "https://a"));
+        assert!(issuers_match(
+            "https://auth.test/my-tenant/v2.0",
+            "https://auth.test/{tenantid}/v2.0"
+        ));
+        assert!(issuers_match(
+            "https://auth.test/common/v2.0/",
+            "https://auth.test/{tenantid}/v2.0"
+        ));
+        assert!(!issuers_match(
+            "https://evil.test/my-tenant/v2.0",
+            "https://auth.test/{tenantid}/v2.0"
+        ));
+        assert!(!issuers_match(
+            "https://auth.test/my-tenant/v2.0?x=1",
+            "https://auth.test/{tenantid}/v2.0"
+        ));
+        assert!(!issuers_match(
+            "https://auth.test/my-tenant/v2.0/extra",
+            "https://auth.test/{tenantid}/v2.0"
+        ));
         assert_eq!(
             build_well_known_path("oauth-protected-resource", "/"),
             "/.well-known/oauth-protected-resource"

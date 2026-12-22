@@ -288,6 +288,7 @@ impl Publisher {
         let g = self.inner.lock();
         StepRecord {
             output_started: g.output_started,
+            has_visible_output: g.has_text || !g.tools.is_empty(),
             provider_failed: g.provider_failed,
             failure: g.failure.clone(),
             finish: g.settlement.clone(),

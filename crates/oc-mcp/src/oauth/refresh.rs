@@ -193,7 +193,12 @@ where
     Ok(Some(value))
 }
 
-const REJECTIONS: [&str; 3] = ["invalid_grant", "invalid_client", "unauthorized_client"];
+const REJECTIONS: [&str; 4] = [
+    "invalid_grant",
+    "invalid_client",
+    "unauthorized_client",
+    "invalid_scope",
+];
 
 fn classify(error: McpError) -> RefreshError {
     match error {
