@@ -25,6 +25,7 @@ function makeWindowsZip(temp, root, files) {
   const scriptPath = path.join(temp, 'make-zip.ps1');
   const script = `param([string]$Fixture, [string]$Archive)
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $items = Get-Content -Raw $Fixture | ConvertFrom-Json
 $zip = [System.IO.Compression.ZipFile]::Open($Archive, [System.IO.Compression.ZipArchiveMode]::Create)
@@ -117,6 +118,7 @@ test('Windows installer rejects unsafe signed ZIP layouts and preserves current 
   const required = ['opencode-rs.exe', 'opencode-rs-codemode-bun-worker.exe', 'opencode-rs-bun-fetch-worker.exe', 'LICENSE', 'LICENSE-opencode', 'VERSION'];
   const script = `param([string]$Fixture, [string]$Archive)
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $items = Get-Content -Raw $Fixture | ConvertFrom-Json
 $zip = [System.IO.Compression.ZipFile]::Open($Archive, [System.IO.Compression.ZipArchiveMode]::Create)
