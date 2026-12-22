@@ -41,9 +41,20 @@ impl Engine {
     }
 
     pub async fn inbox_cancel(&self, id: &str, inbox_id: &str) -> Result<(), ApiError> {
-        self.session(id)?;
+        let session = self.session(id)?;
         match inbox::cancel(&self.app.bus, &self.app.sessions.locks, id, inbox_id).await {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                // Recheck held sessions / child subagents when a blocking pending inbox row is cancelled (#71864).
+                if session.parent_id.is_some()
+                    && inbox::next_promotable(&self.app.bus, id, Scope::Input)
+                        .ok()
+                        .flatten()
+                        .is_some()
+                {
+                    self.wake(id, Scope::Input);
+                }
+                Ok(())
+            }
             Err(e) if is_lifecycle_conflict(&e) => {
                 self.session(id)?;
                 Ok(())

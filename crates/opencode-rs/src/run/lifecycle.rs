@@ -265,4 +265,78 @@ impl Shared {
             self.ended(generation).await?;
         }
     }
+
+    /// Quietly cancel any persistent shell jobs started by this run when `opencode run` exits (#71528).
+    /// Errors are ignored so exit cleanup stays silent.
+    pub(super) async fn quiet_cancel_shells(&self) {
+        let Some(admission) = self.admission.lock().clone() else {
+            return;
+        };
+        let Ok(admitted) = admission.await else {
+            return;
+        };
+        let Some(since) = admitted.pointer("/time/created").and_then(Value::as_f64) else {
+            return;
+        };
+        let client = &self.p.client;
+        let Ok(v) = client
+            .call(
+                "experimental.job.list",
+                Req::new()
+                    .query("sessionID", json!(self.p.session_id))
+                    .query("descendants", json!(true)),
+            )
+            .await
+        else {
+            return;
+        };
+        let jobs = v
+            .get("data")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let shell_ids = persistent_shell_ids(jobs, since);
+        futures::future::join_all(shell_ids.into_iter().map(|id| async move {
+            let _ = client
+                .call(
+                    "shell.remove",
+                    Req::new().path("id", &id).location(&self.p.directory),
+                )
+                .await;
+        }))
+        .await;
+    }
+}
+
+/// Extract IDs of running persistent shell jobs started at or after `since` (#71528).
+pub(super) fn persistent_shell_ids(jobs: &[Value], since: f64) -> Vec<String> {
+    jobs.iter()
+        .filter(|j| {
+            j.get("kind").and_then(Value::as_str) == Some("shell")
+                && j.get("status").and_then(Value::as_str) == Some("running")
+                && j.pointer("/time/started")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|t| t >= since)
+        })
+        .filter_map(|j| j.get("shellID").and_then(Value::as_str).map(String::from))
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::persistent_shell_ids;
+    use serde_json::json;
+
+    #[test]
+    fn persistent_shell_ids_filters_running_shells_since_prompt() {
+        let jobs = vec![
+            json!({"kind": "shell", "status": "running", "shellID": "sh_new", "time": {"started": 100}}),
+            json!({"kind": "shell", "status": "running", "shellID": "sh_old", "time": {"started": 50}}),
+            json!({"kind": "shell", "status": "completed", "shellID": "sh_done", "time": {"started": 120}}),
+            json!({"kind": "subagent", "status": "running", "childSessionID": "ses_1", "time": {"started": 130}}),
+            json!({"kind": "shell", "status": "running", "shellID": "", "time": {"started": 140}}),
+        ];
+        assert_eq!(persistent_shell_ids(&jobs, 100.0), vec!["sh_new"]);
+    }
 }

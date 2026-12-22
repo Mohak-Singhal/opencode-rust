@@ -187,6 +187,8 @@ impl Shared {
         };
         self.state.lock().phase = Phase::Settled;
         self.reconcile(&settled.messages).await;
+        // Quiet-cancel any persistent shells started by this run before exiting (#71528).
+        self.quiet_cancel_shells().await;
         let error = {
             let st = self.state.lock();
             final_error(&settled, st.failure.as_ref(), &st.outcomes)
