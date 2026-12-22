@@ -141,9 +141,100 @@ impl App {
                     .foot(locale::time(m.time.created))
             })
             .collect();
+        let cursor = self.store.message_cursor.get(&sid).and_then(|c| c.clone());
+        let muted = self.theme().text.muted;
         let mut s = Select::new("Timeline", opts);
         s.search_in_title = true;
+        if cursor.is_some() {
+            let empty_now = s.options.is_empty();
+            s.empty = Some("Loading session history…".into());
+            s.empty_color = Some(muted);
+            s.no_match = Some(
+                if empty_now {
+                    "Loading session history…"
+                } else {
+                    "No matches yet…"
+                }
+                .into(),
+            );
+            if !empty_now {
+                s.footer_text = Some(("Loading session history…".into(), muted));
+            }
+        }
         self.open_dialog(Dialog::select("timeline", s, Size::Large));
+        // Progressive timeline loading (#71471): open immediately with loaded prompts, then fetch
+        // older pages in the background and merge them preserving the filter and selection.
+        if let Some(mut next_cursor) = cursor {
+            let c = self.client.clone();
+            let target_sid = sid.clone();
+            self.spawn(
+                async move {
+                    let mut older = Vec::new();
+                    for _ in 0..50 {
+                        let page = c.messages_refs(&target_sid, 100, Some(&next_cursor)).await?;
+                        for v in page.data {
+                            if let Some(m) = crate::api::types::Message::from_value(v) {
+                                older.push(m);
+                            }
+                        }
+                        match page.cursor.next {
+                            Some(cur) if !cur.is_empty() && cur != next_cursor => {
+                                next_cursor = cur;
+                            }
+                            _ => {
+                                return Ok((older, None));
+                            }
+                        }
+                    }
+                    Ok((older, Some(next_cursor)))
+                },
+                move |app, r| {
+                    let mut added = false;
+                    match r {
+                        Ok((older, remaining)) => {
+                            if !older.is_empty() {
+                                app.store.prepend_messages(&sid, older, remaining);
+                                added = true;
+                            } else {
+                                app.store.message_cursor.insert(sid.clone(), remaining);
+                            }
+                        }
+                        Err(e) => app.toast_error(&e),
+                    }
+                    if let Some(d) = app.dialogs.last_mut()
+                        && d.purpose == "timeline"
+                        && let Some(sel) = d.sel()
+                    {
+                        let keep_value = sel.selected_value();
+                        sel.empty = None;
+                        sel.no_match = None;
+                        sel.footer_text = None;
+                        if added && app.session_id() == Some(sid.as_str()) {
+                            sel.options = app
+                                .store
+                                .messages(&sid)
+                                .iter()
+                                .rev()
+                                .filter(|m| m.kind == "user")
+                                .map(|m| {
+                                    Opt::new(m.text_str().replace('\n', " "), m.id.clone())
+                                        .foot(locale::time(m.time.created))
+                                })
+                                .collect();
+                            if let Some(val) = keep_value
+                                && let Some(pos) = sel
+                                    .visible()
+                                    .iter()
+                                    .position(|i| sel.options[*i].value == val)
+                            {
+                                sel.selected = pos;
+                            }
+                        }
+                        app.dirty = true;
+                    }
+                },
+            );
+        }
     }
 
     pub fn open_fork(&mut self, message: Option<String>) {

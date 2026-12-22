@@ -2,7 +2,7 @@
 
 - **Target upstream**: `anomalyco/opencode` tag `v2.6.7` (`e78283a2217c8c7501c5b45a4687ab1781f8e8c2`)
 - **Certified baseline**: `v2.6.3` (`af61279cc079a90a911258eea4d20790a4ad2ac7`), Rust tag `v2.6.3-p68-baseline` (`b07929d267e96edc8aa85fa8fd6e753fe349a26a`)
-- **Rust branch**: `parity/opencode-v2.6.7-wave1` (`e1b1348`)
+- **Rust branch**: `parity/opencode-v2.6.7-wave1` (`1c600eb`)
 - **Status date**: 2026-12-22
 
 > Status definitions: `IMPLEMENTED & VERIFIED` (built/tested on Fedora), `IMPLEMENTED (PENDING FEDORA)` (committed locally on `parity/opencode-v2.6.7-wave1`, awaiting Fedora compile/test sync because SSH MCP tools disconnected), `VERIFIED ALREADY PRESENT`, `MISSING`, `PARTIAL`, `NOT APPLICABLE`.
@@ -51,8 +51,8 @@
 | `#73058` / `#73079` | Add `gemini-helium` first & default for Google AI Ultra plan | IMPLEMENTED & VERIFIED | `72a2121` (4/4 `google_ai_plan` unit PASS on Fedora, `0.02s`) |
 | `#72762` | Copilot `capabilities.type`, `Endpoint::Images`, `is_chat()` | IMPLEMENTED & VERIFIED | `f8c4bcc` (9/9 `copilot` unit PASS on Fedora, `0.00s`) |
 | `#73679` | `plugin.gui` `include=files` and `revision` query handling | NOT APPLICABLE (current stub) | `crates/oc-backend/src/backend/plugin.rs` returns `plugin_not_found` (desktop-only `./gui-experimental` bundles) |
-| `#72688` | Extend `POST /api/experimental/generate/transcription` for audio-capable chat models (`model.variant`, `chat-completions`) | IMPLEMENTED (VERIFYING FEDORA) | `897f786` + `e1b1348` (`crates/oc-core/src/generate.rs`, compiling on Fedora PID `90785`) |
-| `#70566` | Refresh bundled `models.dev` catalogs (Anthropic, OpenAI, OpenCode: reasoning defaults, async-tool caps) | MISSING | Not yet refreshed from `v2.6.7` |
+| `#72688` | Extend `POST /api/experimental/generate/transcription` for audio-capable chat models (`model.variant`, `chat-completions`) | IMPLEMENTED & VERIFIED | `897f786` + `e1b1348` (`generate::transcription_tests` 2/2 PASS `0.00s` on Fedora, `3m 21s` build) |
+| `#70566` | Refresh bundled `models.dev` catalogs (Anthropic, OpenAI, OpenCode: reasoning defaults, async-tool caps) | IMPLEMENTED & VERIFIED | `d960f8d` (`snapshot.txt` SHA-256 `9002cbd9...1406f`) + `0d78c83` (`"speech"` in `TYPES`/`CATALOG_PATH`) + `2884f31`/`1c600eb` (`catalog::models_dev` 6/6 PASS `15.17s` on Fedora) |
 | `#72241` | Preserve Claude Code structured usage-window rate-limit details on `provider.quota` errors | IMPLEMENTED & VERIFIED | `4ca61a1` (`claude_agent::stream` 3/3 PASS `0.00s` on Fedora, `4m 24s` build) |
 | `env-secret` removal | Upstream removed `handlers/env-secret.ts` (confirmed absent in `/home/fefora/oc-ref-267`) | MISSING | Rust still retains `oc-core/src/env_secret.rs`, `oc-backend/src/backend/env_secret.rs`, `oc-tools/src/tools/env_secret.rs` (kept until deprecation/removal decision + Fedora full workspace test) |
 | `permission.list` live guard / `job.cancel` `quiet` param | Avoid booting deleted worktrees in `session.permission.list`; optional `quiet` on `job.cancel` | PARTIAL | `permission.list` live guard verified in `d397094` (`cargo check -p oc-backend` PASS in `2m 43s` on Fedora); `job.cancel` `quiet` pending OpenAPI schema update |

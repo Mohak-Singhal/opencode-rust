@@ -274,6 +274,7 @@ impl App {
                 });
                 if let Ok((sid, list)) = r
                     && !app.store.deleted_since(&sid, started)
+                    && !list.is_empty()
                 {
                     let entry = app.store.permissions.entry(sid).or_default();
                     for p in list {
@@ -295,6 +296,7 @@ impl App {
                 });
                 if let Ok((sid, list)) = r
                     && !app.store.deleted_since(&sid, started)
+                    && !list.is_empty()
                 {
                     let entry = app.store.forms.entry(sid).or_default();
                     for f in list {
