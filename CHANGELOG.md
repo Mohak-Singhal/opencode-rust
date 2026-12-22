@@ -2,6 +2,16 @@
 
 The application version is `<upstream-compat>-rs.<n>`; only the `rs.` counter moves for routine releases.
 
+## v2.6.3-rs.4 (2026-12-22)
+
+Signed OpenCode Rust release v2.6.3-rs.4 (compatibility target 2.6.3).
+
+- Fix Windows CI and validate release packaging (#3)
+- docs: clarify release recovery evidence (#6)
+- docs: record v2.6.3-rs.3 release evidence (#5)
+- Wait for npm package visibility before release smoke tests (#4)
+- docs: align release automation guide with current auth and gates (#2)
+
 ## v2.6.3-rs.3 (2026-12-20)
 
 Signed OpenCode Rust release v2.6.3-rs.3 (compatibility target 2.6.3).
