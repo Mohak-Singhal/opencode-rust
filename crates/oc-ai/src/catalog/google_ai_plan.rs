@@ -17,8 +17,9 @@ pub const NAME: &str = "Google AI Ultra plan";
 const BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 
 /// The release models with Google's official names, in preference order
-/// (Hydrogen first, Google's recommended default).
-const MODELS: [(&str, &str); 5] = [
+/// (Helium first, Google's recommended default, #73058/#73079).
+const MODELS: [(&str, &str); 6] = [
+    ("gemini-helium", "Gemini Helium"),
     ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
     ("gemini-4-neon", "Gemini 4 Neon"),
     ("gemini-4-carbon", "Gemini 4 Carbon"),
@@ -83,11 +84,9 @@ impl CatalogPlugin for GoogleAIPlan {
     }
 
     fn models(&mut self, editor: &mut ModelEditor) {
-        // Google's recommended default for new sessions, unless configured.
-        if editor.default_model().is_none()
-            && editor.get(PROVIDER_ID, "gemini-4-hydrogen").is_some()
-        {
-            editor.set_default(PROVIDER_ID, "gemini-4-hydrogen");
+        // Google's recommended default for new sessions, unless configured (#73058/#73079).
+        if editor.default_model().is_none() && editor.get(PROVIDER_ID, "gemini-helium").is_some() {
+            editor.set_default(PROVIDER_ID, "gemini-helium");
         }
     }
 }
