@@ -511,4 +511,90 @@ mod tests {
         r4.format = Some("pcm".into());
         assert!(body(&r4).is_ok());
     }
+
+    async fn spawn_http_once(
+        status: &'static str,
+        content_type: &'static str,
+        resp_body: Vec<u8>,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let handle = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.expect("accept");
+            let mut buf = vec![0u8; 8192];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let header = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                resp_body.len()
+            );
+            let _ = sock.write_all(header.as_bytes()).await;
+            let _ = sock.write_all(&resp_body).await;
+            let _ = sock.shutdown().await;
+            req
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[tokio::test]
+    async fn openai_speech_sends_bearer_and_returns_audio_bytes() {
+        let (base, srv) = spawn_http_once("200 OK", "audio/mpeg", vec![1, 2, 3, 4]).await;
+        let model = SpeechModel::openai("tts-1", Some("sk-local-test".into()), Some(base), None);
+        let req = SpeechRequest::new(model, "hello world");
+        let client = reqwest::Client::new();
+        let res = generate(&client, req).await.expect("speech ok");
+        let raw_req = srv.await.expect("srv");
+        assert!(raw_req.starts_with("POST /audio/speech "));
+        assert!(
+            raw_req
+                .to_ascii_lowercase()
+                .contains("authorization: bearer sk-local-test")
+        );
+        match res.audio.source {
+            crate::media::MediaSource::Bytes { data, .. } => assert_eq!(data, vec![1, 2, 3, 4]),
+            _ => panic!("expected bytes"),
+        }
+    }
+
+    #[tokio::test]
+    async fn google_speech_decodes_inline_audio_payload() {
+        let encoded = base64::engine::general_purpose::STANDARD.encode([9u8, 8, 7, 6]);
+        let payload = json!({
+            "candidates": [{
+                "content": {
+                    "parts": [{ "inlineData": { "mimeType": "audio/pcm", "data": encoded } }]
+                }
+            }]
+        })
+        .to_string()
+        .into_bytes();
+        let (base, _srv) = spawn_http_once("200 OK", "application/json", payload).await;
+        let mut r = req_with(SpeechProtocol::Google);
+        r.model.endpoint.base_url = Some(base);
+        r.format = Some("pcm".into());
+        let client = reqwest::Client::new();
+        let res = generate(&client, r).await.expect("google speech ok");
+        match res.audio.source {
+            crate::media::MediaSource::Bytes { data, .. } => assert_eq!(data, vec![9, 8, 7, 6]),
+            _ => panic!("expected bytes"),
+        }
+    }
+
+    #[tokio::test]
+    async fn speech_propagates_provider_http_error() {
+        let (base, _srv) = spawn_http_once(
+            "401 Unauthorized",
+            "application/json",
+            br#"{"error":{"message":"bad key"}}"#.to_vec(),
+        )
+        .await;
+        let model = SpeechModel::openai("tts-1", Some("bad".into()), Some(base), None);
+        let req = SpeechRequest::new(model, "hello");
+        let client = reqwest::Client::new();
+        let err = generate(&client, req).await.expect_err("must fail on 401");
+        assert!(err.http.as_ref().is_some_and(|h| h.status == 401));
+    }
 }
