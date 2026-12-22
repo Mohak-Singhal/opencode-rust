@@ -24,6 +24,36 @@ pub fn titlecase(s: &str) -> String {
     out
 }
 
+/// `SessionTurn.cacheHitPercent`: `cache.read / (input + cache.read + cache.write) * 100`, or `None`
+/// when the step has no finite positive prompt tokens. Keeps one decimal (floored) between 99% and 100%
+/// so near-full warm cache hits stay distinct from 100% (`#71897`).
+pub fn cache_hit_percent(input: f64, cache_read: f64, cache_write: f64) -> Option<f64> {
+    if !input.is_finite() || !cache_read.is_finite() || !cache_write.is_finite() {
+        return None;
+    }
+    let read = cache_read.max(0.0);
+    let write = cache_write.max(0.0);
+    let input = input.max(0.0);
+    let prompt = input + read + write;
+    if !prompt.is_finite() || prompt <= 0.0 {
+        return None;
+    }
+    let raw = (read / prompt) * 100.0;
+    if !raw.is_finite() {
+        return None;
+    }
+    if (99.0..100.0).contains(&raw) {
+        Some((raw * 10.0).floor() / 10.0)
+    } else {
+        Some(raw.round())
+    }
+}
+
+/// Formats a percentage as JavaScript template interpolation does (e.g. `99%`, `99.5%`, `100%`).
+pub fn format_percent(value: f64) -> String {
+    format!("{}%", js_number(value))
+}
+
 /// `Locale.number`: 1.2K / 3.4M / integer.
 pub fn number(n: f64) -> String {
     // 999950+ would round to "1000.0K".
@@ -508,6 +538,18 @@ mod tests {
             truncate_file_path("src/components/x.tsx", 12),
             "…/com…/x.tsx"
         );
+    }
+
+    #[test]
+    fn cache_hit_percent_matches_upstream() {
+        assert_eq!(cache_hit_percent(0.0, 0.0, 0.0), None);
+        assert_eq!(cache_hit_percent(f64::NAN, 10.0, 0.0), None);
+        assert_eq!(cache_hit_percent(1000.0, 0.0, 0.0), Some(0.0));
+        assert_eq!(cache_hit_percent(100.0, 900.0, 0.0), Some(90.0));
+        assert_eq!(cache_hit_percent(100.0, 99_900.0, 0.0), Some(99.9));
+        assert_eq!(cache_hit_percent(0.0, 10_000.0, 0.0), Some(100.0));
+        assert_eq!(format_percent(99.9), "99.9%");
+        assert_eq!(format_percent(90.0), "90%");
     }
 
     #[test]

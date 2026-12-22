@@ -66,6 +66,18 @@ impl App {
                         t.text.muted,
                     )]));
                 }
+                if let Some(tok) = m.tokens.as_ref()
+                    && (tok.cache.read > 0.0 || tok.cache.write > 0.0)
+                    && let Some(pct) =
+                        locale::cache_hit_percent(tok.input, tok.cache.read, tok.cache.write)
+                {
+                    let label = if tok.cache.read == 0.0 && tok.cache.write > 0.0 {
+                        "cold start · 0% cached".to_string()
+                    } else {
+                        format!("{} cached", locale::format_percent(pct))
+                    };
+                    lines.push(SLine::new(vec![s(label, t.text.muted)]));
+                }
             }
             if s0.cost > 0.0 {
                 lines.push(SLine::new(vec![s(
