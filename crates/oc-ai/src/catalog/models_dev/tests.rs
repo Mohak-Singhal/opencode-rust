@@ -56,9 +56,11 @@ fn bundled_voices_are_the_speaking_realtime_models_by_api() {
         voices("google", "bidi-generate-content"),
         [
             "gemini-3.1-flash-live-preview",
-            "gemini-3.8-live",
-            "gemini-3.8-live-extended-thinking",
             "gemini-4-live",
+            "gemini-2.5-flash-native-audio-preview-12-2025",
+            "gemini-3.8-live-extended-thinking",
+            "gemini-live-1",
+            "gemini-3.8-live",
         ]
     );
 }
