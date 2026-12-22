@@ -120,6 +120,7 @@ jobs:
             sleep 10
           done
           prefix="$RUNNER_TEMP/npm-prefix"
+          if [[ "$RUNNER_OS" == Windows ]]; then prefix="$(cygpath -u "$RUNNER_TEMP")/npm-prefix"; fi
           mkdir -p "$prefix"
           npm install --prefix "$prefix" "opencode-rs@$VERSION"
           node "$prefix/node_modules/opencode-rs/bin/opencode-rs.js" --version | tee /tmp/npm-version.txt
@@ -136,6 +137,7 @@ jobs:
         run: |
           set -euo pipefail
           prefix="$RUNNER_TEMP/bun-prefix"
+          if [[ "$RUNNER_OS" == Windows ]]; then prefix="$(cygpath -u "$RUNNER_TEMP")/bun-prefix"; fi
           mkdir -p "$prefix"
           bun add --cwd "$prefix" "opencode-rs@$VERSION"
           if [[ ! -f "$prefix/node_modules/opencode-rs/native/current/VERSION" ]]; then
