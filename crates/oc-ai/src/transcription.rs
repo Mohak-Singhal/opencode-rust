@@ -590,3 +590,233 @@ pub async fn stream(
     }.boxed();
     Ok(output)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_transcript_parses_text_segments_and_words() {
+        let payload = json!({
+            "text": "Hello world",
+            "language": "EN",
+            "duration": 2.5,
+            "segments": [
+                { "text": "Hello world", "start": 0.0, "end": 2.5, "speaker_id": "spk_0" }
+            ],
+            "words": [
+                { "word": "Hello", "start": 0.0, "end": 1.0, "speaker_id": "spk_0", "confidence": 0.98 },
+                { "text": "world", "start": 1.1, "end": 2.5, "confidence": 0.95 }
+            ]
+        });
+        let decoded = decode_transcript(&payload).expect("valid transcript");
+        assert_eq!(decoded.text, "Hello world");
+        assert_eq!(decoded.language.as_deref(), Some("en"));
+        assert_eq!(decoded.duration_seconds, Some(2.5));
+        assert_eq!(decoded.segments.len(), 1);
+        assert_eq!(decoded.segments[0].speaker.as_deref(), Some("spk_0"));
+        assert_eq!(decoded.words.len(), 2);
+        assert_eq!(decoded.words[0].text, "Hello");
+        assert_eq!(decoded.words[0].confidence, Some(0.98));
+        assert_eq!(decoded.words[1].text, "world");
+        assert_eq!(decoded.words[1].speaker, None);
+    }
+
+    #[test]
+    fn decode_transcript_rejects_missing_text() {
+        let payload = json!({ "language": "en", "duration": 1.0 });
+        let err = decode_transcript(&payload).expect_err("missing text must fail");
+        assert!(err.message.contains("no text"));
+    }
+
+    #[test]
+    fn openai_model_defaults_to_openai_endpoint() {
+        let model =
+            TranscriptionModel::openai("gpt-4o-transcribe", Some("sk-test".into()), None, None);
+        assert_eq!(model.provider, "openai");
+        assert_eq!(model.protocol, TranscriptionProtocol::OpenAI);
+        assert_eq!(
+            model.endpoint.base_url.as_deref(),
+            Some("https://api.openai.com/v1")
+        );
+        assert!(matches!(
+            model.endpoint.path,
+            MediaPath::Static(ref p) if p == "/audio/transcriptions"
+        ));
+    }
+
+    #[tokio::test]
+    async fn generate_rejects_empty_audio() {
+        let client = reqwest::Client::new();
+        let model = TranscriptionModel::openai("whisper-1", Some("sk-test".into()), None, None);
+        let req =
+            TranscriptionRequest::new(model, MediaAsset::bytes(Vec::new(), Some("audio/wav")));
+        let err = generate(&client, req)
+            .await
+            .expect_err("empty audio must fail");
+        assert!(err.message.contains("must not be empty"));
+    }
+
+    #[tokio::test]
+    async fn generate_google_rejects_word_timestamps() {
+        let client = reqwest::Client::new();
+        let model = TranscriptionModel {
+            id: "gemini-2.5-flash".into(),
+            provider: "google".into(),
+            protocol: TranscriptionProtocol::Google,
+            endpoint: MediaEndpoint {
+                base_url: Some("https://example.invalid".into()),
+                path: MediaPath::Static("/generateContent".into()),
+                query: IndexMap::new(),
+            },
+            auth: crate::route::auth::none(),
+            http: None,
+            provider_options: None,
+        };
+        let mut req =
+            TranscriptionRequest::new(model, MediaAsset::bytes(vec![1, 2, 3], Some("audio/wav")));
+        req.timestamps = TimestampGranularity::Word;
+        let err = generate(&client, req)
+            .await
+            .expect_err("google word timestamps unsupported");
+        assert!(err.message.contains("word-level timestamps"));
+    }
+
+    async fn spawn_http_once(
+        status: &'static str,
+        resp_body: Vec<u8>,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let handle = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.expect("accept");
+            let mut buf = vec![0u8; 8192];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let header = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                resp_body.len()
+            );
+            let _ = sock.write_all(header.as_bytes()).await;
+            let _ = sock.write_all(&resp_body).await;
+            let _ = sock.shutdown().await;
+            req
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[tokio::test]
+    async fn openai_transcription_posts_multipart_and_decodes_response() {
+        let payload = json!({
+            "text": "hello from fixture",
+            "language": "EN",
+            "duration": 1.25
+        })
+        .to_string()
+        .into_bytes();
+        let (base, srv) = spawn_http_once("200 OK", payload).await;
+        let model =
+            TranscriptionModel::openai("whisper-1", Some("sk-tx-test".into()), Some(base), None);
+        let req =
+            TranscriptionRequest::new(model, MediaAsset::bytes(vec![1, 2, 3], Some("audio/wav")));
+        let res = generate(&reqwest::Client::new(), req)
+            .await
+            .expect("openai transcription ok");
+        let raw_req = srv.await.expect("srv");
+        assert!(raw_req.starts_with("POST /audio/transcriptions "));
+        assert!(
+            raw_req
+                .to_ascii_lowercase()
+                .contains("authorization: bearer sk-tx-test")
+        );
+        assert_eq!(res.text, "hello from fixture");
+        assert_eq!(res.language.as_deref(), Some("en"));
+        assert_eq!(res.duration_seconds, Some(1.25));
+    }
+
+    #[tokio::test]
+    async fn deepgram_transcription_decodes_words_and_utterances() {
+        let payload = json!({
+            "metadata": { "duration": 2.0 },
+            "results": {
+                "channels": [{
+                    "detected_language": "EN",
+                    "alternatives": [{
+                        "transcript": "hi there",
+                        "words": [
+                            { "punctuated_word": "hi", "start": 0.0, "end": 0.5, "speaker": 0, "confidence": 0.99 }
+                        ]
+                    }]
+                }],
+                "utterances": [
+                    { "transcript": "hi there", "start": 0.0, "end": 2.0, "speaker": 0 }
+                ]
+            }
+        })
+        .to_string()
+        .into_bytes();
+        let (base, srv) = spawn_http_once("200 OK", payload).await;
+        let model = TranscriptionModel {
+            id: "nova-3".into(),
+            provider: "deepgram".into(),
+            protocol: TranscriptionProtocol::Deepgram,
+            endpoint: MediaEndpoint {
+                base_url: Some(base),
+                path: MediaPath::Static("/v1/listen".into()),
+                query: IndexMap::new(),
+            },
+            auth: crate::route::auth::none(),
+            http: None,
+            provider_options: None,
+        };
+        let mut req =
+            TranscriptionRequest::new(model, MediaAsset::bytes(vec![1, 2, 3], Some("audio/wav")));
+        req.timestamps = TimestampGranularity::Segment;
+        let res = generate(&reqwest::Client::new(), req)
+            .await
+            .expect("deepgram ok");
+        let raw_req = srv.await.expect("srv");
+        assert!(raw_req.starts_with("POST /v1/listen?"));
+        assert_eq!(res.text, "hi there");
+        assert_eq!(res.language.as_deref(), Some("en"));
+        assert_eq!(res.words.len(), 1);
+        assert_eq!(res.words[0].text, "hi");
+        assert_eq!(res.segments.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn google_transcription_decodes_candidate_text() {
+        let payload = json!({
+            "candidates": [{
+                "content": { "parts": [{ "text": "google transcript" }] }
+            }]
+        })
+        .to_string()
+        .into_bytes();
+        let (base, _srv) = spawn_http_once("200 OK", payload).await;
+        let model = TranscriptionModel {
+            id: "gemini-2.5-flash".into(),
+            provider: "google".into(),
+            protocol: TranscriptionProtocol::Google,
+            endpoint: MediaEndpoint {
+                base_url: Some(base),
+                path: MediaPath::Static("/generateContent".into()),
+                query: IndexMap::new(),
+            },
+            auth: crate::route::auth::none(),
+            http: None,
+            provider_options: None,
+        };
+        let mut req =
+            TranscriptionRequest::new(model, MediaAsset::bytes(vec![4, 5, 6], Some("audio/wav")));
+        req.language = Some("EN".into());
+        let res = generate(&reqwest::Client::new(), req)
+            .await
+            .expect("google ok");
+        assert_eq!(res.text, "google transcript");
+        assert_eq!(res.language.as_deref(), Some("en"));
+    }
+}
