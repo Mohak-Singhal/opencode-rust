@@ -201,17 +201,9 @@ impl App {
                         }
                         Err(e) => app.toast_error(&e),
                     }
-                    if let Some(d) = app.dialogs.last_mut()
-                        && d.purpose == "timeline"
-                        && let Some(sel) = d.sel()
-                    {
-                        let keep_value = sel.selected_value();
-                        sel.empty = None;
-                        sel.no_match = None;
-                        sel.footer_text = None;
-                        if added && app.session_id() == Some(sid.as_str()) {
-                            sel.options = app
-                                .store
+                    let rebuilt = if added && app.session_id() == Some(sid.as_str()) {
+                        Some(
+                            app.store
                                 .messages(&sid)
                                 .iter()
                                 .rev()
@@ -220,7 +212,21 @@ impl App {
                                     Opt::new(m.text_str().replace('\n', " "), m.id.clone())
                                         .foot(locale::time(m.time.created))
                                 })
-                                .collect();
+                                .collect::<Vec<_>>(),
+                        )
+                    } else {
+                        None
+                    };
+                    if let Some(d) = app.dialogs.last_mut()
+                        && d.purpose == "timeline"
+                        && let Some(sel) = d.sel()
+                    {
+                        let keep_value = sel.selected_value();
+                        sel.empty = None;
+                        sel.no_match = None;
+                        sel.footer_text = None;
+                        if let Some(new_opts) = rebuilt {
+                            sel.options = new_opts;
                             if let Some(val) = keep_value
                                 && let Some(pos) = sel
                                     .visible()
