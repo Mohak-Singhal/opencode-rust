@@ -43,7 +43,7 @@
 | 19 | Attachments, images, and multimodal handling | `crates/oc-ai/src/speech.rs`, `crates/oc-ai/src/transcription.rs`, `crates/oc-core/src/generate.rs`, `crates/oc-backend/src/backend/generate.rs` | All upstream-wired providers covered; deterministic loopback HTTP fixture tests on Fedora: `speech::tests` 6/6, `transcription::tests` 8/8. Live paid-provider calls not executed | PARTIAL |
 | 20 | Error handling, cancellation, retries, and recovery | `crates/oc-backend/`, `crates/oc-core/`, `crates/oc-mcp/` | `restart_kill` (1), `shell_shutdown` (3), `command-cancel-missing`, `job-cancel-unknown` verified | VERIFIED |
 | 21 | Logging, telemetry, and diagnostics | `crates/oc-util/`, `crates/oc-backend/` | `oc-util --lib` 93 passed, 1 ignored; `heap-dump`, `info`, `feature-flags` in corpus | VERIFIED |
-| 22 | Installation, upgrades, and uninstall behavior | `crates/opencode-rs/src/release.rs`, `crates/opencode-rs/src/commands/upgrade.rs`, `crates/oc-tui/src/app/update.rs` | Signed Ed25519 self-updater (`2.6.3-rs.1`) intentionally differs from upstream npm/bun installer; `release::security_tests` 6/6 passed on Mac & Fedora | INTENTIONALLY DIFFERENT |
+| 22 | Installation, upgrades, and uninstall behavior | `crates/opencode-rs/src/release.rs`, `crates/opencode-rs/src/commands/upgrade.rs`, `crates/oc-tui/src/app/update.rs` | Signed Ed25519 self-updater intentionally differs from upstream npm/bun installer; `release::security_tests` 6/6 + `commands::upgrade::tests` 5/5 passed; **Phase 61B verified real `v2.6.3-rs.2` → `v2.6.3-rs.3` upgrade** with pinned key `3c47076fb43b1177` (OpenSSL 3 Ed25519 valid, `missing_sig`/`bad_sig`/`bad_archive` rejected, user sentinel intact) | INTENTIONALLY DIFFERENT (VERIFIED) |
 
 ## Out of Scope
 
