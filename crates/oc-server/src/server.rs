@@ -308,6 +308,7 @@ pub(crate) fn build_router(app: Arc<App>) -> Router {
             crate::request_site::middleware,
         ))
         .layer(axum::middleware::from_fn(crate::etag::middleware))
+        .layer(axum::middleware::from_fn(crate::sse_gzip::middleware))
         .layer(axum::middleware::from_fn(mark_vary))
         .layer(CompressionLayer::new().compress_when(CompressionPolicy))
         .layer(from_fn_with_state(app, crate::cors::cors))

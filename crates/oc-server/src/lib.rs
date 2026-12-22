@@ -25,6 +25,7 @@ pub(crate) mod router;
 pub mod server;
 pub mod service;
 pub mod sse;
+pub mod sse_gzip;
 pub mod support;
 pub mod validate;
 pub mod webui;
