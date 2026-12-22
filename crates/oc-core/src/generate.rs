@@ -893,7 +893,7 @@ impl Engine {
             || proto_id.contains("gemini")
             || proto_id.contains("interactions")
         {
-            req.provider_option(
+            req = req.provider_option(
                 "safetySettings",
                 json!([
                     { "category": "HARM_CATEGORY_HARASSMENT", "threshold": "OFF" },
