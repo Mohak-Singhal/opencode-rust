@@ -243,6 +243,7 @@ pub fn abort_prompt() {
 pub fn clear_abort() {
     ABORT.store(false, Ordering::SeqCst);
 }
+#[cfg(unix)]
 static SIGNALLED_INT: AtomicBool = AtomicBool::new(false);
 
 #[cfg(unix)]
@@ -402,7 +403,7 @@ fn run_prompt<K: crate::clack::Kind>(
         };
         if n == 0 {
             // End of input closes readline the same way ctrl+d does.
-            drop(raw.take());
+            let _ = raw.take();
             wait_for_interrupt();
             return Err(Cancelled);
         }
@@ -417,7 +418,7 @@ fn run_prompt<K: crate::clack::Kind>(
             }
             write(out, &prompt.press(&key));
             if prompt.closed() {
-                drop(raw.take());
+                let _ = raw.take();
                 wait_for_interrupt();
                 return Err(Cancelled);
             }

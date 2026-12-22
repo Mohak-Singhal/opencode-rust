@@ -74,15 +74,48 @@ fn machine_update_is_defined_once_in_each_shell() {
 #[test]
 fn completion_scripts_parse_in_their_shells() {
     for (shell, flag) in [("bash", "-n"), ("zsh", "-n"), ("fish", "-n")] {
-        if Command::new(shell).arg("--version").output().is_err() {
+        let mut shell_command = std::ffi::OsString::from(shell);
+        let mut cygpath_command = None;
+        if cfg!(windows)
+            && shell == "bash"
+            && let Ok(output) = Command::new("where.exe").arg("bash.exe").output()
+            && output.status.success()
+            && let Some(git_bash) = String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(std::path::PathBuf::from)
+                .find(|path| {
+                    path.components()
+                        .any(|part| part.as_os_str().eq_ignore_ascii_case("Git"))
+                })
+        {
+            let root = git_bash.parent().and_then(std::path::Path::parent).unwrap();
+            shell_command = git_bash.clone().into_os_string();
+            cygpath_command = Some(root.join("usr").join("bin").join("cygpath.exe"));
+        }
+        let version = Command::new(&shell_command).arg("--version").output();
+        if !version.is_ok_and(|output| output.status.success()) {
             eprintln!("{shell} is not installed; syntax check skipped");
             continue;
         }
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(format!("opencode-rs.{shell}"));
         std::fs::write(&file, completions(shell)).unwrap();
-        let output = Command::new(shell)
-            .args([flag, file.to_str().unwrap()])
+        let file_arg = if let Some(cygpath) = cygpath_command {
+            let output = Command::new(cygpath)
+                .args(["-u", file.to_str().unwrap()])
+                .output()
+                .expect("convert completion path for Git Bash");
+            assert!(
+                output.status.success(),
+                "cygpath could not convert completion path: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        } else {
+            file.to_str().unwrap().to_owned()
+        };
+        let output = Command::new(&shell_command)
+            .args([flag, &file_arg])
             .output()
             .expect("run shell syntax check");
         assert!(

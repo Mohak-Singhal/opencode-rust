@@ -59,7 +59,7 @@ CI runs the check mode on every push and pull request.
 - [Update System](UPDATE_SYSTEM.md) documents the signed GitHub self-update system, CLI `upgrade`/`update`, TUI `/update`, private repo authentication, and approval-gated release automation.
 - [Update System Acceptance](UPDATE_SYSTEM_ACCEPTANCE.md) records the verification results and remaining release-activation prerequisites.
 
-Windows CI is currently a manual readiness workflow; Windows runtime support is not yet release-verified.
+Windows x64 now runs native build, CLI, Bun worker, npm installer and ZIP checks in pull request CI. The protected production release must pass Windows native packaging and npm/Bun installation smoke tests before Windows is marked as release-verified.
 
 ### Google AI Plan OAuth configuration
 

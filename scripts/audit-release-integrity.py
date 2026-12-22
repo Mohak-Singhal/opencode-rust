@@ -25,9 +25,17 @@ def main():
     installers=[(ROOT/'install.sh').read_text(),(ROOT/'packaging/npm/install.sh').read_text()]
     keys=[re.search(r"trusted_key='([a-f0-9]{64})'",s).group(1) for s in installers]
     assert len(set(keys))==1, 'Installer keys differ'
+    windows=(ROOT/'packaging/npm/bin/install-windows.js').read_text()
+    windows_key=re.search(r"const pubHex = '([a-f0-9]{64})'",windows)
+    assert windows_key and windows_key.group(1)==keys[0], 'Windows installer key differs'
+    assert 'SHA256SUMS.sig' in windows and 'Release archive checksum mismatch' in windows
+    assert 'ZipFile]::OpenRead' in windows and 'FileMode]::CreateNew' in windows
+    for name in ('opencode-rs.exe','opencode-rs-codemode-bun-worker.exe','opencode-rs-bun-fetch-worker.exe','LICENSE','LICENSE-opencode','VERSION'):
+        assert name in windows, f'Windows installer omitted {name}'
     for script in installers:
         assert 'SHA256SUMS.sig' in script and 'openssl pkeyutl -verify' in script
         assert 'opencode-rs-codemode-bun-worker' in script and 'opencode-rs-bun-fetch-worker' in script
-    print(f'PASS release integrity: version={version}, pinned public key matches, signed assets and workers configured')
+    assert 'platform: windows-x64' in workflow, 'Windows is not a production release gate'
+    print(f'PASS release integrity: version={version}, pinned public key matches across all installers, signed assets and workers configured')
 
 if __name__=='__main__':main()

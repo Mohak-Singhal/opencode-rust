@@ -344,6 +344,7 @@ fn mkdtemp(prefix: &Path) -> Result<PathBuf, NodeError> {
             .map(|_| CHARS[rng.random_range(0..CHARS.len())] as char)
             .collect();
         let path = PathBuf::from(format!("{}{suffix}", prefix.display()));
+        #[allow(unused_mut)]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);

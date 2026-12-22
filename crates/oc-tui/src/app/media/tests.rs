@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use tokio_util::sync::CancellationToken;
 
 use super::*;

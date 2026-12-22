@@ -232,29 +232,51 @@ fn machine_file_paths_follow_environment_path_rules() {
 fn local_machine_paths_resolve_against_home_and_session_cwd() {
     let machines = dummy_machines();
     machines.add("alpha").unwrap();
-    let home = std::path::Path::new("/home/test");
-    let worktree = std::path::Path::new("/srv/project");
-    let explicit =
-        resolve_machine_file(&machines, None, "local:~/data/../file.bin", home, worktree)
-            .unwrap()
-            .unwrap();
+    let home = std::path::PathBuf::from(if cfg!(windows) {
+        r"C:\home\test"
+    } else {
+        "/home/test"
+    });
+    let worktree = std::path::PathBuf::from(if cfg!(windows) {
+        r"C:\srv\project"
+    } else {
+        "/srv/project"
+    });
+    let explicit = resolve_machine_file(
+        &machines,
+        None,
+        "local:~/data/../file.bin",
+        &home,
+        &worktree,
+    )
+    .unwrap()
+    .unwrap();
     assert!(explicit.local);
-    assert_eq!(explicit.absolute, "/home/test/file.bin");
-    assert_eq!(explicit.resource, "local:/home/test/file.bin");
-    assert_eq!(explicit.external.as_deref(), Some("local:/home/test/*"));
+    let explicit_path = home.join("file.bin");
+    assert_eq!(explicit.absolute, explicit_path.display().to_string());
+    assert_eq!(
+        explicit.resource,
+        format!("local:{}", explicit_path.display())
+    );
+    let external = format!("local:{}", home.join("*").display());
+    assert_eq!(explicit.external.as_deref(), Some(external.as_str()));
 
+    let cwd_path = worktree.join("subdir");
     let cwd = oc_tools::host::SessionCwdInfo {
         kind: "local".into(),
         environment_id: "local".into(),
-        absolute: "/srv/project/subdir".into(),
+        absolute: cwd_path.display().to_string(),
     };
-    let relative = resolve_machine_file(&machines, Some(&cwd), "../input.bin", home, worktree)
+    let relative = resolve_machine_file(&machines, Some(&cwd), "../input.bin", &home, &worktree)
         .unwrap()
         .unwrap();
-    assert_eq!(relative.absolute, "/srv/project/input.bin");
+    assert_eq!(
+        relative.absolute,
+        worktree.join("input.bin").display().to_string()
+    );
     assert!(relative.local);
     assert!(
-        !resolve_machine_file(&machines, None, "alpha:/remote.bin", home, worktree)
+        !resolve_machine_file(&machines, None, "alpha:/remote.bin", &home, &worktree)
             .unwrap()
             .unwrap()
             .local

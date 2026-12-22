@@ -43,6 +43,7 @@ fn pending() -> Vec<(String, Duration)> {
 }
 
 /// The stderr report: the reason, then the pending teardowns, then a blank line.
+#[cfg(unix)]
 pub fn report(reason: &str) -> String {
     report_with(reason, &pending())
 }

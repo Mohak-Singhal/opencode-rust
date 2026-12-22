@@ -1,7 +1,7 @@
 name: Release production
 
 # Approval-gated production release workflow.
-# Builds Linux x86_64 and macOS ARM64 CLI + Bun workers, generates SHA256SUMS
+# Builds Windows x86_64, Linux x86_64 and macOS ARM64 CLI + Bun workers, generates SHA256SUMS
 # and release-manifest.json, signs SHA256SUMS with Ed25519 from the protected
 # release environment, verifies signatures against the pinned public key, and
 # creates a draft GitHub Release for manual review/approval before publishing.
@@ -85,6 +85,8 @@ jobs:
             platform: linux-x64
           - os: macos-latest
             platform: darwin-arm64
+          - os: windows-latest
+            platform: windows-x64
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -117,7 +119,8 @@ jobs:
             echo "Configure OPENCODE_RS_RELEASE_PUBKEY as a 64-character hex repository variable before building release candidates." >&2
             exit 1
           }
-      - name: Build and smoke-test CLI and workers
+      - name: Build and smoke-test CLI and workers (Unix)
+        if: runner.os != 'Windows'
         shell: bash
         env:
           INPUT_TAG: ${{ inputs.tag }}
@@ -130,7 +133,33 @@ jobs:
           test -x target/build-target/release/opencode-rs
           test -x target/build-target/release/opencode-rs-codemode-bun-worker
           test -x target/build-target/release/opencode-rs-bun-fetch-worker
-      - name: Package platform archive
+      - name: Build and smoke-test CLI and workers (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          OPENCODE_RS_RELEASE_PUBKEY: ${{ vars.OPENCODE_RS_RELEASE_PUBKEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:INPUT_TAG.Substring(1)
+          $shortSha = (git rev-parse --short HEAD).Trim()
+          $env:OPENCODE_RS_BUILD_VERSION = "$version+$shortSha"
+          cargo build --locked --release -p opencode-rs --features opencode-rs/bun-prototype
+          bun install --frozen-lockfile --cwd crates/oc-codemode/bun-worker
+          bun build crates/oc-codemode/bun-worker/worker.ts --compile --target=bun-windows-x64 --outfile target/release/opencode-rs-codemode-bun-worker.exe
+          bun build crates/oc-ai/src/route/bun_fetch_worker.ts --compile --target=bun-windows-x64 --outfile target/release/opencode-rs-bun-fetch-worker.exe
+          .\target\release\opencode-rs.exe --version
+          .\target\release\opencode-rs.exe --help | Out-Null
+          if (!(Test-Path target/release/opencode-rs-codemode-bun-worker.exe -PathType Leaf)) { throw 'Code Mode worker missing' }
+          if (!(Test-Path target/release/opencode-rs-bun-fetch-worker.exe -PathType Leaf)) { throw 'Fetch worker missing' }
+          $codeModeInput = '{"code":"return 42;","timeout_ms":1000,"bindings":[],"custom_globals":[],"extensions":[],"tools":[],"max_tool_calls":null,"max_output_bytes":null}'
+          $codeModeOutput = $codeModeInput | & .\target\release\opencode-rs-codemode-bun-worker.exe
+          if ($codeModeOutput -notmatch '"value"\s*:\s*42') { throw "Code Mode worker smoke test failed: $codeModeOutput" }
+          $fetchInput = '{"id":1,"method":"GET","url":"http://127.0.0.1:9/","headers":[],"body_b64":null}'
+          $fetchOutput = $fetchInput | & .\target\release\opencode-rs-bun-fetch-worker.exe
+          if ($fetchOutput -notmatch '"type"\s*:\s*"error"') { throw "Fetch worker smoke test failed: $fetchOutput" }
+      - name: Package Unix platform archive
+        if: runner.os != 'Windows'
         shell: bash
         env:
           INPUT_TAG: ${{ inputs.tag }}
@@ -149,10 +178,56 @@ jobs:
           printf '%s\n' "$version" > "dist/${name}/VERSION"
           tar -czf "dist/${name}.tar.gz" -C dist "${name}"
           bash scripts/verify-release-candidate.sh "dist/${name}.tar.gz" "$PLATFORM"
+      - name: Package and verify Windows platform archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $tag = $env:INPUT_TAG
+          $version = $tag.Substring(1)
+          $name = "opencode-rs-$tag-windows-x64"
+          $root = Join-Path 'dist' $name
+          New-Item -ItemType Directory -Force $root | Out-Null
+          Copy-Item target/release/opencode-rs.exe,target/release/opencode-rs-codemode-bun-worker.exe,target/release/opencode-rs-bun-fetch-worker.exe,LICENSE,LICENSE-opencode $root
+          Set-Content -Path (Join-Path $root 'VERSION') -Value $version -NoNewline -Encoding ascii
+          Compress-Archive -Path $root -DestinationPath "dist/$name.zip"
+          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path "dist/$name.zip"))
+          try {
+            $expected = @("$name/opencode-rs.exe", "$name/opencode-rs-codemode-bun-worker.exe", "$name/opencode-rs-bun-fetch-worker.exe", "$name/LICENSE", "$name/LICENSE-opencode", "$name/VERSION")
+            $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            $rootSeen = $false
+            foreach ($entry in $archive.Entries) {
+              $attributes = [long]$entry.ExternalAttributes
+              $unixType = ($attributes -shr 16) -band 0xf000
+              if ((($attributes -band 0xffff) -band 0x400) -ne 0 -or $unixType -eq 0xa000) { throw "Reparse point or symlink in ZIP: $($entry.FullName)" }
+              if ($entry.FullName -eq "$name/") {
+                if ($rootSeen -or $entry.Name -ne '' -or ($unixType -ne 0 -and $unixType -ne 0x4000)) { throw 'Invalid root directory entry' }
+                $rootSeen = $true
+                continue
+              }
+              if (!$seen.Add($entry.FullName)) { throw "Duplicate ZIP entry: $($entry.FullName)" }
+              if ($unixType -eq 0x4000) { throw "Unexpected ZIP directory entry: $($entry.FullName)" }
+              if ($expected -cnotcontains $entry.FullName) { throw "Unexpected ZIP entry: $($entry.FullName)" }
+            }
+            if ($seen.Count -ne $expected.Count) { throw 'Windows ZIP is missing required files' }
+            $versionEntry = $archive.GetEntry("$name/VERSION")
+            $reader = [IO.StreamReader]::new($versionEntry.Open())
+            try { if (($reader.ReadToEnd()).Trim() -ne $version) { throw 'Windows ZIP VERSION mismatch' } } finally { $reader.Dispose() }
+          } finally { $archive.Dispose() }
+          $extract = Join-Path $env:RUNNER_TEMP 'release-smoke'
+          Expand-Archive -LiteralPath "dist/$name.zip" -DestinationPath $extract
+          $binary = Join-Path $extract "$name/opencode-rs.exe"
+          & $binary --version
+          & $binary --help | Out-Null
       - uses: actions/upload-artifact@v4
         with:
           name: release-package-${{ matrix.platform }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -185,10 +260,13 @@ jobs:
           test -n "${RELEASE_SIGNING_KEY_B64}" || { echo "Missing RELEASE_SIGNING_KEY_B64 secret" >&2; exit 1; }
           test -n "${OPENCODE_RS_RELEASE_PUBKEY}" || { echo "Missing OPENCODE_RS_RELEASE_PUBKEY variable" >&2; exit 1; }
           mkdir -p release-assets
-          cp artifacts/*.tar.gz release-assets/
+          cp artifacts/* release-assets/
           (
             cd release-assets
-            sha256sum *.tar.gz > SHA256SUMS
+            shopt -s nullglob
+            archives=(*.tar.gz *.zip)
+            [[ ${#archives[@]} -eq 3 ]] || { echo "Expected exactly three platform archives" >&2; exit 1; }
+            sha256sum "${archives[@]}" > SHA256SUMS
           )
           python3 - <<'PY'
           import base64, hashlib, json, os, pathlib
@@ -240,6 +318,13 @@ jobs:
               digest, name = line.strip().split()
               size = (assets_dir / name).stat().st_size
               entries.append({"name": name, "sha256": digest, "size": size})
+          expected_names = {
+              f"opencode-rs-{tag}-darwin-arm64.tar.gz",
+              f"opencode-rs-{tag}-linux-x64.tar.gz",
+              f"opencode-rs-{tag}-windows-x64.zip",
+          }
+          if {entry["name"] for entry in entries} != expected_names:
+              raise SystemExit("Signed checksum set does not contain exactly the three supported platform archives")
           manifest = {
               "tag": tag,
               "app_version": app_version,

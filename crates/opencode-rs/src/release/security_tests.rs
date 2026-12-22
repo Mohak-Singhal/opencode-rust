@@ -2,6 +2,7 @@
 //! for `crate::release`. Runs under default `cargo test` (no optional features required).
 
 use std::io::Write;
+#[cfg(unix)]
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -14,6 +15,7 @@ use super::archive::{
     extract_all, sha256_hex, verify_signature,
 };
 use super::github::{Asset, Channel, Release, fetch, fetch_latest};
+#[cfg(unix)]
 use super::replace::{FailPoint, install_bundle, recover_interrupted};
 use super::{
     AppVersion, Installed, Source, parse_release_key, release_key_id, trusted_release_key,
@@ -129,6 +131,7 @@ fn make_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
     out
 }
 
+#[cfg(unix)]
 fn fake_exe(build: &str) -> Vec<u8> {
     #[cfg(unix)]
     {
