@@ -29,6 +29,8 @@ class DistributionTests(unittest.TestCase):
         self.assertIn("'windows-x64','.zip'", source)
         self.assertIn("set(entries)!=expected_names", source)
         self.assertIn("hashlib.sha256(archive_bytes).hexdigest()!=sha", source)
+        self.assertIn('Malformed or duplicate SHA256SUMS entry', source)
+        self.assertIn("item.external_attr & 0x400", source)
         self.assertIn('windows-latest', workflow)
         self.assertIn('for worker in opencode-rs-codemode-bun-worker opencode-rs-bun-fetch-worker', workflow)
 

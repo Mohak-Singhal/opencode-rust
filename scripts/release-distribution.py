@@ -68,7 +68,12 @@ def main():
         subprocess.run(['openssl','pkeyutl','-verify','-pubin','-inkey',str(root/'key.der'),'-keyform','DER','-rawin','-in',str(root/'checksums'),'-sigfile',str(root/'sig')],check=True,capture_output=True)
     manifest=json.loads(asset('release-manifest.json'))
     if manifest.get('tag')!=tag: raise SystemExit('Manifest tag mismatch')
-    entries={line.split('  ',1)[1]:line.split('  ',1)[0] for line in checksums.decode().splitlines() if '  ' in line}
+    entries={}
+    for line in checksums.decode('ascii').splitlines():
+        match=re.fullmatch(r'([a-f0-9]{64})  ([^\r\n]+)',line)
+        if not match or match.group(2) in entries:
+            raise SystemExit('Malformed or duplicate SHA256SUMS entry')
+        entries[match.group(2)]=match.group(1)
     expected_names=set(required[3:])
     if set(entries)!=expected_names: raise SystemExit('Checksum list does not contain exactly the three platform archives')
     if {item.get('name') for item in manifest.get('artifacts',[])}!=expected_names:
@@ -97,7 +102,8 @@ def main():
                 for item in infos:
                     p=Path(item.filename)
                     mode=(item.external_attr >> 16) & 0xffff
-                    if p.is_absolute() or '..' in p.parts or len(p.parts)!=2 or (mode & 0o170000) not in (0,0o100000):
+                    if ('\\' in item.filename or p.is_absolute() or '..' in p.parts or len(p.parts)!=2
+                        or item.external_attr & 0x400 or (mode & 0o170000) not in (0,0o100000)):
                         raise SystemExit(f'Unsafe Windows archive entry: {item.filename}')
                 if zf.read(f'{root}/VERSION').decode('ascii').strip()!=version:
                     raise SystemExit('Windows archive VERSION mismatch')
