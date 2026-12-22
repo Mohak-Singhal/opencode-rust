@@ -21,7 +21,7 @@ fn bundled_compatibility_carries_tested_update_capabilities() {
         Some(true)
     );
     assert_eq!(
-        compat("minimax-coding-plan", "MiniMax-M4").supports_system_updates,
+        compat("novita-ai", "qwen/qwen3.8-flash").supports_system_updates,
         Some(true)
     );
 }
@@ -42,7 +42,7 @@ fn bundled_voices_are_the_speaking_realtime_models_by_api() {
             .map(|voice| voice.id.clone())
             .collect()
     };
-    assert_eq!(voices("openai", "live"), ["gpt-live-1.1"]);
+    assert_eq!(voices("openai", "live"), ["gpt-live-1.1", "gpt-live-1.2"]);
     assert_eq!(
         voices("openai", "realtime"),
         [
