@@ -120,6 +120,7 @@ pub(crate) async fn cors(State(app): State<Arc<App>>, req: Request, next: Next) 
     if allowed && let Some(o) = &origin {
         set(h, header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
     }
+    set(h, header::ACCESS_CONTROL_EXPOSE_HEADERS, "etag, vary");
     let vary = vary_with(h.get(header::VARY), "Origin");
     set(h, header::VARY, &vary);
     res

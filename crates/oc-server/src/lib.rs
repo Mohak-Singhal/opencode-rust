@@ -11,6 +11,7 @@ pub mod backend;
 pub mod context;
 pub mod cors;
 pub mod error;
+pub mod etag;
 pub mod fsread;
 pub mod generated;
 mod handlers;
