@@ -10,7 +10,9 @@ mod probe;
 mod pty_handoff;
 
 pub use config::{EnsureOptions, ServiceConfig, ServiceInfo, default_port, self_exe};
-pub use contender::{OnStart, Pty, StartReason, ensure, signal_name, stop};
+#[cfg(unix)]
+pub use contender::signal_name;
+pub use contender::{OnStart, Pty, StartReason, ensure, stop};
 pub use probe::{discover, incumbent};
 pub use pty_handoff::shutdown_persistent_pty;
 

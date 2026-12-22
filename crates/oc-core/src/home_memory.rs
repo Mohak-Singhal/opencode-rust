@@ -390,8 +390,19 @@ mod tests {
         assert!(d.starts_with(
             "Your personal workspace for helping this user across all projects and sessions."
         ));
-        assert!(d.contains("/data/memory/p1/memory"));
-        assert!(d.contains("/config/project/p1/skills/<name>/SKILL.md"));
+        assert!(d.contains(&layout.directory.join("memory").display().to_string()));
+        assert!(
+            d.contains(
+                &layout
+                    .skills
+                    .as_ref()
+                    .unwrap()
+                    .join("<name>")
+                    .join("SKILL.md")
+                    .display()
+                    .to_string()
+            )
+        );
         let m = maintenance(
             &layout,
             "<conversation title=\"x\">\nuser: hi\n</conversation>",

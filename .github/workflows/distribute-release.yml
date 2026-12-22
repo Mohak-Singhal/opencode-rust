@@ -4,7 +4,7 @@ name: Distribute verified release
 # at production-release). There is deliberately no workflow_dispatch here:
 # downstream publishing must never bypass the signed-release approval gate.
 # Order: verify signed release -> npm -> install smoke (npm/Bun/Homebrew on
-# macOS, npm/Bun on Linux) -> Homebrew tap + website metadata. A smoke
+# macOS/Windows, npm/Bun on Linux) -> Homebrew tap + website metadata. A smoke
 # failure leaves tap/website untouched and the run can be retried: every
 # stage is idempotent for an already-published immutable version.
 on:
@@ -88,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -101,6 +101,7 @@ jobs:
         with:
           bun-version: 1.4.4
       - name: Isolated npm install test
+        shell: bash
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
@@ -119,26 +120,36 @@ jobs:
             sleep 10
           done
           prefix="$RUNNER_TEMP/npm-prefix"
-          npm install -g --prefix "$prefix" "opencode-rs@$VERSION"
-          "$prefix/bin/opencode-rs" --version | tee /tmp/npm-version.txt
+          if [[ "$RUNNER_OS" == Windows ]]; then prefix="$(cygpath -u "$RUNNER_TEMP")/npm-prefix"; fi
+          mkdir -p "$prefix"
+          npm install --prefix "$prefix" "opencode-rs@$VERSION"
+          node "$prefix/node_modules/opencode-rs/bin/opencode-rs.js" --version | tee /tmp/npm-version.txt
           grep -F "v$VERSION" /tmp/npm-version.txt
-          test -x "$prefix/lib/node_modules/opencode-rs/native/current/opencode-rs-codemode-bun-worker" || \
-          test -x "$prefix/lib/node_modules/opencode-rs/native/current/opencode-rs-bun-fetch-worker"
-      - name: Isolated Bun install test (trust postinstall if blocked)
+          suffix=''
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix='.exe'; fi
+          for worker in opencode-rs-codemode-bun-worker opencode-rs-bun-fetch-worker; do
+            test -f "$prefix/node_modules/opencode-rs/native/current/$worker$suffix"
+          done
+      - name: Isolated Bun install test
+        shell: bash
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
-          export BUN_INSTALL="$RUNNER_TEMP/bun-install"
-          export PATH="$BUN_INSTALL/bin:$PATH"
-          bun install -g "opencode-rs@$VERSION" || true
-          if ! opencode-rs --version >/dev/null 2>&1; then
-            echo "Bun blocked the postinstall; trusting opencode-rs and retrying"
-            bun pm -g trust opencode-rs || true
-            bun install -g --force "opencode-rs@$VERSION"
+          prefix="$RUNNER_TEMP/bun-prefix"
+          if [[ "$RUNNER_OS" == Windows ]]; then prefix="$(cygpath -u "$RUNNER_TEMP")/bun-prefix"; fi
+          mkdir -p "$prefix"
+          bun add --cwd "$prefix" "opencode-rs@$VERSION"
+          if [[ ! -f "$prefix/node_modules/opencode-rs/native/current/VERSION" ]]; then
+            (cd "$prefix" && bun pm trust opencode-rs)
           fi
-          opencode-rs --version | tee /tmp/bun-version.txt
+          node "$prefix/node_modules/opencode-rs/bin/opencode-rs.js" --version | tee /tmp/bun-version.txt
           grep -F "v$VERSION" /tmp/bun-version.txt
+          suffix=''
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix='.exe'; fi
+          for worker in opencode-rs-codemode-bun-worker opencode-rs-bun-fetch-worker; do
+            test -f "$prefix/node_modules/opencode-rs/native/current/$worker$suffix"
+          done
       - name: Homebrew tap formula install test (macOS)
         if: runner.os == 'macOS'
         env:
@@ -189,7 +200,7 @@ jobs:
           git push origin HEAD:main
 
   website:
-    needs: [verify, smoke]
+    needs: [verify, smoke, tap]
     runs-on: ubuntu-latest
     environment: distribution-release
     steps:

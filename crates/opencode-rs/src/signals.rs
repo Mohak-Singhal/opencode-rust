@@ -22,6 +22,7 @@ fn sender() -> &'static watch::Sender<Option<&'static str>> {
 }
 
 /// Whether SIGHUP is treated as SIGTERM (`process.stdin.isTTY || process.stdout.isTTY`).
+#[cfg(unix)]
 pub fn hangup_stops() -> bool {
     crate::term::stdin_is_tty() || crate::term::stdout_is_tty()
 }

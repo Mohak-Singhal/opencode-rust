@@ -110,7 +110,7 @@ pub fn windows_directory() -> String {
 #[cfg(windows)]
 fn read_windows_directory() -> Option<String> {
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         fn GetSystemWindowsDirectoryW(buffer: *mut u16, size: u32) -> u32;
     }
     let mut buffer = [0u16; 260];
@@ -153,7 +153,7 @@ pub fn user_name() -> Option<String> {
     #[cfg(windows)]
     {
         #[link(name = "kernel32")]
-        extern "system" {
+        unsafe extern "system" {
             fn GetUserNameW(buffer: *mut u16, size: *mut u32) -> i32;
         }
         let mut buffer = [0u16; 257];

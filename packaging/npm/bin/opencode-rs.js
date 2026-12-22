@@ -3,7 +3,8 @@
 const { spawnSync } = require('node:child_process');
 const { join } = require('node:path');
 const { readFileSync } = require('node:fs');
-const binary = join(__dirname, '..', 'native', 'current', 'opencode-rs');
+const executable = process.platform === 'win32' ? 'opencode-rs.exe' : 'opencode-rs';
+const binary = join(__dirname, '..', 'native', 'current', executable);
 let manager = 'npm';
 try {
   const saved = JSON.parse(readFileSync(join(__dirname, '..', 'native', 'package-manager.json'), 'utf8'));
