@@ -45,6 +45,12 @@ fn server_errors_and_limits() {
             "Claude Code subscription limit reached (five hour). Resets at 2026-10-17T05:10:00.000Z."
         )
     );
+    assert!(f.is_limited());
+    assert!(f.retry_after_ms().is_some());
+    assert_eq!(
+        f.body().and_then(|b| serde_json::from_str::<Value>(b).ok()),
+        Some(json!({ "status": "rejected", "rateLimitType": "five_hour", "resetsAt": 1792213800 }))
+    );
     let mut f = Failure::default();
     f.check(&json!({ "type": "assistant", "parent_tool_use_id": null, "error": "billing_error", "message": {} }));
     assert_eq!(

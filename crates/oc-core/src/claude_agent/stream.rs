@@ -109,6 +109,8 @@ pub struct Failure {
     code: Option<String>,
     rejected: Option<Value>,
     limited: bool,
+    retry_after_ms: Option<u64>,
+    body: Option<String>,
 }
 
 /// `new Date(seconds * 1000).toISOString()`.
@@ -122,6 +124,15 @@ fn iso(seconds: f64) -> String {
 impl Failure {
     pub fn is_limited(&self) -> bool {
         self.limited
+    }
+
+    pub fn retry_after_ms(&self) -> Option<u64> {
+        self.retry_after_ms
+    }
+
+    /// The rejected usage window Claude Code reported, as JSON (`#72241`).
+    pub fn body(&self) -> Option<&str> {
+        self.body.as_deref()
     }
 
     pub fn check(&mut self, message: &Value) -> Option<String> {
@@ -225,6 +236,18 @@ impl Failure {
             (true, Some(at)) => format!(" Resets at {}.", iso(at)),
             _ => String::new(),
         };
+        self.retry_after_ms = match (limited, resets) {
+            (true, Some(at)) => {
+                let now = chrono::Utc::now().timestamp_millis() as f64;
+                Some((at * 1000.0 - now).ceil().max(0.0) as u64)
+            }
+            _ => None,
+        };
+        self.body = if limited {
+            self.rejected.as_ref().map(js::stringify)
+        } else {
+            None
+        };
         let text = format!("{limit}{reset}");
         if !text.is_empty() {
             return Some(text);
@@ -322,7 +345,19 @@ impl Converter {
     pub fn convert(&mut self, message: &Value) -> Vec<Value> {
         let mut parts = vec![];
         if let Some(error) = self.failure.check(message) {
-            return vec![json!({ "type": "error", "error": error_shape(&error) })];
+            let mut shape = error_shape(&error);
+            if self.failure.is_limited() {
+                if let Some(obj) = shape.as_object_mut() {
+                    obj.insert("kind".into(), json!("quota-exceeded"));
+                    if let Some(ms) = self.failure.retry_after_ms() {
+                        obj.insert("retryAfterMs".into(), json!(ms));
+                    }
+                    if let Some(body) = self.failure.body() {
+                        obj.insert("responseBody".into(), json!(body));
+                    }
+                }
+            }
+            return vec![json!({ "type": "error", "error": shape })];
         }
         let kind = s(message, "type").unwrap_or_default();
         if kind == "rate_limit_event" {

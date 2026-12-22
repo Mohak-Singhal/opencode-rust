@@ -3,23 +3,20 @@
 - **Date**: 2026-12-22
 - **Target**: `anomalyco/opencode v2.6.7` (`e78283a2217c8c7501c5b45a4687ab1781f8e8c2`)
 - **Frozen `v2.6.3` baseline**: `b07929d267e96edc8aa85fa8fd6e753fe349a26a` (local annotated tag `v2.6.3-p68-baseline`, preserved untouched)
-- **Active branch**: `parity/opencode-v2.6.7-wave1` (`b2c424c`)
+- **Active branch**: `parity/opencode-v2.6.7-wave1` (`d397094`)
 - **Verdict**: **PARTIAL — PARITY GAPS & FEDORA VERIFICATION REMAIN**
 
 ## What Is Done & Verified
 
 - **Phase 68 `v2.6.3` TUI certification**: Theme picker **PASS**, Session rename **PASS** against pinned upstream `v2.6.3` (`9733791`, binary SHA-256 `aee7346a54f8290388cf317fc264a5705815ed4994879b223d541aa15b5d9117`).
 - **Upstream `v2.6.7` checkout**: `/home/fefora/oc-ref-267` pinned at `e78283a2217c8c7501c5b45a4687ab1781f8e8c2`.
-- **Wave 1 P0 verified on Fedora**: `#64886`, `#72662`, `#74368`, `#73106`, `#73539` (59/59 unit PASS) and `#71528` (1/1 unit PASS).
-- **Verified already present**: `#72432` (stub-model guard) and `#72721`/`#72755` (watcher cleanup).
+- **Wave 1 P0 verified on Fedora**: `#64886`, `#72662`, `#74368`, `#73106`, `#73539` (59/59 unit PASS), `#71528` (1/1 unit PASS), and `#71864` (`cargo check -p oc-backend` PASS).
+- **Wave 2 D/E/F verified on Fedora**: `#72725` ETag/304 (4/4 PASS), `#72717` SSE gzip (3/3 PASS), `#72486` immediate first delta (`oc-core` compiled cleanly), `#72418` read-tool media (37/37 PASS), `#72433` non-interactive shell env (72/72 PASS), `#73058`/`#73079` Gemini Helium defaults (4/4 PASS), and `#72762` Copilot image models (9/9 PASS).
+- **Verified already present**: `#72432` (stub-model guard), `#72721`/`#72755` (watcher cleanup), `#72716` (hyper persistent HTTP/1.1 keep-alive avoids Bun/Node's 5 s default), and `#73209` (stateless Code Mode `llm()` in `oc-core/src/codemode/agents.rs` + `oc-core/src/host/subagent.rs`).
 
-## What Is Committed Locally (Pending Fedora Build & Test)
+## Verified Since Wave 1
 
-- `5fe3de0`: `#71864` inbox cancel held-subagent recheck (`oc-backend` check was running on Fedora PID `41888`).
-- `d2b2127`: `#72725` weak `ETag` / `If-None-Match` → `304` middleware.
-- `5d18fe5`: `#72486` immediate first delta, `#72418` read-tool media path/MIME, `#72433` 14 non-interactive shell env defaults.
-- `72a2121`: `#73058`/`#73079` Gemini Helium default for Google AI Ultra plan.
-- `b2c424c`: `#72717` per-frame flushed gzip SSE for `GET /api/event`.
+- `d397094`: `#65524`/`#72657` `tool_output.rs` middle-truncation (10/10 `tool_output` unit PASS on Fedora, `0.01s`) and `permission.list` live-location guard (`cargo check -p oc-backend` PASS on Fedora, `2m 43s`).
 
 ## Remaining Gaps Before 100% `v2.6.7` Acceptance
 
