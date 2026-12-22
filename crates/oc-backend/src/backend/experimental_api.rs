@@ -25,14 +25,17 @@ impl ExperimentalBackend for Engine {
         self.experimental_job_list_inherent(ctx, req).await
     }
 
-    /// `job.cancel` (2.4.1): cancels a running job, interrupting the work it started; a finished or unknown job is
-    /// left alone.
+    /// `job.cancel` (2.4.1 / 2.6.7): cancels a running job, interrupting the work it started; with `quiet=true`,
+    /// suppresses the cancelled completion notice and removes its background outbox row. A finished or unknown job
+    /// is left alone.
     async fn experimental_job_cancel(
         &self,
         _ctx: &RequestContext,
         req: ExperimentalJobCancelRequest,
     ) -> Result<(), ApiError> {
-        self.app.jobs.cancel_unlocated(&req.id);
+        self.app
+            .jobs
+            .cancel_unlocated_with_quiet(&req.id, req.quiet.unwrap_or(false));
         Ok(())
     }
 

@@ -17480,6 +17480,8 @@ pub struct ExperimentalJobListRequest {
 pub struct ExperimentalJobCancelRequest {
     /// path parameter `id`.
     pub id: String,
+    /// query parameter `quiet`. Suppress the cancelled completion notice and remove its outbox row.
+    pub quiet: Option<bool>,
 }
 
 /// Request for `experimental.machine.link` (`GET /api/experimental/machine/link`).
@@ -24570,6 +24572,7 @@ pub(crate) async fn dispatch(
         Op::ExperimentalJobCancel => {
             let req = ExperimentalJobCancelRequest {
                 id: call.path_str("id", None)?,
+                quiet: call.query_bool("quiet")?,
             };
             let out = backend.experimental_job_cancel(&call.ctx, req).await?;
             let () = out;

@@ -12,7 +12,7 @@
 | Phase 68 TUI (Theme picker + Session rename) | `9733791` | Fedora `/home/fefora/oc-p68-w1` vs `/home/fefora/oc-ref-263` | **PASS** (`V263_PHASE_68_FINAL_TUI_CERTIFICATION.md`) |
 | Wave 1 P0 unit tests (`#64886`, `#72662`, `#74368`, `#73106`, `#73539`) | `9733791` | Fedora `/home/fefora/oc-p68-w1` | **59/59 PASS** |
 | `#71528` `persistent_shell_ids_filters_running_shells_since_prompt` | `5fe3de0` | Fedora `/home/fefora/oc-p68-w1` | **1/1 PASS** (`0.00s`) |
-| `#71864` `cargo check -p oc-backend` | `5fe3de0` | Fedora PID `41888` (`/tmp/p69_5fe3de0_test.log`) | **IN PROGRESS AT DISCONNECT** |
+| `#71864` `cargo check -p oc-backend` | `5fe3de0` | Fedora `/home/fefora/oc-p68-w1` (`/tmp/p69_5fe3de0_test.log`) | **PASS** (`Finished dev profile in 5m 24s`) |
 
 ## Pending Verification on Fedora (`d2b2127..b2c424c`)
 

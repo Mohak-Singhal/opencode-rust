@@ -314,7 +314,7 @@ impl Jobs {
     }
 
     pub fn cancel(&self, id: &str) -> Option<JobInfo> {
-        self.cancel_internal(id, true, true)
+        self.cancel_internal(id, true, true, false)
     }
 
     /// `Job.isCancelled`: the job was cancelled by a caller (`cancel`), as opposed to a quiet
@@ -328,7 +328,13 @@ impl Jobs {
 
     /// [`Jobs::cancel`] for a global request (`POST /api/experimental/job/{id}/cancel`): its update has no location.
     pub fn cancel_unlocated(&self, id: &str) -> Option<JobInfo> {
-        self.cancel_internal(id, true, false)
+        self.cancel_internal(id, true, false, false)
+    }
+
+    /// `Job.cancel(id, { quiet })` (v2.6.7): when `quiet` is true, settling work is left alone, no cancelled outbox
+    /// row is persisted, and any existing background row is removed so no completion notice follows.
+    pub fn cancel_unlocated_with_quiet(&self, id: &str, quiet: bool) -> Option<JobInfo> {
+        self.cancel_internal(id, !quiet, false, quiet)
     }
 
     pub(super) fn cancel_internal(
@@ -336,6 +342,7 @@ impl Jobs {
         id: &str,
         persist: bool,
         located: bool,
+        quiet: bool,
     ) -> Option<JobInfo> {
         let mut jobs = self.jobs.lock();
         let job = jobs.get_mut(id)?;
@@ -346,13 +353,25 @@ impl Jobs {
             self.consume(id, generation);
             return Some(info);
         }
+        // Settling work is already reporting its outcome, so a quiet cancel can't keep it from notifying.
+        if quiet && job.settling {
+            return Some(job.info.clone());
+        }
         job.blocking.clear();
-        job.cancelled_by_caller = persist;
+        job.cancelled_by_caller = persist || quiet;
         job.info.status = JobStatus::Cancelled;
         job.info.completed_at = Some(now());
         let info = job.info.clone();
         // Settling work owns its outbox row: the settlement commit writes or deletes it.
-        if persist && !job.settling {
+        if quiet {
+            if let Some(notification_id) = job.info.notification_id.as_deref()
+                && let Err(e) = self
+                    .db
+                    .with(|c| Jobs::delete_background_row(c, notification_id))
+            {
+                tracing::error!(error = %e, notificationID = notification_id, "failed to delete quietly cancelled background job");
+            }
+        } else if persist && !job.settling {
             self.persist(job);
         }
         let (done, cancel) = (job.done.clone(), job.cancel.clone());
@@ -378,7 +397,7 @@ impl Jobs {
             .collect();
         let cancelled = ids
             .iter()
-            .filter_map(|id| self.cancel_internal(id, false, true))
+            .filter_map(|id| self.cancel_internal(id, false, true, false))
             .collect();
         if let Err(e) = self.db.with(|c| {
             c.execute(
