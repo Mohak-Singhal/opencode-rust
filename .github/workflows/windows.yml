@@ -60,26 +60,43 @@ jobs:
           bun build crates/oc-ai/src/route/bun_fetch_worker.ts --compile --target=bun-windows-x64 --outfile target/release/opencode-rs-bun-fetch-worker.exe
           if (!(Test-Path target/release/opencode-rs-codemode-bun-worker.exe)) { throw 'Code Mode worker missing' }
           if (!(Test-Path target/release/opencode-rs-bun-fetch-worker.exe)) { throw 'Fetch worker missing' }
+          $codeModeInput = '{"code":"return 42;","timeout_ms":1000,"bindings":[],"custom_globals":[],"extensions":[],"tools":[],"max_tool_calls":null,"max_output_bytes":null}'
+          $codeModeOutput = $codeModeInput | & .\target\release\opencode-rs-codemode-bun-worker.exe
+          if ($codeModeOutput -notmatch '"value"\s*:\s*42') { throw "Code Mode worker smoke test failed: $codeModeOutput" }
+          $fetchInput = '{"id":1,"method":"GET","url":"http://127.0.0.1:9/","headers":[],"body_b64":null}'
+          $fetchOutput = $fetchInput | & .\target\release\opencode-rs-bun-fetch-worker.exe
+          if ($fetchOutput -notmatch '"type"\s*:\s*"error"') { throw "Fetch worker smoke test failed: $fetchOutput" }
       - name: Package Windows candidate ZIP
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $root = 'dist/opencode-rs-windows-x64'
-          New-Item -ItemType Directory -Force $root | Out-Null
-          Copy-Item target/release/opencode-rs.exe,target/release/opencode-rs-codemode-bun-worker.exe,target/release/opencode-rs-bun-fetch-worker.exe,LICENSE,LICENSE-opencode $root
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
           $version = (Get-Content crates/opencode-rs/src/release/version.rs | Select-String 'APP_VERSION: &str = "([^"]+)"').Matches.Groups[1].Value
           if (!$version) { throw 'Could not determine APP_VERSION' }
+          $name = "opencode-rs-v$version-windows-x64"
+          $root = Join-Path 'dist' $name
+          New-Item -ItemType Directory -Force $root | Out-Null
+          Copy-Item target/release/opencode-rs.exe,target/release/opencode-rs-codemode-bun-worker.exe,target/release/opencode-rs-bun-fetch-worker.exe,LICENSE,LICENSE-opencode $root
           Set-Content -Path "$root/VERSION" -Value $version -NoNewline
-          Compress-Archive -Path $root -DestinationPath dist/opencode-rs-windows-x64.zip
-          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path dist/opencode-rs-windows-x64.zip))
+          $archivePath = "dist/$name.zip"
+          Compress-Archive -Path $root -DestinationPath $archivePath
+          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $archivePath))
           try {
-            $names = @($archive.Entries | ForEach-Object FullName)
-            foreach ($required in @('opencode-rs.exe','opencode-rs-codemode-bun-worker.exe','opencode-rs-bun-fetch-worker.exe','LICENSE','LICENSE-opencode','VERSION')) {
-              if (!($names -contains "opencode-rs-windows-x64/$required")) { throw "Missing $required" }
+            $expected = @("$name/opencode-rs.exe", "$name/opencode-rs-codemode-bun-worker.exe", "$name/opencode-rs-bun-fetch-worker.exe", "$name/LICENSE", "$name/LICENSE-opencode", "$name/VERSION")
+            $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach ($entry in $archive.Entries) {
+              if (!$seen.Add($entry.FullName)) { throw "Duplicate ZIP entry: $($entry.FullName)" }
+              $attributes = [long]$entry.ExternalAttributes
+              if ((($attributes -band 0xffff) -band 0x400) -ne 0 -or ((($attributes -shr 16) -band 0xf000) -eq 0xa000)) { throw "Reparse point or symlink in ZIP: $($entry.FullName)" }
+              if ($expected -cnotcontains $entry.FullName) { throw "Unexpected ZIP entry: $($entry.FullName)" }
             }
+            if ($seen.Count -ne $expected.Count) { throw 'Windows ZIP is missing required files' }
+            $versionEntry = $archive.GetEntry("$name/VERSION")
+            $reader = [IO.StreamReader]::new($versionEntry.Open())
+            try { if (($reader.ReadToEnd()).Trim() -ne $version) { throw 'ZIP VERSION mismatch' } } finally { $reader.Dispose() }
           } finally { $archive.Dispose() }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-release-candidate-unpublished
-          path: dist/opencode-rs-windows-x64.zip
+          path: dist/opencode-rs-v*-windows-x64.zip
           if-no-files-found: error
