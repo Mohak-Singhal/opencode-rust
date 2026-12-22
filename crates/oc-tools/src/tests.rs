@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use oc_schema::{Effect, PermissionRule, ToolContent};
+use oc_schema::{Effect, PermissionRule};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 

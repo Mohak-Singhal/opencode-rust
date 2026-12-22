@@ -349,10 +349,10 @@ async fn shell_tool_flow() {
     assert_eq!(
         ok.content,
         vec![
-            ToolContent::Text {
+            oc_schema::ToolContent::Text {
                 text: "hello\n".into()
             },
-            ToolContent::Text {
+            oc_schema::ToolContent::Text {
                 text: "Exit code: 2".into()
             }
         ]
@@ -409,12 +409,12 @@ async fn shell_tool_flow() {
     assert_eq!(
         ok.content,
         vec![
-            ToolContent::Text {
+            oc_schema::ToolContent::Text {
                 text: format!(
                     "Command moved to the background (shell ID: {id}).\nPID: {pid}\nOutput is streaming to: {file}\n\nThe command did not finish within its timeout of 0.01 seconds and was moved to the background. Do not start another copy while it is running."
                 )
             },
-            ToolContent::Text {
+            oc_schema::ToolContent::Text {
                 text: tools::shell::BACKGROUND_INSTRUCTION.into()
             },
         ]
@@ -438,7 +438,7 @@ async fn shell_tool_flow() {
     .unwrap();
     assert_eq!(
         ok.content,
-        vec![ToolContent::Text {
+        vec![oc_schema::ToolContent::Text {
             text: "hello".into()
         }]
     );
@@ -498,7 +498,7 @@ async fn shell_tool_flow() {
     );
     assert_eq!(
         ok.content[0],
-        ToolContent::Text {
+        oc_schema::ToolContent::Text {
             text: format!(
                 "Command moved to the background (shell ID: {}).\nPID: {pid}\nOutput is streaming to: {file}",
                 metadata["shellID"].as_str().unwrap()
@@ -545,6 +545,9 @@ async fn shell_tool_recreates_a_removed_output_directory() {
     let ok = run(&tool, json!({"command": "printf two"}), ctx.clone())
         .await
         .unwrap();
-    assert_eq!(ok.content, vec![ToolContent::Text { text: "two".into() }]);
+    assert_eq!(
+        ok.content,
+        vec![oc_schema::ToolContent::Text { text: "two".into() }]
+    );
     assert!(output.is_dir());
 }

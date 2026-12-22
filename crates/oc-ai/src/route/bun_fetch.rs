@@ -34,6 +34,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const WORKER_SCRIPT: &str = include_str!("bun_fetch_worker.ts");
+#[cfg(windows)]
+const WORKER_BINARY: &str = "opencode-rs-bun-fetch-worker.exe";
+#[cfg(not(windows))]
 const WORKER_BINARY: &str = "opencode-rs-bun-fetch-worker";
 
 /// Whether `url` + `headers` is a gated free-tier inference call. The gate keys on

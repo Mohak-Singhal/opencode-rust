@@ -419,7 +419,7 @@ pub mod stills;
 pub(super) use scan::Scan;
 
 use audio::AudioDesired;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use audio::play_audio;
 pub use audio::{MediaAudio, MediaViewer};
 use cache::frame_interval_at;

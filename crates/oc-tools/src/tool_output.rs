@@ -232,14 +232,20 @@ fn node_error(error: &std::io::Error, syscall: &str, path: &Path) -> String {
         Some(libc::EMFILE) => Some(("EMFILE", "too many open files")),
         _ => None,
     };
-    #[cfg(not(unix))]
-    let known: Option<(&str, &str)> = None;
+    #[cfg(unix)]
     let (code, description) = known.unwrap_or(match error.kind() {
         std::io::ErrorKind::NotFound => ("ENOENT", "no such file or directory"),
         std::io::ErrorKind::PermissionDenied => ("EPERM", "operation not permitted"),
         std::io::ErrorKind::AlreadyExists => ("EEXIST", "file already exists"),
         _ => ("EIO", "i/o error"),
     });
+    #[cfg(not(unix))]
+    let (code, description) = match error.kind() {
+        std::io::ErrorKind::NotFound => ("ENOENT", "no such file or directory"),
+        std::io::ErrorKind::PermissionDenied => ("EPERM", "operation not permitted"),
+        std::io::ErrorKind::AlreadyExists => ("EEXIST", "file already exists"),
+        _ => ("EIO", "i/o error"),
+    };
     format!("{code}: {description}, {syscall} '{}'", path.display())
 }
 

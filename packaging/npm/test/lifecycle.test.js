@@ -32,4 +32,6 @@ test('installer explicitly rejects unsupported operating system architectures',(
  const src=fs.readFileSync(path.join(repo,'bin/install.js'),'utf8');
  assert.match(src,/platform === 'darwin' && arch === 'arm64'/);
  assert.match(src,/platform === 'linux' && arch === 'x64'/);
+ assert.match(src,/platform === 'win32' && arch === 'x64'/);
+ assert.match(src,/macOS ARM64, Linux x64 and Windows x64 only/);
 });

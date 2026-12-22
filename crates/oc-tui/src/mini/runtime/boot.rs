@@ -6,7 +6,9 @@ use crate::api::types::SessionInfo;
 use crate::mini::theme::{self as mtheme, RunTheme};
 use crate::mini::types::ModelSel;
 use serde_json::{Value, json};
+#[cfg(unix)]
 use std::io::Write;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 /// Query the terminal palette (OSC 10/11 and 256 OSC 4 entries, terminated by DA1), after `extra` queries (the
