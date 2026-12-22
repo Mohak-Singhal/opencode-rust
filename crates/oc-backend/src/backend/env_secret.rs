@@ -2,6 +2,8 @@
 //! 2.5.1): write-only metadata over `oc_core::env_secret`, gated by the
 //! opt-in-only `env_secrets` experimental flag.
 
+#![allow(dead_code)]
+
 use oc_server::generated::{
     EnvSecretSummary, ExperimentalSecretListRequest, ExperimentalSecretRemoveRequest,
     ExperimentalSecretSetRequest,

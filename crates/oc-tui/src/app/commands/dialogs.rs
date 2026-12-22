@@ -171,7 +171,9 @@ impl App {
                 async move {
                     let mut older = Vec::new();
                     for _ in 0..50 {
-                        let page = c.messages_refs(&target_sid, 100, Some(&next_cursor)).await?;
+                        let page = c
+                            .messages_refs(&target_sid, 100, Some(&next_cursor))
+                            .await?;
                         for v in page.data {
                             if let Some(m) = crate::api::types::Message::from_value(v) {
                                 older.push(m);

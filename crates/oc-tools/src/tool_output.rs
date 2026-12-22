@@ -244,10 +244,11 @@ pub fn cut_note(ends: &KeptEnds<'_>, total: Option<usize>, saved: &str) -> Strin
         return format!("[{size} cut; {saved}]");
     };
     let first = newlines_in(ends.start) + 1;
-    let end_lines =
-        newlines_in(ends.end) + usize::from(!ends.end.is_empty() && ends.end.last() != Some(&b'\n'));
+    let end_lines = newlines_in(ends.end)
+        + usize::from(!ends.end.is_empty() && ends.end.last() != Some(&b'\n'));
     let last = total.saturating_sub(end_lines) + usize::from(ends.end_cuts_line);
-    let partly = (!ends.start.is_empty() && ends.start.last() != Some(&b'\n')) || ends.end_cuts_line;
+    let partly =
+        (!ends.start.is_empty() && ends.start.last() != Some(&b'\n')) || ends.end_cuts_line;
     let range = if first == last {
         format!("line {first}")
     } else {

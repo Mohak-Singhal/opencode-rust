@@ -169,9 +169,7 @@ pub(crate) async fn middleware(req: Request, next: Next) -> Response {
             None => {
                 let enc = encoder.take()?;
                 match enc.finish() {
-                    Ok(tail) if !tail.is_empty() => {
-                        Some((Ok(Bytes::from(tail)), (input, None)))
-                    }
+                    Ok(tail) if !tail.is_empty() => Some((Ok(Bytes::from(tail)), (input, None))),
                     Ok(_) => None,
                     Err(err) => Some((Err(axum::Error::new(err)), (input, None))),
                 }

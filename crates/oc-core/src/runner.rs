@@ -305,14 +305,14 @@ impl Engine {
         Ok(recent.len() == 3
             && recent.iter().all(|m| {
                 matches!(m, Message::Assistant(a)
-                    if a.finish == Some(oc_schema::types::FinishReason::Stop)
-                        && !a.content.iter().any(|part| match part {
-                            oc_schema::message::AssistantContent::Text { text, .. } => {
-                                !text.trim().is_empty()
-                            }
-                            oc_schema::message::AssistantContent::Tool { .. } => true,
-                            _ => false,
-                        }))
+                if a.finish == Some(oc_schema::types::FinishReason::Stop)
+                    && !a.content.iter().any(|part| match part {
+                        oc_schema::message::AssistantContent::Text { text, .. } => {
+                            !text.trim().is_empty()
+                        }
+                        oc_schema::message::AssistantContent::Tool { .. } => true,
+                        _ => false,
+                    }))
             }))
     }
 }

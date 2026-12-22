@@ -29,3 +29,10 @@
 
 - `/home/fefora/oc-port`, Mac `D crates/oc-plugin/host/dist/host.js`, host port `127.0.0.1:8080`, `v2.6.3-p68-baseline`, and unrelated Fedora builds/services were left untouched.
 - No pushes, merges, releases, tag pushes, Windows tests, or paid/Superlinked API calls were performed.
+
+
+## Phase 70 Status Update (2026-12-22)
+
+- **Updated Verdict**: **PARTIAL — PARITY GAPS REMAIN** (see `V267_PHASE_70_FINAL_CLOSURE.md`).
+- Closed in Phase 70: `2.6.7` / `2.6.7-rs.1` version metadata alignment + regression test (`6476571`), exact `/api/info` `version: "2.6.7"` schema diff, `404 (0 B)` handlers for removed `env-secret` routes (`GET`/`DELETE`/`PUT /{name}` verified), and `#71459` `resolving` startup gating in `oc-tui` (PTY alt-screen probe PASS).
+- Remaining items: remove the 3 `experimental_secret_*` routes from `crates/oc-server/src/generated.rs` so `PUT /api/experimental/secret` returns `404 (0 B)` before schema validation; optional eager DB warm-up & `lto = "fat"` release rebuild; pre-existing `cargo fmt` diffs in untouched Wave-1 files.

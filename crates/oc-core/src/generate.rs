@@ -668,13 +668,7 @@ impl Engine {
             if !dedicated {
                 return self
                     .transcribe_with_language_model(
-                        &location,
-                        &catalog,
-                        selected,
-                        &model,
-                        audio_data,
-                        audio_mime,
-                        &images,
+                        &location, &catalog, selected, &model, audio_data, audio_mime, &images,
                         input,
                     )
                     .await;
@@ -705,14 +699,7 @@ impl Engine {
             }
             return self
                 .transcribe_with_language_model(
-                    &location,
-                    &catalog,
-                    &chat,
-                    &model,
-                    audio_data,
-                    audio_mime,
-                    &images,
-                    input,
+                    &location, &catalog, &chat, &model, audio_data, audio_mime, &images, input,
                 )
                 .await;
         }
@@ -1078,14 +1065,8 @@ mod transcription_tests {
 
     #[test]
     fn build_transcription_prompt_wraps_chat_audio_and_keeps_asr_audio_only() {
-        let (sys_asr, parts_asr) = build_transcription_prompt(
-            "AA==",
-            "audio/wav",
-            &[],
-            Some("en"),
-            Some("names"),
-            true,
-        );
+        let (sys_asr, parts_asr) =
+            build_transcription_prompt("AA==", "audio/wav", &[], Some("en"), Some("names"), true);
         assert!(sys_asr.contains("The spoken language is en."));
         assert!(sys_asr.contains("<transcription-context>"));
         assert_eq!(parts_asr.len(), 1);

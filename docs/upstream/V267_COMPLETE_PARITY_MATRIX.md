@@ -65,3 +65,13 @@
 - **PARTIAL**: 1 (`#72716`)
 - **NOT APPLICABLE**: 1 (`#73679` GUI bundles)
 - **MISSING / NOT YET AUDITED**: 12+ (`#72908`/`#72910`, `#73209`, `#65524`/`#72657`, `#71471`/`#71459`, `#71897`, `#72762`, `#72688`, `#70566`, `#72241`, `env-secret` removal, `job.cancel`/`permission.list` guards, Bun Code Mode diff)
+
+
+## Phase 70 Closure Updates (`6476571` / `09512f6`)
+
+| Area | Phase 70 Status | Evidence |
+|---|---|---|
+| Version metadata (`Cargo.toml`, `APP_VERSION`, `bun-worker/package.json`) | IMPLEMENTED & VERIFIED | `6476571`, `v267_compat_and_app_version_aligned` 1/1 PASS, live `/api/info` `"version":"2.6.7"` |
+| `env-secret` route removal | PARTIAL (handler returns `404 0 B`; generated validator still intercepts `PUT /api/experimental/secret` with `400`) | `6476571`, `/tmp/p70_cert_bench.json` |
+| `#71459` `--continue` startup `resolving` gating | IMPLEMENTED & PTY-PROBED | `6476571` + `09512f6`, `cargo check -p oc-tui` PASS, PTY alt-screen clean exit |
+| Cold/warm `POST /api/session` profiling | MEASURED & DOCUMENTED | `/tmp/p70_cert_bench.json` (warm 4.4–6.8× faster; cold reflects lazy DB/location init) |

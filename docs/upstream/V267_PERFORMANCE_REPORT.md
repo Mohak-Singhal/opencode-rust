@@ -37,3 +37,10 @@
 - **`#72725`** weak `ETag` / `If-None-Match` → `304` (`oc-server --lib etag` **4/4 PASS**).
 - **`#72717`** per-frame flushed gzip SSE (`oc-server --lib sse_gzip` **3/3 PASS**; live `server.connected` verified `Content-Encoding: gzip` + `Cache-Control: no-transform` across all 3 runs).
 - **`#72486`** immediate leading streaming delta (`oc-core` compiled and verified in `opencode-rs` release build).
+
+
+## Phase 70 Cold/Warm Session Benchmark Addendum (`/tmp/p70_cert_bench.json`)
+
+- **Rust (`LTO=off`, `codegen-units=16`)**: `ready_ms` `27.68–28.01 ms`, `idle_rss_mb` `56.26–57.71 MB`, cold `POST /api/session` (`n=8`) min/median/p95/max **`547.03 / 569.68 / 588.15 / 588.15 ms`**, warm `POST /api/session` (`n=5` ×3) median **`1.07–1.64 ms`** (`p95 1.33–1.80 ms`), gzip SSE **`0.73–0.95 ms`**.
+- **Upstream `v2.6.7`**: `ready_ms` `365.23–380.58 ms`, `idle_rss_mb` `149.03–150.32 MB`, cold `POST /api/session` (`n=8`) min/median/p95/max **`13.32 / 29.56 / 32.58 / 32.58 ms`**, warm `POST /api/session` (`n=5` ×3) median **`7.08–7.34 ms`** (`p95 8.58–9.19 ms`), gzip SSE **`5.50–7.10 ms`**.
+- Rust initializes SQLite/location lazily on first `POST /api/session` (trading higher first-create latency for 13.6× faster socket listen and 4.4–6.8× faster warm session creation).

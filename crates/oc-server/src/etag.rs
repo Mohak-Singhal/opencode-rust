@@ -190,9 +190,8 @@ pub(crate) async fn middleware(req: Request, next: Next) -> Response {
         buf.extend_from_slice(&chunk);
     }
     if overflow {
-        let prefix = futures::stream::once(async move {
-            Ok::<_, axum::Error>(bytes::Bytes::from(buf))
-        });
+        let prefix =
+            futures::stream::once(async move { Ok::<_, axum::Error>(bytes::Bytes::from(buf)) });
         let rest = stream;
         return Response::from_parts(parts, Body::from_stream(prefix.chain(rest)));
     }
