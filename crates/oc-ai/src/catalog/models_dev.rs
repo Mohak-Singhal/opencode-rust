@@ -114,6 +114,7 @@ pub const TYPES: &[&str] = &[
     "realtime",
     "embedding",
     "transcription",
+    "speech",
 ];
 
 /// Temporary stopgap until the official v2 models.dev API, which returns these by default: the ChatGPT subscription
@@ -124,7 +125,7 @@ pub const OPENAI_SUBSCRIPTIONS: &[&str] = &["openai-codex", "openai-chatgpt"];
 
 /// `catalogPath`: the experimental v2 API, limited to the model types opencode keeps, with the hidden OpenAI
 /// subscription lists included.
-pub const CATALOG_PATH: &str = "/experimental/v2.0/api.json?type=chat,decision,image,video,realtime,embedding,transcription&include=openai-codex,openai-chatgpt";
+pub const CATALOG_PATH: &str = "/experimental/v2.0/api.json?type=chat,decision,image,video,realtime,embedding,transcription,speech&include=openai-codex,openai-chatgpt";
 
 /// An integration auth method registered by catalog plugins.
 #[derive(Debug, Clone, PartialEq)]

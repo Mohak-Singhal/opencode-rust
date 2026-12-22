@@ -2,7 +2,7 @@
 
 - **Target upstream**: `anomalyco/opencode` tag `v2.6.7` (`e78283a2217c8c7501c5b45a4687ab1781f8e8c2`)
 - **Certified baseline**: `v2.6.3` (`af61279cc079a90a911258eea4d20790a4ad2ac7`), Rust tag `v2.6.3-p68-baseline` (`b07929d267e96edc8aa85fa8fd6e753fe349a26a`)
-- **Rust branch**: `parity/opencode-v2.6.7-wave1` (`d397094`)
+- **Rust branch**: `parity/opencode-v2.6.7-wave1` (`e1b1348`)
 - **Status date**: 2026-12-22
 
 > Status definitions: `IMPLEMENTED & VERIFIED` (built/tested on Fedora), `IMPLEMENTED (PENDING FEDORA)` (committed locally on `parity/opencode-v2.6.7-wave1`, awaiting Fedora compile/test sync because SSH MCP tools disconnected), `VERIFIED ALREADY PRESENT`, `MISSING`, `PARTIAL`, `NOT APPLICABLE`.
@@ -30,7 +30,7 @@
 | `#72486` | Immediate first streaming delta before trailing batch | IMPLEMENTED & CHECKED | `5d18fe5` (`cargo test -p oc-core --lib fragments` compiled cleanly in `4m 00s` on Fedora; 0 unit tests matched filter) |
 | `#72716` | HTTP `keepAliveTimeout` 60s / `headersTimeout` 65s | VERIFIED ALREADY PRESENT (equivalent) | Upstream `process.ts:262-264` raises Bun/Node's 5 s default; Rust `axum::serve` uses `hyper` persistent HTTP/1.1 keep-alive defaults |
 | `#72908` | Avoid activating idle locations merely to list pending permissions | IMPLEMENTED & VERIFIED | `d397094` (`session_permission_list_inherent` `is_live` guard, `cargo check -p oc-backend` PASS on Fedora, `2m 43s`) |
-| `#72910` | Skip empty permission and form writes while synchronizing a session family | MISSING | Not yet ported in TUI/client sync |
+| `#72910` | Skip empty permission and form writes while synchronizing a session family | VERIFIED ALREADY PRESENT (N/A) | `crates/oc-tui/src/store/event_kinds.rs` inserts only on `permission.asked`/`form.created` events; no empty-write sync path exists |
 | `#73209` | Stateless Code Mode `llm()` behavior | VERIFIED ALREADY PRESENT | `crates/oc-core/src/codemode/agents.rs` (`GUIDE`, `LLM_ONLY_GUIDE`, `instruction_source`, limits 32/500, retries 0-3, quota stop) + `crates/oc-core/src/host/subagent.rs` (`code_mode_llm` stateless single `LLMRequest`, no tools/history, `apply_effort_variant`, `structured_prompt`) |
 
 ## Tools, TUI & UX (Phase 69E)
@@ -41,7 +41,7 @@
 | `#72418` | Read-tool media path & `[mime]` output formatting | IMPLEMENTED & VERIFIED | `5d18fe5` (37/37 `read` unit PASS on Fedora, `3.48s`) |
 | `#65524` / `#72657` | Middle-truncation markers for tool output (`keep_ends`, `cut_note`, `split_character`, `format_size`) | IMPLEMENTED & VERIFIED | `d397094` (10/10 `tool_output` unit PASS on Fedora, `0.01s`) |
 | `#71471` / `#71459` | Open current session timeline immediately while older prompts load + delayed `--continue` overlay | MISSING | Not yet ported in `oc-tui` |
-| `#71897` | Cache telemetry in native TUI and Mini views | MISSING | Not yet ported in `oc-tui` |
+| `#71897` | Cache telemetry in native TUI and Mini views | IMPLEMENTED & VERIFIED (TUI) | `80f99e8` (`cache_hit_percent_matches_upstream` 1/1 PASS `0.00s` + `cargo check -p oc-tui` PASS `1m 34s` on Fedora); Mini footer optional |
 | Session rename & Theme picker | Interactive PTY certification vs `v2.6.3` | IMPLEMENTED & VERIFIED | `V263_PHASE_68_FINAL_TUI_CERTIFICATION.md` (`9733791`, SHA-256 `aee7346a...d9117`) |
 
 ## Providers, Multimodal & Server APIs (Phase 69F)
@@ -51,9 +51,9 @@
 | `#73058` / `#73079` | Add `gemini-helium` first & default for Google AI Ultra plan | IMPLEMENTED & VERIFIED | `72a2121` (4/4 `google_ai_plan` unit PASS on Fedora, `0.02s`) |
 | `#72762` | Copilot `capabilities.type`, `Endpoint::Images`, `is_chat()` | IMPLEMENTED & VERIFIED | `f8c4bcc` (9/9 `copilot` unit PASS on Fedora, `0.00s`) |
 | `#73679` | `plugin.gui` `include=files` and `revision` query handling | NOT APPLICABLE (current stub) | `crates/oc-backend/src/backend/plugin.rs` returns `plugin_not_found` (desktop-only `./gui-experimental` bundles) |
-| `#72688` | Extend `POST /api/experimental/generate/transcription` for audio-capable chat models (`model.variant`, `chat-completions`) | MISSING | Not yet ported in `oc-ai`/`oc-backend` |
+| `#72688` | Extend `POST /api/experimental/generate/transcription` for audio-capable chat models (`model.variant`, `chat-completions`) | IMPLEMENTED (VERIFYING FEDORA) | `897f786` + `e1b1348` (`crates/oc-core/src/generate.rs`, compiling on Fedora PID `90785`) |
 | `#70566` | Refresh bundled `models.dev` catalogs (Anthropic, OpenAI, OpenCode: reasoning defaults, async-tool caps) | MISSING | Not yet refreshed from `v2.6.7` |
-| `#72241` | Preserve Claude Code structured usage-window rate-limit details on `provider.quota` errors | MISSING | Not yet ported in `oc-ai` |
+| `#72241` | Preserve Claude Code structured usage-window rate-limit details on `provider.quota` errors | IMPLEMENTED & VERIFIED | `4ca61a1` (`claude_agent::stream` 3/3 PASS `0.00s` on Fedora, `4m 24s` build) |
 | `env-secret` removal | Upstream removed `handlers/env-secret.ts` (confirmed absent in `/home/fefora/oc-ref-267`) | MISSING | Rust still retains `oc-core/src/env_secret.rs`, `oc-backend/src/backend/env_secret.rs`, `oc-tools/src/tools/env_secret.rs` (kept until deprecation/removal decision + Fedora full workspace test) |
 | `permission.list` live guard / `job.cancel` `quiet` param | Avoid booting deleted worktrees in `session.permission.list`; optional `quiet` on `job.cancel` | PARTIAL | `permission.list` live guard verified in `d397094` (`cargo check -p oc-backend` PASS in `2m 43s` on Fedora); `job.cancel` `quiet` pending OpenAPI schema update |
 
