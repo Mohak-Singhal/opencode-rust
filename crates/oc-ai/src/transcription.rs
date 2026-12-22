@@ -590,3 +590,95 @@ pub async fn stream(
     }.boxed();
     Ok(output)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_transcript_parses_text_segments_and_words() {
+        let payload = json!({
+            "text": "Hello world",
+            "language": "EN",
+            "duration": 2.5,
+            "segments": [
+                { "text": "Hello world", "start": 0.0, "end": 2.5, "speaker_id": "spk_0" }
+            ],
+            "words": [
+                { "word": "Hello", "start": 0.0, "end": 1.0, "speaker_id": "spk_0", "confidence": 0.98 },
+                { "text": "world", "start": 1.1, "end": 2.5, "confidence": 0.95 }
+            ]
+        });
+        let decoded = decode_transcript(&payload).expect("valid transcript");
+        assert_eq!(decoded.text, "Hello world");
+        assert_eq!(decoded.language.as_deref(), Some("en"));
+        assert_eq!(decoded.duration_seconds, Some(2.5));
+        assert_eq!(decoded.segments.len(), 1);
+        assert_eq!(decoded.segments[0].speaker.as_deref(), Some("spk_0"));
+        assert_eq!(decoded.words.len(), 2);
+        assert_eq!(decoded.words[0].text, "Hello");
+        assert_eq!(decoded.words[0].confidence, Some(0.98));
+        assert_eq!(decoded.words[1].text, "world");
+        assert_eq!(decoded.words[1].speaker, None);
+    }
+
+    #[test]
+    fn decode_transcript_rejects_missing_text() {
+        let payload = json!({ "language": "en", "duration": 1.0 });
+        let err = decode_transcript(&payload).expect_err("missing text must fail");
+        assert!(err.message.contains("no text"));
+    }
+
+    #[test]
+    fn openai_model_defaults_to_openai_endpoint() {
+        let model =
+            TranscriptionModel::openai("gpt-4o-transcribe", Some("sk-test".into()), None, None);
+        assert_eq!(model.provider, "openai");
+        assert_eq!(model.protocol, TranscriptionProtocol::OpenAI);
+        assert_eq!(
+            model.endpoint.base_url.as_deref(),
+            Some("https://api.openai.com/v1")
+        );
+        assert!(matches!(
+            model.endpoint.path,
+            MediaPath::Static(ref p) if p == "/audio/transcriptions"
+        ));
+    }
+
+    #[tokio::test]
+    async fn generate_rejects_empty_audio() {
+        let client = reqwest::Client::new();
+        let model = TranscriptionModel::openai("whisper-1", Some("sk-test".into()), None, None);
+        let req =
+            TranscriptionRequest::new(model, MediaAsset::bytes(Vec::new(), Some("audio/wav")));
+        let err = generate(&client, req)
+            .await
+            .expect_err("empty audio must fail");
+        assert!(err.message.contains("must not be empty"));
+    }
+
+    #[tokio::test]
+    async fn generate_google_rejects_word_timestamps() {
+        let client = reqwest::Client::new();
+        let model = TranscriptionModel {
+            id: "gemini-2.5-flash".into(),
+            provider: "google".into(),
+            protocol: TranscriptionProtocol::Google,
+            endpoint: MediaEndpoint {
+                base_url: Some("https://example.invalid".into()),
+                path: MediaPath::Static("/generateContent".into()),
+                query: IndexMap::new(),
+            },
+            auth: crate::route::auth::none(),
+            http: None,
+            provider_options: None,
+        };
+        let mut req =
+            TranscriptionRequest::new(model, MediaAsset::bytes(vec![1, 2, 3], Some("audio/wav")));
+        req.timestamps = TimestampGranularity::Word;
+        let err = generate(&client, req)
+            .await
+            .expect_err("google word timestamps unsupported");
+        assert!(err.message.contains("word-level timestamps"));
+    }
+}

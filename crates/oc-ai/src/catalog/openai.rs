@@ -8,7 +8,7 @@
 //! integration's credential switches; [`SignIn`] is that loaded state.
 
 use super::registry::{CatalogPlugin, ModelEditor, ProviderEditor};
-use super::types::{HeaderMap, Limit, ModelInfo, merge_headers, merge_overlay};
+use super::types::{HeaderMap, Limit, ModelInfo, Variant, merge_headers, merge_overlay};
 use crate::credentials::CredentialValue;
 use crate::credentials::flows::{chatgpt, codex};
 use crate::json::Object;
@@ -338,13 +338,40 @@ impl CatalogPlugin for OpenAi {
     }
 
     fn models(&mut self, editor: &mut ModelEditor<'_>) {
-        if !matches!(self.sign_in, SignIn::Codex { .. }) {
-            return;
-        }
+        let chatgpt = matches!(self.sign_in, SignIn::Codex { .. });
         // ChatGPT-plan tokens only authorize codex-eligible models, and the subscription covers
         // usage, so hide the rest and zero the cost.
         for (pid, mid) in editor.list(Some(PROVIDER_ID)) {
             editor.update(&pid, &mid, |model| {
+                // Upstream v2.6.3 `core/src/plugin/provider/openai.ts`: add `persistent` variant to
+                // `gpt-6.3-astra` for all OpenAI sign-ins (before the ChatGPT-plan check).
+                let api_id = if model.model_id.is_empty() {
+                    model.id.as_str()
+                } else {
+                    model.model_id.as_str()
+                };
+                if api_id == "gpt-6.3-astra"
+                    && !model
+                        .variants
+                        .iter()
+                        .any(|variant| variant.id == "persistent")
+                {
+                    model.variants.push(Variant {
+                        id: "persistent".into(),
+                        settings: json!({
+                            "reasoningEffort": "disabled",
+                            "reasoningSummary": "auto",
+                            "include": ["reasoning.encrypted_content"],
+                        })
+                        .as_object()
+                        .cloned(),
+                        headers: None,
+                        body: None,
+                    });
+                }
+                if !chatgpt {
+                    return;
+                }
                 if let Some(plan) = &self.plan {
                     if plan.contains(&model.id) {
                         model.cost = vec![];
