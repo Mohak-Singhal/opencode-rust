@@ -26,5 +26,16 @@ class DistributionTests(unittest.TestCase):
         source = SCRIPT.read_text()
         self.assertIn("'openssl','pkeyutl','-verify'", source)
         self.assertIn("matching[0]['sha256']!=sha", source)
+        self.assertIn("'windows-x64','.zip'", source)
+        self.assertIn("set(entries)!=expected_names", source)
+        self.assertIn("hashlib.sha256(archive_bytes).hexdigest()!=sha", source)
+        self.assertIn('windows-latest', workflow)
+        self.assertIn('for worker in opencode-rs-codemode-bun-worker opencode-rs-bun-fetch-worker', workflow)
+
+    def test_production_signing_requires_all_three_platform_archives(self):
+        workflow = (ROOT / '.github/workflows/release-production.yml').read_text()
+        self.assertIn('platform: windows-x64', workflow)
+        self.assertIn('Package and verify Windows platform archive', workflow)
+        self.assertIn('Signed checksum set does not contain exactly the three supported platform archives', workflow)
 
 if __name__ == '__main__': unittest.main()

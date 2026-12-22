@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import urllib.request
+import zipfile
 
 REPO = 'Mohak-Singhal/opencode-rust'
 KEY = 'd2e2d391f5c3a9acb6dbd7505512ce20431d6e86564d1417fc8906bddcd9849c'
@@ -46,7 +47,10 @@ def main():
     if release.get('draft') or release.get('prerelease') or release.get('tag_name')!=tag:
         raise SystemExit('Release is not public stable')
     assets={a['name']:a for a in release['assets']}
-    required=['SHA256SUMS','SHA256SUMS.sig','release-manifest.json']+[f'opencode-rs-{tag}-{platform}.tar.gz' for platform in ('darwin-arm64','linux-x64')]
+    required=['SHA256SUMS','SHA256SUMS.sig','release-manifest.json',
+              f'opencode-rs-{tag}-darwin-arm64.tar.gz',
+              f'opencode-rs-{tag}-linux-x64.tar.gz',
+              f'opencode-rs-{tag}-windows-x64.zip']
     if not set(required)<=assets.keys():
         raise SystemExit(f'Missing assets: {set(required)-assets.keys()}')
     def asset(name): return fetch(assets[name]['browser_download_url'])
@@ -64,16 +68,39 @@ def main():
         subprocess.run(['openssl','pkeyutl','-verify','-pubin','-inkey',str(root/'key.der'),'-keyform','DER','-rawin','-in',str(root/'checksums'),'-sigfile',str(root/'sig')],check=True,capture_output=True)
     manifest=json.loads(asset('release-manifest.json'))
     if manifest.get('tag')!=tag: raise SystemExit('Manifest tag mismatch')
-    entries={line.split('  ',1)[1]:line.split('  ',1)[0] for line in checksums.decode().splitlines()}
+    entries={line.split('  ',1)[1]:line.split('  ',1)[0] for line in checksums.decode().splitlines() if '  ' in line}
+    expected_names=set(required[3:])
+    if set(entries)!=expected_names: raise SystemExit('Checksum list does not contain exactly the three platform archives')
+    if {item.get('name') for item in manifest.get('artifacts',[])}!=expected_names:
+        raise SystemExit('Manifest does not contain exactly the three platform archives')
     expected={}
-    for platform in ('darwin-arm64','linux-x64'):
-        name=f'opencode-rs-{tag}-{platform}.tar.gz'
+    for platform, suffix in (('darwin-arm64','.tar.gz'),('linux-x64','.tar.gz'),('windows-x64','.zip')):
+        name=f'opencode-rs-{tag}-{platform}{suffix}'
         sha=entries.get(name)
         if not sha or not re.fullmatch('[a-f0-9]{64}',sha): raise SystemExit(f'Missing checksum {name}')
+        archive_bytes=asset(name)
+        if hashlib.sha256(archive_bytes).hexdigest()!=sha:
+            raise SystemExit(f'Archive checksum mismatch: {name}')
         matching=[a for a in manifest['artifacts'] if a['name']==name]
         if len(matching)!=1 or matching[0]['sha256']!=sha or matching[0]['size']!=assets[name]['size']:
             raise SystemExit(f'Manifest mismatch {name}')
         expected[platform]=sha
+        if platform=='windows-x64':
+            import io
+            with zipfile.ZipFile(io.BytesIO(archive_bytes)) as zf:
+                infos=zf.infolist()
+                root=f'opencode-rs-{tag}-windows-x64'
+                required_files={f'{root}/{item}' for item in ('opencode-rs.exe','opencode-rs-codemode-bun-worker.exe','opencode-rs-bun-fetch-worker.exe','LICENSE','LICENSE-opencode','VERSION')}
+                names=[item.filename for item in infos]
+                if len(names)!=len(required_files) or set(names)!=required_files:
+                    raise SystemExit('Windows archive has missing, duplicate, or unexpected entries')
+                for item in infos:
+                    p=Path(item.filename)
+                    mode=(item.external_attr >> 16) & 0xffff
+                    if p.is_absolute() or '..' in p.parts or len(p.parts)!=2 or (mode & 0o170000) not in (0,0o100000):
+                        raise SystemExit(f'Unsafe Windows archive entry: {item.filename}')
+                if zf.read(f'{root}/VERSION').decode('ascii').strip()!=version:
+                    raise SystemExit('Windows archive VERSION mismatch')
     args.output.mkdir(parents=True,exist_ok=True)
     formula=f'''class OpencodeRs < Formula
   desc "Independent Rust port of OpenCode"
