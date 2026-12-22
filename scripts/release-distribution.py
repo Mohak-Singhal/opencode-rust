@@ -6,6 +6,7 @@ No publishing or network writes. All generated files are confined to --output.
 import argparse
 import base64
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -20,6 +21,31 @@ def fetch(url):
     req=urllib.request.Request(url,headers={'User-Agent':'opencode-rs-release-distribution','Accept':'application/vnd.github+json'})
     with urllib.request.urlopen(req,timeout=60) as resp:
         return resp.read()
+
+def verify_windows_archive(archive_bytes, root, version):
+    required_files={f'{root}/{item}' for item in ('opencode-rs.exe','opencode-rs-codemode-bun-worker.exe','opencode-rs-bun-fetch-worker.exe','LICENSE','LICENSE-opencode','VERSION')}
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as zf:
+            infos=zf.infolist()
+            root_dirs=[item for item in infos if item.filename==f'{root}/']
+            files=[item.filename for item in infos if item.filename!=f'{root}/']
+            if len(root_dirs)>1 or len(files)!=len(required_files) or set(files)!=required_files:
+                raise SystemExit('Windows archive has missing, duplicate, or unexpected entries')
+            for item in infos:
+                p=Path(item.filename)
+                mode=(item.external_attr >> 16) & 0xffff
+                if item.filename==f'{root}/':
+                    if (not item.is_dir() or item.external_attr & 0x400
+                        or (mode & 0o170000) not in (0,0o040000)):
+                        raise SystemExit('Unsafe Windows archive root directory')
+                    continue
+                if ('\\' in item.filename or p.is_absolute() or '..' in p.parts or len(p.parts)!=2
+                    or item.external_attr & 0x400 or (mode & 0o170000) not in (0,0o100000)):
+                    raise SystemExit(f'Unsafe Windows archive entry: {item.filename}')
+            if zf.read(f'{root}/VERSION').decode('ascii').strip()!=version:
+                raise SystemExit('Windows archive VERSION mismatch')
+    except (OSError, zipfile.BadZipFile, UnicodeDecodeError) as error:
+        raise SystemExit(f'Invalid Windows archive: {error}')
 
 def main():
     parser=argparse.ArgumentParser()
@@ -91,22 +117,8 @@ def main():
             raise SystemExit(f'Manifest mismatch {name}')
         expected[platform]=sha
         if platform=='windows-x64':
-            import io
-            with zipfile.ZipFile(io.BytesIO(archive_bytes)) as zf:
-                infos=zf.infolist()
-                root=f'opencode-rs-{tag}-windows-x64'
-                required_files={f'{root}/{item}' for item in ('opencode-rs.exe','opencode-rs-codemode-bun-worker.exe','opencode-rs-bun-fetch-worker.exe','LICENSE','LICENSE-opencode','VERSION')}
-                names=[item.filename for item in infos]
-                if len(names)!=len(required_files) or set(names)!=required_files:
-                    raise SystemExit('Windows archive has missing, duplicate, or unexpected entries')
-                for item in infos:
-                    p=Path(item.filename)
-                    mode=(item.external_attr >> 16) & 0xffff
-                    if ('\\' in item.filename or p.is_absolute() or '..' in p.parts or len(p.parts)!=2
-                        or item.external_attr & 0x400 or (mode & 0o170000) not in (0,0o100000)):
-                        raise SystemExit(f'Unsafe Windows archive entry: {item.filename}')
-                if zf.read(f'{root}/VERSION').decode('ascii').strip()!=version:
-                    raise SystemExit('Windows archive VERSION mismatch')
+            root=f'opencode-rs-{tag}-windows-x64'
+            verify_windows_archive(archive_bytes,root,version)
     args.output.mkdir(parents=True,exist_ok=True)
     formula=f'''class OpencodeRs < Formula
   desc "Independent Rust port of OpenCode"
