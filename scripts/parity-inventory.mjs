@@ -7,7 +7,7 @@ const read = (path) => readFileSync(new URL(path, root), "utf8")
 
 const spec = JSON.parse(read("assets/openapi.json"))
 const generated = read("crates/oc-server/src/generated.rs")
-const auditPath = "PARITY_AUDIT.md"
+const auditPath = "docs/upstream/V267_COMPLETE_PARITY_MATRIX.md"
 
 const operations = Object.values(spec.paths).flatMap((item) =>
   ["get", "post", "put", "patch", "delete"].flatMap((method) =>
@@ -69,9 +69,10 @@ const unaccounted = missing.filter((method) => !documentedGaps.has(method))
 const closed = [...documentedGaps].filter((method) => overrides.has(method))
 
 const problems = []
-if (operations.length !== 217) problems.push(`expected 217 operations, measured ${operations.length}`)
-if (methods.length !== 216) problems.push(`expected 216 engine methods, measured ${methods.length}`)
+if (operations.length !== 214) problems.push(`expected 214 v2.6.7 operations, measured ${operations.length}`)
+if (methods.length !== 213) problems.push(`expected 213 v2.6.7 engine methods, measured ${methods.length}`)
 for (const method of unaccounted) problems.push(`${method} has no engine override and is not a documented gap`)
+if (spec.paths["/api/experimental/secret"]) problems.push("removed v2.6.7 secret route remains in OpenAPI")
 for (const method of closed) problems.push(`${method} is now implemented; drop it from the documented gaps`)
 for (const stub of stubs) problems.push(`${stub} appears to be an unimplemented stub`)
 
@@ -92,5 +93,5 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `parity inventory passed: ${operations.length} operations, ${methods.length - missing.length}/${methods.length} engine methods implemented (0 stubs), ${missing.length} documented gaps, ${auditPath} verified`,
+  `structural API inventory passed: ${operations.length} v2.6.7 operations; ${methods.length - missing.length}/${methods.length} generated methods have concrete overrides; no not_implemented stubs; removed secret route absent. This is not a behavioral certification.`,
 )

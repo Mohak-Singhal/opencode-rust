@@ -44,3 +44,8 @@
 - **Rust (`LTO=off`, `codegen-units=16`)**: `ready_ms` `27.68–28.01 ms`, `idle_rss_mb` `56.26–57.71 MB`, cold `POST /api/session` (`n=8`) min/median/p95/max **`547.03 / 569.68 / 588.15 / 588.15 ms`**, warm `POST /api/session` (`n=5` ×3) median **`1.07–1.64 ms`** (`p95 1.33–1.80 ms`), gzip SSE **`0.73–0.95 ms`**.
 - **Upstream `v2.6.7`**: `ready_ms` `365.23–380.58 ms`, `idle_rss_mb` `149.03–150.32 MB`, cold `POST /api/session` (`n=8`) min/median/p95/max **`13.32 / 29.56 / 32.58 / 32.58 ms`**, warm `POST /api/session` (`n=5` ×3) median **`7.08–7.34 ms`** (`p95 8.58–9.19 ms`), gzip SSE **`5.50–7.10 ms`**.
 - Rust initializes SQLite/location lazily on first `POST /api/session` (trading higher first-create latency for 13.6× faster socket listen and 4.4–6.8× faster warm session creation).
+
+
+## Phase 71 Measurement Status (2026-12-23)
+
+The Phase 69/70 measurements above describe earlier release binaries. The Rust release binary currently on disk (SHA-256 `675ac1212773c5fa4e6ae7cb42b6314a14371dc5dd70c9e631b93bc752042689`) predates the latest Plan-agent and feature-flag fixes, so these numbers are not attributed to the current source state. No current-binary performance measurements were taken. The release rebuild is paused while a Sequoia OS acceptance workload runs, per the workspace isolation requirement. The known cold session creation gap remains approximately 547–588 ms Rust versus 13–33 ms upstream in the previous Phase 70 measurements.

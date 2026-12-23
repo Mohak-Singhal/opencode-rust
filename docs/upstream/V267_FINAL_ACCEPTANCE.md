@@ -22,7 +22,7 @@
 
 1. **`Cargo.toml` version string**: still reports `opencode 2.6.3` in `GET /api/info` and `--version`.
 2. **Cold `POST /api/session` latency**: `237–255 ms` on first create vs `14–21 ms` upstream (lazy DB/location init).
-3. **`env-secret` routes**: removed upstream in `v2.6.7`, retained in Rust pending explicit removal approval.
+3. **Retired env-secret experiment**: runtime paths removed; compatibility table preserved; v2.6.7 clear-on-upgrade migration and targeted regression test pass.
 4. **`#71459` delayed `--continue` overlay & `#73679` GUI bundles**: `#71459` overlay polish remains optional; `#73679` is desktop-GUI-only (not applicable to current stub).
 
 ## Boundaries Preserved
@@ -36,3 +36,14 @@
 - **Updated Verdict**: **PARTIAL — PARITY GAPS REMAIN** (see `V267_PHASE_70_FINAL_CLOSURE.md`).
 - Closed in Phase 70: `2.6.7` / `2.6.7-rs.1` version metadata alignment + regression test (`6476571`), exact `/api/info` `version: "2.6.7"` schema diff, `404 (0 B)` handlers for removed `env-secret` routes (`GET`/`DELETE`/`PUT /{name}` verified), and `#71459` `resolving` startup gating in `oc-tui` (PTY alt-screen probe PASS).
 - Remaining items: remove the 3 `experimental_secret_*` routes from `crates/oc-server/src/generated.rs` so `PUT /api/experimental/secret` returns `404 (0 B)` before schema validation; optional eager DB warm-up & `lto = "fat"` release rebuild; pre-existing `cargo fmt` diffs in untouched Wave-1 files.
+
+
+## Phase 71 Acceptance Status (2026-12-23)
+
+**Current verdict: PARTIAL — PARITY GAPS REMAIN.**
+
+The removed secret route has been removed from the OpenAPI contract, generated operations, and backend adapters, with a regression test for pre-validation route rejection. The `job.cancel` optional string-boolean `quiet` query is now in the OpenAPI contract. Targeted config flag tests passed 13/13 and `oc-core` tests passed 58/58; formatting passed. Agent instructions now match the pinned upstream Plan prompt, and the `env_secrets` feature flag was removed from the visible flag registry.
+
+Remaining evidence gaps include complete three-run differential certification, rebuilt-binary PTY acceptance, the full v2.6.7 TUI interaction matrix, exact provider/model and MCP/ACP traces, performance/resource measurements, signed updater checks, and full capability mapping. Azure OpenAI and Google Vertex `decision()` dispatch and tests are implemented, but upstream differential cases remain pending. The current release executable predates these changes; disk headroom prevents a safe rebuild right now.
+
+A Fedora Sequoia OS acceptance workload is active, so the release rebuild is paused to avoid competing with it. No final certification or clean local commit is claimed.

@@ -49,7 +49,7 @@
 
 - `GET /api/info` and `--version` still emit `opencode 2.6.3` in Rust workspace metadata (`Cargo.toml`).
 - `POST /api/session` cold first-create latency is higher on Rust (`237–255 ms`) than upstream (`14–21 ms`); see `V267_PERFORMANCE_REPORT.md`.
-- `env-secret` routes are retained in Rust pending an explicit removal decision (removed upstream in `v2.6.7`).
+- Retired env-secret runtime paths are removed from Rust; the compatibility table remains and a clear-on-upgrade migration is implemented. Full differential reruns are pending.
 - `#71459` delayed `--continue` overlay and `#73679` desktop GUI bundles (`plugin.gui` `include=files`/`revision`) are documented as not yet ported / not applicable.
 
 
@@ -58,5 +58,13 @@
 - Rebuilt `opencode-rs` (`v2.6.7`, `LTO=off`, `codegen-units=16`, `strip=true`, `297,543,408 B`, SHA-256 `cf635ac2b4a9fc252527fb6229ec78e88472839171b0e42d0eb3818ff9717b8f`).
 - Harness: `/tmp/p70_cert_bench.py` → `/tmp/p70_cert_bench.json` (3× consecutive runs).
 - `GET /api/info` now emits `"version":"2.6.7"` (`156 B` vs upstream detached `178 B`, identical keys/types/caps).
-- Removed secret routes: `GET /api/experimental/secret`, `PUT /api/experimental/secret/FOO`, `DELETE /api/experimental/secret/FOO`, and `GET /api/experimental/env-secret` all return `404 (0 B)` ×3; `PUT /api/experimental/secret` returns `400 InvalidRequestError` from generated schema validation before reaching the handler (**17/18 PASS ×3**, remaining gap documented in `V267_PHASE_70_FINAL_CLOSURE.md`).
+- The removed-secret router regression now verifies route absence in OpenAPI/generated operations and pre-validation rejection. The full differential suite has not yet been rerun against the changed binary.
 - `release::version::tests::v267_compat_and_app_version_aligned`: **1/1 PASS** (`0.02s`).
+
+
+## Phase 71 Reconciliation (2026-12-23)
+
+- Corpus size: **252 cases**.
+- Focused routes probe (7 cases: removed secret GET/PUT valid/PUT invalid/DELETE, removed env-secret GET, job cancel with and without `quiet`) passed against upstream v2.6.7 and the then-current Rust release binary. This predates the latest Plan-agent and feature-flag fixes and is not final certification.
+- The first complete corpus attempt ended before a summary after `/tmp` reached the user's 2.8 GiB quota. It exposed real mismatches in agent instructions and feature flags as well as quota-induced failures; those two real mismatches have since been fixed and targeted unit tests pass.
+- Final release rebuild and three consecutive full runs have not yet completed. A Fedora Sequoia acceptance workload is active, so parity builds are paused. No complete-run counts or verdict are claimed here.

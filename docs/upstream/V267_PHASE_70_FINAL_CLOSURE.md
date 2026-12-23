@@ -89,3 +89,8 @@ Measured across isolated temp servers on Fedora (`/tmp/p70_cert_bench.json`):
 2. Optional: restore `lto = "fat"` release build for final artifact size (`112 MB` vs `284 MB`) and evaluate eager background DB/location warm-up if cold first `POST /api/session` latency is prioritized over 28 ms listen time.
 3. Optional: run `cargo fmt` on the pre-existing Wave-1 diffs (`tool_output.rs`, `dialogs.rs`).
 4. `#73679` desktop GUI bundles (`plugin.gui` `include=files`/`revision`): not applicable to current stub.
+
+
+## Phase 71 Superseding Status (2026-12-23)
+
+The route-level secret regression has been closed in the current uncommitted worktree: obsolete secret operations and schemas were removed from the API contract/generated surface, backend secret route adapters were removed, and a router regression asserts absence from both contract and dispatch. `job.cancel` now exposes upstream's optional `quiet=true|false` query parameter. See `V267_COMPLETE_PARITY_MATRIX.md` for the larger Phase 71 audit. Final differential recertification is pending; the verdict remains **PARTIAL — PARITY GAPS REMAIN**.

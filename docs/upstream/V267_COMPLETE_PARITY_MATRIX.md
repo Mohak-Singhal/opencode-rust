@@ -54,7 +54,7 @@
 | `#72688` | Extend `POST /api/experimental/generate/transcription` for audio-capable chat models (`model.variant`, `chat-completions`) | IMPLEMENTED & VERIFIED | `897f786` + `e1b1348` (`generate::transcription_tests` 2/2 PASS `0.00s` on Fedora, `3m 21s` build) |
 | `#70566` | Refresh bundled `models.dev` catalogs (Anthropic, OpenAI, OpenCode: reasoning defaults, async-tool caps) | IMPLEMENTED & VERIFIED | `d960f8d` (`snapshot.txt` SHA-256 `9002cbd9...1406f`) + `0d78c83` (`"speech"` in `TYPES`/`CATALOG_PATH`) + `2884f31`/`1c600eb` (`catalog::models_dev` 6/6 PASS `15.17s` on Fedora) |
 | `#72241` | Preserve Claude Code structured usage-window rate-limit details on `provider.quota` errors | IMPLEMENTED & VERIFIED | `4ca61a1` (`claude_agent::stream` 3/3 PASS `0.00s` on Fedora, `4m 24s` build) |
-| `env-secret` removal | Upstream removed `handlers/env-secret.ts` (confirmed absent in `/home/fefora/oc-ref-267`) | RETAINED (documented) | Rust still retains `oc-core/src/env_secret.rs`, `oc-backend/src/backend/env_secret.rs`, `oc-tools/src/tools/env_secret.rs` pending explicit removal decision |
+| `env-secret` removal | Upstream v2.6.7 retains only the compatibility table and a migration that clears plaintext values | IMPLEMENTED | Rust runtime tool, prompt, shell injection, redaction, config flag and event paths removed; compatibility table preserved; clear migration and upgrade regression test added; broad differential rerun pending |
 | `permission.list` live guard / `job.cancel` `quiet` param | Avoid booting deleted worktrees in `session.permission.list`; optional `quiet` on `job.cancel` | IMPLEMENTED & CHECKED | `permission.list` live guard verified in `d397094` (`cargo check -p oc-backend` PASS `2m 43s` on Fedora); `job.cancel` `quiet` verified in `98f06fb` (`cargo check -p oc-backend` PASS `2m 38s` on Fedora, `/tmp/p69_98f06fb_check.log`) |
 
 ## Summary Counts (Audited Items)
@@ -64,7 +64,7 @@
 - **IMPLEMENTED (PENDING FEDORA)**: 6 (`#71864`, `#72725`, `#72717`, `#72486`, `#72433`, `#72418`, `#73058`/`#73079`) — 7 issues across 5 commits (`5fe3de0`..`b2c424c`)
 - **PARTIAL**: 1 (`#72716`)
 - **NOT APPLICABLE**: 1 (`#73679` GUI bundles)
-- **MISSING / NOT YET AUDITED**: 12+ (`#72908`/`#72910`, `#73209`, `#65524`/`#72657`, `#71471`/`#71459`, `#71897`, `#72762`, `#72688`, `#70566`, `#72241`, `env-secret` removal, `job.cancel`/`permission.list` guards, Bun Code Mode diff)
+- **MISSING / NOT YET AUDITED**: 12+ (`#72908`/`#72910`, `#73209`, `#65524`/`#72657`, `#71471`/`#71459`, `#71897`, `#72762`, `#72688`, `#70566`, `#72241`, `job.cancel`/`permission.list` guards, Bun Code Mode diff). Env-secret runtime removal is implemented and separately marked pending full differential rerun.
 
 
 ## Phase 70 Closure Updates (`6476571` / `09512f6`)
@@ -72,6 +72,39 @@
 | Area | Phase 70 Status | Evidence |
 |---|---|---|
 | Version metadata (`Cargo.toml`, `APP_VERSION`, `bun-worker/package.json`) | IMPLEMENTED & VERIFIED | `6476571`, `v267_compat_and_app_version_aligned` 1/1 PASS, live `/api/info` `"version":"2.6.7"` |
-| `env-secret` route removal | PARTIAL (handler returns `404 0 B`; generated validator still intercepts `PUT /api/experimental/secret` with `400`) | `6476571`, `/tmp/p70_cert_bench.json` |
+| `env-secret` route removal | IMPLEMENTED; targeted router regression passes. Full differential rerun is pending. | `oc-server` router unit test; OpenAPI codegen |
 | `#71459` `--continue` startup `resolving` gating | IMPLEMENTED & PTY-PROBED | `6476571` + `09512f6`, `cargo check -p oc-tui` PASS, PTY alt-screen clean exit |
 | Cold/warm `POST /api/session` profiling | MEASURED & DOCUMENTED | `/tmp/p70_cert_bench.json` (warm 4.4–6.8× faster; cold reflects lazy DB/location init) |
+
+
+## Phase 71 Audit Addendum (2026-12-23)
+
+This addendum supersedes the Phase 70 secret-route status and inventories the explicit v2.6.7 checks requested for the current offline audit. VERIFIED requires an observable comparison against the pinned upstream. Source presence or a Rust-only unit test is recorded as PARTIAL.
+
+| Capability | Status | Evidence / remaining work |
+| --- | --- | --- |
+| Removed /api/experimental/secret routes and API contract | PARTIAL | Confirmed absent from pinned upstream source. Removed from Rust OpenAPI, generated operations, and backend adapters. Added contract regression test and GET/PUT valid/PUT invalid/DELETE differential fixtures. Fresh live differential runs pending. |
+| Removed secret routes and runtime experiment | PARTIAL pending full differential | OpenAPI and generated operations omit the routes/event/config; router regression confirms rejection before validation; runtime modules are removed and stored values are cleared on upgrade. Full corpus rerun remains pending. |
+| experimental.job.cancel?quiet=true|false | PARTIAL | Upstream protocol source confirms the optional string-boolean query. Added it to the Rust contract and a schema regression assertion; backend check passes. Live differential case pending. |
+| Persistent reasoning variants | PARTIAL | Rust reasoning content/event models exist. Exact persisted wire variants and round-trip fixtures have not been compared exhaustively to v2.6.7. |
+| Azure OpenAI decision() | PARTIAL | Rust dispatch and deterministic route test pass on Fedora; upstream differential case and release verification remain pending. |
+| Google Vertex decision() | PARTIAL | Rust dispatch and deterministic route test pass on Fedora; upstream differential case and release verification remain pending. |
+| LiteLLM model metadata | PARTIAL | Rust has a LiteLLM catalog transform and a unit test; no complete upstream fixture comparison recorded. |
+| Code Mode shell output limits | PARTIAL | Rust has bounded shell/tool output tests; exact v2.6.7 32 KiB Code Mode output and truncation behavior has not been independently differential-tested. |
+| MCP OAuth refresh and recovery | PARTIAL | Rust refresh/recovery implementation and tests exist; exact retry, concurrent refresh, and recovery behavior has not been run against upstream fixtures. |
+| ACP quota and permission events | PARTIAL | Implementation paths exist, but a complete event-by-event upstream trace comparison is not recorded. |
+| Streaming tool-call IDs | PARTIAL | Rust streaming protocol preserves and tests tool IDs in selected paths; the complete provider fixture matrix has not been compared. |
+| Session-run cancellation and ID ordering | PARTIAL | Rust cancellation and ordered ID code/tests exist; full matching stream and persistence traces have not been compared. |
+| TUI flows listed in the goal | PARTIAL | PTY captures exposed logo width/art and command-search placeholder mismatches; source fixes and logo boundary/palette unit tests pass. Fresh PTY capture with a rebuilt binary and the remaining interaction matrix are pending because Fedora disk space is below 1 GiB. |
+| CLI, auth/OAuth, provider/model, sessions, tools/permissions, MCP/ACP, plugins, multimodal, speech, jobs, cleanup, updater | PARTIAL | The existing 249-case corpus and earlier phase evidence cover selected surfaces, not every applicable v2.6.7 operation or lifecycle. Full three-run recertification and explicit coverage mapping remain pending. |
+
+The structural API inventory currently reports 214 OpenAPI operations and 213 generated backend methods with concrete overrides. This verifies codegen and method coverage only; it does not certify behavior. The final verdict remains PARTIAL — PARITY GAPS REMAIN until the unverified rows and pending upstream decision-provider differential cases are closed.
+
+
+## Phase 71 Reconciliation Update (2026-12-23)
+
+- Differential corpus now contains **252 JSON cases** (the earlier Phase 71 addendum's 249 count was stale).
+- Focused checks on Fedora: `cargo test -p oc-config flag --lib` **13/13 PASS**; `cargo test -p oc-core agent --lib` **58/58 PASS**; `cargo fmt --all -- --check` **PASS**. The router unit and full `oc-server` suite, plus `cargo check -p oc-backend`, passed earlier in this work session before these final flag/agent edits.
+- Differential run 1 did not complete: the `/tmp` tmpfs user quota was exhausted. A seven-case removed-route/job-cancel probe passed before the later Plan-agent and feature-flag edits. The final release rebuild and three complete corpus runs remain pending.
+- A Sequoia OS visual acceptance workload is active on Fedora. Builds are paused to honor the no-interference constraint. The existing release binary checksum in previous sections is therefore stale for the current worktree.
+- The Rust source changes are still uncommitted on `parity/opencode-v2.6.7-wave1`; current base commit is `c1e6b7cd6ca35c72ddc19d2ba8ea0515ffcaaf48`.

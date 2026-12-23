@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Differential harness: pinned upstream OpenCode v2.6.3 vs this Rust port.
+// Differential harness: pinned upstream OpenCode v2.6.7 vs this Rust port.
 //
 // Modes:
 //   node scripts/differential/run.mjs --selftest   offline, fixtures only
@@ -7,7 +7,7 @@
 //   node scripts/differential/run.mjs              full mode (needs live servers)
 //
 // Full mode resolves the upstream ref (UPSTREAM_REF env, --upstream-ref, or
-// $HOME/oc-ref-263 (fallback /tmp/oc-ref-263)), loads scripts/differential/corpus/*.json, and replays each
+// $HOME/oc-ref-267 (fallback /tmp/oc-ref-267)), loads scripts/differential/corpus/*.json, and replays each
 // case against both servers via the transport seam below. Exit codes:
 //   0  all cases pass ("differential passed") / --help / --selftest pass
 //   1  any case mismatches (first differing path is printed)
@@ -31,16 +31,16 @@ const CORPUS_DIR = join(HERE, "corpus");
 const FIXTURES_DIR = join(HERE, "fixtures");
 const REPO_ROOT = join(HERE, "..", "..");
 const DEFAULT_UPSTREAM_REF =
-  process.env.HOME && existsSync(join(process.env.HOME, "oc-ref-263"))
-    ? join(process.env.HOME, "oc-ref-263")
-    : "/tmp/oc-ref-263";
+  process.env.HOME && existsSync(join(process.env.HOME, "oc-ref-267"))
+    ? join(process.env.HOME, "oc-ref-267")
+    : "/tmp/oc-ref-267";
 const DEFAULT_PORT_BINARY = join(
   process.env.CARGO_TARGET_DIR ?? join(REPO_ROOT, "target"),
   "debug",
   "opencode-rs",
 );
 
-const USAGE = `Usage: differential harness (pinned upstream OpenCode v2.6.3 vs this Rust port)
+const USAGE = `Usage: differential harness (pinned upstream OpenCode v2.6.7 vs this Rust port)
 
   node scripts/differential/run.mjs --selftest
       Offline selftest against stored fixtures in scripts/differential/fixtures/.
@@ -51,8 +51,8 @@ const USAGE = `Usage: differential harness (pinned upstream OpenCode v2.6.3 vs t
       Print this differential usage text.
 
   node scripts/differential/run.mjs [--upstream-ref=PATH] [--port-binary=PATH]
-      Full differential run. Provisions pinned upstream v2.6.3 (UPSTREAM_REF env,
-      else --upstream-ref, else $HOME/oc-ref-263 (fallback /tmp/oc-ref-263); spawned via bun from its CLI
+      Full differential run. Provisions pinned upstream v2.6.7 (UPSTREAM_REF env,
+      else --upstream-ref, else $HOME/oc-ref-267 (fallback /tmp/oc-ref-267); spawned via bun from its CLI
       entrypoint) and this port (opencode-rs binary: --port-binary, else PORT_BINARY env,
       else $CARGO_TARGET_DIR/debug/opencode-rs, else target/debug/opencode-rs) as foreground
       servers on free loopback ports with per-side temp HOME/XDG dirs, captures
@@ -132,7 +132,7 @@ function validateCases(cases, sourceName) {
 
 export function loadCorpus(dir = CORPUS_DIR) {
   if (!existsSync(dir)) return { cases: [], problems: [`corpus directory not found: ${dir}`] };
-  const files = readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
+  const files = readdirSync(dir).filter((f) => f.endsWith(".json") && !f.startsWith("._")).sort();
   const cases = [];
   const problems = [];
   for (const file of files) {
@@ -149,7 +149,7 @@ export function loadCorpus(dir = CORPUS_DIR) {
   return { cases, problems };
 }
 
-// ---------- live provisioning (upstream v2.6.3 + port) ----------
+// ---------- live provisioning (upstream v2.6.7 + port) ----------
 // Both servers run in foreground `serve` mode on free loopback ports with
 // per-side temp HOME/XDG dirs. No password env is set, so each server
 // generates its own password and prints `server password <...>` +
@@ -394,7 +394,7 @@ async function provisionServers(upstreamRef, portBinary) {
     const [upstreamPort, portPort] = await Promise.all([freePort(), freePort()]);
     // Prefer a locally built upstream binary (packages/cli dist) when present:
     // running from source needs bun's JSX handling to resolve the TUI's
-    // jsxImportSource, which a plain `bun <entry>` does not pick up in v2.6.3.
+    // jsxImportSource, which a plain `bun <entry>` does not pick up in v2.6.7.
     const platDir = `cli-${process.platform}-${process.arch}${process.platform === "linux" ? "" : ""}`;
     const builtBinary = join(upstreamRef, "packages", "cli", "dist", platDir, "bin", "opencode");
     const useBuilt = existsSync(builtBinary);
@@ -1200,7 +1200,7 @@ function assert(cond, message) {
 
 function runSelftest() {
   // 1) Stored fixtures: matching pair must pass, mismatched pair MUST be caught.
-  const fixtureFiles = readdirSync(FIXTURES_DIR).filter((f) => f.endsWith(".json")).sort();
+  const fixtureFiles = readdirSync(FIXTURES_DIR).filter((f) => f.endsWith(".json") && !f.startsWith("._")).sort();
   assert(fixtureFiles.length > 0, "no fixtures found in scripts/differential/fixtures/");
   let sawMatch = false;
   let sawMismatch = false;
@@ -1360,7 +1360,7 @@ async function main() {
   if (!existsSync(upstreamRef) || !statSync(upstreamRef).isDirectory()) {
     console.error(
       `differential: upstream ref not found at ${upstreamRef}. ` +
-        `Set UPSTREAM_REF to a pinned upstream OpenCode v2.6.3 checkout (or pass --upstream-ref=PATH).`,
+        `Set UPSTREAM_REF to a pinned upstream OpenCode v2.6.7 checkout (or pass --upstream-ref=PATH).`,
     );
     process.exit(2);
   }
