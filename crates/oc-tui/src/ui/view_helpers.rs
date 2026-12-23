@@ -11,12 +11,11 @@ pub const LOGO_LEFT: [&str; 4] = [
     "█__█ █__█ █^^^ █__█",
     "▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀~~▀",
 ];
-/// "code-d": upstream's "code" plus a hyphen (styled like the `e` crossbar) and the font's `d` (opencode-rs branding).
 pub const LOGO_RIGHT: [&str; 4] = [
-    "             ▄             ▄",
-    "█▀▀▀ █▀▀█ █▀▀█ █▀▀█     █▀▀█",
-    "█___ █__█ █__█ █^^^ ^^^ █__█",
-    "▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀     ▀▀▀▀",
+    "             ▄     ",
+    "█▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+    "█___ █__█ █__█ █^^^",
+    "▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
 ];
 pub const GO_LEFT: [&str; 4] = ["    ", "█▀▀▀", "█_^█", "▀▀▀▀"];
 pub const GO_RIGHT: [&str; 4] = ["    ", "█▀▀█", "█__█", "▀▀▀▀"];
@@ -43,13 +42,13 @@ pub fn logo(t: &Theme, w: u16, h: u16) -> Vec<SLine> {
     if h < 12 {
         return vec![];
     }
-    if w < 31 {
+    if w < 22 {
         return GO_RIGHT[1..]
             .iter()
             .map(|l| SLine::new(logo_line(l, t, t.text.base, true)))
             .collect();
     }
-    if w < 53 {
+    if w < 44 {
         let mut out: Vec<SLine> = LOGO_LEFT[1..]
             .iter()
             .map(|l| SLine::new(logo_line(l, t, t.text.muted, false)))

@@ -178,7 +178,6 @@ crate::lit_str!(LitCommandUpdated, "command.updated");
 crate::lit_str!(LitConfigUpdated, "config.updated");
 crate::lit_str!(LitCredentialSwitched, "credential.switched");
 crate::lit_str!(LitCredentialUpdated, "credential.updated");
-crate::lit_str!(LitEnvSecretUpdated, "env_secret.updated");
 crate::lit_str!(LitExperimentalJobUpdated, "experimental.job.updated");
 crate::lit_str!(LitExperimentalMcpEvent, "experimental.mcp.event");
 crate::lit_str!(LitExperimentalPushUpdated, "experimental.push.updated");
@@ -1987,8 +1986,6 @@ pub struct ConfigInfoEncodedExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_multi_select: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub env_secrets: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_generate: Option<ConfigInfoEncodedExperimentalVideoGenerate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part_rows: Option<bool>,
@@ -2440,8 +2437,6 @@ pub struct ConfigPatchAgentsValue {
 pub struct ConfigPatchExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_apps: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub env_secrets: Option<bool>,
 }
 
 /// Component schema `Config.Plugin.EntryEncoded`.
@@ -2838,57 +2833,6 @@ impl From<CredentialExternal> for CredentialValue {
     fn from(value: CredentialExternal) -> Self {
         Self::External(value)
     }
-}
-
-/// Component schema `EnvSecret.ID`. Pattern: `^sec_`.
-pub type EnvSecretID = String;
-
-/// Component schema `EnvSecret.Name`.
-///
-/// POSIX-style uppercase environment variable name (e.g. ELEVENLABS_API_KEY).
-pub type EnvSecretName = String;
-
-/// Component schema `EnvSecret.Scope`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum EnvSecretScope {
-    #[serde(rename = "global")]
-    Global,
-    #[serde(rename = "project")]
-    Project,
-}
-
-impl EnvSecretScope {
-    /// Wire value of this variant.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Global => "global",
-            Self::Project => "project",
-        }
-    }
-}
-
-/// Component schema `EnvSecret.SetInput`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EnvSecretSetInput {
-    pub name: EnvSecretName,
-    pub value: String,
-    pub scope: EnvSecretScope,
-    #[serde(rename = "projectID", default, skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<ProjectID>,
-}
-
-/// Component schema `EnvSecret.Summary`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EnvSecretSummary {
-    pub id: EnvSecretID,
-    pub name: EnvSecretName,
-    pub scope: EnvSecretScope,
-    #[serde(rename = "projectID", default, skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<ProjectID>,
-    #[serde(rename = "timeCreated")]
-    pub time_created: i64,
-    #[serde(rename = "timeUpdated")]
-    pub time_updated: i64,
 }
 
 /// Component schema `Event.ID`. Pattern: `^evt_`.
@@ -10691,7 +10635,6 @@ pub enum V2Event {
     SessionAssetAdded(SessionAssetAdded),
     SessionAssetUpdated(SessionAssetUpdated),
     SessionAssetRemoved(SessionAssetRemoved),
-    EnvSecretUpdated(EnvSecretUpdated),
     SessionStatusUpdated(SessionStatusUpdated),
     SessionIdle(SessionIdle),
     TuiPromptAppend(TuiPromptAppend),
@@ -11260,12 +11203,6 @@ impl From<SessionAssetUpdated> for V2Event {
 impl From<SessionAssetRemoved> for V2Event {
     fn from(value: SessionAssetRemoved) -> Self {
         Self::SessionAssetRemoved(value)
-    }
-}
-
-impl From<EnvSecretUpdated> for V2Event {
-    fn from(value: EnvSecretUpdated) -> Self {
-        Self::EnvSecretUpdated(value)
     }
 }
 
@@ -11870,28 +11807,6 @@ pub struct CredentialUpdatedData {
     pub integration_id: IntegrationID,
     #[serde(rename = "credentialID")]
     pub credential_id: CredentialID,
-}
-
-/// Component schema `env_secret.updated`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EnvSecretUpdated {
-    pub id: EventID,
-    #[serde(serialize_with = "crate::support::ser_f64")]
-    pub created: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<JsonObject>,
-    pub r#type: LitEnvSecretUpdated,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub location: Option<LocationRef>,
-    pub data: EnvSecretUpdatedData,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EnvSecretUpdatedData {
-    pub name: EnvSecretName,
-    pub scope: EnvSecretScope,
-    #[serde(rename = "projectID", default, skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<ProjectID>,
 }
 
 /// Component schema `experimental.job.updated`.
@@ -15632,8 +15547,6 @@ pub enum EventSubscribeTypesItemEnum {
     SessionAssetUpdated,
     #[serde(rename = "session.asset.removed")]
     SessionAssetRemoved,
-    #[serde(rename = "env_secret.updated")]
-    EnvSecretUpdated,
     #[serde(rename = "session.status")]
     SessionStatus,
     #[serde(rename = "session.idle")]
@@ -15756,7 +15669,6 @@ impl EventSubscribeTypesItemEnum {
             Self::SessionAssetAdded => "session.asset.added",
             Self::SessionAssetUpdated => "session.asset.updated",
             Self::SessionAssetRemoved => "session.asset.removed",
-            Self::EnvSecretUpdated => "env_secret.updated",
             Self::SessionStatus => "session.status",
             Self::SessionIdle => "session.idle",
             Self::TuiPromptAppend => "tui.prompt.append",
@@ -17435,33 +17347,6 @@ pub struct ExperimentalArtifactsViewRequest {
     pub artifact_id: ArtifactID,
 }
 
-/// Request for `experimental.secret.list` (`GET /api/experimental/secret`).
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ExperimentalSecretListRequest {
-    /// query parameter `projectID`. Optional project ID to include project-scoped secrets alongside global secrets.
-    pub project_id: Option<ProjectID>,
-    /// query parameter `scope`. Optional scope filter: global or project.
-    pub scope: Option<EnvSecretScope>,
-}
-
-/// Request for `experimental.secret.set` (`PUT /api/experimental/secret`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExperimentalSecretSetRequest {
-    /// Request body.
-    pub body: EnvSecretSetInput,
-}
-
-/// Request for `experimental.secret.remove` (`DELETE /api/experimental/secret`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExperimentalSecretRemoveRequest {
-    /// query parameter `name`.
-    pub name: EnvSecretName,
-    /// query parameter `scope`.
-    pub scope: EnvSecretScope,
-    /// query parameter `projectID`.
-    pub project_id: Option<ProjectID>,
-}
-
 /// Request for `experimental.job.list` (`GET /api/experimental/job`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentalJobListRequest {
@@ -17480,7 +17365,7 @@ pub struct ExperimentalJobListRequest {
 pub struct ExperimentalJobCancelRequest {
     /// path parameter `id`.
     pub id: String,
-    /// query parameter `quiet`. Suppress the cancelled completion notice and remove its outbox row.
+    /// query parameter `quiet`. When true, cancel without queuing a cancellation notice because the caller reports it itself.
     pub quiet: Option<bool>,
 }
 
@@ -18167,12 +18052,6 @@ pub enum Op {
     ExperimentalArtifactsDelete,
     /// `experimental.artifacts.view`
     ExperimentalArtifactsView,
-    /// `experimental.secret.list`
-    ExperimentalSecretList,
-    /// `experimental.secret.set`
-    ExperimentalSecretSet,
-    /// `experimental.secret.remove`
-    ExperimentalSecretRemove,
     /// `experimental.job.list`
     ExperimentalJobList,
     /// `experimental.job.cancel`
@@ -19920,36 +19799,6 @@ pub const OPS: &[OpMeta] = &[
         special: true,
     },
     OpMeta {
-        op: Op::ExperimentalSecretList,
-        id: "experimental.secret.list",
-        method: "GET",
-        path: "/api/experimental/secret",
-        route: "/api/experimental/secret",
-        scope: Scope::G,
-        envelope: Envelope::Data,
-        special: false,
-    },
-    OpMeta {
-        op: Op::ExperimentalSecretSet,
-        id: "experimental.secret.set",
-        method: "PUT",
-        path: "/api/experimental/secret",
-        route: "/api/experimental/secret",
-        scope: Scope::G,
-        envelope: Envelope::Data,
-        special: false,
-    },
-    OpMeta {
-        op: Op::ExperimentalSecretRemove,
-        id: "experimental.secret.remove",
-        method: "DELETE",
-        path: "/api/experimental/secret",
-        route: "/api/experimental/secret",
-        scope: Scope::G,
-        envelope: Envelope::NoContent,
-        special: false,
-    },
-    OpMeta {
         op: Op::ExperimentalJobList,
         id: "experimental.job.list",
         method: "GET",
@@ -21475,45 +21324,6 @@ pub trait ExperimentalBackend: Send + Sync + 'static {
         let _ = (ctx, req);
         Err(ApiError::not_implemented("experimental.artifacts.view"))
     }
-    /// `GET /api/experimental/secret` — `experimental.secret.list`: List environment secrets.
-    ///
-    /// List stored environment secret metadata (names, scopes, timestamps). Secret values are never returned. Experimental: may change without compatibility guarantees.
-    ///
-    /// Scope `G`, envelope `Data`.
-    async fn experimental_secret_list(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalSecretListRequest,
-    ) -> Result<Vec<EnvSecretSummary>, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.secret.list"))
-    }
-    /// `PUT /api/experimental/secret` — `experimental.secret.set`: Set environment secret.
-    ///
-    /// Create or rotate a write-only environment secret in global or project scope. Experimental: may change without compatibility guarantees.
-    ///
-    /// Scope `G`, envelope `Data`.
-    async fn experimental_secret_set(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalSecretSetRequest,
-    ) -> Result<EnvSecretSummary, ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.secret.set"))
-    }
-    /// `DELETE /api/experimental/secret` — `experimental.secret.remove`: Remove environment secret.
-    ///
-    /// Delete a stored environment secret by name and scope. Experimental: may change without compatibility guarantees.
-    ///
-    /// Scope `G`, envelope `NoContent`.
-    async fn experimental_secret_remove(
-        &self,
-        ctx: &RequestContext,
-        req: ExperimentalSecretRemoveRequest,
-    ) -> Result<(), ApiError> {
-        let _ = (ctx, req);
-        Err(ApiError::not_implemented("experimental.secret.remove"))
-    }
     /// `GET /api/experimental/job` — `experimental.job.list`: List background jobs.
     ///
     /// List active and unconsumed background jobs, optionally filtered by owning session, descendants, or kind. Experimental: may change without compatibility guarantees.
@@ -21529,7 +21339,7 @@ pub trait ExperimentalBackend: Send + Sync + 'static {
     }
     /// `POST /api/experimental/job/{id}/cancel` — `experimental.job.cancel`: Cancel background job.
     ///
-    /// Cancel a running background job, interrupting the work it started. Cancelling a job that already finished does nothing. Experimental: may change without compatibility guarantees.
+    /// Cancel a running background job, interrupting the work it started. Cancelling a job that already finished does nothing. With quiet=true, no cancellation notice is queued because the caller reports it itself. Experimental: may change without compatibility guarantees.
     ///
     /// Scope `G`, envelope `NoContent`.
     async fn experimental_job_cancel(
@@ -24528,34 +24338,6 @@ pub(crate) async fn dispatch(
             let out = backend
                 .experimental_artifacts_delete(&call.ctx, req)
                 .await?;
-            let () = out;
-            Ok(respond::no_content())
-        }
-        Op::ExperimentalSecretList => {
-            let req = ExperimentalSecretListRequest {
-                project_id: call.query_str("projectID", None)?,
-                scope: call.query_enum::<EnvSecretScope>("scope", "EnvSecret.Scope")?,
-            };
-            let out = backend.experimental_secret_list(&call.ctx, req).await?;
-            Ok(respond::data(&out))
-        }
-        Op::ExperimentalSecretSet => {
-            let req = ExperimentalSecretSetRequest {
-                body: call.json_body_for("experimental.secret.set")?,
-            };
-            let out = backend.experimental_secret_set(&call.ctx, req).await?;
-            Ok(respond::data(&out))
-        }
-        Op::ExperimentalSecretRemove => {
-            let req = ExperimentalSecretRemoveRequest {
-                name: crate::router::required(call.query_str("name", None)?, "name")?,
-                scope: crate::router::required(
-                    call.query_enum::<EnvSecretScope>("scope", "EnvSecret.Scope")?,
-                    "scope",
-                )?,
-                project_id: call.query_str("projectID", None)?,
-            };
-            let out = backend.experimental_secret_remove(&call.ctx, req).await?;
             let () = out;
             Ok(respond::no_content())
         }

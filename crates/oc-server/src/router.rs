@@ -379,18 +379,10 @@ fn method_filter(m: &str) -> MethodFilter {
     }
 }
 
-/// Build the API router: every OpenAPI operation, `/openapi.json`, and an empty-404 fallback.
+/// Build the API router: every supported OpenAPI operation and an empty-404 fallback.
 pub(crate) fn api_router(app: Arc<App>) -> Router {
     let mut by_route: Vec<(&'static str, MethodRouter<Arc<App>>)> = Vec::new();
     for meta in OPS {
-        // Removed in upstream v2.6.7: leave unmounted so authenticated requests answer with an
-        // empty 404 before any query/body schema validation runs.
-        if matches!(
-            meta.op,
-            Op::ExperimentalSecretList | Op::ExperimentalSecretSet | Op::ExperimentalSecretRemove
-        ) {
-            continue;
-        }
         let handler = move |State(app): State<Arc<App>>, req: Request| async move {
             handle_op(app, meta, req).await
         };

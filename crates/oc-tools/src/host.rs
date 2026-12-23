@@ -66,25 +66,6 @@ pub trait ToolHost: Send + Sync {
         Err(unsupported("forms"))
     }
 
-    /// Stored env-secret summaries `(name, scope)` visible to a project
-    /// (`EnvSecret.list` for the `request_secret` tool; values never cross).
-    async fn env_secret_summaries(
-        &self,
-        _project_id: &str,
-    ) -> Result<Vec<(String, String)>, String> {
-        Err(unsupported("env secrets"))
-    }
-
-    /// Scrubs env-secret values (and their encoded variants) from a finished
-    /// tool result (`tool.execute.after` env-secret plugin). No-op default.
-    async fn scrub_env_secrets(
-        &self,
-        _project_id: &str,
-        _result: &mut Result<crate::tool::ToolResult, crate::tool::ToolError>,
-    ) -> Result<(), String> {
-        Ok(())
-    }
-
     /// The web search service of the session's location (`None`: the tool's own service).
     fn websearch(&self) -> Option<std::sync::Arc<crate::websearch::WebSearch>> {
         None

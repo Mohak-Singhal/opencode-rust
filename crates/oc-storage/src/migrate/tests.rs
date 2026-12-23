@@ -79,12 +79,41 @@ fn object_exists(db: &Database, kind: &str, name: &str) -> bool {
 }
 
 #[test]
+fn removed_env_secret_values_are_cleared_on_upgrade() {
+    const ID: &str = "20261220221803_clear_env_secret";
+    let db = Database::memory().unwrap();
+    db.with(|c| {
+        c.execute("DELETE FROM migration WHERE id = ?", [ID])?;
+        c.execute(
+            "INSERT INTO env_secret (id, name, scope, scope_key, project_id, value, time_created, time_updated) VALUES ('env_1', 'TOKEN', 'global', 'global', NULL, 'plaintext-secret', 1, 1)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    apply(&db, None).unwrap();
+
+    let count = db
+        .with(|c| {
+            c.query_row("SELECT COUNT(*) FROM env_secret", [], |r| {
+                r.get::<_, i64>(0)
+            })
+        })
+        .unwrap();
+    assert_eq!(
+        count, 0,
+        "retired experiment values must not survive an upgrade"
+    );
+}
+
+#[test]
 fn migration_fresh_database_has_artifact_and_codemode_repl_schema() {
     let db = Database::memory().unwrap();
     assert_eq!(
         ids().len(),
-        79,
-        "fresh schema covers all 78 upstream (v2.6.0) migrations plus the local suspended-run migration"
+        80,
+        "fresh schema covers all upstream v2.6.7 migrations plus the local suspended-run migration"
     );
     let pos = |id: &str| ids().iter().position(|x| *x == id).unwrap();
     assert!(pos("20261123115523_space") < pos("20261125001949_artifact"));
@@ -150,7 +179,7 @@ fn migration_fresh_database_has_artifact_and_codemode_repl_schema() {
     let applied: i64 = db
         .with(|c| c.query_row("SELECT COUNT(*) FROM migration", [], |r| r.get(0)))
         .unwrap();
-    assert_eq!(applied, 79);
+    assert_eq!(applied, 80);
 }
 
 #[test]
@@ -406,7 +435,7 @@ fn migration_upgrade_from_70_state_backfills_artifacts_and_applies_codemode_repl
     let applied: i64 = db
         .with(|c| c.query_row("SELECT COUNT(*) FROM migration", [], |r| r.get(0)))
         .unwrap();
-    assert_eq!(applied, 79);
+    assert_eq!(applied, 80);
     for id in NEW_IDS {
         let present: i64 = db
             .with(|c| {

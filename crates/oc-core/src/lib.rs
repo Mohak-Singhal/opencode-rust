@@ -17,7 +17,6 @@ pub mod console;
 pub mod context_usage;
 pub mod coordinator;
 pub mod discovery;
-pub mod env_secret;
 pub mod environment;
 pub mod errors;
 pub mod fork_notice;

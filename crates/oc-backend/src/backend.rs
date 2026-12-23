@@ -10,7 +10,6 @@ mod config;
 mod credential;
 mod diagnostics;
 mod engine;
-mod env_secret;
 mod events;
 mod experimental_api;
 mod files;

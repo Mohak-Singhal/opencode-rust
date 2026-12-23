@@ -97,8 +97,7 @@ fn registry_order_and_retired_keys() {
             "rich_media",
             "mcp_apps",
             "no_project",
-            "sidebar_multi_select",
-            "env_secrets"
+            "sidebar_multi_select"
         ]
     );
     assert_eq!(
@@ -118,6 +117,7 @@ fn registry_order_and_retired_keys() {
         "background_compaction",
         "shell_timeout_background",
         "codemode_vm",
+        "env_secrets",
     ] {
         assert!(
             !resolve(&[], "dev", Some(gone)).contains_key(gone),

@@ -37,3 +37,22 @@ fn query_pairs_decode_deep_object_keys() {
     );
     assert_eq!(q[1].1, "2");
 }
+
+#[test]
+fn v267_removed_secret_route_is_absent_from_contract_and_dispatch() {
+    assert!(
+        !OPS.iter()
+            .any(|meta| meta.route == "/api/experimental/secret")
+    );
+    let spec: serde_json::Value = serde_json::from_str(crate::OPENAPI_JSON).unwrap();
+    assert!(spec["paths"].get("/api/experimental/secret").is_none());
+    let parameters = spec["paths"]["/api/experimental/job/{id}/cancel"]["post"]["parameters"]
+        .as_array()
+        .unwrap();
+    assert!(parameters.iter().any(|parameter| {
+        parameter["name"] == "quiet"
+            && parameter["in"] == "query"
+            && parameter["schema"]["enum"] == serde_json::json!(["true", "false"])
+            && parameter["required"] == false
+    }));
+}

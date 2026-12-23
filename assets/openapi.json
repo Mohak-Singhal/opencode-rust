@@ -5304,19 +5304,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "enum": [
-                    "agent-switched",
-                    "model-switched",
-                    "location-switched",
-                    "user",
-                    "synthetic",
-                    "system",
-                    "skill",
-                    "shell",
-                    "assistant",
-                    "compaction",
-                    "idle"
-                  ]
+                  "enum": ["agent-switched", "model-switched", "location-switched", "user", "synthetic", "system", "skill", "shell", "assistant", "compaction", "idle"]
                 }
               ]
             },
@@ -11468,113 +11456,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "enum": [
-                    "location.shutdown",
-                    "models-dev.refreshed",
-                    "credential.updated",
-                    "credential.switched",
-                    "integration.updated",
-                    "provider.updated",
-                    "model.updated",
-                    "agent.updated",
-                    "session.created",
-                    "session.agent.selected",
-                    "session.model.selected",
-                    "session.moved",
-                    "session.renamed",
-                    "session.metadata.updated",
-                    "session.permissions",
-                    "session.viewed",
-                    "session.archived",
-                    "session.unarchived",
-                    "session.usage.updated",
-                    "session.deleted",
-                    "session.forked",
-                    "session.inbox.delivered",
-                    "session.inbox.enqueued",
-                    "session.inbox.cancelled",
-                    "session.inbox.delivery.changed",
-                    "session.execution.started",
-                    "session.execution.succeeded",
-                    "session.execution.failed",
-                    "session.execution.interrupted",
-                    "session.instructions.updated",
-                    "session.synthetic",
-                    "session.skill.activated",
-                    "session.shell.started",
-                    "session.shell.ended",
-                    "session.step.started",
-                    "session.step.first-token",
-                    "session.step.streamed",
-                    "session.step.ended",
-                    "session.step.failed",
-                    "session.text.started",
-                    "session.text.delta",
-                    "session.text.ended",
-                    "session.reasoning.started",
-                    "session.reasoning.delta",
-                    "session.reasoning.ended",
-                    "session.tool.input.started",
-                    "session.tool.input.delta",
-                    "session.tool.input.ended",
-                    "session.tool.called",
-                    "session.tool.durable",
-                    "session.tool.progress",
-                    "session.tool.success",
-                    "session.tool.failed",
-                    "session.retry.scheduled",
-                    "session.compaction.started",
-                    "session.compaction.delta",
-                    "session.compaction.ended",
-                    "session.compaction.failed",
-                    "session.revert.staged",
-                    "session.revert.cleared",
-                    "session.revert.committed",
-                    "filesystem.changed",
-                    "reference.updated",
-                    "permission.asked",
-                    "permission.replied",
-                    "plugin.updated",
-                    "project.updated",
-                    "worktree.updated",
-                    "worktree.resolved",
-                    "command.updated",
-                    "config.updated",
-                    "skill.updated",
-                    "pty.created",
-                    "pty.updated",
-                    "pty.exited",
-                    "pty.deleted",
-                    "persistent-pty.added",
-                    "persistent-pty.removed",
-                    "persistent-pty.updated",
-                    "shell.created",
-                    "shell.exited",
-                    "shell.deleted",
-                    "experimental.job.updated",
-                    "form.created",
-                    "form.replied",
-                    "form.cancelled",
-                    "websearch.updated",
-                    "experimental.push.updated",
-                    "artifact.updated",
-                    "session.asset.added",
-                    "session.asset.updated",
-                    "session.asset.removed",
-                    "env_secret.updated",
-                    "session.status",
-                    "session.idle",
-                    "tui.prompt.append",
-                    "tui.command.execute",
-                    "tui.toast.show",
-                    "tui.session.select",
-                    "installation.updated",
-                    "installation.update-available",
-                    "vcs.branch.updated",
-                    "mcp.status.changed",
-                    "mcp.resources.changed",
-                    "experimental.mcp.event"
-                  ]
+                  "enum": ["location.shutdown", "models-dev.refreshed", "credential.updated", "credential.switched", "integration.updated", "provider.updated", "model.updated", "agent.updated", "session.created", "session.agent.selected", "session.model.selected", "session.moved", "session.renamed", "session.metadata.updated", "session.permissions", "session.viewed", "session.archived", "session.unarchived", "session.usage.updated", "session.deleted", "session.forked", "session.inbox.delivered", "session.inbox.enqueued", "session.inbox.cancelled", "session.inbox.delivery.changed", "session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.instructions.updated", "session.synthetic", "session.skill.activated", "session.shell.started", "session.shell.ended", "session.step.started", "session.step.first-token", "session.step.streamed", "session.step.ended", "session.step.failed", "session.text.started", "session.text.delta", "session.text.ended", "session.reasoning.started", "session.reasoning.delta", "session.reasoning.ended", "session.tool.input.started", "session.tool.input.delta", "session.tool.input.ended", "session.tool.called", "session.tool.durable", "session.tool.progress", "session.tool.success", "session.tool.failed", "session.retry.scheduled", "session.compaction.started", "session.compaction.delta", "session.compaction.ended", "session.compaction.failed", "session.revert.staged", "session.revert.cleared", "session.revert.committed", "filesystem.changed", "reference.updated", "permission.asked", "permission.replied", "plugin.updated", "project.updated", "worktree.updated", "worktree.resolved", "command.updated", "config.updated", "skill.updated", "pty.created", "pty.updated", "pty.exited", "pty.deleted", "persistent-pty.added", "persistent-pty.removed", "persistent-pty.updated", "shell.created", "shell.exited", "shell.deleted", "experimental.job.updated", "form.created", "form.replied", "form.cancelled", "websearch.updated", "experimental.push.updated", "artifact.updated", "session.asset.added", "session.asset.updated", "session.asset.removed", "session.status", "session.idle", "tui.prompt.append", "tui.command.execute", "tui.toast.show", "tui.session.select", "installation.updated", "installation.update-available", "vcs.branch.updated", "mcp.status.changed", "mcp.resources.changed", "experimental.mcp.event"]
                 },
                 {
                   "type": "string",
@@ -11586,113 +11468,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "enum": [
-                          "location.shutdown",
-                          "models-dev.refreshed",
-                          "credential.updated",
-                          "credential.switched",
-                          "integration.updated",
-                          "provider.updated",
-                          "model.updated",
-                          "agent.updated",
-                          "session.created",
-                          "session.agent.selected",
-                          "session.model.selected",
-                          "session.moved",
-                          "session.renamed",
-                          "session.metadata.updated",
-                          "session.permissions",
-                          "session.viewed",
-                          "session.archived",
-                          "session.unarchived",
-                          "session.usage.updated",
-                          "session.deleted",
-                          "session.forked",
-                          "session.inbox.delivered",
-                          "session.inbox.enqueued",
-                          "session.inbox.cancelled",
-                          "session.inbox.delivery.changed",
-                          "session.execution.started",
-                          "session.execution.succeeded",
-                          "session.execution.failed",
-                          "session.execution.interrupted",
-                          "session.instructions.updated",
-                          "session.synthetic",
-                          "session.skill.activated",
-                          "session.shell.started",
-                          "session.shell.ended",
-                          "session.step.started",
-                          "session.step.first-token",
-                          "session.step.streamed",
-                          "session.step.ended",
-                          "session.step.failed",
-                          "session.text.started",
-                          "session.text.delta",
-                          "session.text.ended",
-                          "session.reasoning.started",
-                          "session.reasoning.delta",
-                          "session.reasoning.ended",
-                          "session.tool.input.started",
-                          "session.tool.input.delta",
-                          "session.tool.input.ended",
-                          "session.tool.called",
-                          "session.tool.durable",
-                          "session.tool.progress",
-                          "session.tool.success",
-                          "session.tool.failed",
-                          "session.retry.scheduled",
-                          "session.compaction.started",
-                          "session.compaction.delta",
-                          "session.compaction.ended",
-                          "session.compaction.failed",
-                          "session.revert.staged",
-                          "session.revert.cleared",
-                          "session.revert.committed",
-                          "filesystem.changed",
-                          "reference.updated",
-                          "permission.asked",
-                          "permission.replied",
-                          "plugin.updated",
-                          "project.updated",
-                          "worktree.updated",
-                          "worktree.resolved",
-                          "command.updated",
-                          "config.updated",
-                          "skill.updated",
-                          "pty.created",
-                          "pty.updated",
-                          "pty.exited",
-                          "pty.deleted",
-                          "persistent-pty.added",
-                          "persistent-pty.removed",
-                          "persistent-pty.updated",
-                          "shell.created",
-                          "shell.exited",
-                          "shell.deleted",
-                          "experimental.job.updated",
-                          "form.created",
-                          "form.replied",
-                          "form.cancelled",
-                          "websearch.updated",
-                          "experimental.push.updated",
-                          "artifact.updated",
-                          "session.asset.added",
-                          "session.asset.updated",
-                          "session.asset.removed",
-                          "env_secret.updated",
-                          "session.status",
-                          "session.idle",
-                          "tui.prompt.append",
-                          "tui.command.execute",
-                          "tui.toast.show",
-                          "tui.session.select",
-                          "installation.updated",
-                          "installation.update-available",
-                          "vcs.branch.updated",
-                          "mcp.status.changed",
-                          "mcp.resources.changed",
-                          "experimental.mcp.event"
-                        ]
+                        "enum": ["location.shutdown", "models-dev.refreshed", "credential.updated", "credential.switched", "integration.updated", "provider.updated", "model.updated", "agent.updated", "session.created", "session.agent.selected", "session.model.selected", "session.moved", "session.renamed", "session.metadata.updated", "session.permissions", "session.viewed", "session.archived", "session.unarchived", "session.usage.updated", "session.deleted", "session.forked", "session.inbox.delivered", "session.inbox.enqueued", "session.inbox.cancelled", "session.inbox.delivery.changed", "session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.instructions.updated", "session.synthetic", "session.skill.activated", "session.shell.started", "session.shell.ended", "session.step.started", "session.step.first-token", "session.step.streamed", "session.step.ended", "session.step.failed", "session.text.started", "session.text.delta", "session.text.ended", "session.reasoning.started", "session.reasoning.delta", "session.reasoning.ended", "session.tool.input.started", "session.tool.input.delta", "session.tool.input.ended", "session.tool.called", "session.tool.durable", "session.tool.progress", "session.tool.success", "session.tool.failed", "session.retry.scheduled", "session.compaction.started", "session.compaction.delta", "session.compaction.ended", "session.compaction.failed", "session.revert.staged", "session.revert.cleared", "session.revert.committed", "filesystem.changed", "reference.updated", "permission.asked", "permission.replied", "plugin.updated", "project.updated", "worktree.updated", "worktree.resolved", "command.updated", "config.updated", "skill.updated", "pty.created", "pty.updated", "pty.exited", "pty.deleted", "persistent-pty.added", "persistent-pty.removed", "persistent-pty.updated", "shell.created", "shell.exited", "shell.deleted", "experimental.job.updated", "form.created", "form.replied", "form.cancelled", "websearch.updated", "experimental.push.updated", "artifact.updated", "session.asset.added", "session.asset.updated", "session.asset.removed", "session.status", "session.idle", "tui.prompt.append", "tui.command.execute", "tui.toast.show", "tui.session.select", "installation.updated", "installation.update-available", "vcs.branch.updated", "mcp.status.changed", "mcp.resources.changed", "experimental.mcp.event"]
                       },
                       {
                         "type": "string",
@@ -15534,230 +15310,6 @@
         "summary": "View local artifact"
       }
     },
-    "/api/experimental/secret": {
-      "get": {
-        "tags": ["experimental"],
-        "operationId": "experimental.secret.list",
-        "parameters": [
-          {
-            "name": "projectID",
-            "in": "query",
-            "schema": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/Project.ID"
-                }
-              ]
-            },
-            "required": false,
-            "description": "Optional project ID to include project-scoped secrets alongside global secrets."
-          },
-          {
-            "name": "scope",
-            "in": "query",
-            "schema": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/EnvSecret.Scope"
-                }
-              ]
-            },
-            "required": false,
-            "description": "Optional scope filter: global or project."
-          }
-        ],
-        "security": [],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/EnvSecret.Summary"
-                      }
-                    }
-                  },
-                  "required": ["data"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "InvalidRequestError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "UnauthorizedError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "ForbiddenError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
-                }
-              }
-            }
-          }
-        },
-        "description": "List stored environment secret metadata (names, scopes, timestamps). Secret values are never returned. Experimental: may change without compatibility guarantees.",
-        "summary": "List environment secrets"
-      },
-      "put": {
-        "tags": ["experimental"],
-        "operationId": "experimental.secret.set",
-        "parameters": [],
-        "security": [],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/EnvSecret.Summary"
-                    }
-                  },
-                  "required": ["data"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "InvalidRequestError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "UnauthorizedError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "ForbiddenError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
-                }
-              }
-            }
-          }
-        },
-        "description": "Create or rotate a write-only environment secret in global or project scope. Experimental: may change without compatibility guarantees.",
-        "summary": "Set environment secret",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EnvSecret.SetInput"
-              }
-            }
-          },
-          "required": true
-        }
-      },
-      "delete": {
-        "tags": ["experimental"],
-        "operationId": "experimental.secret.remove",
-        "parameters": [
-          {
-            "name": "name",
-            "in": "query",
-            "schema": {
-              "$ref": "#/components/schemas/EnvSecret.Name"
-            },
-            "required": true
-          },
-          {
-            "name": "scope",
-            "in": "query",
-            "schema": {
-              "$ref": "#/components/schemas/EnvSecret.Scope"
-            },
-            "required": true
-          },
-          {
-            "name": "projectID",
-            "in": "query",
-            "schema": {
-              "$ref": "#/components/schemas/Project.ID"
-            },
-            "required": false
-          }
-        ],
-        "security": [],
-        "responses": {
-          "204": {
-            "description": "<No Content>"
-          },
-          "400": {
-            "description": "InvalidRequestError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "UnauthorizedError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "ForbiddenError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
-                }
-              }
-            }
-          }
-        },
-        "description": "Delete a stored environment secret by name and scope. Experimental: may change without compatibility guarantees.",
-        "summary": "Remove environment secret"
-      }
-    },
     "/api/experimental/job": {
       "get": {
         "tags": ["experimental"],
@@ -15886,6 +15438,16 @@
               "type": "string"
             },
             "required": true
+          },
+          {
+            "name": "quiet",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            },
+            "required": false,
+            "description": "When true, cancel without queuing a cancellation notice because the caller reports it itself."
           }
         ],
         "security": [],
@@ -15914,7 +15476,7 @@
             }
           }
         },
-        "description": "Cancel a running background job, interrupting the work it started. Cancelling a job that already finished does nothing. Experimental: may change without compatibility guarantees.",
+        "description": "Cancel a running background job, interrupting the work it started. Cancelling a job that already finished does nothing. With quiet=true, no cancellation notice is queued because the caller reports it itself. Experimental: may change without compatibility guarantees.",
         "summary": "Cancel background job"
       }
     },
@@ -21562,19 +21124,7 @@
               "properties": {
                 "action": {
                   "type": "string",
-                  "enum": [
-                    "provider.use",
-                    "tool.use",
-                    "experimental.tool.auto",
-                    "experimental.permission.save",
-                    "experimental.server.pair",
-                    "integration.connect",
-                    "integration.use",
-                    "mcp.use",
-                    "skill.use",
-                    "plugin.use",
-                    "websearch.use"
-                  ]
+                  "enum": ["provider.use", "tool.use", "experimental.tool.auto", "experimental.permission.save", "experimental.server.pair", "integration.connect", "integration.use", "mcp.use", "skill.use", "plugin.use", "websearch.use"]
                 },
                 "resource": {
                   "type": "string"
@@ -21960,9 +21510,6 @@
               "sidebar_multi_select": {
                 "type": "boolean"
               },
-              "env_secrets": {
-                "type": "boolean"
-              },
               "video_generate": {
                 "anyOf": [
                   {
@@ -22086,19 +21633,7 @@
                   "properties": {
                     "action": {
                       "type": "string",
-                      "enum": [
-                        "provider.use",
-                        "tool.use",
-                        "experimental.tool.auto",
-                        "experimental.permission.save",
-                        "experimental.server.pair",
-                        "integration.connect",
-                        "integration.use",
-                        "mcp.use",
-                        "skill.use",
-                        "plugin.use",
-                        "websearch.use"
-                      ]
+                      "enum": ["provider.use", "tool.use", "experimental.tool.auto", "experimental.permission.save", "experimental.server.pair", "integration.connect", "integration.use", "mcp.use", "skill.use", "plugin.use", "websearch.use"]
                     },
                     "resource": {
                       "type": "string"
@@ -22478,16 +22013,6 @@
             "type": "object",
             "properties": {
               "mcp_apps": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "env_secrets": {
                 "anyOf": [
                   {
                     "type": "boolean"
@@ -22976,70 +22501,6 @@
             "$ref": "#/components/schemas/Credential.External"
           }
         ]
-      },
-      "EnvSecret.ID": {
-        "type": "string",
-        "pattern": "^sec_"
-      },
-      "EnvSecret.Name": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 128,
-        "description": "POSIX-style uppercase environment variable name (e.g. ELEVENLABS_API_KEY)."
-      },
-      "EnvSecret.Scope": {
-        "type": "string",
-        "enum": ["global", "project"]
-      },
-      "EnvSecret.SetInput": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "$ref": "#/components/schemas/EnvSecret.Name"
-          },
-          "value": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 65536
-          },
-          "scope": {
-            "$ref": "#/components/schemas/EnvSecret.Scope"
-          },
-          "projectID": {
-            "$ref": "#/components/schemas/Project.ID"
-          }
-        },
-        "required": ["name", "value", "scope"],
-        "additionalProperties": false
-      },
-      "EnvSecret.Summary": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/EnvSecret.ID"
-          },
-          "name": {
-            "$ref": "#/components/schemas/EnvSecret.Name"
-          },
-          "scope": {
-            "$ref": "#/components/schemas/EnvSecret.Scope"
-          },
-          "projectID": {
-            "$ref": "#/components/schemas/Project.ID"
-          },
-          "timeCreated": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "timeUpdated": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          }
-        },
-        "required": ["id", "name", "scope", "timeCreated", "timeUpdated"],
-        "additionalProperties": false
       },
       "Event.ID": {
         "type": "string",
@@ -27114,19 +26575,7 @@
             "additionalProperties": false
           }
         },
-        "required": [
-          "id",
-          "modelID",
-          "providerID",
-          "name",
-          "capabilities",
-          "variants",
-          "time",
-          "cost",
-          "status",
-          "enabled",
-          "limit"
-        ],
+        "required": ["id", "modelID", "providerID", "name", "capabilities", "variants", "time", "cost", "status", "enabled", "limit"],
         "additionalProperties": false
       },
       "Model.MaxTokensField": {
@@ -27664,20 +27113,7 @@
             "additionalProperties": false
           }
         },
-        "required": [
-          "id",
-          "title",
-          "command",
-          "args",
-          "cwd",
-          "status",
-          "pid",
-          "sessionID",
-          "userTitle",
-          "foregroundProcess",
-          "size",
-          "output"
-        ],
+        "required": ["id", "title", "command", "args", "cwd", "status", "pid", "sessionID", "userTitle", "foregroundProcess", "size", "output"],
         "additionalProperties": false
       },
       "PersistentPty.ReadResult": {
@@ -30847,23 +30283,7 @@
       },
       "SessionContextUsage.BucketID": {
         "type": "string",
-        "enum": [
-          "codemode",
-          "files",
-          "shell",
-          "agents",
-          "media",
-          "compaction",
-          "notices",
-          "skills",
-          "agents_global",
-          "agents_local",
-          "mcp",
-          "cm_catalog",
-          "baseline",
-          "reasoning",
-          "chat"
-        ]
+        "enum": ["codemode", "files", "shell", "agents", "media", "compaction", "notices", "skills", "agents_global", "agents_local", "mcp", "cm_catalog", "baseline", "reasoning", "chat"]
       },
       "SessionContextUsage.BucketItem": {
         "type": "object",
@@ -30990,19 +30410,7 @@
             }
           }
         },
-        "required": [
-          "sessionID",
-          "throughSeq",
-          "compacted",
-          "compactionCount",
-          "estimatedTotal",
-          "window",
-          "cache",
-          "media",
-          "prompt",
-          "buckets",
-          "steps"
-        ],
+        "required": ["sessionID", "throughSeq", "compacted", "compactionCount", "estimatedTotal", "window", "cache", "media", "prompt", "buckets", "steps"],
         "additionalProperties": false
       },
       "SessionContextUsage.ItemRef": {
@@ -31278,18 +30686,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "seq",
-          "messageID",
-          "prompt",
-          "input",
-          "output",
-          "reasoning",
-          "cacheRead",
-          "cacheWrite",
-          "delta",
-          "label"
-        ],
+        "required": ["seq", "messageID", "prompt", "input", "output", "reasoning", "cacheRead", "cacheWrite", "delta", "label"],
         "additionalProperties": false
       },
       "SessionContextUsage.Window": {
@@ -31522,20 +30919,7 @@
             }
           }
         },
-        "required": [
-          "range",
-          "sessions",
-          "subagents",
-          "prompts",
-          "steps",
-          "tokens",
-          "cost",
-          "tools",
-          "activeDays",
-          "streak",
-          "activity",
-          "models"
-        ],
+        "required": ["range", "sessions", "subagents", "prompts", "steps", "tokens", "cost", "tools", "activeDays", "streak", "activity", "models"],
         "additionalProperties": false
       },
       "SessionStats.ModelUsage": {
@@ -32325,19 +31709,7 @@
             "description": "Milliseconds since the Unix epoch"
           }
         },
-        "required": [
-          "id",
-          "limit",
-          "spent",
-          "scope",
-          "per",
-          "coverage",
-          "models",
-          "vendors",
-          "picked",
-          "shared",
-          "resetsAt"
-        ],
+        "required": ["id", "limit", "spent", "scope", "per", "coverage", "models", "vendors", "picked", "shared", "resetsAt"],
         "additionalProperties": false
       },
       "UsageLimits.BudgetModel": {
@@ -32703,9 +32075,6 @@
           },
           {
             "$ref": "#/components/schemas/session.asset.removed"
-          },
-          {
-            "$ref": "#/components/schemas/env_secret.updated"
           },
           {
             "$ref": "#/components/schemas/SessionStatusUpdated"
@@ -33493,45 +32862,6 @@
               }
             },
             "required": ["integrationID", "credentialID"],
-            "additionalProperties": false
-          }
-        },
-        "required": ["id", "created", "type", "data"],
-        "additionalProperties": false
-      },
-      "env_secret.updated": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/Event.ID"
-          },
-          "created": {
-            "type": "number"
-          },
-          "metadata": {
-            "type": "object"
-          },
-          "type": {
-            "type": "string",
-            "enum": ["env_secret.updated"]
-          },
-          "location": {
-            "$ref": "#/components/schemas/Location.Ref"
-          },
-          "data": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "$ref": "#/components/schemas/EnvSecret.Name"
-              },
-              "scope": {
-                "$ref": "#/components/schemas/EnvSecret.Scope"
-              },
-              "projectID": {
-                "$ref": "#/components/schemas/Project.ID"
-              }
-            },
-            "required": ["name", "scope"],
             "additionalProperties": false
           }
         },
@@ -38094,24 +37424,7 @@
                 "anyOf": [
                   {
                     "type": "string",
-                    "enum": [
-                      "session.list",
-                      "session.new",
-                      "session.interrupt",
-                      "session.background",
-                      "session.compact",
-                      "session.page.up",
-                      "session.page.down",
-                      "session.line.up",
-                      "session.line.down",
-                      "session.half.page.up",
-                      "session.half.page.down",
-                      "session.first",
-                      "session.last",
-                      "prompt.clear",
-                      "prompt.submit",
-                      "agent.cycle"
-                    ]
+                    "enum": ["session.list", "session.new", "session.interrupt", "session.background", "session.compact", "session.page.up", "session.page.down", "session.line.up", "session.line.down", "session.half.page.up", "session.half.page.down", "session.first", "session.last", "prompt.clear", "prompt.submit", "agent.cycle"]
                   },
                   {
                     "type": "string"

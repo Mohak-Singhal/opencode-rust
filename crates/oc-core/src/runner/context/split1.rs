@@ -227,22 +227,6 @@ impl Engine {
                 cwd.as_ref(),
             ),
             instructions::temp_dir_source(&g.tmp.display().to_string(), cwd.as_ref()),
-            instructions::env_secrets_source({
-                let mut effective: std::collections::BTreeMap<String, String> =
-                    std::collections::BTreeMap::new();
-                if oc_config::flag::enabled(&location.entries, "env_secrets")
-                    && let Ok(rows) =
-                        crate::env_secret::list(&self.app.db, None, Some(&location.project.id))
-                {
-                    for row in rows.iter().filter(|r| r.scope == "global") {
-                        effective.insert(row.name.clone(), row.scope.clone());
-                    }
-                    for row in rows.iter().filter(|r| r.scope == "project") {
-                        effective.insert(row.name.clone(), row.scope.clone());
-                    }
-                }
-                effective.into_iter().collect()
-            }),
             instructions::cwd_instructions_source(
                 cwd.as_ref(),
                 std::path::Path::new(&session.location.directory),

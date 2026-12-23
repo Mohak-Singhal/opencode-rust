@@ -5,10 +5,13 @@ use super::{Result, bearer, http_body, key_disabled, take_rest};
 use crate::decision::{
     DecisionModel, google as google_decisions, openai as openai_decisions, system_one,
 };
+use crate::error::ProviderConfigurationError;
 use crate::json::Object;
+use crate::protocols::{gemini, google_interactions as google_vertex_interactions};
 use crate::providers::{PREFIX, Settings};
 use crate::route::auth::{self, Credential};
 use indexmap::IndexMap;
+use serde_json::Value;
 
 // ---------------------------------------------------------------------------------------------
 // Decisions
@@ -41,6 +44,8 @@ pub fn decision_model(
             "OPENCODE_API_KEY",
         ),
         "google/decisions" => google_decision(model_id, &mut s),
+        "azure/decisions" => azure_decision(model_id, &mut s),
+        "google-vertex/decisions" => google_vertex_decision(model_id, &mut s),
         "openrouter/decisions" => openrouter_decision(model_id, &mut s),
         "digitalocean/decisions" => digitalocean_decision(model_id, &mut s),
         "baseten/decisions" => baseten_decision(model_id, &mut s),
@@ -50,6 +55,144 @@ pub fn decision_model(
         "openai-compatible/decisions" => openai_compatible_decision(model_id, &mut s),
         _ => return None,
     })
+}
+
+/// Azure's `OpenAIDecisions.api.with(openai)` entrypoint. It shares Azure OpenAI resource, proxy,
+/// deployment URL, query, and API-key behavior with the language model package.
+fn azure_decision(model_id: &str, s: &mut Settings) -> Result<DecisionModel> {
+    let disabled_key = s.peek("apiKey") == Some(&Value::Bool(false));
+    if disabled_key {
+        s.take("apiKey");
+    }
+    let api_key = if disabled_key {
+        None
+    } else {
+        s.string("apiKey")
+    };
+    let api_version = s.string("apiVersion");
+    let base = s.string("baseURL");
+    let resource = s.string("resourceName");
+    let deployment_urls = s
+        .take("useDeploymentBasedUrls")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let query_params: Option<IndexMap<String, String>> = s.take("queryParams").and_then(|q| {
+        q.as_object().map(|o| {
+            o.iter()
+                .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
+                .collect()
+        })
+    });
+    if base.is_none() && resource.is_none() {
+        return Err(ProviderConfigurationError::new(
+            "azure",
+            "Azure requires resourceName or baseURL",
+        ));
+    }
+    let headers = s.headers();
+    let body = s.body();
+    let root = base
+        .clone()
+        .unwrap_or_else(|| {
+            format!(
+                "https://{}.openai.azure.com/openai",
+                resource.clone().unwrap_or_default().trim()
+            )
+        })
+        .trim_end_matches('/')
+        .to_string();
+    let mut query = IndexMap::new();
+    query.insert(
+        "api-version".to_string(),
+        api_version.unwrap_or_else(|| "v1".into()),
+    );
+    for (k, v) in query_params.clone().unwrap_or_default() {
+        query.insert(k, v);
+    }
+    let custom_host = base
+        .as_ref()
+        .and_then(|b| url::Url::parse(b).ok())
+        .map(|u| !u.host_str().unwrap_or("").ends_with(".openai.azure.com"))
+        .unwrap_or(false);
+    let (endpoint_base, endpoint_query) = if deployment_urls {
+        (format!("{root}/deployments/{model_id}"), Some(query))
+    } else if base.is_some() && custom_host {
+        (root, query_params)
+    } else {
+        (format!("{root}/v1"), Some(query))
+    };
+    let credential =
+        Credential::optional(api_key, "apiKey").or_else(Credential::env("AZURE_OPENAI_API_KEY"));
+    let route = openai_decisions::route()
+        .with_provider("azure", None)
+        .with_base_url(Some(endpoint_base))
+        .with_auth(if disabled_key {
+            auth::none()
+        } else {
+            auth::and_then(
+                auth::remove("authorization"),
+                auth::header("api-key", credential),
+            )
+        })
+        .with_headers(headers)
+        .with_http(Some(crate::types::HttpOptions {
+            body,
+            query: endpoint_query,
+            ..Default::default()
+        }));
+    Ok(route.model(model_id, None, Some(take_rest(s))))
+}
+
+/// Vertex's `GoogleDecisions.api.with({baseURL: interactions, auth})` entrypoint.
+fn google_vertex_decision(model_id: &str, s: &mut Settings) -> Result<DecisionModel> {
+    let disabled_key = s.peek("apiKey") == Some(&Value::Bool(false));
+    if disabled_key {
+        s.take("apiKey");
+    }
+    let api_key = if disabled_key {
+        None
+    } else {
+        s.string("apiKey")
+    };
+    let access_token = s.string("accessToken");
+    let base = s.string("baseURL");
+    let location_input = s.string("location");
+    let project_input = s.string("project");
+    let headers = s.headers();
+    let body = s.body();
+    let api_key = if disabled_key {
+        None
+    } else {
+        gemini::vertex_api_key(
+            api_key.as_deref(),
+            access_token.as_deref(),
+            false,
+            project_input.as_deref(),
+            location_input.as_deref(),
+        )?
+    };
+    let location = gemini::vertex_location(location_input.as_deref());
+    let project = gemini::vertex_project(project_input.as_deref());
+    let base = match base {
+        Some(base) => base,
+        None => google_vertex_interactions::vertex_base_url(
+            &location,
+            project.clone(),
+            api_key.is_some(),
+        )?,
+    };
+    let credential = match api_key {
+        Some(key) => auth::header("x-goog-api-key", Credential::value(key)),
+        None if disabled_key && access_token.is_none() => auth::none(),
+        None => gemini::vertex_oauth(access_token.as_deref(), project),
+    };
+    let route = google_decisions::route()
+        .with_provider("google-vertex", Some("vertex"))
+        .with_base_url(Some(base))
+        .with_auth(credential)
+        .with_headers(headers)
+        .with_http(http_body(body));
+    Ok(route.model(model_id, None, Some(take_rest(s))))
 }
 
 /// `openai` decisions (`OpenAIDecisions.api.with({query: queryParams})`): `organization`/`project`

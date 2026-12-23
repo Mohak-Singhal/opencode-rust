@@ -32,7 +32,6 @@ pub(in super::super) struct LocalTools {
     /// `experimental.full_codemode` at the session's location: slow `execute` calls move to the background.
     pub(in super::super) full_codemode: bool,
     pub(in super::super) opencode_api_enabled: bool,
-    pub(in super::super) env_secret_project: Option<String>,
 }
 
 impl LocalTools {
@@ -76,7 +75,6 @@ impl LocalTools {
             engine: Some(Arc::downgrade(&self.engine)),
             blocking_parent,
             opencode_api_enabled: self.opencode_api_enabled,
-            env_secret_project: self.env_secret_project.clone(),
         })
     }
 }

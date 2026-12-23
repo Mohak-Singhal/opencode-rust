@@ -119,9 +119,6 @@ pub struct Experimental {
     /// Flag: show MCP Apps (io.modelcontextprotocol/ui) in the desktop app (2.5.1).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mcp_apps: Option<bool>,
-    /// Flag: write-only environment secrets (2.5.1; opt-in only).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub env_secrets: Option<bool>,
     /// Flag: LiteLLM provider with SSO sign-in and model discovery (2.5.1).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub litellm: Option<bool>,
@@ -209,7 +206,6 @@ impl Experimental {
             "sqlite_fts" => self.sqlite_fts,
             "browser_stream_tunnel" => self.browser_stream_tunnel,
             "mcp_apps" => self.mcp_apps,
-            "env_secrets" => self.env_secrets,
             "litellm" => self.litellm,
             "identities" => self.identities,
             "rich_media" => self.rich_media,
@@ -256,7 +252,6 @@ impl Decode for Experimental {
             sqlite_fts: opt(o, "sqlite_fts")?,
             browser_stream_tunnel: opt(o, "browser_stream_tunnel")?,
             mcp_apps: opt(o, "mcp_apps")?,
-            env_secrets: opt(o, "env_secrets")?,
             litellm: opt(o, "litellm")?,
             identities: opt(o, "identities")?,
             rich_media: opt(o, "rich_media")?,

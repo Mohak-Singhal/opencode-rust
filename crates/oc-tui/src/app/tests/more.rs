@@ -26,14 +26,13 @@ fn home_wide_logo_and_prompt() {
     let mut a = app();
     let lines = render(&mut a, 100, 30);
     let joined = lines.join("\n");
-    // "opencode-d": "open" + "code" + hyphen + "d".
     assert!(
-        joined.contains("█▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█     █▀▀█"),
+        joined.contains("█▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█"),
         "{joined}"
     );
-    assert!(joined.contains("▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀     ▀▀▀▀"));
+    assert!(joined.contains("▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀"));
     assert!(
-        joined.contains("█  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀ ▀▀▀ █  █"),
+        joined.contains("█  █ █  █ █▀▀▀ █  █ █   █ █  █ █  █ █▀▀▀"),
         "{joined}"
     );
     assert!(
@@ -53,9 +52,9 @@ fn home_wide_logo_and_prompt() {
         "{joined}"
     );
     assert!(contains(&lines, "2.0.26"));
-    // Logo is horizontally centered: 48 wide in 100 columns.
+    // The upstream logo is 39 cells wide in 100 columns.
     let row = lines.iter().find(|l| l.contains("█▀▀█ █▀▀█")).unwrap();
-    assert_eq!(row.chars().position(|c| c == '█').unwrap(), (100 - 48) / 2);
+    assert_eq!(row.chars().position(|c| c == '█').unwrap(), (100 - 39) / 2);
 }
 
 #[test]
@@ -64,10 +63,30 @@ fn home_narrow_stacked_logo() {
     let lines = render(&mut a, 40, 24);
     let joined = lines.join("\n");
     assert!(joined.contains("█▀▀█ █▀▀█ █▀▀█ █▀▀▄\n"), "{joined}");
-    assert!(joined.contains("▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀     ▀▀▀▀"), "{joined}");
+    assert!(joined.contains("▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀"), "{joined}");
     // Narrow: agent label and provider hidden.
     assert!(contains(&lines, "┃ Claude Sonnet 4.5"), "{joined}");
     assert!(!contains(&lines, "shift+tab agents"));
+}
+
+#[test]
+fn home_logo_matches_upstream_width_breakpoints() {
+    let mut tiny = app();
+    let tiny_lines = render(&mut tiny, 21, 24);
+    assert!(contains(&tiny_lines, "█▀▀█"));
+    assert!(!contains(&tiny_lines, "█▀▀▄"));
+
+    let mut narrow = app();
+    let narrow_lines = render(&mut narrow, 22, 24);
+    assert!(contains(&narrow_lines, "█▀▀▄"));
+
+    let mut wide = app();
+    let wide_lines = render(&mut wide, 44, 24);
+    assert!(
+        wide_lines.iter().any(|line| line.contains("█▀▀▄ █▀▀▀")),
+        "{}",
+        wide_lines.join("\n")
+    );
 }
 
 #[test]
@@ -157,7 +176,7 @@ fn palette_dialog() {
     let joined = lines.join("\n");
     assert!(contains(&lines, "Commands"), "{joined}");
     assert!(contains(&lines, "esc"));
-    assert!(contains(&lines, "Search"));
+    assert!(contains(&lines, "Search commands"));
     assert!(contains(&lines, "Suggested"));
     assert!(contains(&lines, "Switch model"), "{joined}");
     assert!(contains(&lines, "ctrl+x m"), "{joined}");

@@ -89,6 +89,66 @@ fn builds_known_packages() {
     }
 }
 
+#[test]
+fn azure_and_google_vertex_decision_packages_dispatch() {
+    let azure = crate::providers::media::decision_model(
+        "@opencode/ai/providers/azure/decisions",
+        "gpt-5",
+        &settings(json!({
+            "apiKey": "azure-key",
+            "resourceName": "acme",
+            "apiVersion": "2025-01-01",
+            "queryParams": {"api-version": "v1", "extra": "yes"}
+        })),
+    )
+    .expect("azure/decisions is a decision package")
+    .unwrap();
+    assert_eq!(azure.provider, "azure");
+    assert_eq!(
+        azure.route.endpoint.base_url.as_deref(),
+        Some("https://acme.openai.azure.com/openai/v1")
+    );
+    assert_eq!(
+        azure.http.as_ref().unwrap().query.as_ref().unwrap()["extra"],
+        "yes"
+    );
+
+    let azure_token = crate::providers::media::decision_model(
+        "@opencode/ai/providers/azure/decisions",
+        "gpt-5",
+        &settings(json!({
+            "apiKey": false,
+            "baseURL": "https://acme.openai.azure.com/openai",
+            "headers": {"authorization": "Bearer entra-token"}
+        })),
+    )
+    .expect("azure/decisions accepts caller-provided Entra auth")
+    .unwrap();
+    assert_eq!(
+        azure_token.route.headers.as_ref().unwrap()["authorization"],
+        "Bearer entra-token"
+    );
+
+    let vertex = crate::providers::media::decision_model(
+        "@opencode/ai/providers/google-vertex/decisions",
+        "gemini-2.5-pro",
+        &settings(json!({
+            "accessToken": "vertex-token",
+            "project": "parity-project",
+            "location": "us-central1"
+        })),
+    )
+    .expect("google-vertex/decisions is a decision package")
+    .unwrap();
+    assert_eq!(vertex.provider, "google-vertex");
+    assert_eq!(
+        vertex.route.endpoint.base_url.as_deref(),
+        Some(
+            "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/parity-project/locations/us-central1"
+        )
+    );
+}
+
 /// Phase 6 (v2.6.3 parity): `deepinfra/images` and `openai/decisions` are generated upstream
 /// entrypoints the Rust dispatch previously returned `None` for, and neither was in
 /// `CATALOG_PACKAGES`, so models.dev models naming them were filtered out of the catalog.

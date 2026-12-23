@@ -132,20 +132,10 @@ pub const REGISTRY: &[(&str, &str)] = &[
         "sidebar_multi_select",
         "In the desktop and web app sidebar, select several sessions or tabs with shift-click and cmd/ctrl-click and act on them together: archive, delete, pin, mute, mark read, regenerate titles and close tabs.",
     ),
-    (
-        "env_secrets",
-        "Store write-only environment secrets, inject them into shell commands and scrub them from tool output. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=env_secrets or experimental.env_secrets: true.",
-    ),
 ];
 
 /// `ConfigFlag.optInOnly`: flags that `all` and `all_flags` skip, off by default on every channel.
-pub const OPT_IN_ONLY: &[&str] = &[
-    "todo",
-    "codemode_wait",
-    "env_secrets",
-    "model_speeds",
-    "idle_compaction",
-];
+pub const OPT_IN_ONLY: &[&str] = &["todo", "codemode_wait", "model_speeds", "idle_compaction"];
 
 /// `ConfigFlag.localOnly`: flags that stay off outside local and dev builds, whatever `OPENCODE_FLAGS` or config say.
 pub const LOCAL_ONLY: &[&str] = &["opencode_api"];

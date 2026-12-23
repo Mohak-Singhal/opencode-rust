@@ -231,7 +231,7 @@ pub const PLAN_UNSELECTED: &str = "You are no longer the Plan agent, so you are 
 
 pub fn plan_selected(home: &std::path::Path) -> String {
     format!(
-        "You are in Plan mode. Share and discuss the plan in the conversation, and use the `question` tool when available for decisions or clarifications that need the user's input. Do not create or update plan files unless the user explicitly asks you to; when they do, write them only in:\n{}\n\nDo not modify any other files or ask a subagent to do so.\n\nYou remain in Plan mode until the user switches agents. If the user asks you to implement changes, do not do so. Tell them they need to switch agents.",
+        "You are in Plan mode. Discuss the plan with the user directly in the conversation. Do not create or update plan files unless the user explicitly asks you to; when they do, write them only in:\n{}\n\nDo not modify any other files or ask a subagent to do so.\n\nYou remain in Plan mode until the user switches agents. If the user asks you to implement changes, do not do so. Tell them they need to switch agents.",
         plan_dir(home).display()
     )
 }

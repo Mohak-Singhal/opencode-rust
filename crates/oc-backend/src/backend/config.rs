@@ -22,7 +22,6 @@ impl Engine {
         for key in [
             "full_codemode",
             "mcp_apps",
-            "env_secrets",
             "sidebar_multi_select",
             "no_project",
         ] {

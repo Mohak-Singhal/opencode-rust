@@ -44,6 +44,7 @@ impl App {
             opts.push(o);
         }
         let mut s = Select::new("Commands", opts);
+        s.placeholder = "Search commands".into();
         s.search_in_title = true;
         s.flat = true;
         s.threshold = 0.7;
