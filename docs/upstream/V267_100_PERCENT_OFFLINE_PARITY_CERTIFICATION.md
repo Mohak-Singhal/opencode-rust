@@ -12,7 +12,7 @@ The evidence does not support a 100% offline parity claim. This report records t
 
 - Upstream: `anomalyco/opencode v2.6.7`, commit `e78283a2217c8c7501c5b45a4687ab1781f8e8c2`.
 - Upstream Linux executable: `/home/fefora/oc-ref-267/packages/cli/dist/cli-linux-x64/bin/opencode`; SHA-256 `5766e4d8450e53778d3c6225d51e34a19c88177136378c005c2533be6fcc071a`.
-- Rust branch: `parity/opencode-v2.6.7-wave1`, base commit `c1e6b7cd6ca35c72ddc19d2ba8ea0515ffcaaf48`, with parity changes still uncommitted at report time.
+- Rust branch: `parity/opencode-v2.6.7-wave1`, source commit `4337c823300f60904d5406ab1ff537c9f8af139e` (following base `c1e6b7cd6ca35c72ddc19d2ba8ea0515ffcaaf48`).
 - Existing Rust release executable SHA-256: `675ac1212773c5fa4e6ae7cb42b6314a14371dc5dd70c9e631b93bc752042689`. This executable predates the latest Plan-agent and visible feature-flag fixes and is not the final artifact.
 - Frozen `v2.6.3-p68-baseline` remains untouched.
 
@@ -89,3 +89,9 @@ The evidence does not support a 100% offline parity claim. This report records t
 ## Boundaries
 
 No upstream changes, pushes, merges, releases, Windows runs, paid API calls, or edits to `/home/fefora/oc-port` were made. No unrelated Fedora workload was intentionally modified.
+
+## Phase 72 Superseding Evidence (2026-12-23)
+
+- Three complete 252-case differential runs each recorded 251 pass, 1 failure, 0 skips, exit code 1. `zz-oauth-gitlab-complete` is blocked in upstream setup because port 8080 does not become free. The unrelated listener remains untouched.
+- Full TUI tests after the final active-marker rendering fix: 709 passed, 0 failed, 5 ignored. Upstream/Rust command-palette PTY captures normalized to identical 29-row frames except the volatile version line.
+- The optimized release benchmark suite and full PTY interaction matrix have not run on the current source. Therefore the final verdict remains **PARTIAL — PARITY GAPS REMAIN**.

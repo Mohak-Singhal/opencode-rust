@@ -346,15 +346,15 @@ impl Converter {
         let mut parts = vec![];
         if let Some(error) = self.failure.check(message) {
             let mut shape = error_shape(&error);
-            if self.failure.is_limited() {
-                if let Some(obj) = shape.as_object_mut() {
-                    obj.insert("kind".into(), json!("quota-exceeded"));
-                    if let Some(ms) = self.failure.retry_after_ms() {
-                        obj.insert("retryAfterMs".into(), json!(ms));
-                    }
-                    if let Some(body) = self.failure.body() {
-                        obj.insert("responseBody".into(), json!(body));
-                    }
+            if self.failure.is_limited()
+                && let Some(obj) = shape.as_object_mut()
+            {
+                obj.insert("kind".into(), json!("quota-exceeded"));
+                if let Some(ms) = self.failure.retry_after_ms() {
+                    obj.insert("retryAfterMs".into(), json!(ms));
+                }
+                if let Some(body) = self.failure.body() {
+                    obj.insert("responseBody".into(), json!(body));
                 }
             }
             return vec![json!({ "type": "error", "error": shape })];

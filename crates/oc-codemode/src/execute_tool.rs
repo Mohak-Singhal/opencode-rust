@@ -18,7 +18,7 @@ pub const DESCRIPTION: &str = concat!(
     "Send plain JavaScript exactly as written: no code fence, JSON or other wrapper.\n",
     "The `sessionID` global is the calling session's ID.\n",
     "Each call is a fresh program; nothing carries over from earlier calls.\n",
-    "`fetch` does HTTP. No imports, direct filesystem access or timers (no `setTimeout` or sleep). All other external access is via `tools`.\n",
+    "Use `fetch` for HTTP requests. Imports, direct filesystem access, and timers (`setTimeout`, sleep) aren't available; all other external access goes through `tools`.\n",
     "Inside `execute`, call only tools listed in the Code Mode catalog instructions or returned by `search`, via `tools` with their exact paths and signatures; ignore tools shown outside that catalog, which this runtime lacks. Don't infer or normalize names; keep bracket notation like `tools.<namespace>[\"tool-name\"](input)`.\n",
     "Prefer an explicit `return`; if omitted, the final top-level expression becomes the result.\n",
     "Await every call whose completion matters; pending calls are interrupted when the script ends. Do as much as you can in one script: independent calls together with `Promise.allSettled`, dependent steps in order."

@@ -27,7 +27,11 @@ pub(super) fn option_rows(cx: &OptRowCx, i: usize, rows: &mut Vec<(SLine, Option
     }
     // The row spans 1..w-1 (scroll padding); a marker or gutter takes its cell plus
     // the row gap out of the left padding, so titles line up at the list inset.
-    let mut segs = vec![pad(1)];
+    let mut segs = if active && new_designs {
+        vec![Seg::new("┃", fg(t.text.formfield.focused))]
+    } else {
+        vec![pad(1)]
+    };
     if let Some(g) = &o.gutter {
         segs.push(pad(li - 3));
         let gs = if g.style.fg.is_none() {
@@ -102,6 +106,7 @@ pub(super) fn option_rows(cx: &OptRowCx, i: usize, rows: &mut Vec<(SLine, Option
     ))));
     if active {
         let bgc = o.bg.unwrap_or(t.background.action.primary.focused);
+        let marker = line.segs.first().cloned().unwrap_or_else(|| pad(1));
         let mut ss: Vec<Seg> = line.segs.iter().skip(1).cloned().collect();
         let used: usize = ss.iter().map(|s| s.width()).sum();
         ss.push(pad(w.saturating_sub(used + 2)));
@@ -109,7 +114,7 @@ pub(super) fn option_rows(cx: &OptRowCx, i: usize, rows: &mut Vec<(SLine, Option
             .into_iter()
             .map(|s| Seg::new(s.text, s.style.bg(bgc.tui())))
             .collect();
-        line.segs = std::iter::once(pad(1)).chain(ss).collect();
+        line.segs = std::iter::once(marker).chain(ss).collect();
     }
     rows.push((line, Some(i)));
     for dline in &o.details {

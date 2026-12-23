@@ -5,7 +5,6 @@
     "path": "/api/vcs/init",
     "location": true
   },
-  "expectStatus": 204,
   "normalize": [
     "ids",
     "timestamps"

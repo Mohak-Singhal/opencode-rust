@@ -1006,10 +1006,8 @@ fn build_transcription_prompt(
     if !images.is_empty() {
         system_lines.push("Use any provided images only as visual context.".to_string());
     }
-    if dedicated_asr {
-        if let Some(block) = &context_block {
-            system_lines.push(block.clone());
-        }
+    if dedicated_asr && let Some(block) = &context_block {
+        system_lines.push(block.clone());
     }
     let audio = ContentPart::Media(oc_ai::types::MediaPart {
         media: Box::new(oc_ai::MediaAsset::base64(audio_data, audio_mime)),

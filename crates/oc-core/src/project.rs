@@ -147,6 +147,11 @@ fn find_vcs(start: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Whether this directory is inside a repository marker root (`Project.root`).
+pub fn has_vcs_root(start: &Path) -> bool {
+    find_vcs(start).is_some()
+}
+
 /// `remote(repo)`: the hashed normalized `origin` URL. `Err` when Git could not answer (exit 2,
 /// no such remote, is `Ok(None)`).
 async fn remote_id(repo: &GitRepo) -> Result<Option<String>, ()> {

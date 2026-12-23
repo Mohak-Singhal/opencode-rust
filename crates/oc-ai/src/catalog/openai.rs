@@ -157,6 +157,10 @@ fn gpt_version(api_id: &str) -> Option<(f64, f64)> {
 }
 
 /// Whether Codex serves `api_id` to a ChatGPT account: newer than gpt-5.5 and not disallowed.
+fn persistent_reasoning_model(api_id: &str) -> bool {
+    matches!(api_id, "gpt-6.3-astra" | "gpt-6.3-astra-healthcare")
+}
+
 pub fn codex_eligible(api_id: &str) -> bool {
     if CODEX_DISALLOWED.contains(&api_id) {
         return false;
@@ -343,14 +347,14 @@ impl CatalogPlugin for OpenAi {
         // usage, so hide the rest and zero the cost.
         for (pid, mid) in editor.list(Some(PROVIDER_ID)) {
             editor.update(&pid, &mid, |model| {
-                // Upstream v2.6.3 `core/src/plugin/provider/openai.ts`: add `persistent` variant to
-                // `gpt-6.3-astra` for all OpenAI sign-ins (before the ChatGPT-plan check).
+                // Upstream v2.6.7 `core/src/plugin/persistent.ts`: add the persistent reasoning variant
+                // to the Astra model family for OpenAI sign-ins (before the ChatGPT-plan check).
                 let api_id = if model.model_id.is_empty() {
                     model.id.as_str()
                 } else {
                     model.model_id.as_str()
                 };
-                if api_id == "gpt-6.3-astra"
+                if persistent_reasoning_model(api_id)
                     && !model
                         .variants
                         .iter()

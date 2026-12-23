@@ -47,3 +47,7 @@ The removed secret route has been removed from the OpenAPI contract, generated o
 Remaining evidence gaps include complete three-run differential certification, rebuilt-binary PTY acceptance, the full v2.6.7 TUI interaction matrix, exact provider/model and MCP/ACP traces, performance/resource measurements, signed updater checks, and full capability mapping. Azure OpenAI and Google Vertex `decision()` dispatch and tests are implemented, but upstream differential cases remain pending. The current release executable predates these changes; disk headroom prevents a safe rebuild right now.
 
 A Fedora Sequoia OS acceptance workload is active, so the release rebuild is paused to avoid competing with it. No final certification or clean local commit is claimed.
+
+## Phase 72 Reconciliation (2026-12-23)
+
+The active-workload and low-disk statements above are superseded: the isolated Fedora worktree had sufficient headroom for a debug build and tests, and no other workload was modified. Three current corpus runs each completed at 251/252 because the upstream GitLab OAuth fixture could not acquire port 8080. Full Rust TUI library tests passed **709/709 with 5 ignored** after the final marker fix. A normalized live upstream/Rust command-palette PTY comparison matched all 29 rows apart from the volatile version line. No full interaction-matrix acceptance or optimized performance run was performed. **Verdict remains PARTIAL — PARITY GAPS REMAIN.**

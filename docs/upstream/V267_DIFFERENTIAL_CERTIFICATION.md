@@ -68,3 +68,9 @@
 - Focused routes probe (7 cases: removed secret GET/PUT valid/PUT invalid/DELETE, removed env-secret GET, job cancel with and without `quiet`) passed against upstream v2.6.7 and the then-current Rust release binary. This predates the latest Plan-agent and feature-flag fixes and is not final certification.
 - The first complete corpus attempt ended before a summary after `/tmp` reached the user's 2.8 GiB quota. It exposed real mismatches in agent instructions and feature flags as well as quota-induced failures; those two real mismatches have since been fixed and targeted unit tests pass.
 - Final release rebuild and three consecutive full runs have not yet completed. A Fedora Sequoia acceptance workload is active, so parity builds are paused. No complete-run counts or verdict are claimed here.
+
+## Phase 72 Three-Run Result (2026-12-23)
+
+The exact upstream v2.6.7 source and executable were used. Rust was built from the current isolated worktree for the third run (debug executable SHA-256 before the final TUI-only marker correction: `c60716b28aa8f861d261eaf8bc5939a538ce833796f29d33f3050f563fb22777`). Each run loaded all **252/252** cases and ended with **251 PASS, 1 FAIL, 0 skips, exit code 1**. The only failure was `zz-oauth-gitlab-complete`, before any MITM request, because upstream setup waited for port 8080 to become free. The unrelated listener was not stopped or changed. This is a reproducible environmental blocker; it does not satisfy the zero-failure acceptance rule.
+
+The final TUI marker-only change was validated separately by the select marker regression and normalized live PTY capture; the 252-case corpus was not rerun with the post-marker binary.

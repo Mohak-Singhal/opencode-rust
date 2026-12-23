@@ -1,6 +1,14 @@
 use super::*;
 
 #[test]
+fn persistent_reasoning_covers_astra_and_healthcare_models() {
+    assert!(persistent_reasoning_model("gpt-6.3-astra"));
+    assert!(persistent_reasoning_model("gpt-6.3-astra-healthcare"));
+    assert!(!persistent_reasoning_model("gpt-6.3-astra-v2"));
+    assert!(!persistent_reasoning_model("gpt-6.2-astra"));
+}
+
+#[test]
 fn codex_eligibility() {
     for id in [
         "gpt-5.6-sol",

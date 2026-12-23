@@ -30,7 +30,7 @@ use crate::bus::Bus;
 use crate::location::Location;
 
 /// Index of the first `post` internal plugin in [`BUILTIN_PLUGINS`].
-const POST_START: usize = 96;
+const POST_START: usize = 94;
 
 mod builtins;
 

@@ -32,7 +32,7 @@ fn home_wide_logo_and_prompt() {
     );
     assert!(joined.contains("▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀"));
     assert!(
-        joined.contains("█  █ █  █ █▀▀▀ █  █ █   █ █  █ █  █ █▀▀▀"),
+        joined.contains("█  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀"),
         "{joined}"
     );
     assert!(
@@ -54,7 +54,10 @@ fn home_wide_logo_and_prompt() {
     assert!(contains(&lines, "2.0.26"));
     // The upstream logo is 39 cells wide in 100 columns.
     let row = lines.iter().find(|l| l.contains("█▀▀█ █▀▀█")).unwrap();
-    assert_eq!(row.chars().position(|c| c == '█').unwrap(), (100 - 39) / 2);
+    assert_eq!(
+        row.chars().position(|c| c == '█').unwrap(),
+        (100u16 - 39).div_ceil(2) as usize
+    );
 }
 
 #[test]
@@ -180,6 +183,7 @@ fn palette_dialog() {
     assert!(contains(&lines, "Suggested"));
     assert!(contains(&lines, "Switch model"), "{joined}");
     assert!(contains(&lines, "ctrl+x m"), "{joined}");
+    assert!(contains(&lines, "Open diff viewer"), "{joined}");
     // Title at x = dialog left + 4.
     let row = lines.iter().find(|l| l.contains("Commands")).unwrap();
     assert_eq!(row.find("Commands").unwrap(), (100 - 60) / 2 + 4);

@@ -60,6 +60,10 @@ impl Engine {
 impl Engine {
     /// Removes the tools whose flag is off and registers the machine tools.
     fn apply_flags(&self, registry: &mut Registry, location: &Location) {
+        // `opencode.tool.todo` registers `todowrite` only when the opt-in `todo` flag is on.
+        if !oc_config::flag::enabled(&location.entries, "todo") {
+            registry.remove(oc_tools::tools::todo::NAME);
+        }
         // `opencode.tool.cd` adds `cd` only while the `machines` flag is on (`Flag.enabled("machines")`).
         let machines_enabled = oc_config::flag::enabled(&location.entries, "machines");
         if !machines_enabled {

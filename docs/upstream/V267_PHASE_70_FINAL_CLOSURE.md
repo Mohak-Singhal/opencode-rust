@@ -94,3 +94,7 @@ Measured across isolated temp servers on Fedora (`/tmp/p70_cert_bench.json`):
 ## Phase 71 Superseding Status (2026-12-23)
 
 The route-level secret regression has been closed in the current uncommitted worktree: obsolete secret operations and schemas were removed from the API contract/generated surface, backend secret route adapters were removed, and a router regression asserts absence from both contract and dispatch. `job.cancel` now exposes upstream's optional `quiet=true|false` query parameter. See `V267_COMPLETE_PARITY_MATRIX.md` for the larger Phase 71 audit. Final differential recertification is pending; the verdict remains **PARTIAL — PARITY GAPS REMAIN**.
+
+## Phase 72 Superseding Evidence
+
+Three 252-case runs completed at 251 pass and one upstream OAuth setup failure each (port 8080 occupied); zero-failure acceptance therefore remains open. The Rust TUI suite passed 709 tests with 5 ignored, and a focused test plus live PTY comparison verified the final selected-row marker correction. See the Phase 72 sections in the differential and parity matrix reports. This closure does not certify 100% parity.

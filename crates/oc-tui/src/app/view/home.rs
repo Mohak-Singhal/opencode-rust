@@ -38,7 +38,8 @@ impl App {
         let top = free / 2;
         let mut y = area.y + top + spacer3;
         let logo_w = logo.iter().map(|l| l.width()).max().unwrap_or(0) as u16;
-        let lx = area.x + (w.saturating_sub(logo_w)) / 2;
+        // The upstream centered flex row rounds half cells outward.
+        let lx = area.x + w.saturating_sub(logo_w).div_ceil(2);
         for l in &logo {
             draw_lines(
                 buf,

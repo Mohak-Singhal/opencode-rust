@@ -108,3 +108,12 @@ The structural API inventory currently reports 214 OpenAPI operations and 213 ge
 - Differential run 1 did not complete: the `/tmp` tmpfs user quota was exhausted. A seven-case removed-route/job-cancel probe passed before the later Plan-agent and feature-flag edits. The final release rebuild and three complete corpus runs remain pending.
 - A Sequoia OS visual acceptance workload is active on Fedora. Builds are paused to honor the no-interference constraint. The existing release binary checksum in previous sections is therefore stale for the current worktree.
 - The Rust source changes are still uncommitted on `parity/opencode-v2.6.7-wave1`; current base commit is `c1e6b7cd6ca35c72ddc19d2ba8ea0515ffcaaf48`.
+
+## Phase 72 PTY and Differential Update (2026-12-23)
+
+- Current base commit in the isolated Fedora worktree: `46ad031c12ed28a9cac0b438c510e32943cf65be`; local changes remain uncommitted pending the focused final review. The exact upstream source remains `e78283a2217c8c7501c5b45a4687ab1781f8e8c2`.
+- The full 252-case corpus ran three consecutive times after the main API/provider/agent fixes. Each run recorded **251 PASS, 1 FAIL, 0 skips**, exit code **1**. The sole failure was `zz-oauth-gitlab-complete`: pinned upstream test setup could not free callback port `127.0.0.1:8080`, which is occupied by an unrelated service. The service was left untouched. Thus three-run acceptance is not met.
+- TUI fixes now cover logo centering at odd spare heights, command palette feature-plugin command ordering, and the active row's `┃` marker. Final `cargo test -p oc-tui --lib`: **709 passed, 0 failed, 5 ignored** after the marker composition fix.
+- A fresh upstream/Rust PTY capture at 100×30 produced **29 rows each** and identical normalized visible palette rows after excluding the volatile version line. Evidence captures: `/tmp/v267-pty-up-palette-new2.txt` (SHA-256 `abe1a862769f1f22a68bfe2a5ea7c857da08d8e317d60203ef062467f5d58e6e`) and `/tmp/v267-pty-rs-palette-new2.txt` (SHA-256 `105fd09cad835936f4e96c4e4b70e3dd9596529c6339137cb9340aa3ea7ea32b`).
+- Full TUI PTY interaction matrix, the complete offline capability inventory, provider-specific decision differentials, and current optimized release/resource measurements remain incomplete. Status remains **PARTIAL**.
+- `cargo fmt --all -- --check`, `git diff --check`, and strict `cargo clippy --workspace --all-targets -- -D warnings` passed on the current worktree.

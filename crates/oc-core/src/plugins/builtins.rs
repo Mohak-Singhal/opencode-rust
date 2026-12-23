@@ -3,7 +3,7 @@
 
 /// Built-in (internal) plugin ids in activation order (`core/src/plugin/internal.ts` `pre`, the
 /// provider and web-search plugins, `post`), as `plugin.list` reports them.
-pub const BUILTIN_PLUGINS: [&str; 118] = [
+pub const BUILTIN_PLUGINS: [&str; 116] = [
     "opencode.tool.input.repair",
     "opencode.config.worktree",
     "opencode.config.mcp",
@@ -71,7 +71,6 @@ pub const BUILTIN_PLUGINS: [&str; 118] = [
     "opencode.prompt.verbosity",
     "opencode.prompt.identity",
     "opencode.tool.edit",
-    "opencode.tool.env-secret",
     "opencode.tool.glob",
     "opencode.tool.grep",
     "opencode.tool.image-generate",
@@ -86,7 +85,6 @@ pub const BUILTIN_PLUGINS: [&str; 118] = [
     // 2.3.1: replaces `opencode.tool.schedule`; its tools and `/automation` need automations enabled (top-level `automations`, 2.4.1).
     "opencode.tool.automation",
     "opencode.tool.cancel",
-    "opencode.tool.wait",
     "opencode.tool.cd",
     "opencode.tool.machine",
     "opencode.tool.cross-session",

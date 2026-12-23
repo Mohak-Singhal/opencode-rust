@@ -7,7 +7,17 @@ use crate::util::locale::titlecase;
 impl App {
     /// Reachable commands in palette order (session route, prompt, frame, app).
     pub fn commands(&self) -> Vec<Cmd> {
+        // Keymap returns feature-plugin commands ahead of app and route layers in the palette.
         let mut v: Vec<Cmd> = Vec::new();
+        if self.builtin_active("opencode.diffs") {
+            v.push(cmd("diff.open", "Open diff viewer", "VCS").slash("diff"));
+        }
+        if self.builtin_active("opencode.plugins") {
+            v.push(cmd("plugins.list", "Plugins", "System").slash("plugins"));
+        }
+        if self.builtin_active("opencode.stats") {
+            v.push(cmd("stats.open", "Usage statistics", "System").slash("stats"));
+        }
         let in_session = self.session_id().is_some();
         let session = self.session();
         let has_revert = session.is_some_and(|s| s.revert.is_some());
@@ -394,13 +404,6 @@ impl App {
                     .slash("btw")
                     .args()
             });
-        }
-        v.push(cmd("plugins.list", "Plugins", "System").slash("plugins"));
-        if self.builtin_active("opencode.diffs") {
-            v.push(cmd("diff.open", "Open diff viewer", "VCS").slash("diff"));
-        }
-        if self.builtin_active("opencode.stats") {
-            v.push(cmd("stats.open", "Usage statistics", "System").slash("stats"));
         }
         v
     }

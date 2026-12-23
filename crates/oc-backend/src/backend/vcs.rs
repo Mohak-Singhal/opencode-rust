@@ -25,7 +25,10 @@ impl Engine {
                     .with_field("location"),
             );
         }
-        if loc.vcs().is_some() {
+        // The cached project can predate a repository created on disk (for example, a
+        // freshly activated location whose worktree already contains `.git`). Upstream
+        // checks the provider's live repository state and rejects a second init.
+        if loc.vcs().is_some() || oc_core::project::has_vcs_root(&directory) {
             return Err(ApiError::conflict(
                 "Project already has version control",
                 Some(directory.display().to_string()),

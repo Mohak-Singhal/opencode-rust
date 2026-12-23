@@ -49,3 +49,7 @@
 ## Phase 71 Measurement Status (2026-12-23)
 
 The Phase 69/70 measurements above describe earlier release binaries. The Rust release binary currently on disk (SHA-256 `675ac1212773c5fa4e6ae7cb42b6314a14371dc5dd70c9e631b93bc752042689`) predates the latest Plan-agent and feature-flag fixes, so these numbers are not attributed to the current source state. No current-binary performance measurements were taken. The release rebuild is paused while a Sequoia OS acceptance workload runs, per the workspace isolation requirement. The known cold session creation gap remains approximately 547–588 ms Rust versus 13–33 ms upstream in the previous Phase 70 measurements.
+
+## Phase 72 Measurement Status (2026-12-23)
+
+The current source has been rebuilt as a debug executable for differential and PTY verification (SHA-256 `78e5dc2d9b69c9b69afb72a71b22bf9ff4efb9b9847b56b534d313f5fe6c3ac1`). This is not an optimized release artifact. No current optimized startup, latency, RSS, CPU, file-descriptor, concurrency, binary-size, or cleanup measurements are claimed. Prior Phase 70 figures remain historical only; the cold session initialization gap is still an unresolved investigation item.
