@@ -14,6 +14,10 @@ use crate::shared_cache::LoadError;
 struct Deployment {
     model_name: String,
     #[serde(default)]
+    model: Option<Option<String>>,
+    #[serde(default)]
+    base_model: Option<Option<String>>,
+    #[serde(default)]
     litellm_params: Option<Option<Params>>,
     #[serde(default)]
     model_info: Option<Option<Info>>,
@@ -23,6 +27,8 @@ struct Deployment {
 struct Params {
     #[serde(default)]
     model: Option<Option<String>>,
+    #[serde(default)]
+    base_model: Option<Option<String>>,
 }
 
 /// `Count`/`Supports` in the upstream schema are optional-nullable numbers/booleans.
@@ -33,6 +39,8 @@ type Supports = Option<Option<bool>>;
 struct Info {
     #[serde(default)]
     mode: Option<Option<String>>,
+    #[serde(default)]
+    base_model: Option<Option<String>>,
     #[serde(default)]
     max_input_tokens: Count,
     #[serde(default)]
@@ -45,6 +53,10 @@ struct Info {
     supports_pdf_input: Supports,
     #[serde(default)]
     supports_reasoning: Supports,
+    #[serde(default)]
+    reasoning_effort_levels: Option<Option<Vec<String>>>,
+    #[serde(default)]
+    default_reasoning_effort: Option<Option<String>>,
     #[serde(default)]
     input_cost_per_token: Count,
     #[serde(default)]
@@ -71,6 +83,10 @@ impl Info {
 struct Listed {
     id: String,
     #[serde(default)]
+    model: Option<Option<String>>,
+    #[serde(default)]
+    base_model: Option<Option<String>>,
+    #[serde(default)]
     mode: Option<Option<String>>,
     #[serde(default)]
     max_input_tokens: Count,
@@ -94,6 +110,10 @@ fn price(per_token: f64) -> f64 {
 /// between, so a request may reach any of them: the model gets the
 /// smallest limits and only the capabilities all of them report.
 fn group(deployments: Vec<Deployment>) -> Vec<DiscoveredModel> {
+    group_with_plain(deployments, false)
+}
+
+fn group_with_plain(deployments: Vec<Deployment>, plain: bool) -> Vec<DiscoveredModel> {
     let mut grouped: IndexMap<String, Vec<Deployment>> = IndexMap::new();
     for deployment in deployments {
         grouped
@@ -113,8 +133,14 @@ fn group(deployments: Vec<Deployment>) -> Vec<DiscoveredModel> {
         if !infos.iter().all(|info| chat(info.mode())) {
             continue;
         }
-        let all =
-            |f: &dyn Fn(&Info) -> Option<bool>| infos.iter().all(|info| f(info) == Some(true));
+        let all = |f: &dyn Fn(&Info) -> Option<bool>| {
+            let reported: Vec<bool> = infos.iter().filter_map(f).collect();
+            if reported.is_empty() {
+                None
+            } else {
+                Some(reported.len() == infos.len() && reported.iter().all(|value| *value))
+            }
+        };
         let first = &infos[0];
         let first_model = items[0]
             .litellm_params
@@ -122,6 +148,100 @@ fn group(deployments: Vec<Deployment>) -> Vec<DiscoveredModel> {
             .flatten()
             .and_then(|params| params.model.flatten())
             .unwrap_or_else(|| id.clone());
+        let upstream = items[0]
+            .litellm_params
+            .clone()
+            .flatten()
+            .and_then(|params| params.model.flatten());
+        let mut targets = Vec::new();
+        for target in items.iter().flat_map(|item| {
+            [
+                item.model.clone().flatten(),
+                item.base_model.clone().flatten(),
+                item.litellm_params
+                    .clone()
+                    .flatten()
+                    .and_then(|params| params.model.flatten()),
+                item.litellm_params
+                    .clone()
+                    .flatten()
+                    .and_then(|params| params.base_model.flatten()),
+                item.model_info
+                    .clone()
+                    .flatten()
+                    .and_then(|info| info.base_model.flatten()),
+            ]
+        }) {
+            if let Some(target) = target.filter(|target| !target.is_empty())
+                && !targets.contains(&target)
+            {
+                targets.push(target);
+            }
+        }
+        let vision = all(&|info| Info::supports(&info.supports_vision));
+        let pdf = all(&|info| Info::supports(&info.supports_pdf_input));
+        let modalities = if vision.is_none() && pdf.is_none() {
+            None
+        } else {
+            Some(
+                vec![
+                    Some("text".to_string()),
+                    if vision == Some(true) {
+                        Some("image".to_string())
+                    } else {
+                        None
+                    },
+                    if pdf == Some(true) {
+                        Some("pdf".to_string())
+                    } else {
+                        None
+                    },
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
+            )
+        };
+        let effort_lists: Vec<&Vec<String>> = infos
+            .iter()
+            .filter_map(|info| info.reasoning_effort_levels.as_ref()?.as_ref())
+            .collect();
+        let efforts = if effort_lists.is_empty() {
+            None
+        } else if effort_lists.len() != infos.len() {
+            Some(vec![])
+        } else {
+            let first = effort_lists[0];
+            Some(
+                first
+                    .iter()
+                    .filter(|effort| {
+                        effort.as_str() != "default"
+                            && effort_lists.iter().all(|levels| levels.contains(effort))
+                    })
+                    .cloned()
+                    .collect(),
+            )
+        };
+        let default_efforts: Vec<Option<&str>> = infos
+            .iter()
+            .map(|info| {
+                info.default_reasoning_effort
+                    .as_ref()
+                    .and_then(|value| value.as_deref())
+            })
+            .collect();
+        let default_effort = default_efforts
+            .first()
+            .copied()
+            .flatten()
+            .filter(|default| {
+                default_efforts.iter().all(|value| *value == Some(*default))
+                    && efforts
+                        .as_ref()
+                        .is_none_or(|values| values.iter().any(|value| value == default))
+            })
+            .map(str::to_string);
         let cost = match (
             Info::count(&first.input_cost_per_token),
             Info::count(&first.output_cost_per_token),
@@ -141,13 +261,18 @@ fn group(deployments: Vec<Deployment>) -> Vec<DiscoveredModel> {
         };
         out.push(DiscoveredModel {
             id: id.clone(),
+            upstream,
+            targets,
+            plain,
+            chat: Some(true),
             claude: first_model.to_lowercase().contains("claude"),
             context: least(infos.iter().map(|i| Info::count(&i.max_input_tokens))),
             output: least(infos.iter().map(|i| Info::count(&i.max_output_tokens))),
+            modalities,
             tools: all(&|info| Info::supports(&info.supports_function_calling)),
-            vision: all(&|info| Info::supports(&info.supports_vision)),
-            pdf: all(&|info| Info::supports(&info.supports_pdf_input)),
             reasoning: all(&|info| Info::supports(&info.supports_reasoning)),
+            efforts,
+            default_effort,
             cost,
         });
     }
@@ -221,6 +346,8 @@ pub async fn fetch_models(
             .filter_map(|raw| serde_json::from_value::<Listed>(raw.clone()).ok())
             .map(|item| Deployment {
                 model_name: item.id,
+                model: item.model,
+                base_model: item.base_model,
                 litellm_params: None,
                 model_info: Some(Some(Info {
                     mode: item.mode,
@@ -230,7 +357,7 @@ pub async fn fetch_models(
                 })),
             })
             .collect();
-        Ok::<Vec<DiscoveredModel>, LoadError>(group(deployments))
+        Ok::<Vec<DiscoveredModel>, LoadError>(group_with_plain(deployments, true))
     };
     let primary = get_json(http, root, "/v1/model/info", api_key, headers, user_agent).await;
     match primary {
@@ -321,10 +448,23 @@ mod tests {
         assert!(model.claude);
         assert_eq!(model.context, Some(100_000));
         assert_eq!(model.output, Some(64_000));
-        assert!(model.tools);
-        assert!(!model.vision);
-        assert!(!model.pdf);
-        assert!(!model.reasoning);
+        assert_eq!(
+            model.upstream.as_deref(),
+            Some("anthropic/claude-sonnet-4-5")
+        );
+        assert_eq!(model.targets, ["anthropic/claude-sonnet-4-5"]);
+        assert_eq!(
+            model
+                .modalities
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["text"]
+        );
+        assert_eq!(model.tools, Some(true));
+        assert_eq!(model.reasoning, Some(false));
         let cost = model.cost.as_ref().unwrap();
         assert_eq!(cost.input, 3.0);
         assert_eq!(cost.output, 15.0);
@@ -339,7 +479,80 @@ mod tests {
         let model = &items[0];
         assert!(!model.claude);
         assert_eq!(model.context, None);
-        assert!(!model.tools);
+        assert_eq!(model.tools, None);
+        assert_eq!(model.modalities, None);
+        assert_eq!(model.reasoning, None);
         assert!(model.cost.is_none());
+    }
+
+    #[test]
+    fn group_preserves_declared_reasoning_efforts_and_default() {
+        let items = group(vec![deploy(json!({
+            "model_name": "proxy-model",
+            "litellm_params": {"model": "openai/gpt-5"},
+            "model_info": {
+                "mode": "responses",
+                "supports_reasoning": true,
+                "reasoning_effort_levels": ["low", "medium", "high", "default"],
+                "default_reasoning_effort": "medium"
+            }
+        }))]);
+        let model = &items[0];
+        assert_eq!(model.upstream.as_deref(), Some("openai/gpt-5"));
+        assert_eq!(
+            model
+                .efforts
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["low", "medium", "high"]
+        );
+        assert_eq!(model.default_effort.as_deref(), Some("medium"));
+        assert_eq!(model.reasoning, Some(true));
+    }
+
+    #[test]
+    fn group_collects_all_unique_gateway_targets() {
+        let items = group(vec![deploy(json!({
+            "model_name": "proxy-model",
+            "model": "top-level-model",
+            "base_model": "top-level-base",
+            "litellm_params": {
+                "model": "openai/gpt-5",
+                "base_model": "params-base"
+            },
+            "model_info": {
+                "base_model": "info-base"
+            }
+        }))]);
+        assert_eq!(
+            items[0].targets,
+            [
+                "top-level-model",
+                "top-level-base",
+                "openai/gpt-5",
+                "params-base",
+                "info-base"
+            ]
+        );
+    }
+
+    #[test]
+    fn plain_list_fallback_is_marked_without_inventing_capabilities() {
+        let items = group_with_plain(
+            vec![deploy(json!({
+                "model_name": "proxy-model",
+                "model": "openai/gpt-5",
+                "model_info": {"mode": "responses"}
+            }))],
+            true,
+        );
+        assert!(items[0].plain);
+        assert_eq!(items[0].targets, ["openai/gpt-5"]);
+        assert_eq!(items[0].modalities, None);
+        assert_eq!(items[0].tools, None);
+        assert_eq!(items[0].reasoning, None);
     }
 }

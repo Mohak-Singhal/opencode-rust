@@ -157,6 +157,14 @@ fn new_designs_select_marker_tracks_config() {
 }
 
 #[test]
+fn theme_picker_uses_upstream_search_placeholder() {
+    let mut a = app();
+    a.run_command("theme.switch", None);
+    let lines = render(&mut a, 100, 30);
+    assert!(contains(&lines, "Search themes"), "{}", lines.join("\n"));
+}
+
+#[test]
 fn tab_no_longer_focuses_dialog_actions() {
     let mut a = app();
     session(&mut a);

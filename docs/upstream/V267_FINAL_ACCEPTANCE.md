@@ -51,3 +51,11 @@ A Fedora Sequoia OS acceptance workload is active, so the release rebuild is pau
 ## Phase 72 Reconciliation (2026-12-23)
 
 The active-workload and low-disk statements above are superseded: the isolated Fedora worktree had sufficient headroom for a debug build and tests, and no other workload was modified. Three current corpus runs each completed at 251/252 because the upstream GitLab OAuth fixture could not acquire port 8080. Full Rust TUI library tests passed **709/709 with 5 ignored** after the final marker fix. A normalized live upstream/Rust command-palette PTY comparison matched all 29 rows apart from the volatile version line. No full interaction-matrix acceptance or optimized performance run was performed. **Verdict remains PARTIAL — PARITY GAPS REMAIN.**
+
+Phase 73 added a theme picker placeholder fix with a passing focused regression and normalized live restart/persistence comparison. The subsequent full TUI run was quota-limited (707 pass, 3 state-file failures, 5 ignored; `/tmp` quota full), so this is not a clean full-suite result for the latest source.
+
+The TUI quota issue was resolved safely by setting `TMPDIR` to an isolated directory under `/home`; the latest full suite passed 710/710 with 5 ignored. LiteLLM metadata changes passed focused `oc-ai` 6/6 and `oc-core` 7/7 tests and strict Clippy. Upstream local-mock LiteLLM runtime comparison remains pending.
+
+Phase 75 supersedes the pending LiteLLM comparison for the tested catalog path: the exact upstream executable and rebuilt Rust server returned identical normalized model arrays from one shared local mock. Both capture files have SHA-256 `7c05de8306ad85e9003d916a638aa49dcc9575c04c6f3cd630422009f339739a`. Broader fallback/aggregation variants and the remaining parity/TUI acceptance matrix are still open. Verdict remains **PARTIAL — PARITY GAPS REMAIN**.
+
+The rebuilt Rust TUI's 100×30 startup frame matched upstream's visible prompt and `Build · Big Pickle OpenCode` footer after 25 seconds, excluding the project-root and version rows. The 8-second Rust frame lacked the model footer; startup time to first model render remains under performance investigation.

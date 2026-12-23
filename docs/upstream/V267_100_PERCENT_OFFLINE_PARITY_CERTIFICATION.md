@@ -92,6 +92,21 @@ No upstream changes, pushes, merges, releases, Windows runs, paid API calls, or 
 
 ## Phase 72 Superseding Evidence (2026-12-23)
 
-- Three complete 252-case differential runs each recorded 251 pass, 1 failure, 0 skips, exit code 1. `zz-oauth-gitlab-complete` is blocked in upstream setup because port 8080 does not become free. The unrelated listener remains untouched.
+- Rust source commit: `10601f8f51a368e642f44b9118de5e7f9a6665bc` on `parity/opencode-v2.6.7-wave1`. Three complete 252-case differential runs each recorded 251 pass, 1 failure, 0 skips, exit code 1. `zz-oauth-gitlab-complete` is blocked in upstream setup because port 8080 does not become free. The unrelated listener remains untouched.
 - Full TUI tests after the final active-marker rendering fix: 709 passed, 0 failed, 5 ignored. Upstream/Rust command-palette PTY captures normalized to identical 29-row frames except the volatile version line.
 - The optimized release benchmark suite and full PTY interaction matrix have not run on the current source. Therefore the final verdict remains **PARTIAL — PARITY GAPS REMAIN**.
+
+## Phase 73 Evidence
+
+The theme picker now says `Search themes`. Its focused regression passed 1/1. Live upstream/Rust PTYs selected `nord`, persisted it to the same config path, and restored it as the selected theme after restart. A 715-test TUI suite run after this edit ended 707 passed, 3 failed, 5 ignored because `/tmp` was at the user's 2857 MiB quota; all three failures were state-file tests. Existing PDOS and Sequoia contents were left untouched. A clean full TUI rerun remains required.
+
+The full TUI suite was rerun with `TMPDIR` under `/home`: **710 passed, 0 failed, 5 ignored**. LiteLLM focused catalog/discovery suites passed **6/6 (`oc-ai`)** and **7/7 (`oc-core`)**, and strict Clippy passed for the affected crates. A live v2.6.7 comparison against a local mocked LiteLLM endpoint remains to be done.
+
+## Phase 75 LiteLLM Runtime Differential (2026-12-23)
+
+- The exact v2.6.7 upstream executable (SHA-256 `5766e4d8450e53778d3c6225d51e34a19c88177136378c005c2533be6fcc071a`) and a Rust debug binary rebuilt from the current worktree queried the same isolated local mock at `127.0.0.1:43177` using equivalent provider config.
+- Both `/api/model` responses contained one LiteLLM record. The normalized model arrays were identical; both JSON captures have SHA-256 `7c05de8306ad85e9003d916a638aa49dcc9575c04c6f3cd630422009f339739a`.
+- Rebuilt Rust debug executable SHA-256: `e0dfb61356f71f1d2980da8f8ade461cd38a696aaac7c49c8f49dd344e92acc3`.
+- The comparison covers the fixture's model identity/known metadata, Anthropic cache format, tools and image/PDF capabilities, reasoning default and variants, limits, costs, and status. Broader fallback and multi-deployment cases remain pending.
+- Fresh 100×30 startup PTYs initially showed Rust's asynchronous default-model footer absent at 8 seconds; after a 25-second settle both visible screens matched apart from project-root shortening and the version line. Captures: upstream SHA-256 `4b287c4b383a88e68a3008ad48c427c8905d2861d08f24084fd386ca844eed2f`, Rust SHA-256 `a39f9a5eeb26b393a8bf0fdd9509bd151a553f06651fe7ae368cadfded5f4a19`. Model/footer content matched on the longer capture; first-model render timing remains a performance item.
+- Overall verdict remains **PARTIAL — PARITY GAPS REMAIN**: the complete capability inventory, TUI interaction matrix, three clean differential corpus runs, optimized performance/resource measurements, and other provider/MCP/ACP/cancellation requirements remain open.

@@ -111,9 +111,29 @@ The structural API inventory currently reports 214 OpenAPI operations and 213 ge
 
 ## Phase 72 PTY and Differential Update (2026-12-23)
 
-- Current base commit in the isolated Fedora worktree: `46ad031c12ed28a9cac0b438c510e32943cf65be`; local changes remain uncommitted pending the focused final review. The exact upstream source remains `e78283a2217c8c7501c5b45a4687ab1781f8e8c2`.
+- Current Rust source commit in the isolated Fedora worktree: `10601f8` (`10601f8f51a368e642f44b9118de5e7f9a6665bc`). The exact upstream source remains `e78283a2217c8c7501c5b45a4687ab1781f8e8c2`.
 - The full 252-case corpus ran three consecutive times after the main API/provider/agent fixes. Each run recorded **251 PASS, 1 FAIL, 0 skips**, exit code **1**. The sole failure was `zz-oauth-gitlab-complete`: pinned upstream test setup could not free callback port `127.0.0.1:8080`, which is occupied by an unrelated service. The service was left untouched. Thus three-run acceptance is not met.
 - TUI fixes now cover logo centering at odd spare heights, command palette feature-plugin command ordering, and the active row's `┃` marker. Final `cargo test -p oc-tui --lib`: **709 passed, 0 failed, 5 ignored** after the marker composition fix.
 - A fresh upstream/Rust PTY capture at 100×30 produced **29 rows each** and identical normalized visible palette rows after excluding the volatile version line. Evidence captures: `/tmp/v267-pty-up-palette-new2.txt` (SHA-256 `abe1a862769f1f22a68bfe2a5ea7c857da08d8e317d60203ef062467f5d58e6e`) and `/tmp/v267-pty-rs-palette-new2.txt` (SHA-256 `105fd09cad835936f4e96c4e4b70e3dd9596529c6339137cb9340aa3ea7ea32b`).
 - Full TUI PTY interaction matrix, the complete offline capability inventory, provider-specific decision differentials, and current optimized release/resource measurements remain incomplete. Status remains **PARTIAL**.
 - `cargo fmt --all -- --check`, `git diff --check`, and strict `cargo clippy --workspace --all-targets -- -D warnings` passed on the current worktree.
+
+## Phase 73 Theme Picker Update (2026-12-23)
+
+- Live upstream/Rust PTYs exposed a theme-picker placeholder mismatch. Rust now uses upstream's exact `Search themes` placeholder; focused `theme_picker_uses_upstream_search_placeholder` passed **1/1**.
+- Both apps selected `nord`, wrote the same `config/opencode/cli.json` theme setting, and after restart reopened the picker with `nord` marked selected. Normalized capture rows match except the detached-build version line. Upstream capture SHA-256 `8de26782cb47cbcd2dfaf70ea896bf31edcf9c8b384a7f11c6f8a8dabad20d74`; Rust capture SHA-256 `f44ef57caa9ca72df1ddb9124afd21e270f5801c658186d3bb42334cdf7bda35`.
+- The full 715-test TUI suite was attempted after this addition but the user's `/tmp` quota was full. Result: **707 passed, 3 failed, 5 ignored**. The three failures were state-history file tests (two observed empty history files and one missing history file); quota usage was exactly **2857 MiB / 2857 MiB**, with unrelated PDOS and Sequoia files accounting for most of `/tmp`. These files and workloads were not modified. The suite must be rerun after external quota pressure clears.
+- Rerunning with `TMPDIR=/home/fefora/v267-parity-tmp-20261223` isolated the test temp files from `/tmp`: final TUI suite **710 passed, 0 failed, 5 ignored**.
+- The source audit confirmed an upstream LiteLLM metadata mismatch and drove the Phase 74 changes below. The offline fixture tests pass; classify the capability as **PARTIAL** until the local-mock upstream runtime comparison passes.
+
+## Phase 74 LiteLLM Metadata Update
+
+- Rust now carries LiteLLM upstream/target aliases, distinguishes unreported capabilities from false, retains reasoning effort/default declarations, maps targets to models.dev provider catalogs, and preserves known model names/family/time/status/limits. Plain `/v1/models` fallback is marked and keeps capabilities of configured models.
+- Focused Fedora tests: `cargo test -p oc-ai --lib litellm` **6/6 PASS**; `cargo test -p oc-core --lib litellm` **7/7 PASS**. Strict Clippy for `oc-ai`, `oc-core`, and `oc-tui` all targets with `-D warnings` passed. A live upstream local-mock provider differential is still pending.
+
+## Phase 75 LiteLLM Runtime Differential
+
+- Exact v2.6.7 upstream and a freshly rebuilt Rust server queried the same local LiteLLM mock (`127.0.0.1:43177`) with isolated config/data homes.
+- The `/api/model` LiteLLM record arrays were identical after normalization. Both JSON captures have SHA-256 `7c05de8306ad85e9003d916a638aa49dcc9575c04c6f3cd630422009f339739a`.
+- LiteLLM's catalog path is **VERIFIED for this fixture**. Other fallback and aggregation combinations remain **PARTIAL** pending separate runtime traces.
+- A fresh 100×30 startup PTY comparison matched visible prompt and default-model footer after a 25-second settle; only project-root shortening and version differed. Rust had not displayed the model footer at the 8-second capture, so time-to-model-footer remains a startup performance investigation.

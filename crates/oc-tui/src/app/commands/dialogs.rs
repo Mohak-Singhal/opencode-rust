@@ -14,6 +14,7 @@ impl App {
             .map(|n| Opt::new(n.clone(), n.clone()))
             .collect();
         let mut s = Select::new("Themes", opts);
+        s.placeholder = "Search themes".into();
         s.search_in_title = true;
         s.current = Some(self.themes.active.clone());
         self.theme_preview_initial = Some(self.themes.active.clone());
