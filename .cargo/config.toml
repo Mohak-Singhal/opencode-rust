@@ -7,5 +7,9 @@ CFLAGS = "-DMI_DEFAULT_ARENA_EAGER_COMMIT=0"
 # Forcing an absolute path broke `tempfile` (and thus the test suites) on any other machine.
 CARGO_INCREMENTAL = "0"
 
+[build]
+# Keep the default build serialized on memory-constrained Macs; callers can override this explicitly.
+jobs = 1
+
 # No committed target-dir: `run.sh` exports CARGO_TARGET_DIR into the cache dir when
 # present. An absolute path here broke builds on any other machine (permission denied).

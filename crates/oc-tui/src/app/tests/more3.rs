@@ -257,6 +257,7 @@ async fn service_restart_toasts_and_moves_client() {
     let (tx, mut rx) = unbounded_channel();
     let mut a = app();
     a.tx = tx;
+    let session_id = session(&mut a);
     let (hooks, calls) = managed("http://127.0.0.1:3");
     a.opts.service = Some(hooks);
     a.run_command("help.show", None);
@@ -277,6 +278,10 @@ async fn service_restart_toasts_and_moves_client() {
     };
     f(&mut a);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(
+        a.store.messages.contains_key(&session_id),
+        "reconnecting must preserve the current session transcript"
+    );
     let t = a.toast.clone().unwrap();
     assert_eq!(
         (t.variant.as_str(), t.message.as_str()),

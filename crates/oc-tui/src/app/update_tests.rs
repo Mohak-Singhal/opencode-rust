@@ -115,7 +115,12 @@ async fn the_background_notice_shows_under_the_logo_and_skip_remembers_it() {
         .iter()
         .position(|l| l.contains("/update to install v0.2.0"))
         .expect("notice row");
-    let logo_bottom = lines.iter().rposition(|l| l.contains('█')).unwrap();
+    // The wordmark is three rows; other UI borders also contain block glyphs.
+    let logo_top = lines
+        .iter()
+        .position(|l| l.contains("█▀▀█ █▀▀█ █▀▀▀"))
+        .unwrap();
+    let logo_bottom = logo_top + 2;
     assert_eq!(
         row,
         logo_bottom + 2,

@@ -80,7 +80,7 @@ pub fn reloads(targets: &[(WatchTarget, PathBuf)], inputs: &Inputs, path: &Path)
 
 impl ConfigWatch {
     /// Start watching; every change to a config input sends `()` on `changes`.
-    pub fn new(changes: mpsc::UnboundedSender<()>) -> notify::Result<Self> {
+    pub fn new(changes: mpsc::Sender<()>) -> notify::Result<Self> {
         let filter: Arc<parking_lot::RwLock<WatchFilter>> = Arc::default();
         let reading = filter.clone();
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -90,7 +90,8 @@ impl ConfigWatch {
             }
             let filter = reading.read();
             if event.paths.iter().any(|p| reloads(&filter.0, &filter.1, p)) {
-                let _ = changes.send(());
+                // A pending notification already requests a reload; coalesce bursts.
+                let _ = changes.try_send(());
             }
         })?;
         Ok(ConfigWatch {
@@ -150,7 +151,7 @@ impl ConfigWatch {
 }
 
 /// Collapse bursts: wait for the first change, then until `DEBOUNCE_MS` passes without another.
-pub async fn debounced(rx: &mut mpsc::UnboundedReceiver<()>) -> Option<()> {
+pub async fn debounced(rx: &mut mpsc::Receiver<()>) -> Option<()> {
     rx.recv().await?;
     loop {
         match tokio::time::timeout(Duration::from_millis(DEBOUNCE_MS), rx.recv()).await {
@@ -164,6 +165,24 @@ pub async fn debounced(rx: &mut mpsc::UnboundedReceiver<()>) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn config_change_bursts_coalesce_without_unbounded_memory() {
+        let (tx, mut rx) = mpsc::channel(1);
+        for _ in 0..100_000 {
+            let _ = tx.try_send(());
+        }
+        assert_eq!(rx.try_recv(), Ok(()));
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+        tx.try_send(()).unwrap();
+        drop(tx);
+        assert_eq!(rx.recv().await, Some(()));
+        assert_eq!(rx.recv().await, None);
+    }
+
     use oc_config::discovery::{DirectoryKind, EntriesKind};
 
     /// config.test.ts (2.4.1, #62158): only config inputs reload, events for a symlinked root arrive under its real

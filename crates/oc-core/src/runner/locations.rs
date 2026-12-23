@@ -113,7 +113,7 @@ impl Engine {
         {
             return;
         }
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
         let mut watch = match crate::config_watch::ConfigWatch::new(tx) {
             Ok(w) => w,
             Err(error) => {

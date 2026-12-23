@@ -438,7 +438,10 @@ fn hidden_fields_take_their_defaults_and_when_conditions_need_an_answer() {
     let lines = render(&mut a, 100, 30);
     assert_eq!(row(&lines, "GitHub.com").trim(), "GitHub.com Public");
     assert_eq!(
-        row(&lines, "GitHub Enterprise").trim(),
+        row(&lines, "GitHub Enterprise")
+            .trim()
+            .trim_start_matches('┃')
+            .trim(),
         "GitHub Enterprise Data residency or self-hosted"
     );
     // github.com skips the enterprise URL; the hidden field adds its default.

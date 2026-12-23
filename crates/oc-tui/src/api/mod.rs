@@ -127,6 +127,13 @@ impl Client {
     async fn send(&self, r: reqwest::RequestBuilder) -> anyhow::Result<reqwest::Response> {
         let resp = r.send().await?;
         let status = resp.status();
+        // Never log URLs, query parameters, authorization headers, or request bodies.
+        // A 503 can be a transient managed-service readiness response, not an LLM failure.
+        let route = if resp.url().path() == "/api/info" {
+            "api.info"
+        } else {
+            "other"
+        };
         if status.is_success() {
             return Ok(resp);
         }
@@ -153,6 +160,12 @@ impl Client {
                     text.clone()
                 }
             });
+        let message = readiness_message(status.as_u16(), &body).unwrap_or(message);
+        if status.as_u16() == 503 {
+            // Log only a fixed allowlisted state: arbitrary server text may contain secrets.
+            let state = readiness_log_state(&body);
+            tracing::warn!(route, state, "OpenCode API returned service unavailable");
+        }
         Err(ApiError {
             status: status.as_u16(),
             tag,
@@ -212,4 +225,112 @@ pub fn error_message(e: &anyhow::Error) -> String {
         return api.message.clone();
     }
     e.to_string()
+}
+
+/// Distinguish managed-service transitions from provider failures without retrying mutations.
+fn readiness_message(status: u16, body: &Value) -> Option<String> {
+    if status != 503 {
+        return None;
+    }
+    match body.get("code").and_then(Value::as_str) {
+        Some("service_starting") => {
+            Some("OpenCode service is starting. Please retry shortly.".into())
+        }
+        Some("service_stopping") => {
+            Some("OpenCode service is restarting. Please retry shortly.".into())
+        }
+        Some("service_failed") => {
+            Some("OpenCode background service failed to start. Check service logs.".into())
+        }
+        _ => None,
+    }
+}
+
+fn readiness_log_state(body: &Value) -> &'static str {
+    match body.get("code").and_then(Value::as_str) {
+        Some("service_starting") => "service_starting",
+        Some("service_stopping") => "service_stopping",
+        Some("service_failed") => "service_failed",
+        _ => "other",
+    }
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+
+    #[test]
+    fn readiness_codes_are_not_mistaken_for_provider_errors() {
+        assert!(
+            readiness_message(503, &serde_json::json!({"code":"service_starting"}))
+                .unwrap()
+                .contains("starting")
+        );
+        assert!(
+            readiness_message(503, &serde_json::json!({"code":"service_stopping"}))
+                .unwrap()
+                .contains("restarting")
+        );
+        assert!(
+            readiness_message(503, &serde_json::json!({"code":"service_failed"}))
+                .unwrap()
+                .contains("failed")
+        );
+        assert!(readiness_message(503, &serde_json::json!({"code":"upstream_error"})).is_none());
+        assert!(readiness_message(200, &serde_json::json!({"code":"service_starting"})).is_none());
+        assert_eq!(
+            readiness_log_state(&serde_json::json!({"code":"unknown","message":"private detail"})),
+            "other"
+        );
+    }
+
+    #[tokio::test]
+    async fn service_503_does_not_replay_prompt_or_echo_server_body() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let server_hits = hits.clone();
+        let server = tokio::spawn(async move {
+            while let Ok(Ok((mut socket, _))) =
+                tokio::time::timeout(std::time::Duration::from_millis(500), listener.accept()).await
+            {
+                server_hits.fetch_add(1, Ordering::SeqCst);
+                let mut request = [0u8; 4096];
+                let _ = socket.read(&mut request).await.unwrap();
+                let body = r#"{"code":"service_starting","message":"private server detail"}"#;
+                let response = format!(
+                    "HTTP/1.1 503 Service Unavailable\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        let client = Client::new(&format!("http://{address}"), None, "/work/project");
+        let error = client
+            .prompt(
+                "ses_test",
+                serde_json::json!({"parts":[{"type":"text","text":"keep this session"}]}),
+            )
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+
+        assert_eq!(
+            error_message(&error),
+            "OpenCode service is starting. Please retry shortly."
+        );
+        assert!(!error_message(&error).contains("private server detail"));
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "the prompt must not be replayed"
+        );
+    }
 }

@@ -20,6 +20,32 @@ pub const LOGO_RIGHT: [&str; 4] = [
 pub const GO_LEFT: [&str; 4] = ["    ", "█▀▀▀", "█_^█", "▀▀▀▀"];
 pub const GO_RIGHT: [&str; 4] = ["    ", "█▀▀█", "█__█", "▀▀▀▀"];
 
+/// Explicit `opencode-rs` block wordmark; the old upstream artwork ended in `-d`.
+/// Three-row, four-cell glyphs keep the full name legible without terminal font dependencies.
+fn rust_wordmark() -> [String; 3] {
+    let glyph = |c| -> [&'static str; 3] {
+        match c {
+            'o' => ["█▀▀█", "█  █", "▀▀▀▀"],
+            'p' => ["█▀▀█", "█▀▀▀", "▀   "],
+            'e' => ["█▀▀▀", "█▀▀ ", "▀▀▀▀"],
+            'n' => ["█▀▀█", "█  █", "▀  ▀"],
+            'c' => ["█▀▀▀", "█   ", "▀▀▀▀"],
+            'd' => ["█▀▀█", "█  █", "▀▀▀▀"],
+            'r' => ["█▀▀█", "█▀▀ ", "▀  ▀"],
+            's' => ["█▀▀▀", "▀▀▀█", "▀▀▀▀"],
+            '-' => ["    ", " ▀▀ ", "    "],
+            _ => ["    ", "    ", "    "],
+        }
+    };
+    std::array::from_fn(|row| {
+        "opencode-rs"
+            .chars()
+            .map(|c| glyph(c)[row])
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
 pub fn logo_line(text: &str, t: &Theme, fg: crate::theme::Rgba, bold: bool) -> Vec<Seg> {
     let shadow = tint(t.background.base, fg, 0.25);
     let mut base = Style::default().fg(fg.tui());
@@ -42,31 +68,18 @@ pub fn logo(t: &Theme, w: u16, h: u16) -> Vec<SLine> {
     if h < 12 {
         return vec![];
     }
-    if w < 22 {
-        return GO_RIGHT[1..]
-            .iter()
-            .map(|l| SLine::new(logo_line(l, t, t.text.base, true)))
-            .collect();
+    let art = rust_wordmark();
+    if w < 54 {
+        // Never clip a word into a misleading suffix on narrow terminals.
+        return vec![SLine::new(vec![Seg::new(
+            "opencode-rs",
+            Style::default()
+                .fg(t.text.base.tui())
+                .add_modifier(Modifier::BOLD),
+        )])];
     }
-    if w < 44 {
-        let mut out: Vec<SLine> = LOGO_LEFT[1..]
-            .iter()
-            .map(|l| SLine::new(logo_line(l, t, t.text.muted, false)))
-            .collect();
-        out.extend(
-            LOGO_RIGHT
-                .iter()
-                .map(|l| SLine::new(logo_line(l, t, t.text.base, true))),
-        );
-        return out;
-    }
-    (0..4)
-        .map(|i| {
-            let mut segs = logo_line(LOGO_LEFT[i], t, t.text.muted, false);
-            segs.push(Seg::new(" ", Style::default()));
-            segs.extend(logo_line(LOGO_RIGHT[i], t, t.text.base, true));
-            SLine::new(segs)
-        })
+    art.iter()
+        .map(|line| SLine::new(logo_line(line, t, t.text.base, true)))
         .collect()
 }
 
@@ -97,11 +110,10 @@ pub fn epilogue(session: Option<(&str, &str)>, updated_version: Option<&str>) ->
     let bold = "\x1b[1m";
     let dim = "\x1b[90m";
     let mut lines = Vec::new();
-    for i in 0..4 {
-        let left = ansi_logo_half(LOGO_LEFT[i], "\x1b[90m", "\x1b[38;5;235m", "\x1b[48;5;235m");
-        let right = ansi_logo_half(LOGO_RIGHT[i], reset, "\x1b[38;5;238m", "\x1b[48;5;238m");
-        lines.push(format!("  {left} {right}"));
+    for line in rust_wordmark() {
+        lines.push(format!("  {}", ansi_logo_half(&line, reset, reset, reset)));
     }
+    lines.push(format!("  {bold}opencode-rs{reset}"));
     lines.push(String::new());
     if let Some(v) = updated_version {
         lines.push(format!(
@@ -126,10 +138,18 @@ pub fn epilogue(session: Option<(&str, &str)>, updated_version: Option<&str>) ->
 #[cfg(test)]
 mod tests {
     #[test]
+    fn rust_wordmark_has_full_suffix_and_consistent_width() {
+        let rows = super::rust_wordmark();
+        assert!(rows.iter().all(|row| row.chars().count() == 54));
+        assert!(rows[0].ends_with("█▀▀█ █▀▀▀"));
+    }
+
+    #[test]
     fn epilogue_format() {
         let e = super::session_epilogue("Fix bug", "ses_1");
         assert!(e.contains("\x1b[90mSession   \x1b[0m\x1b[1mFix bug\x1b[0m"));
         assert!(e.contains("Continue  \x1b[0m\x1b[1mopencode-rs -s ses_1"));
+        assert!(e.contains("\x1b[1mopencode-rs\x1b[0m"));
         assert_eq!(e.lines().count(), 7);
     }
 }

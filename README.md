@@ -17,7 +17,7 @@ This workspace is an **independent Rust port** implementing an OpenCode 2.6.3-co
 
 ## Build and run
 
-`./run.sh --version` builds the Bun workers and launches the release CLI. By default, Cargo artifacts go to `target/`; set `OPENCODE_RUST_CACHE_DIR` to choose another cache location. The script uses the external WD-SN770 cache only when that volume is actually mounted.
+`./run.sh --version` builds the Bun workers and launches the release CLI. By default, Cargo artifacts go to the worktree's local `target/` directory so a removable-volume disconnect cannot interrupt compiler memory-mapped files. Cargo builds are serialized by default to limit memory pressure; override `CARGO_BUILD_JOBS` only when the host has sufficient headroom. Set `OPENCODE_RUST_CACHE_DIR` to explicitly choose another cache location.
 
 For a direct development build, use `cargo run --locked -p opencode-rs -- --help`.
 

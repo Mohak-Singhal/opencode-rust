@@ -11,6 +11,7 @@ use tokio::sync::mpsc::UnboundedSender;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(2000);
 pub const RECONNECT_DELAY: Duration = Duration::from_millis(1000);
 pub const IDLE_TIMEOUT: Duration = Duration::from_millis(45_000);
+const MAX_PENDING_FRAME_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnStatus {
@@ -39,6 +40,12 @@ impl SseParser {
     /// Feed bytes and return the `data` payloads of completed frames.
     pub fn feed(&mut self, chunk: &str) -> Vec<String> {
         self.buf.push_str(&chunk.replace("\r\n", "\n"));
+        // A peer that never terminates an SSE frame must not grow our buffer forever.
+        // Drop an oversized incomplete frame; subsequent complete frames can recover.
+        if self.buf.len() > MAX_PENDING_FRAME_BYTES && !self.buf.contains("\n\n") {
+            self.buf = String::new();
+            return Vec::new();
+        }
         let mut out = Vec::new();
         while let Some(idx) = self.buf.find("\n\n") {
             let frame: String = self.buf.drain(..idx + 2).collect();
@@ -54,6 +61,9 @@ impl SseParser {
             if !data.is_empty() {
                 out.push(data.join("\n"));
             }
+        }
+        if self.buf.len() > MAX_PENDING_FRAME_BYTES {
+            self.buf = String::new();
         }
         out
     }
@@ -241,7 +251,7 @@ pub async fn run(client: Client, tx: UnboundedSender<SseMsg>, retry: Retry) {
                     match next {
                         Ok(endpoint) => {
                             if endpoint.url.trim_end_matches('/') != client.base() {
-                                tracing::info!(url = %endpoint.url, "server endpoint changed");
+                                tracing::info!("server endpoint changed");
                             }
                             client.set_endpoint(&endpoint);
                             if retry.immediate && attempt == 1 {
@@ -262,6 +272,38 @@ pub async fn run(client: Client, tx: UnboundedSender<SseMsg>, retry: Retry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_unterminated_frame_does_not_accumulate() {
+        let mut parser = SseParser::default();
+        assert!(
+            parser
+                .feed(&"x".repeat(MAX_PENDING_FRAME_BYTES + 1))
+                .is_empty()
+        );
+        assert!(parser.buf.is_empty());
+        assert!(
+            parser.buf.capacity() <= MAX_PENDING_FRAME_BYTES,
+            "discarding a frame must release its oversized allocation"
+        );
+        assert_eq!(
+            parser.feed("data: {\"ok\":true}\n\n"),
+            vec!["{\"ok\":true}".to_string()]
+        );
+    }
+
+    #[test]
+    fn repeated_completed_frames_keep_parser_storage_bounded() {
+        let mut parser = SseParser::default();
+        for i in 0..100_000 {
+            assert_eq!(parser.feed(&format!("data: {i}\n\n")), vec![i.to_string()]);
+            assert!(
+                parser.buf.len() <= MAX_PENDING_FRAME_BYTES
+                    && parser.buf.capacity() <= MAX_PENDING_FRAME_BYTES
+            );
+        }
+        assert!(parser.buf.is_empty());
+    }
 
     #[test]
     fn parse_frames() {
