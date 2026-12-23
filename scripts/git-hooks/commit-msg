@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+root=$(git rev-parse --show-toplevel)
+subject=$(sed -n '1p' "$1")
+"$root/scripts/check-commit-policy.sh" --message "$subject"
+"$root/scripts/check-commit-policy.sh" --staged
