@@ -143,7 +143,6 @@ async fn registry_snapshot_and_execute() {
             "patch",
             "question",
             "read",
-            "request_secret",
             "shell",
             "skill",
             "subagent",
@@ -290,8 +289,9 @@ async fn code_mode_shell_has_the_long_default_and_no_background() {
     let output = ok.output.unwrap();
     assert_eq!(
         output.as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["exitCode", "wallTimeSeconds", "output"]
+        ["exitCode", "truncated", "wallTimeSeconds", "output"]
     );
+    assert_eq!(output["truncated"], json!(false));
     assert_eq!(output["output"], json!("fore"));
     assert_eq!(host.shell_timeouts.lock().last(), Some(&600_000));
     // Without the flag the direct tool keeps its 2-minute default.

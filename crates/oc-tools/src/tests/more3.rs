@@ -357,12 +357,13 @@ async fn shell_tool_flow() {
             }
         ]
     );
-    // tool-shell.test.ts (2.3.0, #63647): the structured output has the exit code and the elapsed time.
+    // tool-shell.test.ts (2.3.0, #63647): the structured output includes exit, truncation and elapsed time.
     let output = ok.output.clone().unwrap();
     assert_eq!(
         output.as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["exitCode", "wallTimeSeconds", "output"]
+        ["exitCode", "truncated", "wallTimeSeconds", "output"]
     );
+    assert_eq!(output["truncated"], json!(false));
     assert_eq!(
         (output["output"].clone(), output["exitCode"].clone()),
         (json!("hello\n"), json!(2))
@@ -393,13 +394,14 @@ async fn shell_tool_flow() {
     );
     assert!(metadata.get("timeout").is_none());
     let output = ok.output.clone().unwrap();
-    let file = output["outputPath"].as_str().unwrap().to_string();
+    let file = output["fullOutputPath"].as_str().unwrap().to_string();
     assert_eq!(
         output.as_object().unwrap().keys().collect::<Vec<_>>(),
         [
             "shellID",
             "exitCode",
-            "outputPath",
+            "truncated",
+            "fullOutputPath",
             "pid",
             "wallTimeSeconds",
             "output"
@@ -476,13 +478,14 @@ async fn shell_tool_flow() {
         (json!("running"), json!(false))
     );
     let output = ok.output.clone().unwrap();
-    let file = output["outputPath"].as_str().unwrap().to_string();
+    let file = output["fullOutputPath"].as_str().unwrap().to_string();
     assert_eq!(
         output.as_object().unwrap().keys().collect::<Vec<_>>(),
         [
             "shellID",
             "exitCode",
-            "outputPath",
+            "truncated",
+            "fullOutputPath",
             "pid",
             "wallTimeSeconds",
             "output"

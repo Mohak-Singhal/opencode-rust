@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ShellOutput {
     pub base: Output,
+    /// Expanded result returned to a Code Mode script; `base` stays at the model-facing cap.
+    pub(super) structured_base: Option<Output>,
     pub(super) shell_id: Option<String>,
     pub(super) running: bool,
     /// Seconds from the command's start to its end (or to now, for a command still running).
@@ -46,23 +48,27 @@ pub(super) fn wall_time_seconds(started: u64, end: u64) -> f64 {
 /// The structured output (`StructuredOutput`), in its schema's key order: small fields before the large output
 /// (2.4.1).
 pub(super) fn structured(output: &ShellOutput) -> Value {
+    let base = output.structured_base.as_ref().unwrap_or(&output.base);
     let mut value = serde_json::Map::new();
     if let Some(id) = &output.shell_id {
         value.insert("shellID".into(), json!(id));
     }
     value.insert(
         "exitCode".into(),
-        output.base.exit.map_or(Value::Null, |exit| json!(exit)),
+        base.exit.map_or(Value::Null, |exit| json!(exit)),
     );
-    if let Some(signal) = &output.base.signal {
+    if let Some(signal) = &base.signal {
         value.insert("signal".into(), json!(signal));
     }
     // Why the command ended without an exit code, when that is known (2.4.1).
-    if let Some(killed) = &output.base.killed {
+    if let Some(killed) = &base.killed {
         value.insert("killed".into(), json!(killed));
     }
-    if let Some(path) = &output.output_path {
-        value.insert("outputPath".into(), json!(path));
+    value.insert("truncated".into(), json!(base.truncated));
+    if (output.running || base.truncated)
+        && let Some(path) = &output.output_path
+    {
+        value.insert("fullOutputPath".into(), json!(path));
     }
     if let Some(pid) = output.pid {
         value.insert("pid".into(), json!(pid));
@@ -77,7 +83,7 @@ pub(super) fn structured(output: &ShellOutput) -> Value {
             json!(seconds)
         },
     );
-    value.insert("output".into(), json!(output.base.output));
+    value.insert("output".into(), json!(base.output));
     Value::Object(value)
 }
 
@@ -144,6 +150,7 @@ pub(super) fn background_result(
             truncated: false,
             ..Default::default()
         },
+        structured_base: None,
         shell_id: Some(info.id.clone()),
         running: true,
         wall_time_seconds: wall_time_seconds(info.time.started, now),

@@ -1,5 +1,6 @@
 //! The call flow of `ShellTool`: invocation, start, interruption and timeout settlement.
 
+use super::job::expanded_code_mode_output;
 use super::{
     Input, ShellJob, ShellOutput, ShellTool, StopOnDrop, background_result, job, result_messages,
     spawn_notifier, tool_result, wall_time_seconds,
@@ -105,8 +106,12 @@ impl ShellTool {
             .capture
             .as_ref()
             .is_some_and(|capture| capture.truncated);
+        let base = shell_result::output(&result);
+        let structured_base =
+            expanded_code_mode_output(&self.service, &info, &base, ctx.codemode).await;
         let output = ShellOutput {
-            base: shell_result::output(&result),
+            base,
+            structured_base,
             shell_id: Some(info.id),
             running: false,
             wall_time_seconds: wall_time_seconds(result.info.time.started, completed),
@@ -151,6 +156,7 @@ impl ShellTool {
             info.clone(),
             ctx.config.max_lines(),
             ctx.config.max_bytes(),
+            ctx.codemode,
             Some(final_timeout.clone()),
         );
         let job = ctx

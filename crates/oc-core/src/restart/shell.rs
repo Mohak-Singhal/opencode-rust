@@ -55,8 +55,14 @@ impl Engine {
         notification_id: Option<String>,
         limits: (usize, usize),
     ) {
-        let job =
-            oc_tools::tools::shell::job(self.shell.clone(), info.clone(), limits.0, limits.1, None);
+        let job = oc_tools::tools::shell::job(
+            self.shell.clone(),
+            info.clone(),
+            limits.0,
+            limits.1,
+            false,
+            None,
+        );
         let started = self.app.jobs.start_input(crate::job::StartInput {
             id: info.id.clone(),
             kind: "shell".into(),

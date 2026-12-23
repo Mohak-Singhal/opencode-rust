@@ -98,3 +98,7 @@ The route-level secret regression has been closed in the current uncommitted wor
 ## Phase 72 Superseding Evidence
 
 Three 252-case runs completed at 251 pass and one upstream OAuth setup failure each (port 8080 occupied); zero-failure acceptance therefore remains open. The Rust TUI suite passed 709 tests with 5 ignored, and a focused test plus live PTY comparison verified the final selected-row marker correction. See the Phase 72 sections in the differential and parity matrix reports. This closure does not certify 100% parity.
+
+## Phase 76 Superseding Tool Evidence (2026-12-23)
+
+Rust's Code Mode shell result now separates the default-capped model preview from the structured result, which can read to upstream's 1 MiB cap; a real 70 KiB shell fixture verified capped model content, expanded result with `truncated: false`, and direct-call `fullOutputPath` behavior. A `read(limit: 0)` validation-order mismatch was corrected, and the stale `request_secret` registry expectation was reconciled against its absence in exact upstream v2.6.7 source. Full `oc-tools` tests passed 340/340. No complete differential rerun or final parity certification is claimed.

@@ -1,7 +1,8 @@
 //! The job run behind a shell command, its drop guard, and background notices.
 
 use super::{
-    BACKGROUND_INSTRUCTION, ShellOutput, background_text, result_messages, wall_time_seconds,
+    BACKGROUND_INSTRUCTION, CODE_MODE_MAX_BYTES, ShellOutput, background_text, result_messages,
+    wall_time_seconds,
 };
 use crate::host::{JobStatus, SyntheticMessage};
 use crate::shell::result as shell_result;
@@ -52,6 +53,25 @@ pub struct ShellJob {
     pub settled: tokio::sync::watch::Receiver<Option<ShellOutput>>,
 }
 
+/// `resolveOutput`: keep the model-facing output bounded while Code Mode receives a larger structured result.
+pub(super) async fn expanded_code_mode_output(
+    service: &ShellService,
+    started: &oc_schema::message::ShellInfo,
+    base: &shell_result::Output,
+    code_mode: bool,
+) -> Option<shell_result::Output> {
+    if !code_mode || !base.truncated || base.timeout == Some(true) {
+        return None;
+    }
+    let expanded = service
+        .result(started, usize::MAX, CODE_MODE_MAX_BYTES)
+        .await;
+    expanded
+        .capture
+        .as_ref()
+        .map(|_| shell_result::output(&expanded))
+}
+
 /// `startJob`'s run: waits for the command's result and renders it. Dropping the run before it settles (its job
 /// cancelled or its registry closing) stops the command, keeping it and its output file, unless the server is
 /// handing its daemon over. `timeout` is the call's final timeout, for the timed-out notice.
@@ -60,6 +80,7 @@ pub fn job(
     started: oc_schema::message::ShellInfo,
     max_lines: usize,
     max_bytes: usize,
+    code_mode: bool,
     timeout: Option<Arc<AtomicU64>>,
 ) -> ShellJob {
     let (settled_tx, settled) = tokio::sync::watch::channel::<Option<ShellOutput>>(None);
@@ -83,8 +104,12 @@ pub fn job(
             .completed
             .unwrap_or_else(crate::util::now_ms);
         let truncated = result.capture.as_ref().is_some_and(|c| c.truncated);
+        let base = shell_result::output(&result);
+        // Content shown to the model stays at the default cap; scripts can read up to 1 MiB structurally.
+        let structured_base = expanded_code_mode_output(&service, &started, &base, code_mode).await;
         let output = ShellOutput {
-            base: shell_result::output(&result),
+            base,
+            structured_base,
             wall_time_seconds: wall_time_seconds(result.info.time.started, completed),
             output_path: truncated.then(|| result.info.file.clone()),
             ..Default::default()

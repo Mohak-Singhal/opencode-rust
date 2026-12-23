@@ -55,7 +55,7 @@ fn background_content() {
     );
     assert_eq!(
         serde_json::to_string(&result.output).unwrap(),
-        r#"{"shellID":"sh_1","exitCode":null,"outputPath":"/d/sh_1.out","pid":4242,"wallTimeSeconds":2.5,"output":"Command moved to the background (shell ID: sh_1).\nPID: 4242\nOutput is streaming to: /d/sh_1.out"}"#
+        r#"{"shellID":"sh_1","exitCode":null,"truncated":false,"fullOutputPath":"/d/sh_1.out","pid":4242,"wallTimeSeconds":2.5,"output":"Command moved to the background (shell ID: sh_1).\nPID: 4242\nOutput is streaming to: /d/sh_1.out"}"#
     );
     let without = tool_result(background_result(&info(None), 500, None), None);
     assert_eq!(
@@ -101,8 +101,110 @@ fn completed_content() {
     );
     assert_eq!(
         serde_json::to_string(&result.output).unwrap(),
-        r#"{"exitCode":1,"wallTimeSeconds":2,"output":"x"}"#
+        r#"{"exitCode":1,"truncated":false,"wallTimeSeconds":2,"output":"x"}"#
     );
+}
+
+#[test]
+fn code_mode_structured_output_can_exceed_model_preview() {
+    let mut output = ShellOutput {
+        base: Output {
+            output: "model preview".into(),
+            truncated: true,
+            ..Default::default()
+        },
+        structured_base: Some(Output {
+            output: "complete structured result".into(),
+            truncated: false,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let result = tool_result(output.clone(), None);
+    assert_eq!(
+        result.content,
+        vec![ToolContent::Text {
+            text: "model preview".into()
+        }]
+    );
+    assert_eq!(
+        result.output.as_ref().unwrap()["output"],
+        json!("complete structured result")
+    );
+    assert_eq!(result.output.as_ref().unwrap()["truncated"], json!(false));
+
+    output.structured_base = None;
+    assert_eq!(
+        tool_result(output, None).output.unwrap()["output"],
+        json!("model preview")
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn code_mode_shell_reads_up_to_one_mib_for_structured_output() {
+    use crate::host::ShellInvocation;
+    use crate::shell::service::ShellService;
+    use oc_schema::Metadata;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicU64;
+
+    let dir = tempfile::tempdir().unwrap();
+    let service = ShellService::new(dir.path().to_path_buf(), None);
+    let invocation = ShellInvocation {
+        command: "python3 -c 'import sys; sys.stdout.write(\"x\" * 70000)'".into(),
+        cwd: dir.path().to_string_lossy().into_owned(),
+        timeout: 0,
+        shell: "/bin/sh".into(),
+        env: std::env::vars().collect::<HashMap<_, _>>(),
+    };
+    let started = service
+        .spawn(&invocation, Metadata::new(), "project")
+        .await
+        .unwrap();
+    let ShellJob { run, settled } = job(
+        service.clone(),
+        started,
+        2_000,
+        50 * 1024,
+        true,
+        Some(Arc::new(AtomicU64::new(0))),
+    );
+    let model_text = run.await.unwrap();
+    let output = settled.borrow().clone().unwrap();
+
+    assert!(output.base.truncated);
+    assert!(model_text.len() < 70_000);
+    assert_eq!(
+        output.structured_base.as_ref().unwrap().output.len(),
+        70_000
+    );
+    assert!(!output.structured_base.as_ref().unwrap().truncated);
+    let tool = tool_result(output, None);
+    let ToolContent::Text { text } = &tool.content[0] else {
+        panic!("expected shell text content")
+    };
+    assert!(text.len() < 70_000);
+    assert_eq!(
+        tool.output.as_ref().unwrap()["output"]
+            .as_str()
+            .unwrap()
+            .len(),
+        70_000
+    );
+    assert_eq!(tool.output.as_ref().unwrap()["truncated"], json!(false));
+    assert_eq!(tool.metadata.as_ref().unwrap()["truncated"], json!(true));
+
+    let started = service
+        .spawn(&invocation, Metadata::new(), "project")
+        .await
+        .unwrap();
+    let ShellJob { run, settled } = job(service, started, 2_000, 50 * 1024, false, None);
+    run.await.unwrap();
+    let output = settled.borrow().clone().unwrap();
+    assert!(output.base.truncated);
+    assert!(output.structured_base.is_none());
 }
 
 /// A signalled command has no exit code; a cut output names its file.
@@ -121,7 +223,7 @@ fn signalled_and_truncated_output() {
     };
     assert_eq!(
         serde_json::to_string(&tool_result(output, None).output).unwrap(),
-        r#"{"exitCode":null,"signal":"SIGTERM","outputPath":"/d/sh_1.out","wallTimeSeconds":0.25,"output":"y"}"#
+        r#"{"exitCode":null,"signal":"SIGTERM","truncated":true,"fullOutputPath":"/d/sh_1.out","wallTimeSeconds":0.25,"output":"y"}"#
     );
 }
 
@@ -139,7 +241,7 @@ fn killed_output() {
     };
     assert_eq!(
         serde_json::to_string(&tool_result(output, None).output).unwrap(),
-        r#"{"exitCode":null,"killed":"Command was killed: the process daemon stopped","wallTimeSeconds":1,"output":"partial"}"#
+        r#"{"exitCode":null,"killed":"Command was killed: the process daemon stopped","truncated":false,"wallTimeSeconds":1,"output":"partial"}"#
     );
     let finished = ShellOutput {
         base: Output {

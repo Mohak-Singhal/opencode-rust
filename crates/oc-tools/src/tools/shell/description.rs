@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 pub const DEFAULT_TIMEOUT_MS: u64 = 2 * 60 * 1_000;
 /// The default timeout of a `tools.shell` call in a Code Mode program (`full_codemode`, 2.3.1 #64335).
 pub const CODE_MODE_TIMEOUT_MS: u64 = 10 * 60 * 1_000;
+/// Maximum structured shell output exposed inside a Code Mode script (`shell.ts` `CODEMODE_MAX_BYTES`).
+pub const CODE_MODE_MAX_BYTES: usize = 1024 * 1024;
 /// How long a call the user interrupted waits for its stopped command to exit before settling with the output so
 /// far (`INTERRUPT_WAIT`).
 pub const INTERRUPT_WAIT: std::time::Duration = std::time::Duration::from_millis(500);

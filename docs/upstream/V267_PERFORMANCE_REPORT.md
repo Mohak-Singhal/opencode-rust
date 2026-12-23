@@ -53,3 +53,7 @@ The Phase 69/70 measurements above describe earlier release binaries. The Rust r
 ## Phase 72 Measurement Status (2026-12-23)
 
 The current source has been rebuilt as a debug executable for differential and PTY verification (SHA-256 `78e5dc2d9b69c9b69afb72a71b22bf9ff4efb9b9847b56b534d313f5fe6c3ac1`). This is not an optimized release artifact. No current optimized startup, latency, RSS, CPU, file-descriptor, concurrency, binary-size, or cleanup measurements are claimed. Prior Phase 70 figures remain historical only; the cold session initialization gap is still an unresolved investigation item.
+
+## Phase 75 Startup PTY Observation
+
+At 100×30, the Rust default-model footer was absent at the 8-second capture and present by the 25-second capture. The latter matched upstream's visible prompt/model footer after masking only project root and version. This is not a controlled latency benchmark; first-model render timing and optimized performance/resource metrics remain open.

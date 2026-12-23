@@ -137,3 +137,12 @@ The structural API inventory currently reports 214 OpenAPI operations and 213 ge
 - The `/api/model` LiteLLM record arrays were identical after normalization. Both JSON captures have SHA-256 `7c05de8306ad85e9003d916a638aa49dcc9575c04c6f3cd630422009f339739a`.
 - LiteLLM's catalog path is **VERIFIED for this fixture**. Other fallback and aggregation combinations remain **PARTIAL** pending separate runtime traces.
 - A fresh 100×30 startup PTY comparison matched visible prompt and default-model footer after a 25-second settle; only project-root shortening and version differed. Rust had not displayed the model footer at the 8-second capture, so time-to-model-footer remains a startup performance investigation.
+
+## Phase 76 Tool Runtime Parity
+
+- **Code Mode shell output: VERIFIED for completed foreground calls.** Rust keeps the normal model-facing output cap while allowing Code Mode structured output to read up to upstream's 1 MiB cap. A deterministic 70 KiB shell fixture verified both result shapes, `truncated: false` in the expanded structured result, and capped direct shell calls. The shell output schema now uses upstream's `fullOutputPath` and required `truncated` fields.
+- **Read zero limit: VERIFIED.** `limit: 0` now reaches the upstream-equivalent `Limit must be a positive integer` error before permission/file access. The advertised input schema remains positive-integer.
+- Full `oc-tools` suite: **340 passed, 0 failed**. Strict Clippy (`oc-tools --all-targets`, `-D warnings`) and format checks passed. The upstream focused Bun test is blocked by a dangling local `effect` dependency symlink; no package install was attempted.
+- The full 252-case differential corpus has not been rerun after these changes; remaining TUI, security, performance, MCP/ACP and provider gaps keep status **PARTIAL**.
+
+Latest Phase 76 verification: integrated debug build passed; `oc-core --lib` passed 472/472 with isolated `/home` test temp, and three consecutive full differential attempts each produced 251 PASS, 1 FAIL, 0 skips. The only mismatch is an environmental setup failure before MITM in `zz-oauth-gitlab-complete` because unrelated port 8080 is occupied. The full differential acceptance criterion is therefore not met.

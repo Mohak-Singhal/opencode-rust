@@ -359,6 +359,24 @@ impl Tool for ReadTool {
         super::definition("read", DESCRIPTION, include_str!("../../schemas/read.json"))
     }
 
+    fn validate(&self, input: &Value) -> Vec<crate::validate::Issue> {
+        // The upstream tool reports its specific zero-limit error from `execute`, even though its advertised schema
+        // requires a positive integer. Let exactly zero reach that check; keep all other schema validation intact.
+        let mut validation_input = input.clone();
+        if input
+            .get("limit")
+            .and_then(Value::as_f64)
+            .is_some_and(|limit| limit == 0.0)
+        {
+            validation_input["limit"] = json!(1);
+        }
+        crate::validate::validate(
+            &self.definition(&DefinitionContext::default()).input_schema,
+            &validation_input,
+            crate::validate::Flavor::Effect,
+        )
+    }
+
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolResult, ToolError> {
         let input: Input = decode(input)?;
         if input.limit == Some(0) {

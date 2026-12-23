@@ -23,8 +23,8 @@ mod permission;
 mod run;
 
 pub use self::description::{
-    BACKGROUND_INSTRUCTION, CODE_MODE_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, INTERRUPT_WAIT,
-    code_mode_definition, code_mode_definition_for, description, description_for,
+    BACKGROUND_INSTRUCTION, CODE_MODE_MAX_BYTES, CODE_MODE_TIMEOUT_MS, DEFAULT_TIMEOUT_MS,
+    INTERRUPT_WAIT, code_mode_definition, code_mode_definition_for, description, description_for,
 };
 pub use self::job::{ShellJob, background_tool_result, job, job_notice};
 use self::job::{StopOnDrop, spawn_notifier};
