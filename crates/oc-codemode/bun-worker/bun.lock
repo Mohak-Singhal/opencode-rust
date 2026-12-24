@@ -5,13 +5,13 @@
     "": {
       "name": "opencode-rs-codemode-bun-worker",
       "dependencies": {
-        "@opencode/codemode": "2.6.3",
+        "@opencode/codemode": "2.6.7",
         "effect": "4.1.0",
       },
     },
   },
   "packages": {
-    "@opencode/codemode": ["@opencode/codemode@2.6.3", "", { "dependencies": { "acorn": "8.15.0", "effect": "4.1.0", "psychoscript": "0.20.0" } }, "sha512-xsxwfcUUTxWkpfQrd3Uub12BQlsFk67be6xqBmFQKN/BCgMkOWphbahyI86LqlsxD6HcrS+5UqsGLhw/Vv+ExQ=="],
+    "@opencode/codemode": ["@opencode/codemode@2.6.7", "", { "dependencies": { "acorn": "8.15.0", "effect": "4.1.0", "psychoscript": "0.20.0" } }, "sha512-QviqsXeO7X1Xf3BVYgI98/DEwg8lJWHWFl4qUUQCe/ofhOLmthxBDRIpl0rUEHrEZeAV0g/yoc7OwX7Vp2EO0Q=="],
 
     "acorn": ["acorn@8.15.0", "", { "bin": { "acorn": "bin/acorn" } }, "sha512-NZyJarBfL7nWwIq+FDL6Zp/yHEhePMNnnJ0y3qfieCrmNvYct8uvtiV41UvlSe6apAfk0fY1FbWx+NwfmpvtTg=="],
 
