@@ -20,6 +20,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { createServer, connect as netConnect } from "node:net";
+import { TLSSocket, createSecureContext } from "node:tls";
 import { loadavg, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -384,10 +385,13 @@ async function teardown(state) {
 }
 
 async function provisionServers(upstreamRef, portBinary) {
-  const cwd = mkdtempSync(join(tmpdir(), "opencode-differential-cwd-"));
+  // Keep the two isolated project paths the same length: upstream APIs include
+  // path-derived character counts (for example, prompt context usage).
+  const upstreamCwd = mkdtempSync(join(tmpdir(), "opencode-differential-cwd-"));
+  const portCwd = mkdtempSync(join(tmpdir(), "opencode-differential-cwd-"));
   const upstreamHome = mkdtempSync(join(tmpdir(), "opencode-differential-upstream-"));
   const portHome = mkdtempSync(join(tmpdir(), "opencode-differential-port-"));
-  const cleanupDirs = [cwd, upstreamHome, portHome];
+  const cleanupDirs = [upstreamCwd, portCwd, upstreamHome, portHome];
   let upstream = null;
   let port = null;
   try {
@@ -405,29 +409,30 @@ async function provisionServers(upstreamRef, portBinary) {
           builtBinary,
           ["serve", "--hostname", "127.0.0.1", "--port", String(upstreamPort)],
           serverEnv(process.env, upstreamHome),
-          cwd,
+          upstreamCwd,
         )
       : spawnServer(
           "upstream",
           "bun",
           [join(upstreamRef, "packages", "cli", "src", "index.ts"), "serve", "--hostname", "127.0.0.1", "--port", String(upstreamPort)],
           serverEnv(process.env, upstreamHome),
-          cwd,
+          upstreamCwd,
         );
     port = spawnServer(
       "port",
       portBinary,
       ["serve", "--hostname", "127.0.0.1", "--port", String(portPort)],
       serverEnv(process.env, portHome),
-      cwd,
+      portCwd,
     );
     await Promise.all([waitReady(upstream), waitReady(port)]);
-    await waitForLocationReady(upstream.baseUrl, upstream.password, cwd);
-    await waitForLocationReady(port.baseUrl, port.password, cwd);
+    await waitForLocationReady(upstream.baseUrl, upstream.password, upstreamCwd);
+    await waitForLocationReady(port.baseUrl, port.password, portCwd);
     console.log(`differential: upstream ready at ${upstream.baseUrl} (temp home ${upstreamHome})`);
     console.log(`differential: port ready at ${port.baseUrl} (temp home ${portHome})`);
     return {
-      cwd,
+      upstreamCwd,
+      portCwd,
       upstreamHome,
       portHome,
       upstreamBase: upstream.baseUrl,
@@ -655,7 +660,7 @@ async function wsExchange(baseUrl, password, locationDir, opts) {
 async function fetchCase(baseUrl, testCase, password, locationDir) {
   if (testCase.ws) {
     const { status, frames } = await wsExchange(baseUrl, password, locationDir, testCase.ws);
-    return { status, body: substituteHome({ frames }, testCase._sideHome) };
+    return { status, body: substituteHome({ frames }, testCase._sideHome, testCase._sideCwd, testCase._preserveProjectIds) };
   }
   const { method, path, body, headers } = testCase.request;
   const url = new URL(path, baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
@@ -679,18 +684,18 @@ async function fetchCase(baseUrl, testCase, password, locationDir) {
     const st = testCase.streamTrigger;
     const triggered = (async () => {
       if (st.trigger) {
-        await fetchCase(baseUrl, { request: st.trigger, _sideHome: testCase._sideHome }, password, locationDir);
+        await fetchCase(baseUrl, { request: st.trigger, _sideHome: testCase._sideHome, _sideCwd: testCase._sideCwd, _preserveProjectIds: testCase._preserveProjectIds }, password, locationDir);
       }
     })().catch(() => { /* trigger result is observed via the stream */ });
     const frames = await readSseFrames(res, st.frames ?? 2, st.timeoutMs ?? 10000, new Set(st.skipTypes ?? ["models-dev.refreshed", "integration.updated", "provider.updated", "model.updated"]));
     await triggered;
-    return { status: res.status, body: substituteHome(frames, testCase._sideHome) };
+    return { status: res.status, body: substituteHome(frames, testCase._sideHome, testCase._sideCwd, testCase._preserveProjectIds) };
   }
   if (testCase.streamFrames !== undefined) {
     // Streaming case: read until N complete SSE events (or streamMs timeout),
     // then compare the parsed frames like any JSON body.
     const frames = await readSseFrames(res, testCase.streamFrames, testCase.streamMs ?? 10000);
-    return { status: res.status, body: substituteHome(frames, testCase._sideHome) };
+    return { status: res.status, body: substituteHome(frames, testCase._sideHome, testCase._sideCwd, testCase._preserveProjectIds) };
   }
   const text = await res.text();
   let parsed = text;
@@ -700,7 +705,7 @@ async function fetchCase(baseUrl, testCase, password, locationDir) {
     /* non-JSON body: compare as text */
   }
   if (parsed && typeof parsed === "object") {
-    parsed = substituteHome(parsed, testCase._sideHome);
+    parsed = substituteHome(parsed, testCase._sideHome, testCase._sideCwd, testCase._preserveProjectIds);
   }
   return { status: res.status, body: parsed };
 }
@@ -846,6 +851,7 @@ async function startMitmProxy() {
   const mitmDir = join(FIXTURES_DIR, "mitm");
   const key = readFileSync(join(mitmDir, "server-key.pem"), "utf8");
   const cert = readFileSync(join(mitmDir, "server-cert.pem"), "utf8");
+  const secureContext = createSecureContext({ key, cert, ALPNProtocols: ["http/1.1"] });
   const tlsServer = createHttpsServer({ key, cert, ALPNProtocols: ["http/1.1"] }, async (req, res) => {
     try {
       const chunks = [];
@@ -893,7 +899,12 @@ async function startMitmProxy() {
       if (host === "api.tavily.com" && port === 443) {
         socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
         if (rest.length) socket.unshift(rest);
-        tlsServer.emit("connection", socket);
+        const tlsSocket = new TLSSocket(socket, {
+          isServer: true,
+          secureContext,
+          ALPNProtocols: ["http/1.1"],
+        });
+        tlsServer.emit("connection", tlsSocket);
         return;
       }
       const upstream = netConnect({ host, port }, () => {
@@ -1128,7 +1139,7 @@ async function fetchWithSetup(baseUrl, testCase, password, locationDir, home) {
       // user message) or the deadline passes; captures read the final response.
       const deadline = Date.now() + (step.poll.timeoutMs ?? 10000);
       for (;;) {
-        res = await fetchCase(baseUrl, { ...req, _sideHome: home }, password, locationDir);
+        res = await fetchCase(baseUrl, { ...req, _sideHome: home, _sideCwd: locationDir, _preserveProjectIds: true }, password, locationDir);
         const paths = step.poll.paths ?? [step.poll.path];
         const statusOk = step.poll.status === undefined
           || [step.poll.status].flat().includes(res.status);
@@ -1150,7 +1161,7 @@ async function fetchWithSetup(baseUrl, testCase, password, locationDir, home) {
         await sleep(100);
       }
     } else {
-      res = await fetchCase(baseUrl, { ...req, _sideHome: home }, password, locationDir);
+      res = await fetchCase(baseUrl, { ...req, _sideHome: home, _sideCwd: locationDir, _preserveProjectIds: true }, password, locationDir);
       // Phase 8N: a 503 from a setup step with captures (e.g. persistent-PTY
       // daemon still starting: the request never ran) is retried until a
       // 10s deadline instead of failing the case on a cold-start race.
@@ -1159,7 +1170,7 @@ async function fetchWithSetup(baseUrl, testCase, password, locationDir, home) {
         const deadline = Date.now() + 10000;
         while (Date.now() < deadline && res.status === 503) {
           await sleep(250);
-          res = await fetchCase(baseUrl, { ...req, _sideHome: home }, password, locationDir);
+          res = await fetchCase(baseUrl, { ...req, _sideHome: home, _sideCwd: locationDir, _preserveProjectIds: true }, password, locationDir);
         }
       }
     }
@@ -1177,16 +1188,26 @@ async function fetchWithSetup(baseUrl, testCase, password, locationDir, home) {
     ws: testCase.ws ? substituteVars(testCase.ws, vars) : testCase.ws,
     streamTrigger: testCase.streamTrigger ? substituteVars(testCase.streamTrigger, vars) : testCase.streamTrigger,
   };
-  return fetchCase(baseUrl, { ...finalCase, _sideHome: home }, password, locationDir);
+  return fetchCase(baseUrl, { ...finalCase, _sideHome: home, _sideCwd: locationDir }, password, locationDir);
 }
 
-function substituteHome(value, home) {
-  if (!home) return value;
-  if (typeof value === "string") return value.split(home).join("<HOME>");
-  if (Array.isArray(value)) return value.map((v) => substituteHome(v, home));
+function substituteHome(value, home, cwd, preserveProjectIds = false) {
+  if (typeof value === "string") {
+    let out = value;
+    if (home) out = out.split(home).join("<HOME>");
+    if (cwd) {
+      out = out.split(cwd).join("<CWD>");
+      if (!preserveProjectIds) {
+        const projectId = createHash("sha1").update(`directory:${cwd}`).digest("hex");
+        out = out.split(projectId).join("<CWD_PROJECT_ID>");
+      }
+    }
+    return out;
+  }
+  if (Array.isArray(value)) return value.map((v) => substituteHome(v, home, cwd, preserveProjectIds));
   if (value && typeof value === "object") {
     const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = substituteHome(v, home);
+    for (const [k, v] of Object.entries(value)) out[k] = substituteHome(v, home, cwd, preserveProjectIds);
     return out;
   }
   return value;
@@ -1443,8 +1464,8 @@ async function main() {
       let upstream;
       let port;
       try {
-        upstream = await fetchWithSetup(upstreamBase, testCase, upstreamPassword, provisioned?.cwd, provisioned?.upstreamHome);
-        port = await fetchWithSetup(portBase, testCase, portPassword, provisioned?.cwd, provisioned?.portHome);
+        upstream = await fetchWithSetup(upstreamBase, testCase, upstreamPassword, provisioned?.upstreamCwd, provisioned?.upstreamHome);
+        port = await fetchWithSetup(portBase, testCase, portPassword, provisioned?.portCwd, provisioned?.portHome);
       } catch (err) {
         failures++;
         console.log(`FAIL ${testCase.name}: transport error: ${err.message} mitmHits=${mitmCaptured.length} lastMitm=${JSON.stringify(mitmCaptured[mitmCaptured.length - 1])?.slice(0, 400)}`);
