@@ -333,7 +333,7 @@ mod tests {
         assert_eq!(APP_VERSION, "2.6.7-rs.2");
         let app = AppVersion::parse(APP_VERSION).expect("APP_VERSION parses");
         assert_eq!(app.compatibility(), oc_util::version::VERSION);
-        assert_eq!(app.rs, 1);
+        assert_eq!(app.rs, 2);
         assert_eq!(app.tag(), "v2.6.7-rs.2");
         assert!(!app.is_prerelease());
     }
