@@ -22,6 +22,7 @@
     "opencode-rs": "bin/opencode-rs.js"
   },
   "scripts": {
+    "preinstall": "node bin/preinstall.js",
     "postinstall": "node bin/install.js",
     "test": "node --test test/*.test.js"
   },

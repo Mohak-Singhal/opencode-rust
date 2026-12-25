@@ -36,13 +36,35 @@ class InstallerTests(unittest.TestCase):
                     archive.addfile(info, io.BytesIO(data))
             key = p / 'key.pem'
             public = p / 'pub.der'
-            subprocess.run(['openssl','genpkey','-algorithm','ED25519','-out',str(key)],check=True,capture_output=True)
-            subprocess.run(['openssl','pkey','-in',str(key),'-pubout','-outform','DER','-out',str(public)],check=True,capture_output=True)
-            pubhex = public.read_bytes()[-32:].hex()
-            sums = hashlib.sha256((assets / name).read_bytes()).hexdigest() + '  ' + name + '\n'
-            (assets / 'SHA256SUMS').write_text(sums)
-            subprocess.run(['openssl','pkeyutl','-sign','-inkey',str(key),'-rawin','-in',str(assets/'SHA256SUMS'),'-out',str(p/'signature')],check=True,capture_output=True)
-            sig = hashlib.sha256(bytes.fromhex(pubhex)).digest()[:8] + (p/'signature').read_bytes()
+            openssl_bin = None
+            for cand in [os.environ.get('OPENSSL_BIN', ''), '/opt/homebrew/opt/openssl@3/bin/openssl', '/usr/local/opt/openssl@3/bin/openssl', 'openssl']:
+                if not cand:
+                    continue
+                probe = subprocess.run([cand, 'version'], capture_output=True, text=True)
+                if probe.returncode == 0 and probe.stdout.startswith('OpenSSL '):
+                    openssl_bin = cand
+                    break
+            if openssl_bin:
+                subprocess.run([openssl_bin,'genpkey','-algorithm','ED25519','-out',str(key)],check=True,capture_output=True)
+                subprocess.run([openssl_bin,'pkey','-in',str(key),'-pubout','-outform','DER','-out',str(public)],check=True,capture_output=True)
+                pubhex = public.read_bytes()[-32:].hex()
+                sums = hashlib.sha256((assets / name).read_bytes()).hexdigest() + '  ' + name + '\n'
+                (assets / 'SHA256SUMS').write_text(sums)
+                subprocess.run([openssl_bin,'pkeyutl','-sign','-inkey',str(key),'-rawin','-in',str(assets/'SHA256SUMS'),'-out',str(p/'signature')],check=True,capture_output=True)
+                sig_raw = (p/'signature').read_bytes()
+            else:
+                sums = hashlib.sha256((assets / name).read_bytes()).hexdigest() + '  ' + name + '\n'
+                (assets / 'SHA256SUMS').write_text(sums)
+                pubhex = subprocess.check_output(['node', '-e', """
+const crypto = require('node:crypto'), fs = require('node:fs');
+const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+const spki = publicKey.export({ format: 'der', type: 'spki' });
+const sig = crypto.sign(null, fs.readFileSync(process.argv[1]), privateKey);
+fs.writeFileSync(process.argv[2], sig);
+process.stdout.write(spki.subarray(-32).toString('hex'));
+""", str(assets/'SHA256SUMS'), str(p/'signature')], text=True).strip()
+                sig_raw = (p/'signature').read_bytes()
+            sig = hashlib.sha256(bytes.fromhex(pubhex)).digest()[:8] + sig_raw
             (assets/'SHA256SUMS.sig').write_text(base64.b64encode(sig).decode()+'\n')
             installer = p / 'install.sh'
             installer.write_text((ROOT/'install.sh').read_text().replace('trusted_key=\'' + (ROOT/'install.sh').read_text().split("trusted_key='")[1].split("'")[0] + "'", "trusted_key='"+pubhex+"'"))

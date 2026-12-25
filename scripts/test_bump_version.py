@@ -29,7 +29,7 @@ def make_fixture(dst):
         import re
 
         text = re.sub(r"\d+\.\d+\.\d+-rs\.\d+", "2.6.3-rs.2", text)
-        text = text.replace('version = "2.6.4"', 'version = "2.6.3"')
+        text = re.sub(r'^version = "\d+\.\d+\.\d+"', 'version = "2.6.3"', text, count=1, flags=re.M)
         target.write_text(text)
 
 
