@@ -1116,6 +1116,9 @@ async fn upgrade_matrix_v263_to_v267_signed_end_to_end() {
         .await
         .is_err()
     );
-    assert_eq!(std::fs::read(&exe).unwrap(), b"#!/bin/sh\necho old-2.6.3-rs.5\n");
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        b"#!/bin/sh\necho old-2.6.3-rs.5\n"
+    );
     assert_eq!(std::fs::read(&cm).unwrap(), b"#!/bin/sh\necho old-cm\n");
 }

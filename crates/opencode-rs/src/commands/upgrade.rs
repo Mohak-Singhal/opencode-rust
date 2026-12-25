@@ -821,7 +821,10 @@ mod tests {
         let local_build = release::Installed::from_build(None);
 
         // 1. Standalone / curl install -> Native signed updater owns replacement.
-        assert_eq!(ownership_for(Some("curl"), &release_build), Ownership::Native);
+        assert_eq!(
+            ownership_for(Some("curl"), &release_build),
+            Ownership::Native
+        );
         assert_eq!(ownership_for(None, &release_build), Ownership::Native);
         assert!(package_upgrade_command("curl").is_none());
 
@@ -831,7 +834,9 @@ mod tests {
             Ownership::Managed("npm".into())
         );
         assert_eq!(
-            package_upgrade_command("npm").map(|c| c.join(" ")).as_deref(),
+            package_upgrade_command("npm")
+                .map(|c| c.join(" "))
+                .as_deref(),
             Some("npm update -g opencode-rs")
         );
 
@@ -841,13 +846,18 @@ mod tests {
             Ownership::Managed("bun".into())
         );
         assert_eq!(
-            package_upgrade_command("bun").map(|c| c.join(" ")).as_deref(),
+            package_upgrade_command("bun")
+                .map(|c| c.join(" "))
+                .as_deref(),
             Some("bun update -g opencode-rs")
         );
 
         // 4. Homebrew install -> Managed("brew"), Cellar formula detection & brew upgrade delegation.
         assert_eq!(
-            brew_formula_for(Path::new("/opt/homebrew/Cellar/opencode-rs/2.6.7-rs.1/bin/opencode-rs")).as_deref(),
+            brew_formula_for(Path::new(
+                "/opt/homebrew/Cellar/opencode-rs/2.6.7-rs.1/bin/opencode-rs"
+            ))
+            .as_deref(),
             Some("opencode-rs")
         );
         assert_eq!(
@@ -857,7 +867,9 @@ mod tests {
         assert!(
             package_upgrade_command("brew")
                 .map(|c| c.join(" "))
-                .is_some_and(|s| s == "brew upgrade opencode-rs" || s.starts_with("brew upgrade opencode"))
+                .is_some_and(
+                    |s| s == "brew upgrade opencode-rs" || s.starts_with("brew upgrade opencode")
+                )
         );
 
         // 5. Local / source build -> SourceBuild (never overwritten by TUI /update or auto-updater).
