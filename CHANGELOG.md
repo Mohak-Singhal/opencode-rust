@@ -2,6 +2,15 @@
 
 The application version is `<upstream-compat>-rs.<n>`; only the `rs.` counter moves for routine releases.
 
+## v2.6.7-rs.2 (2026-12-25)
+
+Signed OpenCode Rust release v2.6.7-rs.2 (compatibility target 2.6.7).
+
+- Avoid unnecessary model catalog loading during cold sessions: skip console catalog refresh when no API key, models path, or stored OpenCode credential is present, check cached `ModelsDev` state before decoding the bundled snapshot, and fall back to static local provider environment variables when `OPENCODE_MODELS_PATH` is unset.
+- Reduced Fedora Fat-LTO release cold-session latency from 329.88 ms to 40.47 ms (-87.73%), combined startup + cold session from 356.45 ms to 67.84 ms (-80.97%), idle RSS from 72,944 KiB to 44,176 KiB (-39.44%), and post-idle RSS from 128,024 KiB to 61,240 KiB (-52.17%) with no concurrent throughput regression.
+- Make OAuth and websearch differential test fixtures deterministic (plain HTTP/1.1 handler for wrapped MITM `TLSSocket` connections).
+- Expand signed upgrade matrix coverage to verify `v2.6.3-rs.2` through `v2.6.3-rs.5` and `v2.6.7-rs.1` upgrading to `v2.6.7-rs.2`.
+
 ## v2.6.3-rs.5 (2026-12-22)
 
 Signed OpenCode Rust release v2.6.3-rs.5 (compatibility target 2.6.3).

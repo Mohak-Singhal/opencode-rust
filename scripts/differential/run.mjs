@@ -18,7 +18,6 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
-import { createServer as createHttpsServer } from "node:https";
 import { createServer, connect as netConnect } from "node:net";
 import { TLSSocket, createSecureContext } from "node:tls";
 import { loadavg, tmpdir } from "node:os";
@@ -852,7 +851,9 @@ async function startMitmProxy() {
   const key = readFileSync(join(mitmDir, "server-key.pem"), "utf8");
   const cert = readFileSync(join(mitmDir, "server-cert.pem"), "utf8");
   const secureContext = createSecureContext({ key, cert, ALPNProtocols: ["http/1.1"] });
-  const tlsServer = createHttpsServer({ key, cert, ALPNProtocols: ["http/1.1"] }, async (req, res) => {
+  // Use a plain HTTP/1.1 server here because `proxy` already wraps the accepted
+  // TCP socket in a server-side `TLSSocket` before emitting `"connection"`.
+  const tlsServer = createHttpServer(async (req, res) => {
     try {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);

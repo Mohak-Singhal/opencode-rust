@@ -83,7 +83,7 @@ pub fn root() -> Cmd {
                 Prim::Str,
                 Arity::Optional,
             )
-            .desc("Specific application version to install (e.g. 2.6.7-rs.1)")
+            .desc("Specific application version to install (e.g. 2.6.7-rs.2)")
             .p(),
         ],
     );

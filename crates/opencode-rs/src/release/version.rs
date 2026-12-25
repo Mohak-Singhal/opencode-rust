@@ -126,7 +126,7 @@ impl Ord for Version {
 /// Stable-channel tags look like `v2.6.3-rs.1`; prereleases append further
 /// identifiers (`v2.6.3-rs.1-beta.1`).
 #[allow(dead_code)]
-pub const APP_VERSION: &str = "2.6.7-rs.1";
+pub const APP_VERSION: &str = "2.6.7-rs.2";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppVersion {
@@ -330,11 +330,11 @@ mod tests {
     #[test]
     fn v267_compat_and_app_version_aligned() {
         assert_eq!(oc_util::version::VERSION, "2.6.7");
-        assert_eq!(APP_VERSION, "2.6.7-rs.1");
+        assert_eq!(APP_VERSION, "2.6.7-rs.2");
         let app = AppVersion::parse(APP_VERSION).expect("APP_VERSION parses");
         assert_eq!(app.compatibility(), oc_util::version::VERSION);
-        assert_eq!(app.rs, 1);
-        assert_eq!(app.tag(), "v2.6.7-rs.1");
+        assert_eq!(app.rs, 2);
+        assert_eq!(app.tag(), "v2.6.7-rs.2");
         assert!(!app.is_prerelease());
     }
 }

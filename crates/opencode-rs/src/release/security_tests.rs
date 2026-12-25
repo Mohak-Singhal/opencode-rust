@@ -762,14 +762,14 @@ async fn upgrade_matrix_v263_to_v267_signed_end_to_end() {
 
     let (sk, pk) = test_keypair(0x5A);
     let (_wrong_sk, wrong_pk) = test_keypair(0x6B);
-    let target_tag = "v2.6.7-rs.1";
+    let target_tag = "v2.6.7-rs.2";
     let target_ver = AppVersion::parse(target_tag).unwrap();
     let name = archive_name(target_tag, platform);
     let top = format!("opencode-rs-{target_tag}-{platform}");
 
-    let new_cli = fake_exe("2.6.7-rs.1");
-    let new_cm_worker = b"#!/bin/sh\necho codemode-2.6.7-rs.1\n";
-    let new_fetch_worker = b"#!/bin/sh\necho fetch-2.6.7-rs.1\n";
+    let new_cli = fake_exe("2.6.7-rs.2");
+    let new_cm_worker = b"#!/bin/sh\necho codemode-2.6.7-rs.2\n";
+    let new_fetch_worker = b"#!/bin/sh\necho fetch-2.6.7-rs.2\n";
 
     let e_cli = format!("{top}/opencode-rs");
     let e_cm = format!("{top}/opencode-rs-codemode-bun-worker");
@@ -784,14 +784,14 @@ async fn upgrade_matrix_v263_to_v267_signed_end_to_end() {
         (&e_fetch, new_fetch_worker, b'0', ""),
         (&e_lic, b"MIT\n", b'0', ""),
         (&e_lic2, b"MIT\n", b'0', ""),
-        (&e_ver, b"2.6.7-rs.1\n", b'0', ""),
+        (&e_ver, b"2.6.7-rs.2\n", b'0', ""),
     ]);
     let archive_sha = sha256_hex(&archive_bytes);
     let sums = format!("{archive_sha}  {name}\n");
     let sig = sign_sums(&sk, sums.as_bytes());
     let manifest = serde_json::json!({
         "tag": target_tag,
-        "app_version": "2.6.7-rs.1",
+        "app_version": "2.6.7-rs.2",
         "compatibility_version": "2.6.7",
         "artifacts": [{ "name": name, "sha256": archive_sha, "size": archive_bytes.len() }]
     })
@@ -805,7 +805,7 @@ async fn upgrade_matrix_v263_to_v267_signed_end_to_end() {
         "html_url": format!("{base}/releases/tag/{target_tag}"),
         "prerelease": false,
         "draft": false,
-        "body": "OpenCode Rust v2.6.7-rs.1",
+        "body": "OpenCode Rust v2.6.7-rs.2",
         "assets": [
             {
                 "name": name,
@@ -893,7 +893,7 @@ async fn upgrade_matrix_v263_to_v267_signed_end_to_end() {
                     async move {
                         let bad = serde_json::json!({
                             "tag": target_tag,
-                            "app_version": "2.6.7-rs.1",
+                            "app_version": "2.6.7-rs.2",
                             "compatibility_version": "2.6.7",
                             "artifacts": [{ "name": name, "sha256": "0".repeat(64), "size": len }]
                         })
@@ -912,8 +912,14 @@ async fn upgrade_matrix_v263_to_v267_signed_end_to_end() {
         let _ = axum::serve(listener, app).await;
     });
 
-    // Upgrade matrix: v2.6.3-rs.2, v2.6.3-rs.3, v2.6.3-rs.4, v2.6.3-rs.5 -> v2.6.7-rs.1.
-    for old_ver in ["2.6.3-rs.2", "2.6.3-rs.3", "2.6.3-rs.4", "2.6.3-rs.5"] {
+    // Upgrade matrix: v2.6.3-rs.2, v2.6.3-rs.3, v2.6.3-rs.4, v2.6.3-rs.5, v2.6.7-rs.1 -> v2.6.7-rs.2.
+    for old_ver in [
+        "2.6.3-rs.2",
+        "2.6.3-rs.3",
+        "2.6.3-rs.4",
+        "2.6.3-rs.5",
+        "2.6.7-rs.1",
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let bin_dir = dir.path().join("bin");
         let cfg_dir = dir.path().join("config");
@@ -977,19 +983,19 @@ async fn upgrade_matrix_v263_to_v267_signed_end_to_end() {
             .unwrap();
         assert!(out.status.success());
         assert!(
-            String::from_utf8_lossy(&out.stdout).contains("2.6.7-rs.1"),
+            String::from_utf8_lossy(&out.stdout).contains("2.6.7-rs.2"),
             "unexpected --version stdout: {}",
             String::from_utf8_lossy(&out.stdout)
         );
         let cm_out = std::process::Command::new(&cm_worker).output().unwrap();
         assert_eq!(
             String::from_utf8_lossy(&cm_out.stdout).trim(),
-            "codemode-2.6.7-rs.1"
+            "codemode-2.6.7-rs.2"
         );
         let fetch_out = std::process::Command::new(&fetch_worker).output().unwrap();
         assert_eq!(
             String::from_utf8_lossy(&fetch_out.stdout).trim(),
-            "fetch-2.6.7-rs.1"
+            "fetch-2.6.7-rs.2"
         );
 
         // User config and session state preserved untouched.
@@ -1002,8 +1008,8 @@ async fn upgrade_matrix_v263_to_v267_signed_end_to_end() {
             "{\"id\":\"sess-001\",\"messages\":42}\n"
         );
 
-        // Repeat update check once at 2.6.7-rs.1 confirms no newer update available.
-        let upgraded = Installed::from_build(Some("2.6.7-rs.1"));
+        // Repeat update check once at 2.6.7-rs.2 confirms no newer update available.
+        let upgraded = Installed::from_build(Some("2.6.7-rs.2"));
         assert!(
             matches!(&upgraded, Installed::Release { version, .. } if !(release.version > *version) && *version == target_ver)
         );
