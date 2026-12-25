@@ -116,3 +116,21 @@ fn maps_models() {
         }
     );
 }
+
+#[test]
+fn bundled_local_env_matches_bundled_snapshot() {
+    let snapshots = oc_ai::catalog::models_dev::bundled();
+    for kind in Kind::ALL {
+        let id = kind.provider_id();
+        let expected: Vec<&str> = snapshots
+            .iter()
+            .find(|s| s.info.id == id)
+            .map(|s| s.environment.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        assert_eq!(
+            super::bundled_local_env(kind),
+            expected.as_slice(),
+            "bundled env fallback drifted for {id}"
+        );
+    }
+}

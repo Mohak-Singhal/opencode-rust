@@ -284,21 +284,31 @@ impl LocalProviders {
             return (false, None);
         }
         let models_dev = self.models_dev.read().clone();
-        let Some(snapshots) = (match models_dev {
-            Some(m) => m.get().await.ok(),
+        let snapshots = match models_dev {
+            Some(ref m) => {
+                if let Some(cached) = m.cached() {
+                    Some(cached)
+                } else if std::env::var_os("OPENCODE_MODELS_PATH").is_some_and(|v| !v.is_empty()) {
+                    m.get().await.ok()
+                } else {
+                    None
+                }
+            }
             None => None,
-        }) else {
-            return (false, None);
         };
-        let names = snapshots
-            .iter()
-            .find(|s| s.info.id == id)
-            .map(|s| s.environment.clone())
-            .unwrap_or_default();
-        match names
-            .iter()
-            .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
-        {
+        let env_value = match snapshots {
+            Some(snapshots) => snapshots
+                .iter()
+                .find(|s| s.info.id == id)
+                .map(|s| s.environment.as_slice())
+                .unwrap_or_default()
+                .iter()
+                .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty())),
+            None => bundled_local_env(kind)
+                .iter()
+                .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty())),
+        };
+        match env_value {
             Some(value) => (true, Some(value)),
             None => (false, None),
         }
@@ -434,6 +444,15 @@ impl LocalProviders {
     /// The location closed: its plugins stop.
     pub fn close(&self, key: &str) {
         self.locations.lock().remove(key);
+    }
+}
+
+/// Environment variable names for local discovery providers from the bundled models.dev snapshot,
+/// avoiding decoding the full snapshot solely for an initial credential check.
+fn bundled_local_env(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::LmStudio => &["LMSTUDIO_API_KEY"],
+        Kind::Ollama | Kind::Vllm => &[],
     }
 }
 

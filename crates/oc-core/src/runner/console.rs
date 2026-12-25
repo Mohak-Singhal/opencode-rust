@@ -9,28 +9,42 @@ impl Engine {
     /// integration document and offer the Console web search when the workspace selected it. True when the document
     /// changed (the location's config must reload).
     pub async fn console_refresh(&self, directory: &str) -> bool {
-        let integrations = self.models.prepared_integrations(directory).await;
-        let previous = crate::console_config::snapshot(directory);
-        let user_agent = format!(
-            "opencode/{}/{}/{}",
-            oc_util::version::CHANNEL,
-            self.app.version,
-            oc_util::version::ARTIFACT
-        );
-        let http: Arc<dyn crate::usage_limits::Http> =
-            Arc::new(crate::usage_limits::ReqwestHttp::default());
-        let next = crate::console_config::load(&integrations, http, &user_agent, &previous).await;
-        if let Some(websearch) = self.app.plugins.websearch_for(directory) {
-            match (&next.connection, next.offers_websearch()) {
-                (Some(connection), true) => {
-                    websearch.add_provider(crate::console_config::websearch_provider_for(
-                        integrations.clone(),
-                        connection.clone(),
-                    ))
+        let may_have_console = std::env::var_os("OPENCODE_API_KEY").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("OPENCODE_MODELS_PATH").is_some_and(|v| !v.is_empty())
+            || self
+                .models
+                .has_stored_credential(crate::console_config::INTEGRATION_ID);
+        let next = if may_have_console {
+            let integrations = self.models.prepared_integrations(directory).await;
+            let previous = crate::console_config::snapshot(directory);
+            let user_agent = format!(
+                "opencode/{}/{}/{}",
+                oc_util::version::CHANNEL,
+                self.app.version,
+                oc_util::version::ARTIFACT
+            );
+            let http: Arc<dyn crate::usage_limits::Http> =
+                Arc::new(crate::usage_limits::ReqwestHttp::default());
+            let next =
+                crate::console_config::load(&integrations, http, &user_agent, &previous).await;
+            if let Some(websearch) = self.app.plugins.websearch_for(directory) {
+                match (&next.connection, next.offers_websearch()) {
+                    (Some(connection), true) => {
+                        websearch.add_provider(crate::console_config::websearch_provider_for(
+                            integrations.clone(),
+                            connection.clone(),
+                        ))
+                    }
+                    _ => websearch.remove_provider(crate::console_config::WEBSEARCH_ID),
                 }
-                _ => websearch.remove_provider(crate::console_config::WEBSEARCH_ID),
             }
-        }
+            next
+        } else {
+            if let Some(websearch) = self.app.plugins.websearch_for(directory) {
+                websearch.remove_provider(crate::console_config::WEBSEARCH_ID);
+            }
+            crate::console_config::Snapshot::default()
+        };
         crate::console_config::publish(directory, next)
     }
 

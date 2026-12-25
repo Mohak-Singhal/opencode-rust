@@ -240,6 +240,11 @@ impl ModelsDev {
             .map(Arc::new)
     }
 
+    /// Already-memoized catalog without triggering lazy loading or refresh.
+    pub fn cached(&self) -> Option<Arc<Vec<Snapshot>>> {
+        self.memo.lock().clone()
+    }
+
     /// The memoized catalog (single-flight; failures are not memoized).
     pub async fn get(&self) -> Result<Arc<Vec<Snapshot>>, ModelsDevError> {
         self.start().await;

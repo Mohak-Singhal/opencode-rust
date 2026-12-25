@@ -77,6 +77,25 @@ impl Models {
         }
     }
 
+    /// Whether `integration_id` has at least one stored credential row in SQLite.
+    /// Allows callers like `console_refresh` to skip loading the full models.dev catalog
+    /// when no credential exists for the integration.
+    pub fn has_stored_credential(&self, integration_id: &str) -> bool {
+        use rusqlite::OptionalExtension;
+        self.db
+            .with(|c| {
+                c.query_row(
+                    "SELECT 1 FROM credential WHERE integration_id = ? LIMIT 1",
+                    [integration_id],
+                    |_| Ok(()),
+                )
+                .optional()
+            })
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
     /// Location `key`'s integration registry with the models.dev and built-in plugin registrations (methods and
     /// OAuth implementations) applied, so its connections resolve before the location's catalog is built.
     pub async fn prepared_integrations(&self, key: &str) -> Arc<Integrations> {
@@ -299,5 +318,37 @@ impl Models {
         let sign_in = catalog::openai::SignIn::from_connection(key.as_deref(), credential.as_ref());
         *state.openai.lock() = Some((key, sign_in.clone()));
         sign_in
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_stored_credential_tracks_credential_rows() {
+        let db = oc_storage::Database::memory().unwrap();
+        let bus = crate::bus::Bus::new(db.clone());
+        let models = Models::new(db.clone(), bus, "test", "0.0.0");
+
+        assert!(!models.has_stored_credential("opencode"));
+        assert!(!models.has_stored_credential("openai"));
+
+        db.with(|c| {
+            c.execute(
+                "INSERT INTO credential (id, integration_id, label, value, active, time_created, time_updated)
+                 VALUES ('cred_1', 'opencode', 'test', '{\"type\":\"key\",\"key\":\"k\"}', 1, 0, 0)",
+                [],
+            )
+        })
+        .unwrap();
+
+        assert!(models.has_stored_credential("opencode"));
+        assert!(!models.has_stored_credential("openai"));
+
+        db.with(|c| c.execute("DELETE FROM credential WHERE id = 'cred_1'", []))
+            .unwrap();
+
+        assert!(!models.has_stored_credential("opencode"));
     }
 }
