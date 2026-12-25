@@ -817,7 +817,7 @@ mod tests {
 
     #[test]
     fn ownership_and_delegation_across_all_five_install_types() {
-        let release_build = release::Installed::from_build(Some("2.6.7-rs.1"));
+        let release_build = release::Installed::from_build(Some("2.6.7-rs.2"));
         let local_build = release::Installed::from_build(None);
 
         // 1. Standalone / curl install -> Native signed updater owns replacement.
@@ -855,7 +855,7 @@ mod tests {
         // 4. Homebrew install -> Managed("brew"), Cellar formula detection & brew upgrade delegation.
         assert_eq!(
             brew_formula_for(Path::new(
-                "/opt/homebrew/Cellar/opencode-rs/2.6.7-rs.1/bin/opencode-rs"
+                "/opt/homebrew/Cellar/opencode-rs/2.6.7-rs.2/bin/opencode-rs"
             ))
             .as_deref(),
             Some("opencode-rs")
