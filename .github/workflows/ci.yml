@@ -77,6 +77,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
       - name: Audit release integrity
         run: python3 scripts/audit-release-integrity.py
       - name: Offline signed installer test
@@ -87,13 +90,16 @@ jobs:
         run: python3 -m unittest scripts/test_bump_version.py -v
       - name: Homebrew manifest generation tests
         run: python3 -m unittest discover -s scripts -p 'test_generate_package_manifests.py' -v
-      - name: npm launcher integration tests
+      - name: npm and Bun end-to-end installer tests
         run: npm test --prefix packaging/npm
-      - name: Validate installer and npm launcher syntax
+      - name: Validate installer, Homebrew formula, and npm launcher syntax
         run: |
           bash -n install.sh packaging/npm/install.sh
+          node --check packaging/npm/bin/preinstall.js
           node --check packaging/npm/bin/install.js
           node --check packaging/npm/bin/opencode-rs.js
+          ruby -c packaging/homebrew/core/opencode-rs.rb.template
+          ruby -c packaging/homebrew/opencode-rust.rb.template
 
   gitleaks:
     name: Gitleaks history scan (baseline policy)

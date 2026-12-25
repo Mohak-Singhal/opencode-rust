@@ -89,12 +89,17 @@ fn installed_package() -> Option<String> {
     owns.then_some(name)
 }
 
-fn brew_formula() -> Option<String> {
-    let real = oc_util::fs::canonicalize(exe()).ok()?.display().to_string();
+fn brew_formula_for(path: &Path) -> Option<String> {
+    let real = path.display().to_string();
     ["opencode-rs", "opencode", "opencode-beta", "opencode-v2"]
         .iter()
         .find(|f| real.contains(&format!("/Cellar/{f}/")))
         .map(|f| f.to_string())
+}
+
+fn brew_formula() -> Option<String> {
+    let real = oc_util::fs::canonicalize(exe()).ok()?;
+    brew_formula_for(&real)
 }
 
 /// The npm/Bun lifecycle installer persists `{manager}` next to the native
@@ -230,17 +235,22 @@ pub(super) enum Ownership {
     SourceBuild,
 }
 
-/// The shared ownership decision used by the CLI and the TUI (including the
-/// background auto-updater, which must never bypass a package manager).
-pub(super) fn ownership(installed: &release::Installed) -> Ownership {
-    match detect_method() {
-        Some(m) if m == "curl" => Ownership::Native,
-        Some(m) => Ownership::Managed(m),
+/// Pure ownership classification from a detected install method and build type.
+pub(super) fn ownership_for(method: Option<&str>, installed: &release::Installed) -> Ownership {
+    match method {
+        Some("curl") => Ownership::Native,
+        Some(m) => Ownership::Managed(m.to_string()),
         None => match installed {
             release::Installed::Release { .. } => Ownership::Native,
             release::Installed::Local { .. } => Ownership::SourceBuild,
         },
     }
+}
+
+/// The shared ownership decision used by the CLI and the TUI (including the
+/// background auto-updater, which must never bypass a package manager).
+pub(super) fn ownership(installed: &release::Installed) -> Ownership {
+    ownership_for(detect_method().as_deref(), installed)
 }
 
 /// `conciseDetail`: the last 12 non-empty lines (at most 2,000 chars) of a command's output.
@@ -803,5 +813,54 @@ mod tests {
     fn shell_cleanup() {
         let t = "a\n# opencode\nexport PATH=/home/u/.opencode/bin:$PATH\nb";
         assert_eq!(clean_shell_config(t), "a\nb");
+    }
+
+    #[test]
+    fn ownership_and_delegation_across_all_five_install_types() {
+        let release_build = release::Installed::from_build(Some("2.6.7-rs.1"));
+        let local_build = release::Installed::from_build(None);
+
+        // 1. Standalone / curl install -> Native signed updater owns replacement.
+        assert_eq!(ownership_for(Some("curl"), &release_build), Ownership::Native);
+        assert_eq!(ownership_for(None, &release_build), Ownership::Native);
+        assert!(package_upgrade_command("curl").is_none());
+
+        // 2. npm global install -> Managed("npm"), delegates to `npm update -g opencode-rs`.
+        assert_eq!(
+            ownership_for(Some("npm"), &release_build),
+            Ownership::Managed("npm".into())
+        );
+        assert_eq!(
+            package_upgrade_command("npm").map(|c| c.join(" ")).as_deref(),
+            Some("npm update -g opencode-rs")
+        );
+
+        // 3. Bun global install -> Managed("bun"), delegates to `bun update -g opencode-rs`.
+        assert_eq!(
+            ownership_for(Some("bun"), &release_build),
+            Ownership::Managed("bun".into())
+        );
+        assert_eq!(
+            package_upgrade_command("bun").map(|c| c.join(" ")).as_deref(),
+            Some("bun update -g opencode-rs")
+        );
+
+        // 4. Homebrew install -> Managed("brew"), Cellar formula detection & brew upgrade delegation.
+        assert_eq!(
+            brew_formula_for(Path::new("/opt/homebrew/Cellar/opencode-rs/2.6.7-rs.1/bin/opencode-rs")).as_deref(),
+            Some("opencode-rs")
+        );
+        assert_eq!(
+            ownership_for(Some("brew"), &release_build),
+            Ownership::Managed("brew".into())
+        );
+        assert!(
+            package_upgrade_command("brew")
+                .map(|c| c.join(" "))
+                .is_some_and(|s| s == "brew upgrade opencode-rs" || s.starts_with("brew upgrade opencode"))
+        );
+
+        // 5. Local / source build -> SourceBuild (never overwritten by TUI /update or auto-updater).
+        assert_eq!(ownership_for(None, &local_build), Ownership::SourceBuild);
     }
 }

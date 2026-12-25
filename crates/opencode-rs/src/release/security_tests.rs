@@ -746,3 +746,376 @@ async fn signed_download_manifest_cancel_and_private_auth() {
     assert!(pre.prerelease);
     let _ = checksum_for("", "");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn upgrade_matrix_v263_to_v267_signed_end_to_end() {
+    use axum::Router;
+    use axum::body::Bytes;
+    use axum::http::StatusCode;
+    use axum::routing::get;
+    use std::os::unix::fs::PermissionsExt;
+
+    let Some(platform) = PLATFORM else {
+        return;
+    };
+
+    let (sk, pk) = test_keypair(0x5A);
+    let (_wrong_sk, wrong_pk) = test_keypair(0x6B);
+    let target_tag = "v2.6.7-rs.1";
+    let target_ver = AppVersion::parse(target_tag).unwrap();
+    let name = archive_name(target_tag, platform);
+    let top = format!("opencode-rs-{target_tag}-{platform}");
+
+    let new_cli = fake_exe("2.6.7-rs.1");
+    let new_cm_worker = b"#!/bin/sh\necho codemode-2.6.7-rs.1\n";
+    let new_fetch_worker = b"#!/bin/sh\necho fetch-2.6.7-rs.1\n";
+
+    let e_cli = format!("{top}/opencode-rs");
+    let e_cm = format!("{top}/opencode-rs-codemode-bun-worker");
+    let e_fetch = format!("{top}/opencode-rs-bun-fetch-worker");
+    let e_lic = format!("{top}/LICENSE");
+    let e_lic2 = format!("{top}/LICENSE-opencode");
+    let e_ver = format!("{top}/VERSION");
+
+    let archive_bytes = make_tar_gz(&[
+        (&e_cli, &new_cli, b'0', ""),
+        (&e_cm, new_cm_worker, b'0', ""),
+        (&e_fetch, new_fetch_worker, b'0', ""),
+        (&e_lic, b"MIT\n", b'0', ""),
+        (&e_lic2, b"MIT\n", b'0', ""),
+        (&e_ver, b"2.6.7-rs.1\n", b'0', ""),
+    ]);
+    let archive_sha = sha256_hex(&archive_bytes);
+    let sums = format!("{archive_sha}  {name}\n");
+    let sig = sign_sums(&sk, sums.as_bytes());
+    let manifest = serde_json::json!({
+        "tag": target_tag,
+        "app_version": "2.6.7-rs.1",
+        "compatibility_version": "2.6.7",
+        "artifacts": [{ "name": name, "sha256": archive_sha, "size": archive_bytes.len() }]
+    })
+    .to_string();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+
+    let latest_json = serde_json::json!({
+        "tag_name": target_tag,
+        "html_url": format!("{base}/releases/tag/{target_tag}"),
+        "prerelease": false,
+        "draft": false,
+        "body": "OpenCode Rust v2.6.7-rs.1",
+        "assets": [
+            {
+                "name": name,
+                "browser_download_url": format!("{base}/archive"),
+                "url": format!("{base}/archive"),
+                "digest": format!("sha256:{archive_sha}")
+            },
+            {
+                "name": "SHA256SUMS",
+                "browser_download_url": format!("{base}/sums"),
+                "url": format!("{base}/sums")
+            },
+            {
+                "name": SIG_ASSET,
+                "browser_download_url": format!("{base}/sig"),
+                "url": format!("{base}/sig")
+            },
+            {
+                "name": MANIFEST_ASSET,
+                "browser_download_url": format!("{base}/manifest"),
+                "url": format!("{base}/manifest")
+            }
+        ]
+    })
+    .to_string();
+
+    let app = Router::new()
+        .route(
+            "/repos/Mohak-Singhal/opencode-rust/releases/latest",
+            get({
+                let latest_json = latest_json.clone();
+                move || {
+                    let latest_json = latest_json.clone();
+                    async move { (StatusCode::OK, Bytes::from(latest_json)) }
+                }
+            }),
+        )
+        .route(
+            "/archive",
+            get({
+                let data = archive_bytes.clone();
+                move || {
+                    let data = data.clone();
+                    async move { (StatusCode::OK, Bytes::from(data)) }
+                }
+            }),
+        )
+        .route(
+            "/sums",
+            get({
+                let data = sums.clone();
+                move || {
+                    let data = data.clone();
+                    async move { (StatusCode::OK, Bytes::from(data)) }
+                }
+            }),
+        )
+        .route(
+            "/sig",
+            get({
+                let data = sig.clone();
+                move || {
+                    let data = data.clone();
+                    async move { (StatusCode::OK, Bytes::from(data)) }
+                }
+            }),
+        )
+        .route(
+            "/manifest",
+            get({
+                let data = manifest.clone();
+                move || {
+                    let data = data.clone();
+                    async move { (StatusCode::OK, Bytes::from(data)) }
+                }
+            }),
+        )
+        .route(
+            "/tampered-manifest",
+            get({
+                let name = name.clone();
+                let len = archive_bytes.len();
+                move || {
+                    let name = name.clone();
+                    async move {
+                        let bad = serde_json::json!({
+                            "tag": target_tag,
+                            "app_version": "2.6.7-rs.1",
+                            "compatibility_version": "2.6.7",
+                            "artifacts": [{ "name": name, "sha256": "0".repeat(64), "size": len }]
+                        })
+                        .to_string();
+                        (StatusCode::OK, Bytes::from(bad))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/tampered-archive",
+            get(move || async move { (StatusCode::OK, Bytes::from_static(b"corrupted-archive")) }),
+        );
+
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    // Upgrade matrix: v2.6.3-rs.2, v2.6.3-rs.3, v2.6.3-rs.4, v2.6.3-rs.5 -> v2.6.7-rs.1.
+    for old_ver in ["2.6.3-rs.2", "2.6.3-rs.3", "2.6.3-rs.4", "2.6.3-rs.5"] {
+        let dir = tempfile::tempdir().unwrap();
+        let bin_dir = dir.path().join("bin");
+        let cfg_dir = dir.path().join("config");
+        let sess_dir = dir.path().join("sessions");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        std::fs::create_dir_all(&sess_dir).unwrap();
+
+        let cfg_file = cfg_dir.join("opencode.json");
+        let sess_file = sess_dir.join("session-001.json");
+        std::fs::write(&cfg_file, "{\"model\":\"preserved\"}\n").unwrap();
+        std::fs::write(&sess_file, "{\"id\":\"sess-001\",\"messages\":42}\n").unwrap();
+
+        let exe = bin_dir.join("opencode-rs");
+        let cm_worker = bin_dir.join("opencode-rs-codemode-bun-worker");
+        let fetch_worker = bin_dir.join("opencode-rs-bun-fetch-worker");
+        let old_cli = format!("#!/bin/sh\necho 'opencode-rs {old_ver}'\n");
+        std::fs::write(&exe, old_cli.as_bytes()).unwrap();
+        std::fs::write(&cm_worker, format!("#!/bin/sh\necho codemode-{old_ver}\n")).unwrap();
+        std::fs::write(&fetch_worker, format!("#!/bin/sh\necho fetch-{old_ver}\n")).unwrap();
+        for p in [&exe, &cm_worker, &fetch_worker] {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let src = Source {
+            api: format!("{base}/repos/Mohak-Singhal/opencode-rust"),
+            token: None,
+            installed: Installed::from_build(Some(old_ver)),
+            disabled: false,
+            exe: Some(exe.clone()),
+        };
+
+        let release = fetch_latest(&src, Channel::Stable, Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(release.tag, target_tag);
+        assert!(
+            matches!(&src.installed, Installed::Release { version, .. } if release.version > *version),
+            "expected {target_tag} > {old_ver}"
+        );
+
+        let downloaded = download_verified(
+            &release,
+            platform,
+            &pk,
+            None,
+            &|_| {},
+            &AtomicBool::new(false),
+        )
+        .await
+        .unwrap();
+        let extracted = extract_all(&downloaded, target_tag, platform).unwrap();
+        install_bundle(&exe, &extracted, platform, &target_ver, None)
+            .await
+            .unwrap();
+
+        // Post-upgrade binary and both workers are updated and executable.
+        let out = std::process::Command::new(&exe)
+            .arg("--version")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("2.6.7-rs.1"),
+            "unexpected --version stdout: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let cm_out = std::process::Command::new(&cm_worker).output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&cm_out.stdout).trim(),
+            "codemode-2.6.7-rs.1"
+        );
+        let fetch_out = std::process::Command::new(&fetch_worker).output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&fetch_out.stdout).trim(),
+            "fetch-2.6.7-rs.1"
+        );
+
+        // User config and session state preserved untouched.
+        assert_eq!(
+            std::fs::read_to_string(&cfg_file).unwrap(),
+            "{\"model\":\"preserved\"}\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&sess_file).unwrap(),
+            "{\"id\":\"sess-001\",\"messages\":42}\n"
+        );
+
+        // Repeat update check once at 2.6.7-rs.1 confirms no newer update available.
+        let upgraded = Installed::from_build(Some("2.6.7-rs.1"));
+        assert!(
+            matches!(&upgraded, Installed::Release { version, .. } if !(release.version > *version) && *version == target_ver)
+        );
+    }
+
+    // Security rejection checks against the mock release:
+    let src = Source {
+        api: format!("{base}/repos/Mohak-Singhal/opencode-rust"),
+        token: None,
+        installed: Installed::from_build(Some("2.6.3-rs.5")),
+        disabled: false,
+        exe: None,
+    };
+    let release = fetch_latest(&src, Channel::Stable, Duration::from_secs(5))
+        .await
+        .unwrap();
+
+    // Wrong platform artifact rejected.
+    let wrong_platform = if platform == "darwin-arm64" {
+        "linux-x64"
+    } else {
+        "darwin-arm64"
+    };
+    assert!(
+        download_verified(
+            &release,
+            wrong_platform,
+            &pk,
+            None,
+            &|_| {},
+            &AtomicBool::new(false)
+        )
+        .await
+        .is_err()
+    );
+
+    // Wrong signing key rejected.
+    assert!(
+        download_verified(
+            &release,
+            platform,
+            &wrong_pk,
+            None,
+            &|_| {},
+            &AtomicBool::new(false)
+        )
+        .await
+        .is_err()
+    );
+
+    // Tampered manifest rejected.
+    let mut bad_manifest = release.clone();
+    for a in &mut bad_manifest.assets {
+        if a.name == MANIFEST_ASSET {
+            a.url = format!("{base}/tampered-manifest");
+            a.api_url = Some(format!("{base}/tampered-manifest"));
+        }
+    }
+    assert!(
+        download_verified(
+            &bad_manifest,
+            platform,
+            &pk,
+            None,
+            &|_| {},
+            &AtomicBool::new(false)
+        )
+        .await
+        .is_err()
+    );
+
+    // Tampered archive rejected (SHA-256 mismatch).
+    let mut bad_archive = release.clone();
+    for a in &mut bad_archive.assets {
+        if a.name == name {
+            a.url = format!("{base}/tampered-archive");
+            a.api_url = Some(format!("{base}/tampered-archive"));
+        }
+    }
+    assert!(
+        download_verified(
+            &bad_archive,
+            platform,
+            &pk,
+            None,
+            &|_| {},
+            &AtomicBool::new(false)
+        )
+        .await
+        .is_err()
+    );
+
+    // Mid-swap failure rolls back binary and workers to v2.6.3-rs.5 cleanly.
+    let rollback_dir = tempfile::tempdir().unwrap();
+    let exe = rollback_dir.path().join("opencode-rs");
+    let cm = rollback_dir.path().join("opencode-rs-codemode-bun-worker");
+    std::fs::write(&exe, b"#!/bin/sh\necho old-2.6.3-rs.5\n").unwrap();
+    std::fs::write(&cm, b"#!/bin/sh\necho old-cm\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&cm, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let extracted = extract_all(&archive_bytes, target_tag, platform).unwrap();
+    assert!(
+        install_bundle(
+            &exe,
+            &extracted,
+            platform,
+            &target_ver,
+            Some(FailPoint::MidSwap(1))
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(std::fs::read(&exe).unwrap(), b"#!/bin/sh\necho old-2.6.3-rs.5\n");
+    assert_eq!(std::fs::read(&cm).unwrap(), b"#!/bin/sh\necho old-cm\n");
+}
