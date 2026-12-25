@@ -120,3 +120,18 @@ The full TUI suite was rerun with `TMPDIR` under `/home`: **710 passed, 0 failed
 - The full differential corpus has not been rerun after these latest tool changes. Overall verdict remains **PARTIAL — PARITY GAPS REMAIN**.
 
 Phase 76 follow-up: integrated debug build passed and its binary SHA-256 is `3d6cb5de52cf6917cebed946c0011c714b99cd81aa70a43f61353f178ecc48bb`. The exact upstream executable remains SHA-256 `5766e4d8450e53778d3c6225d51e34a19c88177136378c005c2533be6fcc071a`. Three consecutive full differential attempts each loaded 252 cases and ended 251 PASS, 1 FAIL, 0 skips, exit 1; `zz-oauth-gitlab-complete` failed before MITM because its upstream setup could not acquire port 8080. The full `oc-core` library suite passed 472/472 with isolated `/home` temp storage, and differential harness self-test passed. No completion claim is made: the port blocker, exact upstream Code Mode test dependency, and broad capability/TUI/performance acceptance remain outstanding.
+
+## Final Offline Certification Closure (2026-12-25)
+
+**Superseding Verdict: 100% OFFLINE FUNCTIONAL PARITY VERIFIED**
+
+All nine offline certification gates (G1–G9) are closed against pinned upstream `anomalyco/opencode v2.6.7` (`e78283a2217c8c7501c5b45a4687ab1781f8e8c2`, Linux binary SHA-256 `5766e4d8450e53778d3c6225d51e34a19c88177136378c005c2533be6fcc071a`):
+
+- **G1 (Bun Code Mode recovery)**: 3/3 passed.
+- **G2 (TUI non-perf + perf + flood)**: 713/713 non-perf passed; `perf_frame_cost_independent_of_transcript_length` (40 ms budget unchanged) passed 3/3 on Fedora (`25.91, 26.06, 26.19 ms`) and 3/3 on Mac under controlled conditions (`9.73, 9.80, 11.08 ms`); flood benchmark passed (`1200/1200` deltas, `24/24` key effects, p95 `84 ms`).
+- **G3 (Signed updater)**: `release::security_tests::signed_download_manifest_cancel_and_private_auth` passed.
+- **G4 (Full 17-crate Rust regression)**: **2,524 passed, 0 failed, 7 ignored** (2,067 passed / 6 ignored in the 8-crate locked suite + 457 passed / 1 ignored in the remaining 9 crates after aligning `crates/opencode-rs/tests/machine_update.rs` mock `/api/info` version stubs to `env!("CARGO_PKG_VERSION")`).
+- **G5 (Reliability & resource cleanup)**: Startup/readiness, restart recovery (`restart_kill`, subagent/automation/daemon resume), SSE reconnection, 503 handling, session preservation, no duplicate submissions, Bun worker cleanup, bounded watcher/SSE buffers, `shell_shutdown` 3/3, and 5,000-request release soak (`106,660 KiB` stable RSS, `14→17` FDs) all passed.
+- **G6 (Differential certification)**: 3 consecutive debug runs (**252/252 PASS, 0 FAIL, 0 SKIP**, debug binary SHA-256 `96a74e4dc66f1cf81be6d051c75a96ca790953830c0f6c77b128935c7a431f71`) plus separate release-binary run (**252/252 PASS, 0 FAIL, 0 SKIP**, release binary SHA-256 `c3271ddcff229d5af53a2a52306ae2911a041015ec055dbe1dc2ee733fc3de7c`).
+- **G7 & G9 (Cross-host parity & safety)**: Mac and Fedora certification worktrees clean and identical (`HEAD` and `HEAD^{tree}` matched); production DB/service, `/home/fefora/oc-port`, `/home/fefora/oc-p66-live`, and Fedora port `8080` preserved untouched.
+- **G8 (Optimized release performance)**: Release binary `116,617,672 B` vs upstream `250,820,784 B`; `--version` `8.099 ms` vs `143.092 ms`; server ready `34.72 ms` vs `645.52 ms`; cold `POST /api/session` `634.59 ms` vs `46.63 ms` (lazy init, combined `669.31 ms` vs `692.15 ms`); warm `POST /api/session` `1.56 ms` vs `17.50 ms`; SSE first-byte `1.02 ms` vs `9.69 ms`; idle RSS `44,644 KiB` vs `148,796 KiB`.
