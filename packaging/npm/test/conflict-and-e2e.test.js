@@ -100,12 +100,13 @@ function makeTestPackageCopy(workDir, pubHex) {
 test('preinstall detects Homebrew ownership conflict and gives safe switching guidance', () => {
   const dir = mkdtempSync(join(tmpdir(), 'oc-conflict-brew-'));
   try {
-    const cellarBin = join(dir, 'opt', 'homebrew', 'Cellar', 'opencode-rs', '2.6.3-rs.2', 'bin', 'opencode-rs');
+    const exeName = process.platform === 'win32' ? 'opencode-rs.cmd' : 'opencode-rs';
+    const cellarBin = join(dir, 'opt', 'homebrew', 'Cellar', 'opencode-rs', '2.6.3-rs.2', 'bin', exeName);
     mkdirSync(join(dir, 'opt', 'homebrew', 'Cellar', 'opencode-rs', '2.6.3-rs.2', 'bin'), { recursive: true });
     writeFileSync(cellarBin, '#!/bin/sh\necho brew\n');
     const globalBin = join(dir, 'global-bin');
     mkdirSync(globalBin, { recursive: true });
-    symlinkSync(cellarBin, join(globalBin, 'opencode-rs'));
+    symlinkSync(cellarBin, join(globalBin, exeName));
 
     const res = checkGlobalConflict({
       npm_config_global: 'true',
@@ -125,12 +126,13 @@ test('preinstall detects Homebrew ownership conflict and gives safe switching gu
 test('preinstall allows same-manager reinstall and blocks cross-manager overwrite', () => {
   const dir = mkdtempSync(join(tmpdir(), 'oc-conflict-pm-'));
   try {
+    const exeName = process.platform === 'win32' ? 'opencode-rs.cmd' : 'opencode-rs';
     const npmTarget = join(dir, 'lib', 'node_modules', 'opencode-rs', 'bin', 'opencode-rs.js');
     mkdirSync(join(dir, 'lib', 'node_modules', 'opencode-rs', 'bin'), { recursive: true });
     writeFileSync(npmTarget, '#!/usr/bin/env node\n');
     const globalBin = join(dir, 'bin');
     mkdirSync(globalBin, { recursive: true });
-    symlinkSync(npmTarget, join(globalBin, 'opencode-rs'));
+    symlinkSync(npmTarget, join(globalBin, exeName));
 
     const samePm = checkGlobalConflict({
       npm_config_global: 'true',
