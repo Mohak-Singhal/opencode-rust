@@ -2,6 +2,17 @@
 
 The application version is `<upstream-compat>-rs.<n>`; only the `rs.` counter moves for routine releases.
 
+## v2.6.3-rs.5 (2026-12-22)
+
+Signed OpenCode Rust release v2.6.3-rs.5 (compatibility target 2.6.3).
+
+- docs(release): add Phase 62 production readiness report and benchmarks
+- docs(parity): record Phase 61 production-key updater and TUI/tool certification
+- docs(parity): record Phase 60 Bun IPC, mock-LLM TUI, and updater certification
+- chore(parity): align @opencode/codemode to 2.6.3 and add media HTTP tests
+- docs(parity): record 747/747 differential sweep and Fedora PTY matrix
+- fix(parity): add persistent variant to gpt-6.3-astra and transcription tests
+
 ## v2.6.3-rs.4 (2026-12-22)
 
 Signed OpenCode Rust release v2.6.3-rs.4 (compatibility target 2.6.3).
