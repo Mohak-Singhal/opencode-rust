@@ -40,7 +40,10 @@ class InstallerTests(unittest.TestCase):
             for cand in [os.environ.get('OPENSSL_BIN', ''), '/opt/homebrew/opt/openssl@3/bin/openssl', '/usr/local/opt/openssl@3/bin/openssl', 'openssl']:
                 if not cand:
                     continue
-                probe = subprocess.run([cand, 'version'], capture_output=True, text=True)
+                try:
+                    probe = subprocess.run([cand, 'version'], capture_output=True, text=True)
+                except FileNotFoundError:
+                    continue
                 if probe.returncode == 0 and probe.stdout.startswith('OpenSSL '):
                     openssl_bin = cand
                     break
